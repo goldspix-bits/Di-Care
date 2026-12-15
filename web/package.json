@@ -1,0 +1,21 @@
+{
+  "name": "di-care-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.19.0",
+    "npm": "10.9.3"
+  },
+  "packageManager": "npm@10.9.3",
+  "scripts": {
+    "format:check": "prettier --end-of-line auto --check src tsconfig.json package.json ../tools/ci/web-test.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-reporter=tap"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.34",
+    "prettier": "3.6.2",
+    "typescript": "5.8.3"
+  }
+}
