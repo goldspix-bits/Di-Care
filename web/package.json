@@ -9,7 +9,7 @@
   },
   "packageManager": "npm@10.9.3",
   "scripts": {
-    "format:check": "prettier --check src tsconfig.json package.json ../tools/ci/web-test.mjs",
+    "format:check": "prettier --end-of-line auto --check src tsconfig.json package.json ../tools/ci/web-test.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-reporter=tap"
   },
