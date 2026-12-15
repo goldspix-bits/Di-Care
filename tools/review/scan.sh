@@ -17,6 +17,9 @@ touch "$bin/ignore"
 "$bin/gitleaks" git --config "$bin/scan.toml" --gitleaks-ignore-path "$bin/ignore" \
     --ignore-gitleaks-allow --redact=100 --log-opts="$BASE..$GITHUB_SHA" .
 
+"$bin/gitleaks" dir --config "$bin/scan.toml" --gitleaks-ignore-path "$bin/ignore" \
+    --ignore-gitleaks-allow --redact=100 .
+
 # Read wheel metadata and npm manifests without running application or package scripts.
 python -m pip install 'uv==0.11.29'
 uv sync --frozen --no-build --python "$(command -v python)"

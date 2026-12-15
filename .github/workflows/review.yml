@@ -48,18 +48,20 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11.6'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.19.0'
       - name: Check public paths, redaction and dependency advisories
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          npm install --prefix "$RUNNER_TEMP/review-parser" --ignore-scripts --no-audit --no-fund typescript@5.8.3
+          export DI_CARE_TYPESCRIPT="$RUNNER_TEMP/review-parser/node_modules/typescript/lib/typescript.js"
           python -m tools.review.gate diff --base "$BASE" --head "$GITHUB_SHA" \
             --allow app/ --allow web/ --allow tools/ --allow tests/ --allow docs/ \
             --allow db/ --allow alembic.ini --allow compose.yaml --allow Dockerfile --allow .dockerignore --allow .env.example --allow contracts/ --allow deploy/ --allow .github/workflows/ \
             --allow README.md --allow LICENSE --allow .gitignore --allow pyproject.toml --allow uv.lock
           python -m tools.review.dependencies
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22.19.0'
       - name: Scan secrets and generate dependency inventory
         env:
           BASE: ${{ github.event.pull_request.base.sha }}

@@ -1,9 +1,11 @@
 """Offline checks. A protected caller supplies the scope and authenticated receipt."""
 
 import argparse
+import ast
 import json
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 
@@ -29,7 +31,15 @@ def verify_receipt(
         raise GateError("invalid revision")
     if not re.fullmatch("[0-9a-f]{64}", digest):
         raise GateError("invalid evidence digest")
-    if not builder.strip() or not reviewer.strip() or builder == reviewer:
+    if base == head:
+        raise GateError("review requires two distinct revisions")
+    if (
+        not all(
+            re.fullmatch(r"[a-z0-9][a-z0-9._-]*", identity)
+            for identity in (builder, reviewer)
+        )
+        or builder.casefold() == reviewer.casefold()
+    ):
         raise GateError("independent reviewer required")
     expected = dict(
         base=base, head=head, digest=digest, reviewer=reviewer, decision="PASS"
@@ -42,6 +52,50 @@ def verify_receipt(
 
 def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE).stdout
+
+
+def python_test_names(contents: bytes) -> list[str]:
+    def definitions(nodes: list[ast.stmt], prefix: str) -> list[str]:
+        names = []
+        for node in nodes:
+            if isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef)
+            ) and node.name.startswith("test"):
+                names.append(prefix + node.name)
+            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                names.extend(definitions(node.body, prefix + node.name + "::"))
+        return names
+
+    try:
+        return definitions(ast.parse(contents).body, "")
+    except SyntaxError as error:
+        raise GateError("invalid Python test file") from error
+
+
+def check_test_identities(path: str, before: bytes, after: bytes) -> None:
+    filename = Path(path).name
+    if path.endswith(".test.ts"):
+        process = subprocess.run(
+            ["node", str(Path(__file__).with_name("test-names.mjs"))],
+            input=json.dumps([before.decode(), after.decode()]),
+            capture_output=True,
+            text=True,
+        )
+        if process.returncode:
+            raise GateError("cannot verify Node test definitions")
+        old, new = json.loads(process.stdout)
+    elif (
+        path.startswith("tests/")
+        and (filename.startswith("test_") or filename.endswith("_test.py"))
+        and filename.endswith(".py")
+    ):
+        old, new = python_test_names(before), python_test_names(after)
+        if not old or not new:
+            raise GateError("no static Python test definitions")
+    else:
+        return
+    if Counter(old) - Counter(new):
+        raise GateError("previous test definition missing")
 
 
 def inspect_diff(base: str, head: str, allowed: list[str]) -> None:
@@ -60,7 +114,12 @@ def inspect_diff(base: str, head: str, allowed: list[str]) -> None:
         mode, kind, oid = tree.split(b"\t", 1)[0].split()
         if kind != b"blob" or mode not in (b"100644", b"100755"):
             raise GateError("changed path requires regular file content")
-        if b"REDACTION_" + b"SENTINEL" in git("cat-file", "blob", oid.decode()):
+        contents = git("cat-file", "blob", oid.decode())
+        if path.startswith("tests/") or path.endswith(".test.ts"):
+            previous = git("ls-tree", "-z", base, "--", f":(literal){path}")
+            if previous:
+                check_test_identities(path, git("show", f"{base}:{path}"), contents)
+        if b"REDACTION_" + b"SENTINEL" in contents:
             raise GateError("redaction sentinel found")
 
 

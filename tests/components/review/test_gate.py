@@ -80,3 +80,52 @@ def test_candidate_diff_enforces_scope_redaction_and_existing_tests(
     git("commit", "-qam", "remove")
     with pytest.raises(GateError, match="test file"):
         inspect_diff(git("rev-parse", "HEAD^"), git("rev-parse", "HEAD"), ["tests/"])
+
+
+@pytest.mark.parametrize("language", ["python", "typescript"])
+def test_removed_test_identity_blocks_even_with_another_passing_case(
+    language: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.review.gate import check_test_identities
+
+    monkeypatch.setenv(
+        "DI_CARE_TYPESCRIPT",
+        str(Path("web/node_modules/typescript/lib/typescript.js").resolve()),
+    )
+    if language == "python":
+        path = "tests/test_demo.py"
+        first = b"def test_one(): pass\n"
+        second = b"def test_two(): pass\n"
+    else:
+        path = "web/src/demo.test.ts"
+        first = b'import test from "node:test";\ntest("one", () => {});\n'
+        second = b'test("two", () => {});\n'
+    check_test_identities(path, first, first + second)
+    for replacement in (first, b""):
+        with pytest.raises(GateError, match="test"):
+            check_test_identities(path, first + second, replacement)
+
+
+def test_receipt_rejects_equal_revisions_and_noncanonical_identities() -> None:
+    base, head, digest = "a" * 40, "b" * 40, "c" * 64
+    for sha, reviewer, builder in (
+        (base, "review", "build"),
+        (head, "Review", "review"),
+        (head, "review ", "build"),
+        (head, "review", " build"),
+    ):
+        with pytest.raises(GateError):
+            verify_receipt(
+                dict(
+                    base=base,
+                    head=sha,
+                    digest=digest,
+                    reviewer=reviewer,
+                    decision="PASS",
+                ),
+                base,
+                sha,
+                digest,
+                reviewer,
+                builder,
+            )
