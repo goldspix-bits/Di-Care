@@ -1,6 +1,10 @@
 """Allocate the next linear revision while holding the migration ownership lease."""
 
 import argparse
+import json
+import os
+import subprocess
+import time
 from pathlib import Path
 
 from alembic import command
@@ -21,12 +25,56 @@ def next_revision(config: Config) -> str:
     return f"{len(revisions) + 1:04d}"
 
 
+def verify_lease(lease: Path, signature: Path, revision: str) -> None:
+    payload = lease.read_bytes()
+    subprocess.run(
+        [
+            "ssh-keygen",
+            "-Y",
+            "verify",
+            "-f",
+            os.environ["MIGRATION_ALLOWED_SIGNERS"],
+            "-I",
+            "migration-coordinator",
+            "-n",
+            "di-care-migration-v1",
+            "-s",
+            str(signature),
+        ],
+        input=payload,
+        check=True,
+    )
+    claim = json.loads(payload)
+    expected = {
+        "base": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True, cwd=ROOT
+        ).strip(),
+        "branch": subprocess.check_output(
+            ["git", "symbolic-ref", "--short", "HEAD"], text=True, cwd=ROOT
+        ).strip(),
+        "revision": revision,
+    }
+    if any(claim.get(key) != value for key, value in expected.items()):
+        raise ValueError("Lease scope differs from checkout or allocation")
+    if not isinstance(claim.get("expires"), int) or claim["expires"] <= time.time():
+        raise ValueError("Migration allocation lease expired")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("message")
+    parser.add_argument("--lease", required=True, type=Path)
+    parser.add_argument("--signature", required=True, type=Path)
     options = parser.parse_args()
     config = Config(str(ROOT / "alembic.ini"))
-    command.revision(config, message=options.message, rev_id=next_revision(config))
+    lock = ROOT / "db/migrations/.allocation-lock"
+    lock.mkdir()
+    try:
+        revision = next_revision(config)
+        verify_lease(options.lease, options.signature, revision)
+        command.revision(config, message=options.message, rev_id=revision)
+    finally:
+        lock.rmdir()
 
 
 if __name__ == "__main__":

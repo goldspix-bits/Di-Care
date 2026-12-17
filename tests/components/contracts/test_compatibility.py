@@ -54,3 +54,16 @@ def test_generated_artifacts_and_route_availability() -> None:
 
 def test_migration_sequence() -> None:
     assert int(next_revision(Config(str(Path("alembic.ini"))))) >= 3
+
+
+@pytest.mark.parametrize("field", ["occurred_at", "received_at"])
+@pytest.mark.parametrize(
+    "value", ["broken", "2026-02-30T00:00:00Z", "2026-01-01T00:00:00+01:00"]
+)
+def test_event_time_requires_calendar_valid_utc(field: str, value: str) -> None:
+    validator = Draft202012Validator(
+        load_schema("events"), format_checker=Draft202012Validator.FORMAT_CHECKER
+    )
+    with pytest.raises(ValidationError):
+        validator.validate({**event(), field: value})
+    validator.validate({**event(), field: "2024-02-29T12:34:56.123Z"})
