@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.contracts.migrations import verify_lease
+from tools.contracts.migrations import openssh_environment, verify_lease
 
 
 def test_signed_allocation_is_bound_to_checkout_and_revision(
@@ -31,7 +31,9 @@ def test_signed_allocation_is_bound_to_checkout_and_revision(
     monkeypatch.setattr("tools.contracts.migrations.ROOT", tmp_path)
     key = tmp_path / "key"
     subprocess.run(
-        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
+        check=True,
+        env=openssh_environment(),
     )
     trust = tmp_path / "allowed"
     trust.write_text("migration-coordinator " + key.with_suffix(".pub").read_text())
@@ -61,6 +63,7 @@ def test_signed_allocation_is_bound_to_checkout_and_revision(
                 "di-care-migration-v1",
                 str(lease),
             ],
+            env=openssh_environment(),
             check=True,
         )
 

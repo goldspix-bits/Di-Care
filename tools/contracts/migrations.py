@@ -14,6 +14,20 @@ from alembic.script import ScriptDirectory
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def openssh_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    if os.name == "nt" and "PROGRAMDATA" not in env:
+        import winreg
+
+        # Windows OpenSSH exits with status 255 if the runner omits ProgramData.
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+        ) as folders:
+            env["PROGRAMDATA"] = str(winreg.QueryValueEx(folders, "Common AppData")[0])
+    return env
+
+
 def next_revision(config: Config) -> str:
     scripts = ScriptDirectory.from_config(config)
     revisions = list(reversed(list(scripts.walk_revisions())))
@@ -42,6 +56,7 @@ def verify_lease(lease: Path, signature: Path, revision: str) -> None:
             str(signature),
         ],
         input=payload,
+        env=openssh_environment(),
         check=True,
     )
     claim = json.loads(payload)
