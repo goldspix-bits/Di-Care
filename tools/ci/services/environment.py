@@ -1,0 +1,217 @@
+"""Exercise the real development stack in a unique disposable Compose project."""
+
+import base64
+import hashlib
+import os
+import re
+import secrets
+import subprocess
+import time
+from html.parser import HTMLParser
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[3]
+DEMO_CALLBACK = "http://127.0.0.1:8765/callback"
+CLIENT_ID = "di-care-local"
+
+
+class LoginForm(HTMLParser):
+    action: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "form" and attributes.get("id") == "kc-form-login":
+            self.action = attributes.get("action")
+
+
+def verify_oidc(oidc: str) -> None:
+    assert urlsplit(oidc).hostname == "127.0.0.1"
+    realm = f"{oidc}/realms/di-care-demo"
+    with httpx.Client(timeout=15, trust_env=False) as discovery:
+        metadata = discovery.get(f"{realm}/.well-known/openid-configuration")
+        metadata.raise_for_status()
+        provider = metadata.json()
+        assert provider["issuer"] == realm
+        for endpoint in (
+            "authorization_endpoint",
+            "token_endpoint",
+            "userinfo_endpoint",
+        ):
+            assert provider[endpoint].startswith(realm + "/")
+    for username, password, subject in (
+        ("avery.demo", "demo-login-avery", "6eab261a-6fc6-4779-bd00-000000000001"),
+        ("blair.demo", "demo-login-blair", "6eab261a-6fc6-4779-bd00-000000000002"),
+    ):
+        # Keycloak sets Secure cookies for trustworthy loopback origins.
+        # CookieJar needs the same loopback exception as a browser.
+        cookies = CookieJar(policy=DefaultCookiePolicy(secure_protocols=("http",)))
+        with httpx.Client(timeout=15, trust_env=False, cookies=cookies) as client:
+            verify_login(client, provider, username, password, subject)
+    print("Verified both demo accounts with authorization code + PKCE and UserInfo.")
+
+
+def verify_login(
+    client: httpx.Client,
+    provider: dict[str, str],
+    username: str,
+    password: str,
+    subject: str,
+) -> None:
+    verifier = secrets.token_urlsafe(48)
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .decode()
+        .rstrip("=")
+    )
+    state = secrets.token_urlsafe(24)
+    login = client.get(
+        provider["authorization_endpoint"],
+        params={
+            "client_id": CLIENT_ID,
+            "redirect_uri": DEMO_CALLBACK,
+            "scope": "openid",
+            "response_type": "code",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+        },
+    )
+    login.raise_for_status()
+    form = LoginForm()
+    form.feed(login.text)
+    assert form.action and form.action.startswith(provider["issuer"] + "/")
+    submission = client.build_request(
+        "POST", form.action, data={"username": username, "password": password}
+    )
+    client.cookies.set_cookie_header(submission)
+    result = client.send(submission)
+    if not result.is_redirect:
+        forms = re.findall(r'<form[^>]*id="([^"]+)"', result.text)
+        messages = re.findall(
+            r'(?:kc-feedback-text[^>]*|class="instruction")>\s*([^<]+)', result.text
+        )
+        raise AssertionError(
+            f"OIDC login did not redirect for {username}: HTTP {result.status_code}, "
+            f"forms={forms}, messages={messages}"
+        )
+    redirect = urlsplit(result.headers["Location"])
+    assert redirect._replace(query="", fragment="").geturl() == DEMO_CALLBACK
+    params = parse_qs(redirect.query)
+    assert params.get("state") == [state] and len(params.get("code", [])) == 1
+    token = client.post(
+        provider["token_endpoint"],
+        data={
+            "grant_type": "authorization_code",
+            "client_id": CLIENT_ID,
+            "redirect_uri": DEMO_CALLBACK,
+            "code": params["code"][0],
+            "code_verifier": verifier,
+        },
+    )
+    assert token.status_code == 200, "OIDC code exchange failed"
+    user = client.get(
+        provider["userinfo_endpoint"],
+        headers={"Authorization": f"Bearer {token.json()['access_token']}"},
+    )
+    assert user.status_code == 200 and user.json()["sub"] == subject
+
+
+def wait_for_readiness(api: str, expected: int) -> None:
+    with httpx.Client(timeout=10, trust_env=False) as client:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            result = client.get(f"{api}/ready")
+            if result.status_code == expected:
+                failed_dependency = expected == 503
+                assert result.json() == {
+                    "status": "unavailable" if failed_dependency else "ready",
+                    "dependencies": {
+                        "database": True,
+                        "oidc": True,
+                        "openfga": not failed_dependency,
+                    },
+                }
+                assert client.get(f"{api}/health").json() == {"status": "ok"}
+                return
+            time.sleep(1)
+    raise AssertionError(f"Readiness did not reach HTTP {expected}")
+
+
+def main() -> None:
+    project = f"di-care-smoke-{secrets.token_hex(8)}"
+    env = {**os.environ, "DI_CARE_API_PORT": "0", "DI_CARE_OIDC_PORT": "0"}
+    command = ("docker", "compose", "--env-file", ".env.example", "-p", project)
+
+    def compose(
+        *args: str, capture: bool = False, input_text: str | None = None
+    ) -> str:
+        print("> " + " ".join((*command, *args)), flush=True)
+        return subprocess.run(
+            (*command, *args),
+            cwd=ROOT,
+            env=env,
+            check=True,
+            capture_output=capture,
+            input=input_text,
+            encoding="utf-8",
+        ).stdout
+
+    try:
+        compose("up", "--build", "--wait", "--wait-timeout", "180")
+        api = "http://" + compose("port", "api", "8000", capture=True).strip()
+        oidc = "http://" + compose("port", "oidc", "8080", capture=True).strip()
+        wait_for_readiness(api, 200)
+        verify_oidc(oidc)
+        for _ in range(2):
+            compose("run", "--build", "--rm", "seed")
+            verification = (ROOT / "tests/environment/verify_seed.py").read_text(
+                encoding="utf-8"
+            )
+            compose("exec", "-T", "api", "python", "-", input_text=verification)
+        compose("stop", "openfga")
+        wait_for_readiness(api, 503)
+        compose(
+            "exec",
+            "-T",
+            "worker",
+            "python",
+            "-",
+            input_text="""import json
+from urllib.error import HTTPError
+from urllib.request import urlopen
+
+with urlopen("http://127.0.0.1:8001/health", timeout=8) as response:
+    assert json.load(response) == {"status": "ok"}
+try:
+    urlopen("http://127.0.0.1:8001/ready", timeout=8).close()
+except HTTPError as error:
+    assert error.code == 503
+    assert json.load(error)["dependencies"] == {
+        "database": True, "oidc": True, "openfga": False
+    }
+else:
+    raise AssertionError("worker readiness did not degrade")
+""",
+        )
+        compose("start", "openfga")
+        wait_for_readiness(api, 200)
+        compose("exec", "-T", "api", "python", "-", input_text=verification)
+        print("Verified dependency outage and recovery for the Compose stack.")
+    finally:
+        compose(
+            "--profile",
+            "fixtures",
+            "down",
+            "--volumes",
+            "--remove-orphans",
+            "--rmi",
+            "local",
+        )
+
+
+if __name__ == "__main__":
+    main()

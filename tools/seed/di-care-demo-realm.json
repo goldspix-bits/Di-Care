@@ -1,0 +1,54 @@
+{
+  "realm": "di-care-demo",
+  "enabled": true,
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "di-care-local",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8765/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "6eab261a-6fc6-4779-bd00-000000000001",
+      "username": "avery.demo",
+      "firstName": "Avery",
+      "lastName": "Demo",
+      "email": "avery@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-avery",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "6eab261a-6fc6-4779-bd00-000000000002",
+      "username": "blair.demo",
+      "firstName": "Blair",
+      "lastName": "Demo",
+      "email": "blair@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-blair",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,129 @@
+# Local development and automated smoke tests. Every credential is a fixture.
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql+psycopg://demo:demo@postgres:5432/di_care
+    OIDC_DISCOVERY_URL: http://oidc:8080/realms/di-care-demo/.well-known/openid-configuration
+    OPENFGA_URL: http://openfga:8080
+
+x-app-probe: &app-probe
+  interval: 3s
+  timeout: 10s
+  retries: 30
+  start_period: 5s
+
+services:
+  postgres:
+    image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    environment:
+      POSTGRES_DB: di_care
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./tools/seed/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "demo", "-d", "di_care"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  oidc:
+    image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    command: ["start-dev", "--import-realm"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: demo
+      KC_DB_PASSWORD: demo
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${DI_CARE_OIDC_PORT:-8080}:8080"
+    volumes:
+      - ./tools/seed/di-care-demo-realm.json:/opt/keycloak/data/import/di-care-demo-realm.json:ro
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'HEAD /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r <&3;
+          [[ "$$REPLY" == *" 200 "* ]]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  openfga-migrate:
+    image: &openfga-image docker.io/openfga/openfga:v1.10.0@sha256:4dbc59bdf53ec2358020fedda70aee1d5a13fee953780c68437190ef043fa450
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &openfga-env
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://demo:demo@postgres:5432/openfga?sslmode=disable
+
+  openfga:
+    image: *openfga-image
+    command: ["run"]
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *openfga-env
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=127.0.0.1:8081"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    depends_on: &runtime-dependencies
+      migrate:
+        condition: service_completed_successfully
+      oidc:
+        condition: service_healthy
+      openfga:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DI_CARE_API_PORT:-8000}:8000"
+    healthcheck:
+      <<: *app-probe
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=8).close()"]
+
+  worker:
+    <<: *app
+    command: ["uvicorn", "app.worker.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    depends_on: *runtime-dependencies
+    healthcheck:
+      <<: *app-probe
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/ready', timeout=8).close()"]
+
+  seed:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql+psycopg://demo:demo@postgres:5432/di_care
+      OPENFGA_URL: http://openfga:8080
+      DI_CARE_DEMO_SEED: "1"
+    profiles: ["fixtures"]
+    command: ["python", "-m", "tools.seed"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres:
