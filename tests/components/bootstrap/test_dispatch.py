@@ -39,7 +39,6 @@ def dispatch(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
     [
         (("--suite", "unknown"), "invalid choice"),
         (("--suite", "focused", "--component", "unknown"), "Unknown component"),
-        (("--suite", "integration"), "suite unavailable"),
         (("--suite", "browser"), "suite unavailable"),
     ],
 )
@@ -50,6 +49,16 @@ def test_dispatch_rejects_unavailable_selection(
 
     assert result.returncode != 0
     assert message in result.stderr
+
+
+def test_dispatch_runs_registered_integration_job(isolated_checkout: Path) -> None:
+    service = isolated_checkout / "tools/ci/services/environment.py"
+    service.write_text('print("integration job invoked")\n', encoding="utf-8")
+
+    result = dispatch(isolated_checkout, "--suite", "integration")
+
+    assert result.returncode == 0
+    assert "integration job invoked" in result.stdout
 
 
 @pytest.mark.parametrize(

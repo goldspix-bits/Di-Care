@@ -72,14 +72,18 @@ jobs:
           path: ${{ runner.temp }}/inventory/
           if-no-files-found: error
 
+  smoke:
+    uses: ./.github/workflows/smoke.yml
+
   required:
     name: Build and audit
     runs-on: ubuntu-24.04
-    needs: [build, audit]
+    needs: [build, audit, smoke]
     if: ${{ always() }}
     timeout-minutes: 2
     steps:
       - env:
           BUILD: ${{ needs.build.result }}
           AUDIT: ${{ needs.audit.result }}
-        run: test "$BUILD" = success && test "$AUDIT" = success
+          SMOKE: ${{ needs.smoke.result }}
+        run: test "$BUILD" = success && test "$AUDIT" = success && test "$SMOKE" = success
