@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EventEnvelope",
+  "type": "object",
+  "required": [
+    "event_id",
+    "schema_version",
+    "event_type",
+    "occurred_at",
+    "scope",
+    "actor_id",
+    "correlation_id",
+    "payload",
+    "received_at",
+    "business_date",
+    "site_timezone",
+    "origin"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "event_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "operator_id"
+      ],
+      "properties": {
+        "operator_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "entity_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "site_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "actor_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "correlation_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "business_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "site_timezone": {
+      "type": "string",
+      "minLength": 1
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "synthetic",
+        "operational"
+      ]
+    }
+  },
+  "additionalProperties": false
+}
