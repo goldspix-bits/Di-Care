@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -16,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def openssh_environment() -> dict[str, str]:
     env = os.environ.copy()
-    if os.name == "nt" and "PROGRAMDATA" not in env:
+    if sys.platform != "win32":
+        return env
+    if "PROGRAMDATA" not in env:
         import winreg
 
         # Windows OpenSSH exits with status 255 if the runner omits ProgramData.
