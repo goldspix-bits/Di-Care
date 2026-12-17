@@ -51,6 +51,7 @@ def impacted(base: str, available: set[str]) -> set[str]:
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise CheckError("--base must be a full Git commit SHA")
     run("git", "merge-base", "--is-ancestor", base, "HEAD")
+    run(sys.executable, "-m", "tools.contracts.generate", "--check", "--git-base", base)
     paths = run(
         "git", "diff", "--no-renames", "--name-only", "-z", base, "--", capture=True
     )
@@ -84,6 +85,7 @@ def impacted(base: str, available: set[str]) -> set[str]:
 
 def static() -> None:
     npm = "npm.cmd" if os.name == "nt" else "npm"
+    run(sys.executable, "-m", "tools.contracts.generate", "--check")
     run("uv", "lock", "--check", "--offline")
     run(
         npm,
