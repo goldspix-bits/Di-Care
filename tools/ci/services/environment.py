@@ -167,7 +167,8 @@ def main() -> None:
         wait_for_readiness(api, 200)
         verify_oidc(oidc)
         for _ in range(2):
-            compose("run", "--build", "--rm", "seed")
+            # Seeding must not recreate the healthy API or change its published port.
+            compose("run", "--no-deps", "--build", "--rm", "seed")
             verification = (ROOT / "tests/environment/verify_seed.py").read_text(
                 encoding="utf-8"
             )
