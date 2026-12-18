@@ -166,6 +166,19 @@ def main() -> None:
         oidc = "http://" + compose("port", "oidc", "8080", capture=True).strip()
         wait_for_readiness(api, 200)
         verify_oidc(oidc)
+        identity = (ROOT / "tools/ci/services/identity.py").read_text(encoding="utf-8")
+        compose("exec", "-T", "api", "python", "-", "upgrade", input_text=identity)
+        compose(
+            "exec",
+            "-T",
+            "postgres",
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            "pg_dump -U demo -Fc scope_upgrade | pg_restore -U demo -e -d scope_restore",
+        )
+        compose("exec", "-T", "api", "python", "-", "restored", input_text=identity)
         for _ in range(2):
             # Seeding must not recreate the healthy API or change its published port.
             compose("run", "--no-deps", "--build", "--rm", "seed")
