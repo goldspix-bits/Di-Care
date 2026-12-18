@@ -7,6 +7,11 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _NAMESPACE = re.compile(r"di-rehearsal-[a-z0-9][a-z0-9-]{0,31}")
 
 
+def validate_namespace(namespace: str) -> None:
+    if not _NAMESPACE.fullmatch(namespace):
+        raise ValueError("Invalid rehearsal namespace")
+
+
 @dataclass(frozen=True)
 class RehearsalTarget:
     namespace: str
@@ -14,8 +19,7 @@ class RehearsalTarget:
     previous: str | None
 
     def __post_init__(self) -> None:
-        if not _NAMESPACE.fullmatch(self.namespace):
-            raise ValueError("Invalid rehearsal namespace")
+        validate_namespace(self.namespace)
         if not _DIGEST.fullmatch(self.candidate) or (
             self.previous is not None and not _DIGEST.fullmatch(self.previous)
         ):

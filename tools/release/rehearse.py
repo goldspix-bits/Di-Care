@@ -1,5 +1,6 @@
 """Exercise a disposable, offline two-tenant PostgreSQL deployment on local Docker."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -9,7 +10,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from tools.release.target import RehearsalTarget
+from tools.release.target import RehearsalTarget, validate_namespace
 
 CONTEXT = Path(__file__).resolve().parents[2] / "deploy" / "rehearsal"
 SOCKET = (
@@ -68,6 +69,8 @@ def start(stack: ExitStack, namespace: str, tenant: str, image: str) -> str:
             "create",
             "--pull=never",
             "--network=none",
+            "--label",
+            f"org.di-care.rehearsal.namespace={namespace}",
             "--name",
             name,
             "--env",
@@ -107,11 +110,20 @@ def ready(cid: str) -> bool:
     )
 
 
-def rehearse() -> dict[str, object]:
+def mutate_and_verify(cid: str, expected_row: str) -> str:
+    sql(cid, "update rehearsal set units = units + 100")
+    row = observe(cid)
+    if row != expected_row:
+        raise RuntimeError("Candidate mutation verification failed")
+    return row
+
+
+def rehearse(namespace: str | None = None) -> dict[str, object]:
+    ns = "di-rehearsal-" + uuid.uuid4().hex[:16] if namespace is None else namespace
+    validate_namespace(ns)
     prior, candidate = build("ready"), build("unready")
     if prior == candidate:
         raise RuntimeError("Builds unexpectedly resolved to the same image")
-    ns = "di-rehearsal-" + uuid.uuid4().hex[:16]
     target = RehearsalTarget(ns, candidate, prior)
     snapshots: dict[str, bytes] = {}
     expected = {tenant: f"{tenant}={idx}" for idx, tenant in enumerate(TENANTS, 1)}
@@ -159,8 +171,10 @@ def rehearse() -> dict[str, object]:
 
     with ExitStack() as promotion:
         deployed = restore(promotion, target.for_deploy(ns, candidate))
-        for cid in deployed:
-            sql(cid, "update rehearsal set units = units + 100")
+        candidate_rows = {
+            tenant: mutate_and_verify(cid, f"{tenant}={idx + 100}")
+            for idx, (tenant, cid) in enumerate(zip(TENANTS, deployed, strict=True), 1)
+        }
         probes = [ready(cid) for cid in deployed]
         if any(probes):
             raise RuntimeError("Injected readiness failure was not observed")
@@ -173,10 +187,13 @@ def rehearse() -> dict[str, object]:
         "candidate": candidate,
         "restored": prior,
         "candidate_ready": probes,
+        "candidate_rows": candidate_rows,
         "restored_rows": expected,
         "status": "ROLLED_BACK",
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(rehearse(), sort_keys=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--namespace", help="Unique disposable namespace for this run")
+    print(json.dumps(rehearse(parser.parse_args().namespace), sort_keys=True))
