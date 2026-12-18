@@ -1,0 +1,3 @@
+FROM postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+ARG READINESS=ready
+RUN case "$READINESS" in ready|unready) echo "$READINESS" > /etc/rehearsal-readiness ;; *) exit 1 ;; esac
