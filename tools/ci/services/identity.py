@@ -1,0 +1,225 @@
+"""Run via stdin inside a disposable Compose API container."""
+
+import os
+import secrets
+import sys
+from contextlib import contextmanager
+from dataclasses import replace
+from typing import Iterator
+from uuid import UUID
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
+
+from app.identity.scope import Scope, scoped_transaction
+
+A, B, SITE, OTHER, X, Y, GRANT, TEMP, EXPIRED, FUTURE, REVOKED, REGION = (
+    UUID(int=i) for i in range(1, 13)
+)
+AVERY = UUID("6eab261a-6fc6-4779-bd00-000000000001")
+BLAIR = UUID("6eab261a-6fc6-4779-bd00-000000000002")
+PRIMARY = Scope(A, AVERY, SITE, X, GRANT)
+SECOND = Scope(B, BLAIR, SITE, X, GRANT)
+COVER = Scope(A, BLAIR, SITE, X, TEMP)
+
+
+@contextmanager
+def denied(code: str | None = None) -> Iterator[None]:
+    try:
+        yield
+    except PermissionError:
+        assert code is None
+    except DBAPIError as error:
+        assert code and getattr(error.orig, "sqlstate", None) == code
+    else:
+        raise AssertionError("Expected denial")
+
+
+def seed(conn: Connection) -> None:
+    conn.exec_driver_sql("""
+        GRANT EXECUTE ON FUNCTION public.scope_active() TO scope_reader;
+        GRANT SELECT ON operator, region, site, billing_entity, site_entity,
+            principal, observation, import_batch, import_row TO scope_reader;
+        GRANT INSERT ON observation, import_batch, import_row TO scope_reader;
+    """)
+    for operator, actor in ((A, AVERY), (B, BLAIR)):
+        run = conn.exec_driver_sql
+        run("INSERT INTO operator VALUES (%s)", (operator,))
+        run("INSERT INTO region VALUES (%s,%s,'north')", (operator, REGION))
+        for site in [SITE, OTHER] if operator == A else [SITE]:
+            run(
+                "INSERT INTO site VALUES (%s,%s,%s,%s,'UTC')",
+                (operator, site, REGION, str(site)),
+            )
+        for entity in (X, Y):
+            run(
+                "INSERT INTO billing_entity VALUES (%s,%s,%s)",
+                (operator, entity, str(entity)),
+            )
+            run("INSERT INTO site_entity VALUES (%s,%s,%s)", (operator, SITE, entity))
+        for person in [AVERY, BLAIR] if operator == A else [BLAIR]:
+            run(
+                "INSERT INTO principal VALUES (%s,%s,'demo',%s)",
+                (operator, person, str(person)),
+            )
+        run(
+            """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,'capture','v1',
+            now()-interval '1 day',now()+interval '1 day')""",
+            (operator, GRANT, actor, SITE, X),
+        )
+        run(
+            """INSERT INTO observation (operator_id,event_id,site_id,entity_id,actor_id,
+            event_type,schema_version,correlation_id,occurred_at,business_date,site_timezone,payload)
+            SELECT %s,%s,%s,id,%s,'demo',1,%s,now(),current_date,'UTC','{}'
+            FROM billing_entity WHERE operator_id=%s AND id=%s""",
+            (operator, GRANT, SITE, actor, GRANT, operator, X),
+        )
+    run(
+        """INSERT INTO observation (operator_id,event_id,site_id,entity_id,actor_id,
+        event_type,schema_version,correlation_id,occurred_at,business_date,site_timezone,payload)
+        VALUES (%s,%s,%s,%s,%s,'demo',1,%s,now(),current_date,'UTC','{}')""",
+        (A, Y, SITE, Y, AVERY, Y),
+    )
+    for grant, start, end, revoked, parent in (
+        (TEMP, -1, 1, False, GRANT),
+        (EXPIRED, -2, -1, False, None),
+        (FUTURE, 1, 2, False, None),
+        (REVOKED, -1, 1, True, None),
+    ):
+        run(
+            """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,'capture','v1',
+            now()+%s*interval '1 day',now()+%s*interval '1 day',
+            CASE WHEN %s THEN now() END,%s)""",
+            (A, grant, BLAIR, SITE, X, start, end, revoked, parent),
+        )
+
+
+def check_reads(engine: Engine) -> None:
+    with engine.connect() as conn:
+        pid = conn.scalar(text("SELECT pg_backend_pid()"))
+        assert conn.scalar(
+            text("""SELECT NOT rolsuper AND NOT rolbypassrls
+            AND current_user = session_user AND current_user = 'scope_reader'
+            FROM pg_roles WHERE rolname=current_user""")
+        )
+        for table in (
+            "operator",
+            "region",
+            "site",
+            "billing_entity",
+            "site_entity",
+            "principal",
+            "observation",
+            "import_batch",
+            "import_row",
+        ):
+            assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+    for scope in (PRIMARY, SECOND, COVER):
+        with scoped_transaction(engine, scope) as conn:
+            assert conn.scalar(text("SELECT pg_backend_pid()")) == pid
+            assert conn.execute(
+                text("SELECT operator_id,site_id,entity_id FROM observation")
+            ).all() == [(scope.operator_id, SITE, X)]
+            assert conn.execute(text("SELECT operator_id,id FROM principal")).all() == [
+                (scope.operator_id, scope.principal_id)
+            ]
+            for table in (
+                "operator",
+                "region",
+                "site",
+                "billing_entity",
+                "site_entity",
+            ):
+                assert conn.scalar(text(f"SELECT count(*) FROM {table}")) == 1
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM observation")) == 0
+    for bad in (
+        replace(PRIMARY, operator_id=B),
+        replace(PRIMARY, site_id=OTHER),
+        replace(PRIMARY, entity_id=Y),
+        replace(PRIMARY, entity_id=None),
+        replace(PRIMARY, principal_id=BLAIR),
+        *(replace(COVER, assignment_id=g) for g in (EXPIRED, FUTURE, REVOKED)),
+    ):
+        with denied(), scoped_transaction(engine, bad):
+            raise AssertionError("Invalid scope")
+
+
+def check_writes(engine: Engine, admin: Engine) -> None:
+    batch = """INSERT INTO import_batch (operator_id,id,site_id,entity_id,actor_id,
+          source,source_date,schema_version,checksum)
+          VALUES (%s,%s,%s,%s,%s,'demo',current_date,1,%s)"""
+    params = (A, TEMP, SITE, X, AVERY, bytes(32))
+    with denied(), scoped_transaction(admin, PRIMARY):
+        raise AssertionError("Privileged login")
+    with denied("23503"), admin.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO site_entity VALUES (%s,%s,%s)", (B, OTHER, Y))
+    for invalid in (
+        (B, TEMP, SITE, X, BLAIR, bytes(32)),
+        (A, TEMP, SITE, Y, AVERY, bytes(32)),
+        (A, TEMP, SITE, X, BLAIR, bytes(32)),
+    ):
+        with denied("42501"), scoped_transaction(engine, PRIMARY) as conn:
+            conn.exec_driver_sql(batch, params)
+            conn.exec_driver_sql(batch, invalid)
+        with engine.connect() as conn:
+            assert not conn.scalar(text("SELECT public.scope_active()"))
+        with admin.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM import_batch")) == 0
+    with scoped_transaction(engine, PRIMARY) as conn:
+        conn.exec_driver_sql(batch, params)
+        conn.exec_driver_sql("INSERT INTO import_row VALUES (%s,%s,1,'{}')", (A, TEMP))
+        assert conn.scalar(text("SELECT count(*) FROM import_row")) == 1
+    with scoped_transaction(engine, SECOND) as conn:
+        assert conn.scalar(text("SELECT count(*) FROM import_row")) == 0
+    with scoped_transaction(engine, COVER) as conn:
+        with admin.begin() as other:
+            other.exec_driver_sql(
+                "UPDATE assignment SET revoked_at=now() WHERE operator_id=%s AND id=%s",
+                (A, GRANT),
+            )
+        assert conn.scalar(text("SELECT count(*) FROM observation")) == 0
+    with denied(), scoped_transaction(engine, PRIMARY):
+        raise AssertionError("Revoked assignment")
+
+
+def main() -> None:
+    source = make_url(os.environ["DATABASE_URL"])
+    assert source.host == "postgres" and source.database == "di_care"
+    restored = sys.argv[1] == "restored"
+    password = secrets.token_hex(24)
+    url = source.set(database="scope_restore" if restored else "scope_upgrade")
+    with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+        if not restored:
+            conn.exec_driver_sql(
+                "CREATE ROLE scope_reader LOGIN NOSUPERUSER NOBYPASSRLS"
+            )
+            conn.exec_driver_sql("CREATE DATABASE scope_upgrade")
+            conn.exec_driver_sql("CREATE DATABASE scope_restore")
+        conn.exec_driver_sql(f"ALTER ROLE scope_reader PASSWORD '{password}'")
+    admin = create_engine(url)
+    runtime = create_engine(
+        url.set(username="scope_reader", password=password), pool_size=1, max_overflow=0
+    )
+    if not restored:
+        os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+        cfg = Config("alembic.ini")
+        command.upgrade(cfg, "0003")
+        command.downgrade(cfg, "0002")
+        with admin.connect() as conn:
+            assert conn.scalar(text("SELECT version FROM contract_version")) == 1
+            assert conn.scalar(text("SELECT to_regclass('public.site')")) is None
+        command.upgrade(cfg, "0003")
+        with admin.begin() as conn:
+            seed(conn)
+    check_reads(runtime)
+    if restored:
+        check_writes(runtime, admin)
+    print(f"Verified assignment isolation on {url.database}.")
+
+
+if __name__ == "__main__":
+    main()
