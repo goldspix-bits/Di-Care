@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
 from app.identity.access import (
@@ -20,6 +21,8 @@ from app.identity.access import (
 )
 from app.identity.oidc import Challenge, InvalidLogin, Provider, Settings
 from app.identity.sessions import Session, Sessions
+from app.roster.preview import MAX_BYTES, PreviewError
+from app.roster.service import ScopedPreview, scoped_preview
 
 
 def error(status: int, code: str, retry: str = "never") -> JSONResponse:
@@ -150,6 +153,35 @@ def create_identity_app(
         key = access.read(session.identity.subject, session.binding, "site.read")
         sessions.current(token(request))
         return {"local_key": key}
+
+    @app.post("/api/v1/rosters/preview", response_model=ScopedPreview)
+    async def roster_preview(request: Request) -> ScopedPreview | JSONResponse:
+        session = authenticated_post(request)
+        if session.binding is None:
+            raise PermissionError
+        media_type = request.headers.get("content-type", "").partition(";")[0]
+        if media_type.lower() != "text/csv":
+            return error(415, "invalid_content_type")
+
+        content = bytearray()
+        async for chunk in request.stream():
+            if len(content) + len(chunk) > MAX_BYTES:
+                return error(413, "file_too_large")
+            content.extend(chunk)
+        try:
+            result = await run_in_threadpool(
+                scoped_preview,
+                access,
+                session.identity.subject,
+                session.binding,
+                bytes(content),
+                request.headers.get("x-roster-sha256"),
+            )
+        except PreviewError as exc:
+            sessions.current(token(request))
+            return error(422, str(exc))
+        sessions.current(token(request))
+        return result
 
     @app.post("/api/v1/auth/logout", status_code=204)
     def logout(request: Request, response: Response) -> None:

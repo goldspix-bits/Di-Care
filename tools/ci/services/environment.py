@@ -179,6 +179,44 @@ def main() -> None:
             "pg_dump -U demo -Fc scope_upgrade | pg_restore -U demo -e -d scope_restore",
         )
         compose("exec", "-T", "api", "python", "-", "restored", input_text=identity)
+        roster_checks = (ROOT / "tests/components/roster/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        # Run the roster proof against the disposable database seeded above.
+        # The API image intentionally excludes the CI helpers and tests.
+        roster_runner = f"""
+import os, secrets, sys, types
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+
+identity = types.ModuleType("tools.ci.services.identity")
+sys.modules[identity.__name__] = identity
+exec(compile({identity!r}, "identity.py", "exec"), identity.__dict__)
+checks = {{"__name__": "roster_check"}}
+exec(compile({roster_checks!r}, "verify_postgres.py", "exec"), checks)
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE scope_roster TEMPLATE scope_upgrade")
+url = source.set(database="scope_roster")
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+cfg = Config("alembic.ini")
+command.upgrade(cfg, "0004")
+command.downgrade(cfg, "0003")
+command.upgrade(cfg, "0004")
+password = secrets.token_hex(24)
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql(f"ALTER ROLE scope_reader PASSWORD '{{password}}'")
+admin = create_engine(url)
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=1, max_overflow=0)
+checks["verify"](admin, runtime)
+runtime.dispose()
+admin.dispose()
+print("Verified scoped roster previews and migration rollback on PostgreSQL.")
+"""
+        compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         http_checks = (ROOT / "tests/components/identity/verify_http.py").read_text(
             encoding="utf-8"
         )

@@ -35,7 +35,28 @@ Provision the principal's exact issuer and subject, site, optional entity and ex
 
 1. Submit a same-origin form POST to `/api/v1/auth/login`. Repeating this action switches users, invalidates the previous application session and requests fresh login at the provider.
 2. The callback returns a CSRF token. Keep it in memory. GET `/api/v1/me/contexts` lists active choices. POST the exact selected object to `/api/v1/me/context` as JSON with `X-CSRF-Token`. Replace the token with the returned value. The opaque HTTP-only session cookie rotates.
-3. GET `/api/v1/sites/{site_id}?operator_id=…` with the selected site and operator. Include `entity_id` only for entity-specific access. The only fixed role is `capture`, which permits context selection and this site read.
+3. GET `/api/v1/sites/{site_id}?operator_id=…` with the selected site and operator. Include `entity_id` only for entity-specific access. The only fixed role is `capture`, which permits context selection, this site read and roster preview.
 4. POST `/api/v1/auth/logout` with the current CSRF token. On logout or switch, cancel outstanding reads and discard in-memory results. The server requests cache and storage clearing, expires the application session and does not end unrelated provider sessions. A lost CSRF token requires fresh login.
 
 Session lifetime is limited to 15 minutes or the ID token expiry, whichever comes first. No tokens are persisted in browser storage. A failed authorization lookup cannot fall back to a cached grant.
+
+
+## Roster preview
+
+Apply migration 0004 and grant the identity login SELECT on public.external_booking
+and public.import_batch for preview. Preview needs read access only.
+
+With a selected context, POST raw UTF-8 CSV to /api/v1/rosters/preview with
+Content-Type text/csv and the current X-CSRF-Token. The preview uses the server's
+register source for that context. An optional X-Roster-SHA256 header supplies
+the expected hexadecimal SHA-256 digest of the raw bytes.
+
+Use these columns in order:
+
+    source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code
+
+The site code must match the selected site and dates use YYYY-MM-DD. A preview
+returns its computed checksum, expected row count, accepted rows, duplicate
+line numbers, row errors and the last good import if present. A conflicting
+booking ID needs correction. Each preview is read-only, including previews with
+row errors.
