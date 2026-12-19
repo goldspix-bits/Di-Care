@@ -40,7 +40,11 @@ class Authorizer(Protocol):
 
 class FixedRoles:
     def permits(self, role: str, action: str) -> bool:
-        return role == "capture" and action in {"context.select", "site.read"}
+        return role == "capture" and action in {
+            "context.select",
+            "site.read",
+            "roster.preview",
+        }
 
     def allows(self, binding: Binding, action: str) -> bool:
         return self.permits(binding.role, action)
