@@ -182,6 +182,9 @@ def main() -> None:
         roster_checks = (ROOT / "tests/components/roster/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        guard_checks = (
+            ROOT / "tests/components/start-guard/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -196,6 +199,8 @@ sys.modules[identity.__name__] = identity
 exec(compile({identity!r}, "identity.py", "exec"), identity.__dict__)
 checks = {{"__name__": "roster_check"}}
 exec(compile({roster_checks!r}, "verify_postgres.py", "exec"), checks)
+guard = {{"__name__": "guard_check"}}
+exec(compile({guard_checks!r}, "guard_postgres.py", "exec"), guard)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -212,9 +217,13 @@ with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
 admin = create_engine(url)
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=1, max_overflow=0)
 checks["verify"](admin, runtime)
+command.upgrade(cfg, "0005")
+command.downgrade(cfg, "0004")
+command.upgrade(cfg, "0005")
+guard["verify"](admin, runtime)
 runtime.dispose()
 admin.dispose()
-print("Verified scoped roster previews and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         http_checks = (ROOT / "tests/components/identity/verify_http.py").read_text(
