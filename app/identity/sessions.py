@@ -20,44 +20,84 @@ class Session:
         return self.identity.expires
 
 
+@dataclass(frozen=True)
+class Pending:
+    """The challenge was consumed, but its issuer exchange may still be cancelled."""
+
+    expires: float
+
+
+@dataclass
+class Lineage:
+    token: str
+    entry: Challenge | Pending | Session
+
+
 class Sessions:
     def __init__(self) -> None:
-        self._entries: dict[str, Challenge | Session] = {}
+        # Older tokens can only revoke a successor, never authenticate or rotate.
+        self._entries: dict[str, Lineage] = {}
         self._lock = Lock()
+
+    def _active(self, token: str) -> Lineage:
+        line = self._entries.get(token)
+        if line is None or line.token != token or line.entry.expires <= time.time():
+            raise InvalidLogin
+        return line
 
     def current(self, token: str) -> Session:
         with self._lock:
-            current = self._entries.get(token)
-            if not isinstance(current, Session) or current.expires <= time.time():
+            current = self._active(token).entry
+            if not isinstance(current, Session):
                 raise InvalidLogin
             return current
 
     def consume(self, token: str, state: str) -> Challenge:
         with self._lock:
-            challenge = self._entries.get(token)
-            if (
-                not isinstance(challenge, Challenge)
-                or challenge.expires <= time.time()
-                or state != challenge.state
-            ):
+            line = self._active(token)
+            challenge = line.entry
+            if not isinstance(challenge, Challenge) or state != challenge.state:
                 raise InvalidLogin
-            del self._entries[token]
+            line.entry = Pending(challenge.expires)
             return challenge
 
     def revoke(self, token: str) -> None:
         with self._lock:
-            self._entries.pop(token, None)
+            line = self._entries.get(token)
+            self._entries = {k: v for k, v in self._entries.items() if v is not line}
 
     def issue(self, entry: Challenge | Session, replacing: str | None = None) -> str:
         with self._lock:
             now = time.time()
-            self._entries = {k: v for k, v in self._entries.items() if v.expires > now}
-            if replacing is not None and self._entries.pop(replacing, None) is None:
-                raise InvalidLogin
+            self._entries = {
+                k: v for k, v in self._entries.items() if v.entry.expires > now
+            }
+            if isinstance(entry, Challenge):
+                # Switch immediately, before discovery. A request carrying an
+                # earlier cookie may race a context rotation or token exchange.
+                line = self._entries.get(replacing or "")
+            else:
+                line = self._active(replacing or "")
+                if isinstance(line.entry, Challenge):
+                    raise InvalidLogin
+                if (
+                    isinstance(line.entry, Session)
+                    and entry.identity != line.entry.identity
+                ):
+                    raise InvalidLogin
             if entry.expires <= now:
                 raise InvalidLogin
             if len(self._entries) >= 2048:
+                if line is not None:
+                    self._entries = {
+                        k: v for k, v in self._entries.items() if v is not line
+                    }
                 raise PolicyUnavailable
             token = secrets.token_urlsafe(32)
-            self._entries[token] = entry
+            if line is None:
+                line = Lineage(token, entry)
+            else:
+                line.token = token
+                line.entry = entry
+            self._entries[token] = line
             return token

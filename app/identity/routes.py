@@ -52,12 +52,10 @@ def create_identity_app(
     def token(request: Request) -> str:
         return request.cookies.get(cookie, "")
 
-    def issue(
-        response: Response, entry: Challenge | Session, replacing: str | None = None
-    ) -> None:
+    def set_cookie(response: Response, entry: Challenge | Session, value: str) -> None:
         response.set_cookie(
             cookie,
-            sessions.issue(entry, replacing),
+            value,
             max_age=max(1, int(entry.expires - time.time())),
             secure=secure,
             httponly=True,
@@ -98,10 +96,10 @@ def create_identity_app(
     def login(request: Request) -> Response:
         """Login or switch user. Revoke the previous cookie before contacting the issuer."""
         require_origin(request)
-        sessions.revoke(token(request))
         challenge = Challenge()
+        pending = sessions.issue(challenge, token(request))
         response = RedirectResponse(provider.begin(challenge), status_code=303)
-        issue(response, challenge)
+        set_cookie(response, challenge, pending)
         return response
 
     @app.get("/callback")
@@ -112,7 +110,7 @@ def create_identity_app(
         identity = provider.finish(challenge, code)
         access.contexts(identity.subject)
         session = Session(identity)
-        issue(response, session)
+        set_cookie(response, session, sessions.issue(session, token(request)))
         return {"csrf": session.csrf}
 
     @app.get("/api/v1/me/contexts")
@@ -132,7 +130,7 @@ def create_identity_app(
             if binding.subject == subject and binding.selection == selection:
                 access.read(subject, binding, "context.select")
                 selected = Session(session.identity, binding)
-                issue(response, selected, token(request))
+                set_cookie(response, selected, sessions.issue(selected, token(request)))
                 return {"csrf": selected.csrf}
         raise PermissionError
 

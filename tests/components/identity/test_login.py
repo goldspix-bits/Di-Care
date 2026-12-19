@@ -20,7 +20,9 @@ def test_login_state_and_session_are_single_use() -> None:
     with pytest.raises(InvalidLogin):
         sessions.consume(first, challenge.state)
     session = Session(Identity("actor", time.time() + 20))
-    old = sessions.issue(session)
+    with pytest.raises(InvalidLogin):
+        sessions.issue(session)
+    old = sessions.issue(session, first)
     new = sessions.issue(session, old)
     with pytest.raises(InvalidLogin):
         sessions.current(old)
