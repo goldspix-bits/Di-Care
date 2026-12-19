@@ -179,6 +179,10 @@ def main() -> None:
             "pg_dump -U demo -Fc scope_upgrade | pg_restore -U demo -e -d scope_restore",
         )
         compose("exec", "-T", "api", "python", "-", "restored", input_text=identity)
+        http_checks = (ROOT / "tests/components/identity/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        compose("exec", "-T", "api", "python", "-", input_text=http_checks)
         for _ in range(2):
             # Seeding must not recreate the healthy API or change its published port.
             compose("run", "--no-deps", "--build", "--rm", "seed")
