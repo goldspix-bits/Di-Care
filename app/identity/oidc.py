@@ -1,0 +1,180 @@
+"""Authorization code login for a single configured issuer and public client."""
+
+import base64
+import hashlib
+import secrets
+import time
+from dataclasses import dataclass, field
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+import jwt
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.identity.access import Binding, PolicyUnavailable
+
+
+class InvalidLogin(Exception):
+    pass
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    issuer: str
+    client_id: str = Field(min_length=1)
+    origin: str
+    bindings: tuple[Binding, ...]
+    local_demo: bool = False
+
+    @model_validator(mode="after")
+    def check_deployment(self) -> "Settings":
+        origin, issuer = urlsplit(self.origin), urlsplit(self.issuer)
+        if self.local_demo:
+            if (self.origin, self.issuer) != (
+                "http://127.0.0.1:8765",
+                "http://oidc:8080/realms/di-care-demo",
+            ):
+                raise ValueError(
+                    "Demo configuration is restricted to the local test stack"
+                )
+        elif origin.scheme != "https" or issuer.scheme != "https":
+            raise ValueError("HTTPS required")
+        for url in (issuer, origin):
+            if (
+                not url.hostname
+                or url.username is not None
+                or url.query
+                or url.fragment
+            ):
+                raise ValueError("Invalid service URL")
+        if origin.path or self.issuer.endswith("/"):
+            raise ValueError("Use a bare origin and an issuer without trailing slash")
+        unique = {(b.subject, b.selection) for b in self.bindings}
+        if len(unique) != len(self.bindings):
+            raise ValueError("Ambiguous context")
+        return self
+
+    @property
+    def callback(self) -> str:
+        return self.origin + "/callback"
+
+
+@dataclass(frozen=True)
+class Challenge:
+    state: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    verifier: str = field(default_factory=lambda: secrets.token_urlsafe(48))
+    nonce: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    expires: float = field(default_factory=lambda: time.time() + 180)
+
+
+@dataclass(frozen=True)
+class Identity:
+    subject: str
+    expires: float
+
+
+@dataclass(frozen=True)
+class Provider:
+    settings: Settings
+
+    def metadata(self, client: httpx.Client) -> dict[str, str]:
+        issuer = self.settings.issuer
+        document = (
+            client.get(issuer + "/.well-known/openid-configuration")
+            .raise_for_status()
+            .json()
+        )
+        if not isinstance(document, dict) or document.get("issuer") != issuer:
+            raise PolicyUnavailable
+        endpoints = {}
+        for name in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+            url = document.get(name)
+            if (
+                not isinstance(url, str)
+                or not url.startswith(issuer + "/")
+                or any(c in url for c in "?#")
+            ):
+                raise PolicyUnavailable
+            endpoints[name] = url
+        return endpoints
+
+    def begin(self, challenge: Challenge) -> str:
+        with httpx.Client(timeout=5, trust_env=False) as client:
+            endpoint = self.metadata(client)["authorization_endpoint"]
+        digest = hashlib.sha256(challenge.verifier.encode()).digest()
+        query = urlencode(
+            dict(
+                client_id=self.settings.client_id,
+                response_type="code",
+                scope="openid",
+                prompt="login",
+                redirect_uri=self.settings.callback,
+                state=challenge.state,
+                nonce=challenge.nonce,
+                code_challenge_method="S256",
+                code_challenge=base64.urlsafe_b64encode(digest).decode().rstrip("="),
+            )
+        )
+        return endpoint + "?" + query
+
+    def finish(self, challenge: Challenge, code: str) -> Identity:
+        with httpx.Client(timeout=5, trust_env=False) as client:
+            metadata = self.metadata(client)
+            response = client.post(
+                metadata["token_endpoint"],
+                data=dict(
+                    client_id=self.settings.client_id,
+                    grant_type="authorization_code",
+                    redirect_uri=self.settings.callback,
+                    code_verifier=challenge.verifier,
+                    code=code,
+                ),
+            )
+            if response.status_code in (400, 401):
+                raise InvalidLogin
+            result = response.raise_for_status().json()
+            keys = client.get(metadata["jwks_uri"]).raise_for_status().json()
+        try:
+            token = result["id_token"]
+            header = jwt.get_unverified_header(token)
+            kid = header["kid"]
+            if not isinstance(kid, str) or not kid or header["alg"] != "RS256":
+                raise InvalidLogin
+            (key,) = [
+                k
+                for k in keys["keys"]
+                if k.get("kid") == kid
+                and k.get("kty") == "RSA"
+                and k.get("use", "sig") == "sig"
+                and k.get("alg", "RS256") == "RS256"
+            ]
+            claims = jwt.decode(
+                token,
+                jwt.PyJWK.from_dict(key),
+                algorithms=["RS256"],
+                issuer=self.settings.issuer,
+                audience=self.settings.client_id,
+                options={
+                    "require": ["exp", "iat", "iss", "aud", "sub", "nonce"],
+                    "strict_aud": True,
+                },
+            )
+            if (
+                claims.get("azp", self.settings.client_id) != self.settings.client_id
+                or claims["nonce"] != challenge.nonce
+                or not claims["sub"]
+                or type(claims["exp"]) is not int
+                or time.time() >= challenge.expires
+            ):
+                raise InvalidLogin
+            return Identity(claims["sub"], min(claims["exp"], time.time() + 900))
+        except (
+            jwt.PyJWTError,
+            KeyError,
+            TypeError,
+            ValueError,
+            AttributeError,
+            OverflowError,
+        ):
+            raise InvalidLogin from None

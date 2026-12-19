@@ -1,0 +1,95 @@
+"""Server-provisioned bindings are immutable for the life of this process."""
+
+from dataclasses import dataclass
+from typing import Protocol
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import Engine, text
+
+from app.identity.scope import Scope, scoped_transaction
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    operator_id: UUID
+    site_id: UUID
+    entity_id: UUID | None
+
+
+class Binding(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    subject: str
+    role: str
+    scope: Scope
+
+    @property
+    def selection(self) -> Selection:
+        return Selection.model_validate(self.scope, from_attributes=True)
+
+
+class PolicyUnavailable(Exception):
+    """No verified decision. Do not use a prior result."""
+
+
+class Authorizer(Protocol):
+    def allows(self, binding: Binding, action: str) -> bool: ...
+
+
+class FixedRoles:
+    def permits(self, role: str, action: str) -> bool:
+        return role == "capture" and action in {"context.select", "site.read"}
+
+    def allows(self, binding: Binding, action: str) -> bool:
+        return self.permits(binding.role, action)
+
+
+@dataclass(frozen=True)
+class Access:
+    engine: Engine
+    issuer: str
+    bindings: tuple[Binding, ...]
+    policy: Authorizer
+
+    def read(self, subject: str, binding: Binding, action: str) -> str:
+        if binding.subject != subject or binding not in self.bindings:
+            raise PermissionError
+        with scoped_transaction(self.engine, binding.scope) as conn:
+            if self.policy.allows(binding, action) is not True:
+                raise PermissionError
+            # RLS rechecks the selected assignment on this statement. Never
+            # resolve identity from a subject, role or principal in a request.
+            key = conn.scalar(
+                text("""
+                SELECT s.local_key
+                FROM public.site s JOIN public.principal p USING (operator_id)
+                WHERE p.issuer=:issuer AND p.subject=:subject
+                  AND p.id=:principal AND s.id=:site AND s.operator_id=:operator
+                """),
+                dict(
+                    issuer=self.issuer,
+                    subject=subject,
+                    principal=binding.scope.principal_id,
+                    site=binding.scope.site_id,
+                    operator=binding.scope.operator_id,
+                ),
+            )
+            if not isinstance(key, str):
+                raise PermissionError
+            return key
+
+    def contexts(self, subject: str) -> list[Selection]:
+        choices = []
+        for binding in self.bindings:
+            if binding.subject != subject:
+                continue
+            try:
+                self.read(subject, binding, "context.select")
+            except PermissionError:
+                continue
+            choices.append(binding.selection)
+        if not choices:
+            raise PermissionError
+        return choices
