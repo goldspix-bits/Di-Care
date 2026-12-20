@@ -191,6 +191,9 @@ def main() -> None:
         pricing_checks = (
             ROOT / "tests/components/pricing/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        catalogue_checks = (
+            ROOT / "tests/components/catalogue/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -211,6 +214,8 @@ events = {{"__name__": "events_check"}}
 exec(compile({event_checks!r}, "events_postgres.py", "exec"), events)
 pricing = {{"__name__": "pricing_check"}}
 exec(compile({pricing_checks!r}, "pricing_postgres.py", "exec"), pricing)
+catalogue = {{"__name__": "catalogue_check"}}
+exec(compile({catalogue_checks!r}, "catalogue_postgres.py", "exec"), catalogue)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -241,6 +246,10 @@ command.upgrade(cfg, "0007")
 command.downgrade(cfg, "0006")
 command.upgrade(cfg, "0007")
 pricing["verify"](admin, runtime)
+command.upgrade(cfg, "0008")
+command.downgrade(cfg, "0007")
+command.upgrade(cfg, "0008")
+catalogue["verify"](admin, runtime)
 runtime.dispose()
 admin.dispose()
 print("Verified scoped roster previews, start guard, command receipts and migration rollback on PostgreSQL.")
