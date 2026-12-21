@@ -11,10 +11,12 @@
   "scripts": {
     "format:check": "prettier --end-of-line auto --check src tsconfig.json package.json ../tools/ci/web-test.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-reporter=tap"
+    "test": "node --test --test-reporter=tap",
+    "build": "tsc --target ES2022 --module NodeNext --lib ES2022,DOM --strict --outDir dist src/main.ts"
   },
   "devDependencies": {
     "@types/node": "22.15.34",
+    "playwright": "1.57.0",
     "prettier": "3.6.2",
     "typescript": "5.8.3"
   }

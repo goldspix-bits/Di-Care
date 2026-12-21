@@ -94,6 +94,7 @@ def read(
 
 
 def exercise(admin: Engine, client: httpx.Client) -> None:
+    assert client.get("/api/v1/me").status_code == 401
     assert read(client).status_code == 401
     assert (
         client.post(
@@ -102,6 +103,9 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
         == 403
     )
     csrf = login(client, "avery")
+    profile = client.get("/api/v1/me").json()
+    assert profile["account_id"] == AVERY and profile["context"] is None
+    assert profile["expires_at"] > time.time() and profile["actions"] == {}
     choices = client.get(CONTEXT + "s")
     assert choices.json() == [PRIMARY, SITE_ONLY]
     assert read(client).status_code == 403
@@ -120,6 +124,9 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
         result = client.post(CONTEXT, json=selected)
         assert result.status_code == 200
         client.headers["x-csrf-token"] = result.json()["csrf"]
+        profile = client.get("/api/v1/me").json()
+        assert profile["context"] == selected
+        assert profile["actions"] == {"site.read": True, "roster.preview": True}
         stale(old)
         assert read(client, entity=selected["entity_id"]).json() == {"local_key": SITE}
         assert (

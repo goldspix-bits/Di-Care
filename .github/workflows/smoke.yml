@@ -25,6 +25,9 @@ jobs:
       - name: Build and check the web image
         run: |
           docker build --file web/Dockerfile --tag di-care-web-check .
-          docker run --rm --network none di-care-web-check
       - name: Exercise the disposable services
         run: uv run --frozen python -m tools.ci check --suite integration
+      - name: Install web dependencies
+        run: npm ci --prefix web
+      - name: Exercise the browser journey
+        run: uv run --frozen python -m tools.ci check --suite browser

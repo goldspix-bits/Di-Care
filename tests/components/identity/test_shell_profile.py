@@ -1,0 +1,92 @@
+from time import time
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+
+from app.identity.access import Access, Binding
+from app.identity.oidc import Identity, Provider, Settings
+from app.identity.routes import create_identity_app
+from app.identity.scope import Scope
+from app.identity.sessions import Session, Sessions
+
+
+def test_profile_authentication_expiry_and_logout() -> None:
+    settings = Settings(
+        issuer="https://id.example",
+        client_id="client",
+        origin="https://app.example",
+        bindings=(),
+    )
+    app = create_identity_app(settings, create_engine("sqlite://"))
+    with (
+        patch.object(
+            Provider, "begin", side_effect=lambda c: settings.issuer + "/" + c.state
+        ),
+        patch.object(
+            Provider, "finish", return_value=Identity("opaque-id", time() + 60)
+        ),
+        patch.object(Access, "contexts", return_value=[]),
+        TestClient(
+            app,
+            base_url=settings.origin,
+            headers={"origin": settings.origin},
+            follow_redirects=False,
+        ) as client,
+    ):
+        assert client.get("/api/v1/me").status_code == 401
+        assert (
+            client.get(
+                "/api/v1/me", headers={"cookie": "__Host-di-care=invalid"}
+            ).status_code
+            == 401
+        )
+        start = client.post("/api/v1/auth/login")
+        state = start.headers["location"].split("/")[-1]
+        csrf = client.get(f"/callback?code=ok&state={state}").json()["csrf"]
+        profile = client.get("/api/v1/me").json()
+        assert profile["account_id"] == "opaque-id"
+        assert profile["context"] is None and profile["actions"] == {}
+        with patch(
+            "app.identity.sessions.time.time", return_value=profile["expires_at"] + 1
+        ):
+            assert client.get("/api/v1/me").status_code == 401
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers={"x-csrf-token": csrf}
+            ).status_code
+            == 204
+        )
+        assert client.get("/api/v1/me").status_code == 401
+
+
+def test_profile_flags_follow_denied_action() -> None:
+    scope = Scope(UUID(int=1), UUID(int=2), UUID(int=3), None, UUID(int=4))
+    binding = Binding(subject="opaque-id", role="capture", scope=scope)
+    settings = Settings(
+        issuer="https://id.example",
+        client_id="client",
+        origin="https://app.example",
+        bindings=(binding,),
+    )
+    app = create_identity_app(settings, create_engine("sqlite://"))
+    session = Session(Identity("opaque-id", time() + 60), binding)
+
+    def read(subject: str, current: Binding, action: str) -> str:
+        if action == "roster.preview":
+            raise PermissionError
+        return "site"
+
+    with (
+        patch.object(Sessions, "current", return_value=session),
+        patch.object(Access, "contexts", return_value=[binding.selection]),
+        patch.object(Access, "read", side_effect=read),
+        TestClient(app, base_url=settings.origin) as client,
+    ):
+        response = client.get("/api/v1/me")
+        assert response.status_code == 200
+        assert response.json()["actions"] == {
+            "site.read": True,
+            "roster.preview": False,
+        }

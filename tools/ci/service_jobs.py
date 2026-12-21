@@ -3,5 +3,6 @@
 import sys
 
 SERVICE_JOBS = {
+    "browser": (sys.executable, "-m", "tools.ci.services.browser"),
     "integration": (sys.executable, "-m", "tools.ci.services.environment"),
 }

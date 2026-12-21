@@ -39,7 +39,6 @@ def dispatch(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
     [
         (("--suite", "unknown"), "invalid choice"),
         (("--suite", "focused", "--component", "unknown"), "Unknown component"),
-        (("--suite", "browser"), "suite unavailable"),
     ],
 )
 def test_dispatch_rejects_unavailable_selection(
@@ -49,6 +48,34 @@ def test_dispatch_rejects_unavailable_selection(
 
     assert result.returncode != 0
     assert message in result.stderr
+
+
+def test_unregistered_browser_job_is_rejected(isolated_checkout: Path) -> None:
+    registration = isolated_checkout / "tools/ci/service_jobs.py"
+    text = registration.read_text(encoding="utf-8")
+    registration.write_text(
+        text.replace(
+            '    "browser": (sys.executable, "-m", "tools.ci.services.browser"),\n', ""
+        ),
+        encoding="utf-8",
+    )
+    result = dispatch(isolated_checkout, "--suite", "browser")
+    assert result.returncode != 0
+    assert "suite unavailable" in result.stderr
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_dispatch_runs_registered_browser_job(
+    isolated_checkout: Path, exit_code: int
+) -> None:
+    service = isolated_checkout / "tools/ci/services/browser.py"
+    service.write_text(
+        f'import sys\nprint("browser job invoked")\nsys.exit({exit_code})\n',
+        encoding="utf-8",
+    )
+    result = dispatch(isolated_checkout, "--suite", "browser")
+    assert (result.returncode == 0) == (exit_code == 0)
+    assert "browser job invoked" in result.stdout
 
 
 def test_dispatch_runs_registered_integration_job(isolated_checkout: Path) -> None:

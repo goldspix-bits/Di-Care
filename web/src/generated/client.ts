@@ -33,3 +33,45 @@ export async function health(
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
+export type Context = {
+  operator_id: string;
+  site_id: string;
+  entity_id: string | null;
+};
+export class ApiFailure extends Error {
+  constructor(public status: number) {
+    super(`HTTP ${status}`);
+  }
+}
+export async function apiGet<T>(
+  path: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw new ApiFailure(response.status);
+  return response.json() as Promise<T>;
+}
+export async function apiPost<T>(
+  path: string,
+  csrf: string,
+  body?: string,
+  contentType = "application/json",
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "x-csrf-token": csrf, "content-type": contentType },
+    body,
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw new ApiFailure(response.status);
+  return response.status === 204
+    ? (undefined as T)
+    : (response.json() as Promise<T>);
+}
