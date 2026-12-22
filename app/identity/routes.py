@@ -123,6 +123,29 @@ def create_identity_app(
         sessions.current(token(request))
         return choices
 
+    @app.get("/api/v1/me")
+    def profile(request: Request) -> dict[str, object]:
+        session = sessions.current(token(request))
+        choices = access.contexts(session.identity.subject)
+        binding = session.binding
+        if binding is not None and binding.selection not in choices:
+            raise PermissionError
+        actions = {}
+        if binding is not None:
+            for action in ("site.read", "roster.preview"):
+                try:
+                    access.read(session.identity.subject, binding, action)
+                    actions[action] = True
+                except PermissionError:
+                    actions[action] = False
+        sessions.current(token(request))
+        return {
+            "account_id": session.identity.subject,
+            "expires_at": session.expires,
+            "context": binding.selection if binding else None,
+            "actions": actions,
+        }
+
     @app.post("/api/v1/me/context")
     def select(
         request: Request, response: Response, selection: Selection

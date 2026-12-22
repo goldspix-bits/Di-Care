@@ -1,0 +1,339 @@
+import { apiGet, apiPost, type Context } from "../generated/client.js";
+
+const root = document.querySelector<HTMLElement>("#app");
+if (!root) throw new Error("Missing application root");
+let csrf = "";
+let generation = 0;
+let pending: AbortController | undefined;
+let contexts: Context[] = [];
+let expiryTimer: number | undefined;
+type Dispose = () => void;
+type Operation = (...args: never[]) => Promise<unknown>;
+export type ShellViews = {
+  mountRoster: (
+    root: HTMLElement,
+    operations: {
+      preview: (csv: string) => Promise<unknown>;
+      commit: Operation;
+      start: Operation;
+      outcome: Operation;
+    },
+  ) => Dispose;
+  mountScan: (
+    root: HTMLElement,
+    operations: { submit: Operation; receipt: Operation },
+  ) => Dispose;
+};
+let views: ShellViews | undefined;
+let dispose: Dispose | undefined;
+export function registerShellViews(value: ShellViews): void {
+  views = value;
+}
+
+function clear(): number {
+  generation++;
+  dispose?.();
+  dispose = undefined;
+  pending?.abort();
+  pending = new AbortController();
+  root!.replaceChildren();
+  return generation;
+}
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text: string,
+): HTMLElementTagNameMap[K] {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  return item;
+}
+function button(text: string, action: () => void): HTMLButtonElement {
+  const item = element("button", text);
+  item.type = "button";
+  item.addEventListener("click", action);
+  return item;
+}
+function frame(title: string, detail: string): HTMLElement {
+  const header = element("header", "DI·CARE   /   OPERATIONS");
+  const main = element("main", "");
+  main.append(element("h1", title), element("p", detail));
+  root!.append(header, main);
+  return main;
+}
+function message(text: string): void {
+  const status = root!.querySelector<HTMLElement>("[role=status]");
+  if (status) status.textContent = text;
+}
+function signedOut(
+  note = "Sign in with your named account to continue.",
+): void {
+  window.clearTimeout(expiryTimer);
+  expiryTimer = undefined;
+  clear();
+  csrf = "";
+  contexts = [];
+  const main = frame("Care starts here", note);
+  main.append(button("Sign in", login));
+  const status = element("p", "");
+  status.setAttribute("role", "status");
+  main.append(status);
+}
+function login(): void {
+  window.clearTimeout(expiryTimer);
+  expiryTimer = undefined;
+  const token = clear();
+  csrf = "";
+  contexts = [];
+  const main = frame("Signing in", "Complete sign in in the secure window.");
+  const status = element("p", "Waiting for sign in…");
+  status.setAttribute("role", "status");
+  main.append(status);
+  const popup = window.open(
+    "about:blank",
+    "di-care-login",
+    "popup,width=540,height=720",
+  );
+  if (!popup) {
+    signedOut("Sign-in window was blocked. Allow popups and try again.");
+    return;
+  }
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = "/api/v1/auth/login";
+  form.target = "di-care-login";
+  document.body.append(form);
+  form.submit();
+  form.remove();
+  const deadline = Date.now() + 120000;
+  const timer = window.setInterval(() => {
+    if (token !== generation || popup.closed || Date.now() > deadline) {
+      window.clearInterval(timer);
+      popup.close();
+      if (token === generation)
+        signedOut("Sign in did not finish. Please try again.");
+      return;
+    }
+    try {
+      if (
+        popup.location.origin !== location.origin ||
+        popup.location.pathname !== "/callback"
+      )
+        return;
+      const value: unknown = JSON.parse(popup.document.body.textContent || "");
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("csrf" in value) ||
+        typeof value.csrf !== "string" ||
+        !value.csrf
+      )
+        throw new Error("Invalid callback");
+      window.clearInterval(timer);
+      popup.close();
+      csrf = value.csrf;
+      void chooseContext(token);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "SecurityError")
+        return;
+      window.clearInterval(timer);
+      popup.close();
+      signedOut("Sign in could not be verified. Please try again.");
+    }
+  }, 150);
+}
+async function chooseContext(previous: number): Promise<void> {
+  try {
+    const loaded = await apiGet<Context[]>(
+      "/api/v1/me/contexts",
+      pending?.signal,
+    );
+    if (previous !== generation) return;
+    contexts = loaded;
+    selectScreen();
+  } catch {
+    if (previous === generation)
+      signedOut("Unable to load your sites. Please sign in again.");
+  }
+}
+function selectScreen(): void {
+  const token = clear();
+  const main = frame(
+    "Choose a site",
+    "Select the site and entity for this session.",
+  );
+  const list = element("div", "");
+  list.className = "choices";
+  let selecting = false;
+  for (const context of contexts) {
+    const choice = button(
+      `Site ${context.site_id} · Operator ${context.operator_id} · Entity ${context.entity_id ?? "Site only"}`,
+      () => {
+        if (selecting) return;
+        selecting = true;
+        for (const item of Array.from(list.querySelectorAll("button")))
+          item.disabled = true;
+        void apiPost<{ csrf: string }>(
+          "/api/v1/me/context",
+          csrf,
+          JSON.stringify(context),
+          "application/json",
+          pending?.signal,
+        )
+          .then((result) => {
+            if (token !== generation) return;
+            csrf = result.csrf;
+            void workspace(context);
+          })
+          .catch(() => {
+            if (token === generation) {
+              selecting = false;
+              for (const item of Array.from(list.querySelectorAll("button")))
+                item.disabled = false;
+              message("Could not select this site. Try again.");
+            }
+          });
+      },
+    );
+    list.append(choice);
+  }
+  if (!contexts.length)
+    list.append(element("p", "No sites are assigned to this account."));
+  main.append(list, button("Sign out", logout));
+  const status = element("p", "");
+  status.setAttribute("role", "status");
+  main.append(status);
+}
+async function workspace(context: Context): Promise<void> {
+  const token = clear();
+  frame("Loading site", "Checking your access…");
+  const query = new URLSearchParams({ operator_id: context.operator_id });
+  if (context.entity_id) query.set("entity_id", context.entity_id);
+  try {
+    const profile = await apiGet<{
+      account_id: string;
+      expires_at: number;
+      actions: Record<string, boolean>;
+    }>("/api/v1/me", pending?.signal);
+    if (token !== generation) return;
+    window.clearTimeout(expiryTimer);
+    const expire = (): void => {
+      const remaining = profile.expires_at * 1000 - Date.now();
+      if (remaining <= 0) signedOut("Your session expired. Sign in again.");
+      else
+        expiryTimer = window.setTimeout(
+          expire,
+          Math.min(remaining, 2147483647),
+        );
+    };
+    expire();
+    if (token !== generation) return;
+    const site = await apiGet<{ local_key: string }>(
+      `/api/v1/sites/${encodeURIComponent(context.site_id)}?${query}`,
+      pending?.signal,
+    );
+    if (token !== generation) return;
+    clear();
+    const main = frame("Your workspace", `Site ${site.local_key}`);
+    main.append(
+      element(
+        "p",
+        `Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
+      ),
+    );
+    if (views && profile.actions["roster.preview"] === true) {
+      const area = element("section", "");
+      main.append(
+        button("Roster", () => {
+          dispose?.();
+          area.replaceChildren();
+          const viewGeneration = generation;
+          const viewController = new AbortController();
+          const viewCsrf = csrf;
+          let active = true;
+          const invalid = (): boolean =>
+            !active || viewGeneration !== generation;
+          const disposed = (): DOMException =>
+            new DOMException("View disposed", "AbortError");
+          const unavailable = async (): Promise<never> => {
+            throw new Error("Operation unavailable");
+          };
+          const unmount = views!.mountRoster(area, {
+            preview: async (csv) => {
+              if (invalid()) throw disposed();
+              try {
+                const result = await apiPost<unknown>(
+                  "/api/v1/rosters/preview",
+                  viewCsrf,
+                  csv,
+                  "text/csv",
+                  viewController.signal,
+                );
+                if (invalid()) throw disposed();
+                return result;
+              } catch (error) {
+                if (invalid()) throw disposed();
+                throw error;
+              }
+            },
+            commit: unavailable,
+            start: unavailable,
+            outcome: unavailable,
+          });
+          dispose = () => {
+            active = false;
+            viewController.abort();
+            unmount();
+          };
+        }),
+        area,
+      );
+    }
+    main.append(
+      element(
+        "p",
+        "Your site is selected. Chairside views will appear here when available.",
+      ),
+    );
+    main.append(
+      button("Change site", selectScreen),
+      button("Switch user", login),
+      button("Lock", logout),
+      button("Sign out", logout),
+    );
+  } catch {
+    if (token === generation) {
+      csrf = "";
+      signedOut("Your session could not be verified. Sign in again.");
+    }
+  }
+}
+
+function logout(): void {
+  window.clearTimeout(expiryTimer);
+  expiryTimer = undefined;
+  const prior = csrf;
+  const token = clear();
+  csrf = "";
+  contexts = [];
+  frame("Closing session", "Please wait while your session is closed.");
+  if (!prior) {
+    signedOut();
+    return;
+  }
+  void apiPost<void>("/api/v1/auth/logout", prior)
+    .then(() => {
+      if (token === generation)
+        signedOut("Session closed. Sign in to continue.");
+    })
+    .catch(() => {
+      if (token === generation) {
+        clear();
+        frame(
+          "Session could not be closed",
+          "Close this browser before signing in again.",
+        );
+      }
+    });
+}
+
+signedOut();
