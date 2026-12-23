@@ -249,6 +249,10 @@ def main() -> None:
         digest_checks = (ROOT / "tests/components/digest/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        stock_replay = (ROOT / "tools/replay/stock.py").read_text(encoding="utf-8")
+        reconcile_checks = (
+            ROOT / "tests/components/reconcile/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
@@ -307,6 +311,11 @@ followup = {{"__name__": "followup_check"}}
 exec(compile({followup_checks!r}, "followup_postgres.py", "exec"), followup)
 digests = {{"__name__": "digest_check"}}
 exec(compile({digest_checks!r}, "digest_postgres.py", "exec"), digests)
+history = types.ModuleType("tools.replay.stock")
+sys.modules[history.__name__] = history
+exec(compile({stock_replay!r}, "stock_replay.py", "exec"), history.__dict__)
+reconcile = {{"__name__": "reconcile_check"}}
+exec(compile({reconcile_checks!r}, "reconcile_postgres.py", "exec"), reconcile)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -624,6 +633,7 @@ command.upgrade(cfg, "0024")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 digests["verify"](admin, runtime)
+reconcile["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0023")
