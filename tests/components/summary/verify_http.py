@@ -46,6 +46,9 @@ def exercise(
     # The count journey left at least one open difference.
     assert summary["outstanding"] == len(summary["cases"]) >= 1
     assert "patient" not in found.text
+    # The invoice journey left results. Its own pages stay closed to a manager.
+    assert summary["billing"]["last_compared"] is not None
+    assert client.get("/api/v1/billing/reviews").status_code == 403
 
     document = client.get(path + "/pdf")
     assert document.status_code == 200

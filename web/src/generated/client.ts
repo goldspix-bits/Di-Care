@@ -5,6 +5,47 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type Billing = {
+  week: BillingCounts;
+  not_compared: number;
+  outstanding: number;
+  items: Array<BillingItem>;
+  last_compared: string | null;
+};
+export type BillingCounts = {
+  matched: number;
+  pending: number;
+  overdue: number;
+  mismatch: number;
+  unavailable: number;
+};
+export type BillingItem = {
+  source_booking_id: string;
+  booked_date: string;
+  delivered_on: string | null;
+  state: "overdue" | "mismatch" | "unavailable";
+  reasons: Array<
+    | "not_delivered"
+    | "not_finished"
+    | "multiple_invoices"
+    | "invoice_ownership"
+    | "invoice_code"
+    | "invoice_date"
+    | "invoice_amount"
+    | "invoice_currency"
+    | "missing_scan"
+    | "missing_terms"
+    | "missing_rate"
+    | "missing_invoice_ownership"
+    | "missing_amount"
+    | "missing_currency"
+  >;
+  due_on: string | null;
+  expected_amount_minor: number | null;
+  expected_currency: string | null;
+  invoiced_amount_minor: number | null;
+  invoiced_currency: string | null;
+};
 export type ByoCheck = {
   serial_matches: true;
   model_matches: true;
@@ -340,6 +381,7 @@ export type Summary = {
   without_cost: number;
   exposure: Array<Exposure>;
   cases: Array<VarianceCase>;
+  billing: Billing;
 };
 export type SummaryResult = { digest: string; summary: Summary };
 export type TenantScope = {

@@ -1,10 +1,14 @@
 """Wire contract for the centre summary, version 1."""
 
+from datetime import date, datetime
+from typing import Literal
+
+from app.finance.comparison.rules import Reason
 from app.reporting.metrics.contracts import MetricRun
 from app.sessions.contracts import Model
 from app.stock.counts.contracts import SignedAmount, VarianceCase
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 
 class Exposure(Model):
@@ -12,6 +16,44 @@ class Exposure(Model):
 
     currency: str
     minor: SignedAmount
+
+
+class BillingCounts(Model):
+    matched: int
+    pending: int
+    overdue: int
+    mismatch: int
+    unavailable: int
+
+
+class BillingItem(Model):
+    """One session whose billing needs review. Null means unknown or no invoice."""
+
+    source_booking_id: str
+    booked_date: date
+    delivered_on: date | None
+    state: Literal["overdue", "mismatch", "unavailable"]
+    reasons: tuple[Reason, ...]
+    due_on: date | None
+    expected_amount_minor: int | None
+    expected_currency: str | None
+    invoiced_amount_minor: int | None
+    invoiced_currency: str | None
+
+
+class Billing(Model):
+    """Billing results as they stood at the cutoff.
+
+    `week` counts the sessions of this week. `items` lists every session that
+    still needed review, from any week, and `outstanding` counts them.
+    `not_compared` counts delivered sessions of this week without a comparison.
+    """
+
+    week: BillingCounts
+    not_compared: int
+    outstanding: int
+    items: tuple[BillingItem, ...]
+    last_compared: datetime | None
 
 
 class Summary(Model):
@@ -30,6 +72,7 @@ class Summary(Model):
     without_cost: int
     exposure: tuple[Exposure, ...]
     cases: tuple[VarianceCase, ...]
+    billing: Billing
 
 
 class SummaryResult(Model):
