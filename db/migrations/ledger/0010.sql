@@ -142,6 +142,9 @@ CREATE TABLE public.stock_movement (
     qty_signed numeric(20, 6) NOT NULL,
     session_id uuid,
     source_ref uuid NOT NULL,
+    -- The labelled unit that left. Null means that no label was involved. Never
+    -- infer this from source_ref, because callers choose their identifiers.
+    serial_id uuid,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     actor_id uuid NOT NULL,
     PRIMARY KEY (operator_id, site_id, entity_key, id),
@@ -149,18 +152,22 @@ CREATE TABLE public.stock_movement (
     CHECK (CASE WHEN kind = 'receipt'
         THEN qty_signed > 0 AND event_id IS NULL AND session_id IS NULL
         ELSE qty_signed < 0 AND event_id IS NOT NULL AND session_id IS NOT NULL END),
-    CHECK (kind <> 'issue' OR qty_signed = -1),
+    CHECK (serial_id IS NULL OR qty_signed = -1),
+    CHECK (CASE kind WHEN 'issue' THEN serial_id IS NOT NULL
+        WHEN 'waste' THEN true ELSE serial_id IS NULL END),
     FOREIGN KEY (operator_id, actor_id) REFERENCES public.principal,
     FOREIGN KEY (operator_id, event_id) REFERENCES public.observation,
     FOREIGN KEY (operator_id, site_id, entity_key, lot_id) REFERENCES public.stock_lot,
+    FOREIGN KEY (operator_id, site_id, entity_key, serial_id) REFERENCES public.serial_unit,
     FOREIGN KEY (operator_id, site_id, entity_key, session_id) REFERENCES public.care_session
 );
 CREATE UNIQUE INDEX movement_receipt_once ON public.stock_movement
     (operator_id, site_id, entity_key, source_ref) WHERE kind = 'receipt';
-CREATE UNIQUE INDEX movement_issue_once ON public.stock_movement
-    (operator_id, site_id, entity_key, source_ref) WHERE kind = 'issue';
+-- A labelled unit leaves stock once, on its first use or as waste.
+CREATE UNIQUE INDEX movement_serial_once ON public.stock_movement
+    (operator_id, site_id, entity_key, serial_id) WHERE serial_id IS NOT NULL;
 CREATE UNIQUE INDEX movement_waste_once ON public.stock_movement
-    (operator_id, site_id, entity_key, source_ref) WHERE kind = 'waste';
+    (operator_id, site_id, entity_key, event_id, source_ref) WHERE kind = 'waste';
 CREATE INDEX movement_lot ON public.stock_movement
     (operator_id, site_id, entity_key, lot_id, created_at);
 CREATE INDEX movement_session ON public.stock_movement
@@ -194,10 +201,7 @@ BEGIN
     SELECT coalesce(sum(m.qty_signed), 0) INTO on_hand FROM public.stock_movement m
     WHERE (m.operator_id, m.site_id, m.entity_key, m.lot_id)
           = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id)
-      AND NOT EXISTS (
-          SELECT FROM public.serial_unit s
-          WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id, s.id)
-                = (m.operator_id, m.site_id, m.entity_key, m.lot_id, m.source_ref));
+      AND m.serial_id IS NULL;
     IF labels + 1 > on_hand THEN
         RAISE EXCEPTION 'Serial labels exceed the stock on hand' USING ERRCODE = '23514';
     END IF;
@@ -234,15 +238,15 @@ BEGIN
             RAISE EXCEPTION 'Waste needs its undelivered outcome' USING ERRCODE = '23514';
         END IF;
         -- A labelled unit leaves stock only together with its own serial.
-        IF EXISTS (
+        IF (NEW.serial_id IS NOT NULL OR EXISTS (
             SELECT FROM public.serial_unit s
             WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id)
                   = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id)
-        ) AND (NEW.qty_signed <> -1 OR NOT EXISTS (
+        )) AND (NEW.qty_signed <> -1 OR NOT EXISTS (
             SELECT FROM public.serial_unit s
             JOIN public.care_session c USING (operator_id, site_id, entity_key)
             WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id, s.id)
-                  = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id, NEW.source_ref)
+                  = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id, NEW.serial_id)
               AND s.state = 'DISCARDED' AND c.id = NEW.session_id
               AND (s.patient_ref IS NULL OR s.patient_ref = c.patient_ref)
         )) THEN
@@ -256,7 +260,7 @@ BEGIN
           AND (u.operator_id, u.site_id, u.entity_key, u.session_id, u.event_id)
               = (NEW.operator_id, NEW.site_id, scope_key, NEW.session_id, NEW.event_id)
           AND CASE WHEN NEW.kind = 'issue'
-              THEN u.use_no = 1 AND s.owner = 'OPERATOR' AND s.id = NEW.source_ref
+              THEN u.use_no = 1 AND s.owner = 'OPERATOR' AND s.id = NEW.serial_id
                    AND s.lot_id = NEW.lot_id
               ELSE EXISTS (
                   SELECT FROM public.actual_component c

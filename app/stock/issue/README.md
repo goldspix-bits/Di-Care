@@ -49,6 +49,7 @@ A patient-owned dialyzer needs `byo_check`, in which staff confirm the serial, t
 - A use may arrive after the session ended, if it happened at or before the end. An end earlier than a recorded use is refused in the same way, so the order of the two requests does not matter. It then adds a disposition revision.
 - Kit quantities are what was used. They need not equal the recipe. A lot without a recorded expiry is allowed for a component and refused for a dialyzer.
 - A recorded use is never refused because the lot balance is too low. The count shows the difference.
+- Each movement of a labelled unit names it in `serial_id`. No other column says that a label was involved.
 - A label needs a unit that is still there. Units that left a lot without a label, as waste or in a kit, reduce how many labels it can get. The database refuses more with `Serial labels exceed the stock on hand`. Labelling, waste and kit use take turns for each lot.
 - Supplies opened for a cancelled or missed session leave stock as waste. A labelled unit is then discarded, and its movement names the serial as its source. If it was used before, it already left stock. A unit that belongs to another patient is refused.
 

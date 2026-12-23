@@ -78,7 +78,7 @@ BOOKINGS = {
     "C1": "PC", "C2": "PC", "D1": "PD", "E1": "PE", "F1": "PF", "F2": "PF",
     "G1": "PG", "G2": "PG", "H1": "PH", "I1": "PI", "J1": "PJ", "K1": "PK",
     "L1": "PL", "M1": "PM", "M2": "PN",
-    "N1": "PO", "N2": "PO", "N3": "PO",
+    "N1": "PO", "N2": "PO", "N3": "PO", "N4": "PO", "N5": "PO",
 }  # fmt: skip
 
 
@@ -538,6 +538,36 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 (one, one),
             ).scalar_one() in (None, 1)
 
+    # Identifiers come from the caller, so a serial can reuse the one of a waste line.
+    # That must not hide the waste. One of two units is left, so one label is left.
+    pair, line_id = UUID(int=35_105), key()
+    Catalogue(runtime).receive(
+        PRIMARY, UUID(int=35_100), "supplier", "PAIR", UUID(int=35_101), DIALYZER,
+        UUID(int=DIALYZER.int + 1000), "2", pair, "PAIR", today, UUID(int=35_102),
+    )  # fmt: skip
+    lost = opened(pair, DIALYZER)
+    undelivered("N4", lost.model_copy(update={"line_id": line_id}))
+    Catalogue(runtime).issue_label(
+        PRIMARY, line_id, "PAIR-1", "OPERATOR", 2, "WAREHOUSE", pair, UUID(int=35_102)
+    )
+    try:
+        Catalogue(runtime).issue_label(
+            PRIMARY, key(), "PAIR-2", "OPERATOR", 2, "WAREHOUSE", pair, UUID(int=35_102)
+        )
+    except IntegrityError as error:
+        assert "stock on hand" in str(error.orig), error
+    else:
+        raise AssertionError("Two labels for the one unit that is left")
+    # The labelled unit can still be discarded, once, although the identifiers match.
+    undelivered("N5", opened(pair, DIALYZER, serial="PAIR-1"))
+    with admin.connect() as conn:
+        assert (
+            conn.exec_driver_sql(
+                "SELECT sum(qty_signed) FROM stock_movement WHERE lot_id=%s", (pair,)
+            ).scalar_one()
+            == 0
+        )
+
     database_rules(runtime, start("L1"), first.result.use.use_id)
     labelled_waste_rules(runtime, wasted.session_id)
 
@@ -565,8 +595,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
         }, balances
         assert (
             conn.exec_driver_sql("""
-                SELECT count(*) FROM (SELECT source_ref FROM stock_movement
-                    WHERE kind='issue' GROUP BY 1 HAVING count(*)>1) repeated
+                SELECT count(*) FROM (SELECT serial_id FROM stock_movement
+                    WHERE serial_id IS NOT NULL GROUP BY 1 HAVING count(*)>1) repeated
             """).scalar_one()
             == 0
         )
@@ -672,9 +702,9 @@ def database_rules(runtime: Engine, session: SessionView, used: UUID) -> None:
 def labelled_waste_rules(runtime: Engine, session: UUID) -> None:
     """Waste from a labelled lot must name one unit that this event discarded."""
     insert = """INSERT INTO stock_movement (operator_id,site_id,entity_id,event_id,line,
-        kind,lot_id,qty_signed,session_id,source_ref,actor_id)
+        kind,lot_id,qty_signed,session_id,source_ref,serial_id,actor_id)
         SELECT :operator,:site,:entity,e.event_id,50,'waste',:lot,{quantity},:session,
-               {source},:actor
+               e.event_id,{source},:actor
         FROM session_event e WHERE e.session_id=:session AND e.kind='cancelled'"""
     unit = "(SELECT id FROM serial_unit WHERE serial='{}')"
     base = dict(
@@ -682,6 +712,7 @@ def labelled_waste_rules(runtime: Engine, session: UUID) -> None:
         session=session, lot=LOTS["dz"], stranger=UUID(int=1),
     )  # fmt: skip
     for code, quantity, source in (
+        ("23514", "-1", "NULL"),
         ("23514", "-1", ":stranger"),
         ("23514", "-1", unit.format("USE-3")),  # still available
         ("23514", "-2", unit.format("USE-5")),
@@ -689,6 +720,12 @@ def labelled_waste_rules(runtime: Engine, session: UUID) -> None:
     ):
         with denied(code), scoped_transaction(runtime, PRIMARY) as conn:
             conn.execute(text(insert.format(quantity=quantity, source=source)), base)
+    # Waste from an unlabelled lot cannot claim a label from another lot.
+    with denied("23514"), scoped_transaction(runtime, PRIMARY) as conn:
+        conn.execute(
+            text(insert.format(quantity="-1", source=unit.format("USE-3"))),
+            {**base, "lot": LOTS["tb"]},
+        )
     # A dialyzer with a label cannot leave as a kit component either.
     component = UUID(int=39_001)
     with scoped_transaction(runtime, PRIMARY) as conn:
