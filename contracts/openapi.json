@@ -207,6 +207,52 @@
         "title": "CommitResult",
         "type": "object"
       },
+      "CompareRequest": {
+        "additionalProperties": false,
+        "description": "Compare every finished session booked for one day.",
+        "properties": {
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "service_date"
+        ],
+        "title": "CompareRequest",
+        "type": "object"
+      },
+      "CompareResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "receipt",
+          "service_date",
+          "sessions"
+        ],
+        "title": "CompareResult",
+        "type": "object"
+      },
       "CountLine": {
         "additionalProperties": false,
         "description": "`delta` is observed minus expected. `late_movements` arrived after the count\nwas recorded but happened before its cutoff. They never change `expected`.",
@@ -731,6 +777,225 @@
         "title": "ImportBatch",
         "type": "object"
       },
+      "ImportResult": {
+        "additionalProperties": false,
+        "description": "`unchanged` counts line revisions that were already known.",
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/Review"
+            },
+            "title": "Reviews",
+            "type": "array"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "receipt",
+          "added",
+          "unchanged",
+          "reviews"
+        ],
+        "title": "ImportResult",
+        "type": "object"
+      },
+      "InvoiceImport": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLine"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "lines"
+        ],
+        "title": "InvoiceImport",
+        "type": "object"
+      },
+      "InvoiceLine": {
+        "additionalProperties": false,
+        "description": "What the billing system shows. Null means that the source does not say.",
+        "properties": {
+          "amount_minor": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9.223372036854776e+18,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Minor"
+          },
+          "code": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "line_ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]{0,79}$",
+            "title": "Line Ref",
+            "type": "string"
+          },
+          "ownership": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceDisposition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "source": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+            "title": "Source",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Source Booking Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "line_ref",
+          "revision",
+          "source_booking_id",
+          "service_date",
+          "code",
+          "amount_minor",
+          "currency",
+          "ownership"
+        ],
+        "title": "InvoiceLine",
+        "type": "object"
+      },
+      "InvoiceView": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Minor"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "line_ref": {
+            "title": "Line Ref",
+            "type": "string"
+          },
+          "ownership": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceDisposition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "line_ref",
+          "revision",
+          "service_date",
+          "code",
+          "amount_minor",
+          "currency",
+          "ownership",
+          "received_at"
+        ],
+        "title": "InvoiceView",
+        "type": "object"
+      },
       "Kit": {
         "additionalProperties": false,
         "properties": {
@@ -1010,6 +1275,61 @@
         "title": "OpenedSupply",
         "type": "object"
       },
+      "PastComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "compared_at": {
+            "format": "date-time",
+            "title": "Compared At",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "enum": [
+                "not_delivered",
+                "not_finished",
+                "multiple_invoices",
+                "invoice_ownership",
+                "invoice_code",
+                "invoice_date",
+                "invoice_amount",
+                "invoice_currency",
+                "missing_scan",
+                "missing_terms",
+                "missing_rate",
+                "missing_invoice_ownership",
+                "missing_amount",
+                "missing_currency"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "matched",
+              "mismatch",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "state",
+          "reasons",
+          "compared_at"
+        ],
+        "title": "PastComparison",
+        "type": "object"
+      },
       "PlannedComponent": {
         "additionalProperties": false,
         "properties": {
@@ -1044,6 +1364,273 @@
           "quantity"
         ],
         "title": "PlannedComponent",
+        "type": "object"
+      },
+      "Review": {
+        "additionalProperties": false,
+        "description": "The current comparison. `invoice` is null when none or several exist.",
+        "properties": {
+          "booked_date": {
+            "format": "date",
+            "title": "Booked Date",
+            "type": "string"
+          },
+          "booked_service": {
+            "title": "Booked Service",
+            "type": "string"
+          },
+          "compared_at": {
+            "format": "date-time",
+            "title": "Compared At",
+            "type": "string"
+          },
+          "delivered_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered On"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          },
+          "expected_amount_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Amount Minor"
+          },
+          "expected_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Code"
+          },
+          "expected_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Currency"
+          },
+          "invoice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InvoiceView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "items": {
+              "const": "booking_date",
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "ownership": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServiceDisposition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payer_code": {
+            "title": "Payer Code",
+            "type": "string"
+          },
+          "rate_revision": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Revision"
+          },
+          "reasons": {
+            "items": {
+              "enum": [
+                "not_delivered",
+                "not_finished",
+                "multiple_invoices",
+                "invoice_ownership",
+                "invoice_code",
+                "invoice_date",
+                "invoice_amount",
+                "invoice_currency",
+                "missing_scan",
+                "missing_terms",
+                "missing_rate",
+                "missing_invoice_ownership",
+                "missing_amount",
+                "missing_currency"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "overdue",
+              "matched",
+              "mismatch",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "source_booking_id",
+          "booked_service",
+          "payer_code",
+          "booked_date",
+          "delivered_on",
+          "ownership",
+          "revision",
+          "state",
+          "reasons",
+          "notes",
+          "due_on",
+          "expected_code",
+          "expected_amount_minor",
+          "expected_currency",
+          "rate_revision",
+          "invoice",
+          "compared_at"
+        ],
+        "title": "Review",
+        "type": "object"
+      },
+      "ReviewDetail": {
+        "additionalProperties": false,
+        "description": "Every invoice revision and comparison, the oldest first.",
+        "properties": {
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/PastComparison"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "invoices": {
+            "items": {
+              "$ref": "#/components/schemas/InvoiceView"
+            },
+            "title": "Invoices",
+            "type": "array"
+          },
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          }
+        },
+        "required": [
+          "review",
+          "invoices",
+          "history"
+        ],
+        "title": "ReviewDetail",
+        "type": "object"
+      },
+      "ReviewPage": {
+        "additionalProperties": false,
+        "description": "`counts` covers every session compared in the scope, not only this page.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "pending",
+                "overdue",
+                "matched",
+                "mismatch",
+                "unavailable"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/Review"
+            },
+            "title": "Reviews",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "reviews",
+          "next_cursor"
+        ],
+        "title": "ReviewPage",
         "type": "object"
       },
       "RosterPage": {
@@ -1958,6 +2545,319 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/billing/comparisons": {
+      "post": {
+        "operationId": "compareDay",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Comparisons",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices": {
+      "post": {
+        "operationId": "importInvoices",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Invoices",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/reviews": {
+      "get": {
+        "operationId": "readBillingReviews",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "overdue",
+                    "matched",
+                    "mismatch",
+                    "unavailable"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Reviews",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/reviews/{session_id}": {
+      "get": {
+        "operationId": "readBillingReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Review",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/bookings/{booking_id}/outcome": {
       "post": {
         "operationId": "recordUndelivered",
@@ -3180,6 +4080,7 @@
     }
   },
   "x-contract-versions": {
+    "billing": "1.0.0",
     "counts": "1.0.0",
     "sessions": "1.1.0",
     "stock": "1.0.0"

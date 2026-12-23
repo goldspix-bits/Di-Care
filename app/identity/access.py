@@ -38,12 +38,11 @@ class Authorizer(Protocol):
     def allows(self, binding: Binding, action: str) -> bool: ...
 
 
-class FixedRoles:
-    def permits(self, role: str, action: str) -> bool:
-        return role == "capture" and action in {
+# Billing staff see amounts and references, never the chairside actions.
+_ROLES = {
+    "capture": frozenset(
+        {
             "context.select",
-            "site.read",
-            "station.read",
             "events.read",
             "events.submit",
             "roster.commit",
@@ -54,10 +53,31 @@ class FixedRoles:
             "session.record_use",
             "session.start",
             "session.terminate",
+            "site.read",
+            "station.read",
             "stock.count",
             "stock.read",
             "variance.read",
         }
+    ),
+    "billing": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "finance.compare",
+            "finance.invoice.import",
+            "finance.rate.read",
+            "finance.review.read",
+            "site.read",
+        }
+    ),
+}
+
+
+class FixedRoles:
+    def permits(self, role: str, action: str) -> bool:
+        return action in _ROLES.get(role, frozenset())
 
     def allows(self, binding: Binding, action: str) -> bool:
         return self.permits(binding.role, action)

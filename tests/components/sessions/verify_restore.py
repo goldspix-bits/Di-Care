@@ -41,6 +41,8 @@ for table in (
     "snapshot_movement",
     "variance_case",
     "variance_reason",
+    "invoice_fact",
+    "comparison_case",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

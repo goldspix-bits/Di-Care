@@ -11,6 +11,7 @@ import httpx
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.finance.comparison.terms import BillingTerm
 from app.identity.access import Binding, PolicyUnavailable
 from app.stock.counts.rules import VariancePolicy
 
@@ -28,6 +29,7 @@ class Settings(BaseModel):
     bindings: tuple[Binding, ...]
     local_demo: bool = False
     variance: VariancePolicy | None = None
+    billing: tuple[BillingTerm, ...] = ()
 
     @model_validator(mode="after")
     def check_deployment(self) -> "Settings":
@@ -52,6 +54,9 @@ class Settings(BaseModel):
                 raise ValueError("Invalid service URL")
         if origin.path or self.issuer.endswith("/"):
             raise ValueError("Use a bare origin and an issuer without trailing slash")
+        mapped = {(t.booked_service, t.payer, t.ownership) for t in self.billing}
+        if len(mapped) != len(self.billing):
+            raise ValueError("Each billing term must be unique")
         unique = {(b.subject, b.selection) for b in self.bindings}
         if len(unique) != len(self.bindings):
             raise ValueError("Ambiguous context")

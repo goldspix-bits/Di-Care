@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
+from app.finance.comparison.routes import comparison_router
 from app.identity.access import (
     Access,
     Authorizer,
@@ -52,6 +53,9 @@ PROFILE_ACTIONS = (
     "stock.read",
     "stock.count",
     "variance.read",
+    "finance.invoice.import",
+    "finance.compare",
+    "finance.review.read",
 )
 
 
@@ -116,6 +120,7 @@ def create_identity_app(
     app.include_router(session_router(access, reader, writer, LedgerStock()))
     app.include_router(issue_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
+    app.include_router(comparison_router(access, reader, writer, settings.billing))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:

@@ -21,6 +21,12 @@ export type CommitResult = {
   batch: ImportBatch;
   bookings: number;
 };
+export type CompareRequest = { occurred_at: string; service_date: string };
+export type CompareResult = {
+  receipt: CommandReceipt;
+  service_date: string;
+  sessions: number;
+};
 export type CountLine = {
   line_id: string;
   item_id: string;
@@ -91,6 +97,35 @@ export type ImportBatch = {
   received_at: string;
   checksum: string;
 };
+export type ImportResult = {
+  receipt: CommandReceipt;
+  added: number;
+  unchanged: number;
+  reviews: Array<Review>;
+};
+export type InvoiceImport = { occurred_at: string; lines: Array<InvoiceLine> };
+export type InvoiceLine = {
+  source: string;
+  line_ref: string;
+  revision: number;
+  source_booking_id: string;
+  service_date: string;
+  code: string;
+  amount_minor: number | null;
+  currency: string | null;
+  ownership: ServiceDisposition | null;
+};
+export type InvoiceView = {
+  source: string;
+  line_ref: string;
+  revision: number;
+  service_date: string;
+  code: string;
+  amount_minor: number | null;
+  currency: string | null;
+  ownership: ServiceDisposition | null;
+  received_at: string;
+};
 export type Kit = { recipe_id: string; components: Array<KitComponent> };
 export type KitComponent = {
   line_id: string;
@@ -128,12 +163,78 @@ export type OpenedSupply = {
   quantity: string;
   serial?: string | null;
 };
+export type PastComparison = {
+  revision: number;
+  state: "pending" | "matched" | "mismatch" | "unavailable";
+  reasons: Array<
+    | "not_delivered"
+    | "not_finished"
+    | "multiple_invoices"
+    | "invoice_ownership"
+    | "invoice_code"
+    | "invoice_date"
+    | "invoice_amount"
+    | "invoice_currency"
+    | "missing_scan"
+    | "missing_terms"
+    | "missing_rate"
+    | "missing_invoice_ownership"
+    | "missing_amount"
+    | "missing_currency"
+  >;
+  compared_at: string;
+};
 export type PlannedComponent = {
   line: number;
   item_id: string;
   item_code: string;
   base_unit: string;
   quantity: string;
+};
+export type Review = {
+  session_id: string;
+  source_booking_id: string;
+  booked_service: string;
+  payer_code: string;
+  booked_date: string;
+  delivered_on: string | null;
+  ownership: ServiceDisposition | null;
+  revision: number;
+  state: "pending" | "overdue" | "matched" | "mismatch" | "unavailable";
+  reasons: Array<
+    | "not_delivered"
+    | "not_finished"
+    | "multiple_invoices"
+    | "invoice_ownership"
+    | "invoice_code"
+    | "invoice_date"
+    | "invoice_amount"
+    | "invoice_currency"
+    | "missing_scan"
+    | "missing_terms"
+    | "missing_rate"
+    | "missing_invoice_ownership"
+    | "missing_amount"
+    | "missing_currency"
+  >;
+  notes: Array<"booking_date">;
+  due_on: string | null;
+  expected_code: string | null;
+  expected_amount_minor: number | null;
+  expected_currency: string | null;
+  rate_revision: string | null;
+  invoice: InvoiceView | null;
+  compared_at: string;
+};
+export type ReviewDetail = {
+  review: Review;
+  invoices: Array<InvoiceView>;
+  history: Array<PastComparison>;
+};
+export type ReviewPage = {
+  counts: Record<string, number>;
+  reviews: Array<Review>;
+  next_cursor: string | null;
 };
 export type RosterPage = {
   service_date: string;
@@ -276,6 +377,61 @@ export type VarianceCase = {
   counted_at: string;
   opened_at: string;
 };
+export function compareDay(input: {
+  key: string;
+  csrf: string;
+  body: CompareRequest;
+  signal?: AbortSignal;
+}): Promise<CompareResult> {
+  return apiPost<CompareResult>(
+    `/api/v1/billing/comparisons`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function importInvoices(input: {
+  key: string;
+  csrf: string;
+  body: InvoiceImport;
+  signal?: AbortSignal;
+}): Promise<ImportResult> {
+  return apiPost<ImportResult>(
+    `/api/v1/billing/invoices`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readBillingReviews(input: {
+  state?: "pending" | "overdue" | "matched" | "mismatch" | "unavailable" | null;
+  cursor?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<ReviewPage> {
+  return apiGet<ReviewPage>(
+    `/api/v1/billing/reviews` +
+      queryString({
+        state: input.state,
+        cursor: input.cursor,
+        limit: input.limit,
+      }),
+    input.signal,
+  );
+}
+export function readBillingReview(input: {
+  session_id: string;
+  signal?: AbortSignal;
+}): Promise<ReviewDetail> {
+  return apiGet<ReviewDetail>(
+    `/api/v1/billing/reviews/${encodeURIComponent(input.session_id)}`,
+    input.signal,
+  );
+}
 export function recordUndelivered(input: {
   booking_id: string;
   key: string;

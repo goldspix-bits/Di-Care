@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from sqlalchemy import create_engine
 
+from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
+from app.finance.comparison.routes import comparison_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
@@ -39,6 +41,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(session_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
+    described.include_router(comparison_router(access, unavailable, unavailable))
     return described.openapi()
 
 
@@ -51,6 +54,7 @@ def document() -> dict[str, Any]:
         "sessions": SESSIONS_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
+        "billing": BILLING_VERSION,
     }
     schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
