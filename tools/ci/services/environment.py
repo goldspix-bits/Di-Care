@@ -212,6 +212,9 @@ def main() -> None:
         issue_upgrade = (ROOT / "tests/components/issue/verify_upgrade.py").read_text(
             encoding="utf-8"
         )
+        summary_checks = (
+            ROOT / "tests/components/summary/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -244,6 +247,8 @@ counts = {{"__name__": "counts_check"}}
 exec(compile({count_checks!r}, "counts_postgres.py", "exec"), counts)
 comparison = {{"__name__": "comparison_check"}}
 exec(compile({comparison_checks!r}, "comparison_postgres.py", "exec"), comparison)
+summary = {{"__name__": "summary_check"}}
+exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
 exec(compile({metric_checks!r}, "metric_postgres.py", "exec"), metrics)
 source = make_url(os.environ["DATABASE_URL"])
@@ -369,6 +374,7 @@ command.upgrade(cfg, "0013")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
 metrics["verify"](admin, runtime)
+summary["verify"](admin, runtime)
 runtime.dispose()
 assert ledger() == moved
 try:
@@ -420,6 +426,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         count_http = (ROOT / "tests/components/counts/verify_http.py").read_text(
             encoding="utf-8"
         )
+        summary_http = (ROOT / "tests/components/summary/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         metric_http = (ROOT / "tests/components/metrics/verify_http.py").read_text(
             encoding="utf-8"
         )
@@ -441,11 +450,13 @@ issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
 counts = {{"__name__": "counts_http"}}
 exec(compile({count_http!r}, "counts_http.py", "exec"), counts)
+summary = {{"__name__": "summary_http"}}
+exec(compile({summary_http!r}, "summary_http.py", "exec"), summary)
 metrics = {{"__name__": "metric_http"}}
 exec(compile({metric_http!r}, "metric_http.py", "exec"), metrics)
 comparison = {{"__name__": "comparison_http"}}
 exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
-sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"],))
+sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
 """,
         )
         for _ in range(2):

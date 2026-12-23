@@ -341,6 +341,62 @@ def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         raise Refused(422, "invalid_cursor", ("cursor",)) from exc
 
 
+_CASES = """
+    SELECT c.*, l.snapshot_id, l.lot_id, t.lot_code, i.code AS item_code,
+           i.base_unit, l.unit_cost_minor, l.currency, s.cutoff,
+           ARRAY(SELECT r.code FROM public.variance_reason r
+                 WHERE (r.operator_id, r.site_id, r.entity_key, r.case_id)
+                       = (c.operator_id, c.site_id, c.entity_key, c.id)
+                 ORDER BY r.code COLLATE "C") AS reasons
+    FROM public.variance_case c
+    JOIN public.count_line l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+         = (c.operator_id, c.site_id, c.entity_key, c.line_id)
+    JOIN public.count_snapshot s
+      ON (s.operator_id, s.site_id, s.entity_key, s.id)
+         = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id)
+    JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
+         = (l.operator_id, l.site_id, l.entity_key, l.item_id)
+    JOIN public.stock_lot t ON (t.operator_id, t.site_id, t.entity_key, t.id)
+         = (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+"""
+
+
+def _case(row: Any) -> VarianceCase:
+    return VarianceCase(
+        case_id=row.id,
+        count_id=row.snapshot_id,
+        line_id=row.line_id,
+        item_id=row.item_id,
+        item_code=row.item_code,
+        lot_id=row.lot_id,
+        lot_code=row.lot_code,
+        base_unit=row.base_unit,
+        delta=_plain(row.delta),
+        exposure_minor=_exposure(row.delta, row.unit_cost_minor),
+        currency=row.currency,
+        reasons=tuple(row.reasons),
+        owner_id=row.owner,
+        due_at=row.due_at,
+        state=row.state,
+        counted_at=row.cutoff,
+        opened_at=row.created_at,
+    )
+
+
+def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
+    """Every case open at that time, on the caller's scoped transaction."""
+    return [
+        _case(row)
+        for row in conn.execute(
+            text(
+                f"""{_CASES} WHERE c.state = 'open' AND c.created_at <= :cutoff
+                    ORDER BY c.due_at, c.id"""
+            ),
+            {"cutoff": cutoff},
+        )
+    ]
+
+
 def read_cases(
     access: Access,
     subject: str,
@@ -364,24 +420,9 @@ def read_cases(
         found: list[Any] = list(
             conn.execute(
                 text(
-                    """
+                    f"""
                     WITH page AS (
-                    SELECT c.*, l.snapshot_id, l.lot_id, t.lot_code, i.code AS item_code,
-                           i.base_unit, l.unit_cost_minor, l.currency, s.cutoff,
-                           ARRAY(SELECT r.code FROM public.variance_reason r
-                                 WHERE (r.operator_id, r.site_id, r.entity_key, r.case_id)
-                                       = (c.operator_id, c.site_id, c.entity_key, c.id)
-                                 ORDER BY r.code COLLATE "C") AS reasons
-                    FROM public.variance_case c
-                    JOIN public.count_line l ON (l.operator_id, l.site_id, l.entity_key, l.id)
-                         = (c.operator_id, c.site_id, c.entity_key, c.line_id)
-                    JOIN public.count_snapshot s
-                      ON (s.operator_id, s.site_id, s.entity_key, s.id)
-                         = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id)
-                    JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
-                         = (l.operator_id, l.site_id, l.entity_key, l.item_id)
-                    JOIN public.stock_lot t ON (t.operator_id, t.site_id, t.entity_key, t.id)
-                         = (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+                    {_CASES}
                     WHERE c.state = 'open'"""
                     + after
                     + """ ORDER BY c.due_at, c.id LIMIT :limit
@@ -398,28 +439,7 @@ def read_cases(
     page = rows[:limit]
     return CasePage(
         open_cases=found[0].total,
-        cases=tuple(
-            VarianceCase(
-                case_id=row.id,
-                count_id=row.snapshot_id,
-                line_id=row.line_id,
-                item_id=row.item_id,
-                item_code=row.item_code,
-                lot_id=row.lot_id,
-                lot_code=row.lot_code,
-                base_unit=row.base_unit,
-                delta=_plain(row.delta),
-                exposure_minor=_exposure(row.delta, row.unit_cost_minor),
-                currency=row.currency,
-                reasons=tuple(row.reasons),
-                owner_id=row.owner,
-                due_at=row.due_at,
-                state=row.state,
-                counted_at=row.cutoff,
-                opened_at=row.created_at,
-            )
-            for row in page
-        ),
+        cases=tuple(_case(row) for row in page),
         next_cursor=_encode_cursor(page[-1].due_at, page[-1].id)
         if len(rows) > limit
         else None,

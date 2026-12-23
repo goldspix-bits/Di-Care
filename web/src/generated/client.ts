@@ -5,6 +5,47 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type Billing = {
+  week: BillingCounts;
+  not_compared: number;
+  outstanding: number;
+  items: Array<BillingItem>;
+  last_compared: string | null;
+};
+export type BillingCounts = {
+  matched: number;
+  pending: number;
+  overdue: number;
+  mismatch: number;
+  unavailable: number;
+};
+export type BillingItem = {
+  source_booking_id: string;
+  booked_date: string;
+  delivered_on: string | null;
+  state: "overdue" | "mismatch" | "unavailable";
+  reasons: Array<
+    | "not_delivered"
+    | "not_finished"
+    | "multiple_invoices"
+    | "invoice_ownership"
+    | "invoice_code"
+    | "invoice_date"
+    | "invoice_amount"
+    | "invoice_currency"
+    | "missing_scan"
+    | "missing_terms"
+    | "missing_rate"
+    | "missing_invoice_ownership"
+    | "missing_amount"
+    | "missing_currency"
+  >;
+  due_on: string | null;
+  expected_amount_minor: number | null;
+  expected_currency: string | null;
+  invoiced_amount_minor: number | null;
+  invoiced_currency: string | null;
+};
 export type ByoCheck = {
   serial_matches: true;
   model_matches: true;
@@ -84,6 +125,7 @@ export type EventEnvelope = {
   site_timezone: string;
   origin: "synthetic" | "operational";
 };
+export type Exposure = { currency: string; minor: string };
 export type FinishRequest = {
   occurred_at: string;
   outcome: "completed" | "shortened";
@@ -329,6 +371,19 @@ export type StationView = {
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
 };
+export type Summary = {
+  site_code: string;
+  timezone: string;
+  run: MetricRun;
+  opened_in_week: number;
+  outstanding: number;
+  past_due: number;
+  without_cost: number;
+  exposure: Array<Exposure>;
+  cases: Array<VarianceCase>;
+  billing: Billing;
+};
+export type SummaryResult = { digest: string; summary: Summary };
 export type TenantScope = {
   operator_id: string;
   entity_id?: string;
@@ -707,6 +762,24 @@ export function readStations(input: {
 }): Promise<StationList> {
   return apiGet<StationList>(`/api/v1/stations`, input.signal);
 }
+export function readSummary(input: {
+  run_id: string;
+  signal?: AbortSignal;
+}): Promise<SummaryResult> {
+  return apiGet<SummaryResult>(
+    `/api/v1/summaries/${encodeURIComponent(input.run_id)}`,
+    input.signal,
+  );
+}
+export function readSummaryPdf(input: {
+  run_id: string;
+  signal?: AbortSignal;
+}): Promise<Blob> {
+  return apiBlob(
+    `/api/v1/summaries/${encodeURIComponent(input.run_id)}/pdf`,
+    input.signal,
+  );
+}
 export function readVarianceCases(input: {
   cursor?: string | null;
   limit?: number;
@@ -764,6 +837,15 @@ export async function apiGet<T>(
   });
   if (!response.ok) throw await failure(response);
   return response.json() as Promise<T>;
+}
+async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await failure(response);
+  return response.blob();
 }
 export async function apiPost<T>(
   path: string,

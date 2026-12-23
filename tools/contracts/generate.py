@@ -15,6 +15,8 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
 from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
 from app.reporting.metrics.routes import metric_router
+from app.reporting.summary.contracts import CONTRACT_VERSION as SUMMARY_VERSION
+from app.reporting.summary.routes import summary_router
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
 from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
@@ -44,6 +46,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
+    described.include_router(summary_router(access, unavailable))
     described.include_router(comparison_router(access, unavailable, unavailable))
     return described.openapi()
 
@@ -59,6 +62,7 @@ def document() -> dict[str, Any]:
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,
         "metrics": METRICS_VERSION,
+        "summaries": SUMMARY_VERSION,
     }
     schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
@@ -151,15 +155,19 @@ def ts_operation(path: str, method: str, operation: dict[str, Any]) -> list[str]
             else:
                 query.append(name)
         fields.append(f"{field}{optional}: {kind};")
-    result = ts_type(
-        json_schema(operation["responses"]["201" if method == "post" else "200"])
-    )
+    success = operation["responses"]["201" if method == "post" else "200"]
+    binary = "application/json" not in success["content"]
+    result = "Blob" if binary else ts_type(json_schema(success))
     url = f"`{target}`"
     if query:
         pairs = ", ".join(f"{name}: input.{name}" for name in query)
         url += f" + queryString({{ {pairs} }})"
     if method == "get":
-        call = f"apiGet<{result}>({url}, input.signal)"
+        call = (
+            f"apiBlob({url}, input.signal)"
+            if binary
+            else f"apiGet<{result}>({url}, input.signal)"
+        )
     else:
         fields.append("csrf: string;")
         content = operation["requestBody"]["content"]
@@ -222,6 +230,10 @@ def outputs() -> dict[Path, str]:
             "export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {",
             '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.json() as Promise<T>;",
+            "}",
+            "async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {",
+            '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
+            "  if (!response.ok) throw await failure(response); return response.blob();",
             "}",
             'export async function apiPost<T>(path: string, csrf: string, body?: string, contentType = "application/json", signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {',
             '  const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { ...headers, "x-csrf-token": csrf, "content-type": contentType }, body, signal, cache: "no-store" });',
