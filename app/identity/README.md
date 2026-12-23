@@ -33,7 +33,7 @@ Billing comparisons need an optional `billing` list. Each entry maps one `booked
 
 Set `IDENTITY_DATABASE_URL` to a dedicated `postgresql+psycopg` login with SELECT on public.site and public.principal and EXECUTE on public.scope_active(). Use a non-owner without superuser, role membership in the owner, or row-security bypass. Never reuse the migration account. The separately configured readiness probe does not supply this login.
 
-Provision the principal's exact issuer and subject, site, optional entity and expiring assignment before enabling a binding. One subject can have one binding per operator, site and entity combination. A null entity selects site-only data. Grant `capture` only to an approved matching assignment. The trusted file supplies the role and the database checks current assignment validity. The role is not dynamically synchronized from a relationship service. Revoke old assignments before changing roles, provision new assignments and bindings, then restart. Restarting discards all outstanding logins and sessions. Keep `local_demo` disabled outside the isolated test harness.
+Provision the principal's exact issuer and subject, site, optional entity and expiring assignment before enabling a binding. One subject can have one binding per operator, site and entity combination. A null entity selects site-only data. Grant `capture` only to an approved matching assignment. The trusted file supplies the role and the database checks current assignment validity. Without the relationship service described below, nothing else confirms the role. Revoke old assignments before changing roles, provision new assignments and bindings, then restart. Restarting discards all outstanding logins and sessions. Keep `local_demo` disabled outside the isolated test harness.
 
 ## Browser flow
 
@@ -44,6 +44,37 @@ Provision the principal's exact issuer and subject, site, optional entity and ex
 
 Session lifetime is limited to 15 minutes or the ID token expiry, whichever comes first. No tokens are persisted in browser storage. A failed authorization lookup cannot fall back to a cached grant.
 
+
+## Cover
+
+Migration 0014 needs a row in `cover_grant` for every delegated assignment. The upgrade adds one for each existing delegation, with the same window. A new delegation gives no access until its cover is recorded. Cover lies within the assignment's own window and names the same person. Set `revoked_at` to end it. This works at once, cannot be undone, and leaves the original assignment alone.
+
+## Relationship service
+
+By default the server file and the database decide. An optional `relationships` object adds OpenFGA as a third check:
+
+```json
+{"relationships": {"url": "https://fga.example", "store": "01J…", "model": "01J…"}}
+```
+
+1. Use a store for Di-Care alone. `python -m app.identity.sync --create-store https://fga.example` creates one with the model in `app/identity/model.json` and prints the object for the settings. Set `OPENFGA_API_TOKEN` if the service requires a preshared key.
+2. Run `python -m app.identity.sync` after every change of assignments. Set `DATABASE_URL` to the login that provisions assignments, and `DI_CARE_IDENTITY_CONFIG` to the server file. The command makes the store match the assignments, removes everything else in it, reads it back and marks each assignment as synced.
+3. Set each assignment's `relation` to its role: `capture`, `billing` or `manager`. The command reports assignments with any other relation. They stay unusable.
+4. Grant the identity login EXECUTE on `public.policy_synced(text, text)`.
+
+A role then counts only if the fixed role allows the action, the service confirms the person, role and scope with the pinned model, and the assignment is synced with that model. A relationship can take a role away and never adds an action. Changing the person, role or scope of an assignment blocks it until the next sync. If the service is down, slow or unclear, the answer is 503. No earlier answer is reused. The database still checks expiry, revocation and cover on every statement.
+
+## Second factor
+
+A privileged command will need a proof that its person has just signed in with a second factor, for that action and that object. Set `"step_up": {"acr": "mfa"}` to the value your provider puts in the `acr` claim for such a login. The provider must also send `auth_time`. Do not let people enrol a second factor with their password alone.
+
+1. POST `{"action": "loop.release", "object_ref": "loop/1"}` to `/api/v1/auth/step-up` with the CSRF token. Open the returned `location` in a popup. The session and its cookie stay as they are.
+2. The callback returns `proof_id` and `expires_at`. A login without the required `acr`, by another person or from before the request gives 403 `step_up_required`. Changing the context, switching or logging out cancels the request.
+3. The command spends the proof in its own transaction, through `use_proof` in `app/identity/proof.py`. A proof works once, for five minutes, for one person, assignment, action and object. A command that rolls back leaves it unused.
+
+Grant the identity login SELECT, INSERT and UPDATE (consumed_event) on `public.step_up_proof`. No role holds a privileged action yet, and no approval or clearance route exists, so this endpoint refuses everyone until those workflows arrive.
+
+Downgrading from 0014 is refused once cover was ended or shortened, or a proof exists.
 
 ## Roster preview
 

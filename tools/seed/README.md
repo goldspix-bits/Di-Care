@@ -19,6 +19,10 @@ Two named demo logins are imported automatically during first startup.
 | avery.demo | demo-login-avery | operator-a |
 | blair.demo | demo-login-blair | operator-b |
 
+Avery also has a one-time code (TOTP, SHA-1, six digits, 30 seconds) with the
+fixture secret `synthetic-otp-avery`. A client that asks for the `mfa` level gets
+the second step. Blair has no second factor and cannot enrol one.
+
 Use the public OIDC client `di-care-local` with authorization code, S256 PKCE
 and redirect `http://127.0.0.1:8765/callback`. The OpenFGA seed prints the store
 and model IDs. Both operators have `site-1` and `patient-1`. At operator-a,
