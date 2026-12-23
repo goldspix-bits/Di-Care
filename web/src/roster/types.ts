@@ -67,5 +67,7 @@ export type RosterOperations = {
   createIdempotencyKey?: () => string;
   now?: () => string;
   initialServiceDate?: string;
+  initialSessionId?: string;
+  openScan?: (session: SessionView) => void;
   initialLastImport?: LastImport | null;
 };

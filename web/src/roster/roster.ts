@@ -282,7 +282,7 @@ export function mountRoster(
     counts: {},
     sessions: [],
     stations: [],
-    selectedSessionId: null,
+    selectedSessionId: operations.initialSessionId ?? null,
     selectedStationId: null,
     confirmedPatient: false,
     finishOutcome: "completed",
@@ -1145,6 +1145,19 @@ export function mountRoster(
       uRow.appendChild(uBtn);
       undel.appendChild(uRow);
       card.appendChild(undel);
+    }
+
+    const { openScan } = operations;
+    if (
+      openScan &&
+      ["started", "completed", "shortened"].includes(session.state)
+    ) {
+      const scan = el("button", "dc-btn", "Scan dialyzer and kit");
+      scan.type = "button";
+      scan.disabled = state.busyAction;
+      scan.setAttribute("data-roster-open-scan", "true");
+      scan.addEventListener("click", () => openScan(session), { signal });
+      card.appendChild(scan);
     }
 
     if (session.state === "started") {

@@ -174,3 +174,23 @@ test("the roster opens on the date at the centre, not the UTC date", () => {
   const early = new Date(2026, 11, 24, 0, 30);
   assert.equal(localDate(early), "2026-12-24");
 });
+
+test("a started session opens its own scan and returns to it", async () => {
+  const opened: string[] = [];
+  const started = { ...session("C", "2026-12-01"), state: "started" };
+  const { find, page } = setup({
+    initialSessionId: "C",
+    readRoster: async () => ({
+      counts: {},
+      sessions: [session("A", "2026-12-01"), started],
+      next_cursor: null,
+    }),
+    openScan: ({ session_id }: { session_id: string }) =>
+      opened.push(session_id),
+  });
+  await settle();
+  find("data-roster-open-scan").click();
+  assert.deepEqual(opened, ["C"]);
+  find('data-session-id="A"').click();
+  assert.equal(page.querySelector("[data-roster-open-scan]"), null);
+});

@@ -8,6 +8,7 @@ import {
   startSession,
 } from "../generated/client.js";
 import { parseScopedPreview } from "./contract.js";
+import type { SelectedSession } from "../shell/shell.js";
 import { mountRoster } from "./roster.js";
 
 type ShellOperation = (...args: never[]) => Promise<unknown>;
@@ -18,6 +19,8 @@ export type ShellRosterOperations = {
   start: ShellOperation;
   outcome: ShellOperation;
   csrf?: () => string;
+  selected?: SelectedSession;
+  openScan?: (session: SelectedSession) => void;
 };
 
 export function mountRosterFromShell(
@@ -27,7 +30,20 @@ export function mountRosterFromShell(
   const controller = new AbortController();
   const getCsrf = (): string => operations.csrf?.() ?? "";
 
+  const { openScan, selected } = operations;
+
   const unmount = mountRoster(root, {
+    initialServiceDate: selected?.service_date,
+    initialSessionId: selected?.session_id,
+    openScan: openScan
+      ? (session) =>
+          openScan({
+            session_id: session.session_id,
+            version: session.version,
+            service_date: session.service_date,
+            label: `${session.source_booking_id} · ${session.patient_ref}`,
+          })
+      : undefined,
     preview: async ({ content }) => {
       const raw = await operations.preview(content);
       return parseScopedPreview(raw);
