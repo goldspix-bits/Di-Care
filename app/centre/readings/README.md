@@ -1,0 +1,69 @@
+# Readings, release and outages
+
+Keeps readings of water loops, meters and machines, and lets an authorised person release a loop. The product contains no clinical limit. The site approves its own policy, and without one no loop can be released.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/readings` | Record a value as it was shown, with its unit and time |
+| `GET /api/v1/loops/{loop_id}` | State, open holds, and the last reading for each check of the policy |
+| `POST /api/v1/loops/{loop_id}/release` | Release the loop |
+| `POST /api/v1/assets/{asset_id}/outages` | Take an asset out of service, with an owner and a due time |
+| `POST /api/v1/outages/{fault_id}/return` | Return it |
+| `GET /api/v1/outages` | Open faults, the first one due first |
+
+Every POST needs an `Idempotency-Key`. A release also needs `If-Match` with the loop version.
+
+## Readings
+
+A value is always kept as it was sent. `review` marks one that cannot be used:
+
+- `wrong_unit`: another unit than the meter's. Nothing is converted.
+- `counter_reset`: a counter shows less than before.
+- `future`: more than two minutes ahead of the server.
+
+A usable reading above the maximum of the current policy holds its loop at once (`held`). A reading for review holds nothing, but it prevents a release until somebody reads again.
+
+## Release
+
+A person with the `release` role decides. That role records no readings or holds. The release is accepted only when all of this is true:
+
+- The person has just signed in with a second factor for `loop.release` on `loop/<loop_id>`. See the [identity guide](../../identity/README.md).
+- The loop version and the policy revision are still the ones that were read.
+- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken after the last hold was opened.
+- The person did not record these readings or report an open hold, also not through cover in either direction.
+- The loop's designated writer, if any, is in contact and has nothing waiting.
+
+The release closes every open hold and creates a new loop version. It ends after `release_minutes`. Then the loop is `stale` until the next release. Devices need a connection to release a loop.
+
+| Code | Meaning |
+| --- | --- |
+| `evidence_incomplete` | A check has no acceptable reading. Refresh the loop. |
+| `not_independent` | Somebody else has to decide. |
+| `stale_version`, `stale_policy` | Refresh, look at the readings again, and decide again. |
+| `policy_missing` | The site has not approved a policy. |
+| `step_up_required` | Sign in again with the second factor. |
+
+## Outages
+
+A fault with a `station_id` stops new sessions on that station (`station_out_of_service`). Running sessions can be ended. The fault's owner returns the asset, or a person who may release loops. A return releases no loop, and a release returns no asset.
+
+## Setup
+
+Apply migration 0016, then give the runtime login:
+
+- SELECT and INSERT on `asset_reading`
+- SELECT, INSERT and UPDATE `(return_event_id)` on `asset_fault`
+- SELECT on `asset_meter`, `loop_policy`, `loop_check`, `release_evidence` and `release_check`
+- EXECUTE on `release_loop(uuid, uuid, bigint, integer, uuid[], uuid, text)`
+
+Grant SELECT on `asset_fault` together with the upgrade. Until then every start fails.
+
+The database owner adds the site's approved configuration:
+
+- `asset_meter`: each meter with its asset, loop, kind and unit
+- `loop_policy` and `loop_check`: a revision for each loop, with a maximum and age for every kind. Add both in one transaction. To change a policy, add the next revision. Earlier ones cannot be edited.
+- An assignment with the relation `release` for each person who may decide
+
+With OpenFGA, create a new store with `python -m app.identity.sync --create-store`, because the model has a new relation. Put its identifiers in the settings and synchronise.
+
+The downgrade is refused once readings, faults or a policy exist. Repair forward, or restore a snapshot.

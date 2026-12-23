@@ -9,7 +9,7 @@ The database enforces both rules when a session starts, whichever code asks. `GE
 | `POST /api/v1/loops/{loop_id}/holds` | Report a hold. Send an `Idempotency-Key`, which becomes `hold_id`. Any chairside device may report one. |
 | `POST /api/v1/loops/{loop_id}/contact` | Renew the writer's lease. Only the designated device can. |
 
-There is no release route. A normal reading, renewed contact or an empty queue never clears a hold. Closing one needs an accepted release event, which arrives with a later feature.
+A normal reading, renewed contact or an empty queue never clears a hold. Only a release does. See [readings and release](../readings/README.md).
 
 ## Contact
 

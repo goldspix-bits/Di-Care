@@ -68,5 +68,6 @@ Apply migration 0009. In addition to the grants described for identity, preview 
 - SELECT and UPDATE `(operator_id)` on `centre_loop` and `centre_station`, which PostgreSQL requires for the guard's shared locks
 - SELECT on `stock_lot` and `service_rate`
 - From migration 0015, SELECT on `loop_hold` and `writer_contact`. Without it, no session can start. See `app/centre/writer/README.md`.
+- From migration 0016, SELECT on `asset_fault`, for the same reason. See `app/centre/readings/README.md`.
 
 The upgrade gives every existing booking a stable `booking_id`. It creates no sessions for them. Commit the file again to add the missing drafts. The downgrade refuses to run once any session exists. Repair forward, or restore a snapshot.
