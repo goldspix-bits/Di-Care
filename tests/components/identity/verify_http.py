@@ -126,6 +126,7 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
         client.headers["x-csrf-token"] = result.json()["csrf"]
         profile = client.get("/api/v1/me").json()
         assert profile["context"] == selected
+        assert profile["person_id"] == AVERY
         assert profile["actions"] == {
             action: True
             for action in (

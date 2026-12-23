@@ -306,6 +306,8 @@ def create_identity_app(
         sessions.current(token(request))
         return {
             "account_id": session.identity.subject,
+            # What an owner of a task is named by. The account is the provider's name.
+            "person_id": str(binding.scope.principal_id) if binding else None,
             "expires_at": session.expires,
             "context": binding.selection if binding else None,
             "actions": actions,

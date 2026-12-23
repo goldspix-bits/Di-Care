@@ -1,0 +1,60 @@
+import type {
+  CheckRequest,
+  CheckResult,
+  CloseTaskRequest,
+  Fault,
+  FaultRequest,
+  KitRecipe,
+  LoopView,
+  ReadingRequest,
+  ReadingResult,
+  ReturnRequest,
+  ShiftReadiness,
+  StationView,
+} from "../generated/client.ts";
+
+export type { Fault, KitRecipe, LoopView, ShiftReadiness, StationView };
+
+export type CentreOperations = {
+  can: (action: string) => boolean;
+  // The signed-in person, offered as an owner.
+  me: string;
+  readStations: () => Promise<{ stations: StationView[] }>;
+  readLoop: (input: { loop_id: string }) => Promise<LoopView>;
+  readOutages: () => Promise<{ faults: Fault[] }>;
+  readKits: () => Promise<{ kits: KitRecipe[] }>;
+  readShift: (input: {
+    service_date: string;
+    shift_code: string;
+    recipe_id: string | null;
+  }) => Promise<ShiftReadiness>;
+  recordReading: (input: {
+    key: string;
+    body: ReadingRequest;
+  }) => Promise<ReadingResult>;
+  openOutage: (input: {
+    asset_id: string;
+    key: string;
+    body: FaultRequest;
+  }) => Promise<unknown>;
+  returnAsset: (input: {
+    fault_id: string;
+    key: string;
+    body: ReturnRequest;
+  }) => Promise<unknown>;
+  recordShiftCheck: (input: {
+    service_date: string;
+    shift_code: string;
+    key: string;
+    body: CheckRequest;
+  }) => Promise<CheckResult>;
+  closeHandoverTask: (input: {
+    task_id: string;
+    key: string;
+    body: CloseTaskRequest;
+  }) => Promise<unknown>;
+  createIdempotencyKey?: () => string;
+  now?: () => number;
+  every?: (milliseconds: number, action: () => void) => () => void;
+  initialServiceDate?: string;
+};

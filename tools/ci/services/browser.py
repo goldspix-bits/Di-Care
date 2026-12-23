@@ -25,6 +25,18 @@ command.upgrade(Config("alembic.ini"), "head")
 password = secrets.token_hex(24)
 admin = create_engine(url)
 day = shift["seed"](admin, "browser_app", "browser_store", password)
+# The meter and the approved policy of the loop. The site's owner enters both.
+METER = "00000000-0000-0000-0000-000000000990"
+with admin.begin() as conn:
+    owner = (shift["A"], shift["SITE"], shift["X"])
+    conn.exec_driver_sql(
+        """INSERT INTO asset_meter VALUES (%s,%s,%s,DEFAULT,%s,%s,'loop',%s,'tds','ppm',1,
+           false)""", (*owner, METER, shift["LOOP"], shift["LOOP"]))
+    conn.exec_driver_sql("INSERT INTO loop_policy VALUES (%s,%s,%s,DEFAULT,%s,%s,1,60)",
+                         (*owner, shift["POLICY"], shift["LOOP"]))
+    conn.exec_driver_sql(
+        "INSERT INTO loop_check VALUES (%s,%s,%s,DEFAULT,%s,1,'tds','ppm',50,30)",
+        (*owner, shift["LOOP"]))
 bindings = [
     dict(subject=person, role="capture",
          scope={**selection, "principal_id": person, "assignment_id": grant})
@@ -53,7 +65,7 @@ class Control(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body.encode())
     def do_GET(self):
-        self.reply(200, json.dumps(dict(day=str(day), roster=shift["roster"](day).decode())))
+        self.reply(200, json.dumps(dict(day=str(day), roster=shift["roster"](day).decode(), meter=METER)))
     def do_POST(self):
         try:
             if self.path in ("/verify", "/verify-billing"):
@@ -192,7 +204,12 @@ def main() -> None:
                 raise
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
-                for name in ("shift-scan.png", "shift-roster.png", "shift-billing.png"):
+                for name in (
+                    "shift-scan.png",
+                    "shift-roster.png",
+                    "shift-billing.png",
+                    "shift-centre.png",
+                ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:
         subprocess.run(

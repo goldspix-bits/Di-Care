@@ -6,4 +6,4 @@ The verified opaque subject is shown as Account ID; no display name is inferred.
 
 Views register with `registerShellViews`. Each `mountRoster(root, operations)` or `mountScan(root, operations)` adapter returns a disposal function. The shell disposes the active view when the session or context changes. A permitted roster adapter receives an authenticated CSV preview operation and a `csrf` getter for the generated client. The getter returns an empty string once the view is closed. `openScan` is present only for a person who may record a use. It closes the roster and opens the scan view for that session, and Back to roster returns to the same session. The older `commit`, `start`, `outcome`, `submit` and `receipt` operations reject as unavailable; views call the generated client instead.
 
-`mountBilling` is optional. Its button appears for a person who may read billing reviews, and comparing a day again needs its own right.
+`mountCentre` and `mountBilling` are optional. The Centre button appears for a person who may read water loops or handovers. The Billing button appears for a person who may read billing reviews, and comparing a day again needs its own right.

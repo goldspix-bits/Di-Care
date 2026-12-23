@@ -1,0 +1,43 @@
+import {
+  closeHandoverTask,
+  openOutage,
+  readKits,
+  readLoop,
+  readOutages,
+  readShift,
+  readStations,
+  recordReading,
+  recordShiftCheck,
+  returnAsset,
+} from "../generated/client.js";
+import { mountCentre } from "./centre.js";
+
+export function mountCentreFromShell(
+  root: HTMLElement,
+  options: { csrf: () => string; can: (action: string) => boolean; me: string },
+): () => void {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const { csrf, can, me } = options;
+  const unmount = mountCentre(root, {
+    can,
+    me,
+    readStations: () => readStations({ signal }),
+    readLoop: (input) => readLoop({ ...input, signal }),
+    readOutages: () => readOutages({ signal }),
+    readKits: () => readKits({ signal }),
+    readShift: (input) => readShift({ ...input, signal }),
+    recordReading: (input) => recordReading({ ...input, csrf: csrf(), signal }),
+    openOutage: (input) => openOutage({ ...input, csrf: csrf(), signal }),
+    returnAsset: ({ body, ...input }) =>
+      returnAsset({ ...input, body, csrf: csrf(), signal }),
+    recordShiftCheck: (input) =>
+      recordShiftCheck({ ...input, csrf: csrf(), signal }),
+    closeHandoverTask: (input) =>
+      closeHandoverTask({ ...input, csrf: csrf(), signal }),
+  });
+  return () => {
+    controller.abort();
+    unmount();
+  };
+}
