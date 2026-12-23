@@ -1,6 +1,6 @@
 # Optional identity service
 
-This is a single-process, online, read-only service for synthetic installations. It serves a separate OpenAPI document at `/api/v1/identity/openapi.json`. Without configuration the identity routes are absent. Approval, clearance and business writes are unavailable.
+This is a single-process, online service for synthetic installations. It serves a separate OpenAPI document at `/api/v1/identity/openapi.json`. Without configuration the identity routes are absent. Approval and clearance are unavailable. Session writes are described in `app/sessions/README.md`.
 
 ## Configuration
 
@@ -35,7 +35,7 @@ Provision the principal's exact issuer and subject, site, optional entity and ex
 
 1. Submit a same-origin form POST to `/api/v1/auth/login`. Repeating this action switches users, invalidates the previous application session and requests fresh login at the provider.
 2. The callback returns a CSRF token. Keep it in memory. GET `/api/v1/me/contexts` lists active choices. POST the exact selected object to `/api/v1/me/context` as JSON with `X-CSRF-Token`. Replace the token with the returned value. The opaque HTTP-only session cookie rotates.
-3. GET `/api/v1/sites/{site_id}?operator_id=…` with the selected site and operator. Include `entity_id` only for entity-specific access. The only fixed role is `capture`, which permits context selection, this site read and roster preview.
+3. GET `/api/v1/sites/{site_id}?operator_id=…` with the selected site and operator. Include `entity_id` only for entity-specific access. The only fixed role is `capture`, which permits context selection, this site read, roster preview and commit, and session capture.
 4. POST `/api/v1/auth/logout` with the current CSRF token. On logout or switch, cancel outstanding reads and discard in-memory results. The server requests cache and storage clearing, expires the application session and does not end unrelated provider sessions. A lost CSRF token requires fresh login.
 
 Session lifetime is limited to 15 minutes or the ID token expiry, whichever comes first. No tokens are persisted in browser storage. A failed authorization lookup cannot fall back to a cached grant.

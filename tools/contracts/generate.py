@@ -6,7 +6,13 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from fastapi import FastAPI, Request
+from sqlalchemy import create_engine
+
+from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
+from app.sessions.routes import session_router
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
@@ -17,9 +23,24 @@ def load_schema(name: str) -> dict[str, Any]:
     return dict(json.loads((CONTRACTS / f"{name}.json").read_text()))
 
 
+def session_document() -> dict[str, Any]:
+    """Describe the routes that exist only when the identity service is configured."""
+
+    def unavailable(request: Request) -> tuple[str, Binding]:
+        raise PermissionError
+
+    described = FastAPI()
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    described.include_router(session_router(access, unavailable, unavailable))
+    return described.openapi()
+
+
 def document() -> dict[str, Any]:
     doc = app.openapi().copy()
-    schemas = dict(doc["components"]["schemas"])
+    sessions = session_document()
+    doc["paths"] = {**doc["paths"], **sessions["paths"]}
+    doc["x-contract-versions"] = {"sessions": SESSIONS_VERSION}
+    schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
     schemas["TenantScope"] = schemas["EventEnvelope"]["properties"]["scope"]
     schemas["ApiError"] = load_schema("errors")
@@ -52,22 +73,95 @@ def document() -> dict[str, Any]:
 
 
 def ts_type(schema: dict[str, Any]) -> str:
+    if "$ref" in schema:
+        return str(schema["$ref"]).rsplit("/", 1)[-1]
+    if "anyOf" in schema:
+        return " | ".join(ts_type(option) for option in schema["anyOf"])
     if "const" in schema:
         return json.dumps(schema["const"])
     if "enum" in schema:
         return " | ".join(json.dumps(value) for value in schema["enum"])
     kind = schema["type"]
     if kind == "array":
-        return f"Array<{ts_type(schema['items'])}>"
+        items = ts_type(schema["items"])
+        return f"Array<{items}>"
     if kind == "object":
         if "properties" not in schema:
+            values = schema.get("additionalProperties")
+            if isinstance(values, dict):
+                return f"Record<string, {ts_type(values)}>"
             return "Record<string, unknown>"
         fields = []
         for name, prop in schema["properties"].items():
             optional = "" if name in schema.get("required", []) else "?"
             fields.append(f"{json.dumps(name)}{optional}: {ts_type(prop)};")
         return "{ " + " ".join(fields) + " }"
-    return {"string": "string", "integer": "number", "boolean": "boolean"}[kind]
+    return {
+        "string": "string",
+        "integer": "number",
+        "boolean": "boolean",
+        "null": "null",
+    }[kind]
+
+
+def json_schema(content: dict[str, Any]) -> dict[str, Any]:
+    return dict(content["content"]["application/json"]["schema"])
+
+
+def ts_operation(path: str, method: str, operation: dict[str, Any]) -> list[str]:
+    """Write one typed call. Header names keep their contract meaning."""
+    headers = {
+        "Idempotency-Key": "key",
+        "If-Match": "version",
+        "X-Roster-SHA256": "checksum",
+    }
+    fields, query, sent = [], [], []
+    target = path
+    for parameter in operation.get("parameters", []):
+        name, place = parameter["name"], parameter["in"]
+        optional = "" if parameter["required"] else "?"
+        if place == "header":
+            field = headers[name]
+            kind = "number" if field == "version" else "string"
+            sent.append(f"{json.dumps(name)}: String(input.{field})")
+        else:
+            field = name
+            kind = ts_type(parameter["schema"])
+            if place == "path":
+                target = target.replace(
+                    "{" + name + "}", "${encodeURIComponent(input." + name + ")}"
+                )
+            else:
+                query.append(name)
+        fields.append(f"{field}{optional}: {kind};")
+    result = ts_type(
+        json_schema(operation["responses"]["201" if method == "post" else "200"])
+    )
+    url = f"`{target}`"
+    if query:
+        pairs = ", ".join(f"{name}: input.{name}" for name in query)
+        url += f" + queryString({{ {pairs} }})"
+    if method == "get":
+        call = f"apiGet<{result}>({url}, input.signal)"
+    else:
+        fields.append("csrf: string;")
+        content = operation["requestBody"]["content"]
+        if "text/csv" in content:
+            fields.append("body: string;")
+            body, media = "input.body", "text/csv"
+        else:
+            fields.append(f"body: {ts_type(json_schema(operation['requestBody']))};")
+            body, media = "JSON.stringify(input.body)", "application/json"
+        call = (
+            f"apiPost<{result}>({url}, input.csrf, {body}, {json.dumps(media)}, "
+            f"input.signal, {{ {', '.join(sent)} }})"
+        )
+    fields.append("signal?: AbortSignal;")
+    return [
+        f"export function {operation['operationId']}(input: {{ {' '.join(fields)} }}): Promise<{result}> {{",
+        f"  return {call};",
+        "}",
+    ]
 
 
 def outputs() -> dict[Path, str]:
@@ -76,6 +170,10 @@ def outputs() -> dict[Path, str]:
     for name, schema in sorted(doc["components"]["schemas"].items()):
         lines.append(f"export type {name} = {ts_type(schema)};")
     for path, item in sorted(doc["paths"].items()):
+        if path.startswith("/api/"):
+            for method, operation in sorted(item.items()):
+                lines.extend(ts_operation(path, method, operation))
+            continue
         operation = item["get"]
         ref = operation["responses"]["200"]["content"]["application/json"]["schema"][
             "$ref"
@@ -93,14 +191,24 @@ def outputs() -> dict[Path, str]:
     lines.extend(
         [
             "export type Context = { operator_id: string; site_id: string; entity_id: string | null };",
-            "export class ApiFailure extends Error { constructor(public status: number) { super(`HTTP ${status}`); } }",
+            "export class ApiFailure extends Error { constructor(public status: number, public detail: ApiError | null = null) { super(`HTTP ${status}`); } }",
+            "async function failure(response: Response): Promise<ApiFailure> {",
+            "  const detail: unknown = await response.json().catch(() => null);",
+            '  const known = typeof detail === "object" && detail !== null && "code" in detail;',
+            "  return new ApiFailure(response.status, known ? (detail as ApiError) : null);",
+            "}",
+            "function queryString(values: Record<string, string | number | null | undefined>): string {",
+            "  const query = new URLSearchParams();",
+            "  for (const [name, value] of Object.entries(values)) if (value !== undefined && value !== null) query.set(name, String(value));",
+            "  return `?${query}`;",
+            "}",
             "export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {",
             '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
-            "  if (!response.ok) throw new ApiFailure(response.status); return response.json() as Promise<T>;",
+            "  if (!response.ok) throw await failure(response); return response.json() as Promise<T>;",
             "}",
-            'export async function apiPost<T>(path: string, csrf: string, body?: string, contentType = "application/json", signal?: AbortSignal): Promise<T> {',
-            '  const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "x-csrf-token": csrf, "content-type": contentType }, body, signal, cache: "no-store" });',
-            "  if (!response.ok) throw new ApiFailure(response.status); return response.status === 204 ? undefined as T : response.json() as Promise<T>;",
+            'export async function apiPost<T>(path: string, csrf: string, body?: string, contentType = "application/json", signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {',
+            '  const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { ...headers, "x-csrf-token": csrf, "content-type": contentType }, body, signal, cache: "no-store" });',
+            "  if (!response.ok) throw await failure(response); return response.status === 204 ? undefined as T : response.json() as Promise<T>;",
             "}",
         ]
     )

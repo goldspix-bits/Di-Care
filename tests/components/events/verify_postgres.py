@@ -22,6 +22,11 @@ from tools.ci.services.identity import (
 )
 
 
+class ContextOnly:
+    def allows(self, binding: Binding, action: str) -> bool:
+        return action == "context.select"
+
+
 class SyntheticEventPolicy(FixedRoles):
     def allows(self, binding: Binding, action: str) -> bool:
         return super().allows(binding, action) or action in {
@@ -148,7 +153,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         read_receipt(access, cover.subject, primary, initial.command_key)
     with denied():
         read_receipt(
-            Access(runtime, "demo", bindings, FixedRoles()),
+            Access(runtime, "demo", bindings, ContextOnly()),
             primary.subject,
             primary,
             initial.command_key,

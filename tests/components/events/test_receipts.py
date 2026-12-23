@@ -52,3 +52,12 @@ def test_invalid_provenance_and_json_are_rejected() -> None:
         replace(COMMAND, occurred_at=COMMAND.occurred_at.replace(tzinfo=None))
     with pytest.raises(ValueError):
         replace(COMMAND, payload={"quantity": float("nan")}).encode()
+
+
+def test_capture_without_a_device_has_neither_device_nor_sequence() -> None:
+    browser = replace(COMMAND, device_id=None, sequence=None)
+    assert browser.encode()[0] != COMMAND.encode()[0]
+    with pytest.raises(ValueError):
+        replace(COMMAND, device_id=None)
+    with pytest.raises(ValueError):
+        replace(COMMAND, sequence=None)

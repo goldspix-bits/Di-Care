@@ -43,7 +43,16 @@ class FixedRoles:
         return role == "capture" and action in {
             "context.select",
             "site.read",
+            "station.read",
+            "events.read",
+            "events.submit",
+            "roster.commit",
             "roster.preview",
+            "roster.read",
+            "session.close_undelivered",
+            "session.read",
+            "session.start",
+            "session.terminate",
         }
 
     def allows(self, binding: Binding, action: str) -> bool:

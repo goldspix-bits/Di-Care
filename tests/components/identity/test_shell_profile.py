@@ -88,5 +88,12 @@ def test_profile_flags_follow_denied_action() -> None:
         assert response.status_code == 200
         assert response.json()["actions"] == {
             "site.read": True,
+            "station.read": True,
             "roster.preview": False,
+            "roster.commit": True,
+            "roster.read": True,
+            "session.read": True,
+            "session.start": True,
+            "session.terminate": True,
+            "session.close_undelivered": True,
         }

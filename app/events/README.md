@@ -1,6 +1,6 @@
 # Synthetic command receipts
 
-`submit` accepts a verified subject, its server-selected assignment, and a command. Call the service with a dedicated PostgreSQL login that cannot bypass row security. The caller supplies the destination and the verified device identity. The service authorizer must allow `events.submit` and `events.read` for their respective actions.
+`submit` accepts a verified subject, its server-selected assignment, and a command. Call the service with a dedicated PostgreSQL login that cannot bypass row security. The caller supplies the destination and the verified device identity. Capture without an enrolled device leaves both the device and its sequence empty. The service authorizer must allow `events.submit` and `events.read` for their respective actions.
 
 The command key is unique within an operator. Identical requests in the same principal, site, and entity scope return the original event reference and acceptance time. Reusing the key with changed fields or reusing an operator's device sequence fails. A trusted domain operation can write through the same transaction as a new capture. Observation, receipt, audit, and outbox writes commit together.
 

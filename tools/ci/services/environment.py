@@ -194,6 +194,9 @@ def main() -> None:
         catalogue_checks = (
             ROOT / "tests/components/catalogue/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        session_checks = (
+            ROOT / "tests/components/sessions/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -216,6 +219,8 @@ pricing = {{"__name__": "pricing_check"}}
 exec(compile({pricing_checks!r}, "pricing_postgres.py", "exec"), pricing)
 catalogue = {{"__name__": "catalogue_check"}}
 exec(compile({catalogue_checks!r}, "catalogue_postgres.py", "exec"), catalogue)
+sessions = {{"__name__": "sessions_check"}}
+exec(compile({session_checks!r}, "sessions_postgres.py", "exec"), sessions)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -251,14 +256,80 @@ command.downgrade(cfg, "0007")
 command.upgrade(cfg, "0008")
 catalogue["verify"](admin, runtime)
 runtime.dispose()
+def bookings():
+    with admin.connect() as conn:
+        return conn.exec_driver_sql("SELECT booking_id, fingerprint FROM external_booking ORDER BY 1").all()
+def raw_bookings():
+    with admin.connect() as conn:
+        return conn.exec_driver_sql("SELECT operator_id, site_id, entity_id, source, source_booking_id, fingerprint FROM external_booking ORDER BY 1,2,3,4,5").all()
+original = raw_bookings()
+command.upgrade(cfg, "0009")
+identities = bookings()
+assert len(identities) == len(original) == len({{row[0] for row in identities}}) > 0
+command.downgrade(cfg, "0008")
+assert raw_bookings() == original
+command.upgrade(cfg, "0009")
+assert bookings() == identities and raw_bookings() == original
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+sessions["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0008")
+except Exception as error:
+    assert "Sessions exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased accepted sessions")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0009"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='care_session'::regclass").scalar_one()
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
-print("Verified scoped roster previews, start guard, command receipts and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard, command receipts, session outcomes and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
+        # Restore the finished journey elsewhere and compare every business row.
+        compose(
+            "exec",
+            "-T",
+            "postgres",
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            "pg_dump -U demo -Fc scope_roster | pg_restore -U demo -e -d scope_roster_restore",
+        )
+        compose(
+            "exec",
+            "-T",
+            "api",
+            "python",
+            "-",
+            input_text=(ROOT / "tests/components/sessions/verify_restore.py").read_text(
+                encoding="utf-8"
+            ),
+        )
         http_checks = (ROOT / "tests/components/identity/verify_http.py").read_text(
             encoding="utf-8"
         )
         compose("exec", "-T", "api", "python", "-", input_text=http_checks)
+        session_http = (ROOT / "tests/components/sessions/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        compose(
+            "exec",
+            "-T",
+            "api",
+            "python",
+            "-",
+            input_text=f"""
+identity = {{"__name__": "identity_http"}}
+exec(compile({http_checks!r}, "identity_http.py", "exec"), identity)
+sessions = {{"__name__": "sessions_http"}}
+exec(compile({session_http!r}, "sessions_http.py", "exec"), sessions)
+sessions["main"](identity["login"], "scope_roster")
+""",
+        )
         for _ in range(2):
             # Seeding must not recreate the healthy API or change its published port.
             compose("run", "--no-deps", "--build", "--rm", "seed")
