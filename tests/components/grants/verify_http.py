@@ -8,10 +8,14 @@ import json
 import os
 import secrets
 import struct
+import subprocess
+import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from html.parser import HTMLParser
+from pathlib import Path
 from threading import Thread
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -97,7 +101,7 @@ def main(identity: dict[str, Any], seeds: dict[str, Any]) -> None:
     from app.identity.oidc import Settings, StepUp
     from app.identity.relationships import RelationshipPolicy, connect
     from app.identity.routes import create_identity_app
-    from app.identity.sync import create_store, synchronize
+    from app.identity.sync import SyncFailed, create_store, synchronize
 
     class Approver(FixedRoles):
         """No role may approve anything yet, so the proof brings its own."""
@@ -147,6 +151,19 @@ def main(identity: dict[str, Any], seeds: dict[str, Any]) -> None:
     def sync() -> None:
         assert synchronize(admin, client, relationships) == 0
 
+    def operator_sync() -> str:
+        """The documented command, with the settings that operators write."""
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "identity.json"
+            config.write_text(settings.model_dump_json(), encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, "-m", "app.identity.sync"],
+                env={**os.environ, "DI_CARE_IDENTITY_CONFIG": str(config)},
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+
     try:
         policy = RelationshipPolicy(relationships, roles=Approver())
         with (
@@ -155,6 +172,19 @@ def main(identity: dict[str, Any], seeds: dict[str, Any]) -> None:
             browser(identity) as cover,
         ):
             exercise(identity, admin, client, settings, sync, nurse, cover)
+        assert operator_sync() == "Relationships match the assignments.\n"
+        # The wrong, empty database must not wipe the store.
+        empty = create_engine(source)
+        try:
+            synchronize(empty, client, relationships)
+        except SyncFailed as error:
+            assert "Nothing was changed" in str(error)
+        else:
+            raise AssertionError("An empty database emptied the store")
+        finally:
+            empty.dispose()
+        kept = client.post(f"{FGA}/stores/{relationships.store}/read", json={})
+        assert len(kept.json()["tuples"]) > 0
         # The same installation without its relationship service.
         lost = settings.model_copy(
             update={
