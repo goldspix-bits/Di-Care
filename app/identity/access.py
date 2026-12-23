@@ -84,9 +84,13 @@ _ROLES = {
             "events.read",
             "events.submit",
             "finance.compare",
+            "finance.expense.export",
+            "finance.expense.read",
+            "finance.expense.request",
             "finance.invoice.import",
             "finance.rate.read",
             "finance.review.read",
+            "job.run",
             "site.read",
         }
     ),
@@ -117,6 +121,17 @@ _ROLES = {
             "variance.read",
         }
     ),
+    # Decides on expenses. Neither enters nor exports them.
+    "approver": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "finance.expense.decide",
+            "finance.expense.read",
+            "site.read",
+        }
+    ),
     "manager": frozenset(
         {
             "context.select",
@@ -141,7 +156,9 @@ _ROLES = {
 
 
 # Actions that also need a fresh second factor.
-PRIVILEGED = frozenset({"loop.release", "stock.adjustment.decide"})
+PRIVILEGED = frozenset(
+    {"finance.expense.decide", "loop.release", "stock.adjustment.decide"}
+)
 
 
 class FixedRoles:

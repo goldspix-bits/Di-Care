@@ -240,6 +240,10 @@ def main() -> None:
         decision_checks = (
             ROOT / "tests/components/decisions/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        expense_checks = (
+            ROOT / "tests/components/expenses/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -288,6 +292,11 @@ replay = {{"__name__": "replay_check"}}
 exec(compile({replay_checks!r}, "replay_postgres.py", "exec"), replay)
 decisions = {{"__name__": "decision_check"}}
 exec(compile({decision_checks!r}, "decision_postgres.py", "exec"), decisions)
+double = types.ModuleType("tests.doubles.receiver")
+sys.modules[double.__name__] = double
+exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
+expenses = {{"__name__": "expense_check"}}
+exec(compile({expense_checks!r}, "expense_postgres.py", "exec"), expenses)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -564,6 +573,23 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0021"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='adjustment'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0022")
+command.downgrade(cfg, "0021")
+command.upgrade(cfg, "0022")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+expenses["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0021")
+except Exception as error:
+    assert "Expenses exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased expenses")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0022"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='expense'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
@@ -616,6 +642,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         decision_http = (ROOT / "tests/components/decisions/verify_http.py").read_text(
             encoding="utf-8"
         )
+        expense_http = (ROOT / "tests/components/expenses/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
             encoding="utf-8"
         )
@@ -664,7 +693,9 @@ metrics = {{"__name__": "metric_http"}}
 exec(compile({metric_http!r}, "metric_http.py", "exec"), metrics)
 comparison = {{"__name__": "comparison_http"}}
 exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
-sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
+expenses = {{"__name__": "expense_http"}}
+exec(compile({expense_http!r}, "expense_http.py", "exec"), expenses)
+sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], expenses["exercise"], managed=(metrics["exercise"], summary["exercise"]))
 """,
         )
         # Work one whole shift on a database that no other proof has touched.

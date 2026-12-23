@@ -239,6 +239,12 @@ def test_the_accepted_actions_are_exactly_the_privileged_ones() -> None:
     # One role for each decision, and neither records its own evidence.
     assert {
         role: PRIVILEGED & held for role, held in _ROLES.items() if PRIVILEGED & held
-    } == {"release": {"loop.release"}, "checker": {"stock.adjustment.decide"}}
+    } == {
+        "release": {"loop.release"},
+        "checker": {"stock.adjustment.decide"},
+        "approver": {"finance.expense.decide"},
+    }
     assert not _ROLES["release"] & {"reading.record", "loop.hold", "loop.contact"}
     assert not _ROLES["checker"] & {"stock.count", "stock.adjustment.request"}
+    entered = {"finance.expense.request", "finance.expense.export"}
+    assert not _ROLES["approver"] & entered
