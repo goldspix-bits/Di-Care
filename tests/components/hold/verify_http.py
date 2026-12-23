@@ -67,7 +67,9 @@ def exercise(
     assert release.status_code == 404
 
     choose("blair", SECOND)
-    assert "held" not in shown().values()
+    # The same loop identifiers exist here. An earlier proof holds another loop.
+    there = shown()
+    assert (there[LOOP], there[OTHER_LOOP]) == ("released", "released"), there
     assert contact(sequence=102).json()["code"] == "writer_not_designated"
     assert hold(str(uuid4()), str(uuid4())).json()["code"] == "unknown_loop"
     print("Verified loop holds and writer contact over HTTP.")
