@@ -336,6 +336,24 @@ def verify(admin: Engine, runtime: Engine) -> None:
             """).scalar_one()
             == 0
         )
+    # The total and the listed cases describe the same moment.
+    pending = True
+
+    def inject(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        nonlocal pending
+        if pending and "FROM public.variance_case" in statement:
+            pending = False
+            with ThreadPoolExecutor(1) as other:
+                body = request(race=("4", 1, None))
+                other.submit(count, body).result(timeout=20)
+
+    event.listen(runtime, "after_cursor_execute", inject)
+    try:
+        page = read_cases(access, primary.subject, primary, limit=200)
+    finally:
+        event.remove(runtime, "after_cursor_execute", inject)
+    assert not pending and page.open_cases == len(page.cases), page.open_cases
+    assert read_cases(access, other_operator.subject, other_operator).open_cases == 0
     print(
         "Verified stock counts, frozen cutoffs, variance reasons, races and isolation."
     )
