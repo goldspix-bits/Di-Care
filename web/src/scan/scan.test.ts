@@ -187,3 +187,14 @@ test("a session with a recorded use shows it and takes no second one", async () 
   await scan("data-scan-serial-input", "DZ-1");
   assert.equal(find("data-scan-submit").disabled, true);
 });
+
+test("the keyboard focus survives a redraw", async () => {
+  const { find, page } = setup();
+  await settle();
+  find("data-scan-capture-mode").focus();
+  find("data-scan-capture-mode").value = "manual";
+  find("data-scan-capture-mode").dispatchEvent({ type: "change" });
+  assert.ok(
+    page.ownerDocument.activeElement === find("data-scan-capture-mode"),
+  );
+});
