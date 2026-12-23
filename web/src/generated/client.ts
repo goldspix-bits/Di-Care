@@ -467,7 +467,7 @@ export type StationView = {
   loop_id: string;
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
-  out_of_service: boolean;
+  out_of_service?: boolean;
 };
 export type Summary = {
   site_code: string;

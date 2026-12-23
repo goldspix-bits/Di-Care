@@ -3179,6 +3179,7 @@
             "type": "integer"
           },
           "out_of_service": {
+            "default": false,
             "title": "Out Of Service",
             "type": "boolean"
           },
@@ -3202,8 +3203,7 @@
           "station_id",
           "loop_id",
           "loop_version",
-          "readiness",
-          "out_of_service"
+          "readiness"
         ],
         "title": "StationView",
         "type": "object"

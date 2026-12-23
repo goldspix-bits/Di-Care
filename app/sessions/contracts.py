@@ -176,7 +176,7 @@ class StationView(Model):
     loop_id: UUID
     loop_version: int
     readiness: Readiness
-    out_of_service: bool
+    out_of_service: bool = False
 
 
 class StationList(Model):
