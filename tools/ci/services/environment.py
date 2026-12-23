@@ -596,6 +596,10 @@ else:
         wait_for_readiness(api, 200)
         compose("exec", "-T", "api", "python", "-", input_text=verification)
         print("Verified dependency outage and recovery for the Compose stack.")
+        # Last, because it stops this stack. Every earlier proof left its rows here.
+        from tools.ci.services import recovery
+
+        recovery.verify(project, "scope_roster")
     finally:
         compose(
             "--profile",
