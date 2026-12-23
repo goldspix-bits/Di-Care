@@ -6,6 +6,7 @@ import {
   type Preview,
   type RowError,
 } from "./contract.js";
+import { keepFocus } from "../shell/focus.js";
 import type {
   LotView,
   OpenedSupply,
@@ -272,6 +273,7 @@ export function mountRoster(
   const doc = root.ownerDocument;
   const controller = new AbortController();
   const { signal } = controller;
+  const focusKept = keepFocus(root);
   const nextKey = operations.createIdempotencyKey ?? defaultKeyGen();
   const nowIso = operations.now ?? (() => new Date().toISOString());
 
@@ -1414,7 +1416,7 @@ export function mountRoster(
     grid.appendChild(leftCol);
     grid.appendChild(rightCol);
     shell.appendChild(grid);
-    root.replaceChildren(style, shell);
+    focusKept(() => root.replaceChildren(style, shell));
   }
 
   render();

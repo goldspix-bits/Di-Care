@@ -67,6 +67,19 @@ export class FakeElement {
     return this.attributes.get(name) ?? null;
   }
 
+  getAttributeNames(): string[] {
+    return [...this.attributes.keys()];
+  }
+
+  contains(other: FakeElement): boolean {
+    return (
+      other === this ||
+      this.children.some(
+        (child) => child instanceof FakeElement && child.contains(other),
+      )
+    );
+  }
+
   appendChild<T extends FakeElement | FakeNode>(child: T): T {
     child.parentNode = this;
     this.children.push(child);
