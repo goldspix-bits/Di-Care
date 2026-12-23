@@ -47,6 +47,8 @@ _ROLES = {
             "events.submit",
             "loop.contact",
             "loop.hold",
+            "loop.read",
+            "reading.record",
             "roster.commit",
             "roster.preview",
             "roster.read",
@@ -74,6 +76,18 @@ _ROLES = {
             "site.read",
         }
     ),
+    # Decides on a loop. Records nothing, so that evidence stays independent.
+    "release": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "loop.read",
+            "loop.release",
+            "site.read",
+            "station.read",
+        }
+    ),
     "manager": frozenset(
         {
             "context.select",
@@ -89,7 +103,7 @@ _ROLES = {
 }
 
 
-# Actions that also need a fresh second factor. No role holds one of them yet.
+# Actions that also need a fresh second factor.
 PRIVILEGED = frozenset({"loop.release", "stock.adjustment.decide"})
 
 
