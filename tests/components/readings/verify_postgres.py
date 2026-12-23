@@ -23,6 +23,7 @@ from app.sessions.service import commit_roster, read_roster, start_session
 from tools.ci.services.identity import (
     AVERY,
     BLAIR,
+    COVER,
     PRIMARY,
     SECOND,
     SITE,
@@ -150,13 +151,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
     releaser = bound(replace(lead, assignment_id=LEAD), "release")
     own = bound(replace(PRIMARY, assignment_id=LEAD_AVERY), "release")
     cover = bound(replace(lead, assignment_id=LEAD_COVER), "release")
+    # Blair also covers for Avery at the chairside.
+    helper = bound(COVER, "capture")
     # The configuration says release, but the assignment does not.
     pretender = bound(PRIMARY, "release")
     abroad, site_only = bound(SECOND, "capture"), bound(SITE_ONLY, "capture")
     access = Access(
         runtime,
         "demo",
-        (nurse, releaser, own, cover, pretender, abroad, site_only),
+        (nurse, helper, releaser, own, cover, pretender, abroad, site_only),
         FixedRoles(),
     )
 
@@ -397,6 +400,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         conn.execute(CALL, dict(event=reported, loop=LOOP, proof=good))
     with denied("DC016"), scoped_transaction(runtime, releaser.scope) as conn:
         conn.execute(CALL, dict(event=reported, loop=LOOP, proof=good))
+    # A spent proof for one loop does not open another in the same command.
+    with denied("DC016"), scoped_transaction(runtime, releaser.scope) as conn:
+        conn.execute(CALL, dict(event=key, loop=OTHER_LOOP, proof=good))
     for other in (abroad, site_only):
         with scoped_transaction(runtime, other.scope) as conn:
             for table in ("asset_reading", "release_evidence", "loop_policy"):
@@ -419,9 +425,45 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert sorted(results) == ["True", "stale_version"], results
     begin()
 
+    # Without a hold, a release still needs recent readings from somebody else.
+    contact(4)
+    old = (read("9", ago=40), read("0", CHLORINE, ago=40))
+    refused("evidence_incomplete", lambda: release(*old, revision=2))
+    evidence = (read("9"), read("0", CHLORINE))
+    refused("not_independent", lambda: release(*evidence, revision=2, by=cover))
+    evidence = (read("9", by=helper), read("0", CHLORINE, by=helper))
+    # Blair read these while covering for Avery, so neither can release on them.
+    for by in (own, releaser):
+        refused("not_independent", lambda b=by: release(*evidence, revision=2, by=b))  # type: ignore[misc]
+    # Nor can the person who reported the hold, even with somebody else's readings.
+    record_hold(
+        access, helper.subject, helper, uuid4(), LOOP,
+        HoldRequest(
+            device_id=WRITER, observed_at=datetime.now(UTC), policy_version="lab-1",
+            kind="tds", value="61", unit="ppm", limit="50",
+        ),
+    )  # fmt: skip
+    evidence = (read("9"), read("0", CHLORINE))
+    refused("not_independent", lambda: release(*evidence, revision=2))
+    # Even an unclear reading waits for its loop, so a release cannot miss it.
+    with ThreadPoolExecutor(1) as pool:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "SELECT 1 FROM centre_loop" + AT + " FOR UPDATE", (*OWNER, LOOP)
+            )
+            waiting = pool.submit(read, "12", unit="mg/l")
+            until(admin, 1)
+        waiting.result(10)
+
+    owner_sql(
+        "UPDATE loop_hold SET release_event_id=%s"
+        " WHERE loop_id=%s AND release_event_id IS NULL",
+        key, LOOP,
+    )  # fmt: skip
+
     # A reading over the limit that waits ahead of a release wins.
     evidence = (read("9"), read("0", CHLORINE))
-    contact(4)
+    contact(5)
     with ThreadPoolExecutor(2) as pool:
         with admin.begin() as conn:
             conn.exec_driver_sql(
