@@ -1,0 +1,176 @@
+import type { ApiError, SerialView } from "../generated/client.ts";
+
+function isApiFailureLike(
+  value: unknown,
+): value is { status: number; detail: ApiError | null } {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    "status" in value &&
+    typeof (value as { status?: unknown }).status === "number"
+  );
+}
+
+export function normalizeCode(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export function isByoComplete(check: {
+  serial_matches: boolean;
+  model_matches: boolean;
+  not_expired: boolean;
+}): boolean {
+  return check.serial_matches && check.model_matches && check.not_expired;
+}
+
+export function serialHardStopReason(serial: SerialView): string | null {
+  if (serial.state !== "AVAILABLE") {
+    return `Serial is ${serial.state} — cannot be used.`;
+  }
+  if (serial.in_use) {
+    return "Serial is currently in use by another running session.";
+  }
+  if (serial.uses >= serial.max_uses) {
+    return `Uses exhausted (${serial.uses}/${serial.max_uses}) — cannot be used again.`;
+  }
+  return null;
+}
+
+const HARD_STOP_CODES = new Set([
+  "wrong_patient",
+  "uses_exhausted",
+  "serial_unavailable",
+  "serial_in_use",
+  "lot_expired",
+  "lot_expiry_unknown",
+  "use_already_recorded",
+  "session_not_started",
+  "session_not_delivered",
+]);
+
+export function formatStockError(err: unknown): {
+  message: string;
+  retryable: "same_key" | "refresh" | "never";
+  code: string | null;
+  hardStop: boolean;
+} {
+  if (isApiFailureLike(err)) {
+    const detail: ApiError | null = err.detail ?? null;
+    const code = detail?.code ?? null;
+    if (code === "wrong_patient") {
+      return {
+        message:
+          "HARD STOP: Dialyzer belongs to another patient. Take a different unit.",
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (code === "lot_expired" || code === "lot_expiry_unknown") {
+      const fields = detail?.fields?.join(", ") || "serial or lot";
+      return {
+        message: `HARD STOP: ${code} (${fields}). Do not retry this unit/lot.`,
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (code === "uses_exhausted" || code === "serial_unavailable") {
+      return {
+        message: `HARD STOP: ${code}. This unit may not be used again.`,
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (code === "serial_in_use") {
+      return {
+        message:
+          "HARD STOP: Another running session currently holds this unit.",
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (code === "use_already_recorded") {
+      return {
+        message:
+          "A dialyzer use is already recorded for this session. Loading recorded use…",
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (code === "serial_changed" || code === "stale_version") {
+      return {
+        message: `${code}: Refresh serial and session versions before submitting.`,
+        retryable: "refresh",
+        code,
+        hardStop: false,
+      };
+    }
+    if (code === "byo_check_required" || code === "byo_check_not_applicable") {
+      return {
+        message: `BYO verification mismatch (${code}). Check serial owner.`,
+        retryable: "never",
+        code,
+        hardStop: false,
+      };
+    }
+    if (
+      code === "substitution_required" ||
+      code === "invalid_substitution" ||
+      code === "serial_required" ||
+      code === "unknown_serial" ||
+      code === "unknown_lot" ||
+      code === "unknown_recipe" ||
+      code === "after_session_end" ||
+      code === "reversed_times" ||
+      code === "time_in_future"
+    ) {
+      return {
+        message: `Validation failed (${code}).`,
+        retryable: "never",
+        code,
+        hardStop: false,
+      };
+    }
+    if (code && HARD_STOP_CODES.has(code)) {
+      return {
+        message: `HARD STOP: ${code}.`,
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (err.status === 403 || err.status === 404) {
+      return {
+        message:
+          err.status === 403
+            ? "Permission denied in current scope."
+            : "Not found in current scope.",
+        retryable: "never",
+        code,
+        hardStop: false,
+      };
+    }
+    return {
+      message: code
+        ? `Request failed (${err.status}: ${code}).`
+        : `Request failed (HTTP ${err.status}).`,
+      retryable: detail?.retry === "after_refresh" ? "refresh" : "same_key",
+      code,
+      hardStop: false,
+    };
+  }
+  const msg = err instanceof Error ? err.message : "Network timeout";
+  return {
+    message: `${msg}. Retry with the same Idempotency-Key or check receipt.`,
+    retryable: "same_key",
+    code: null,
+    hardStop: false,
+  };
+}
