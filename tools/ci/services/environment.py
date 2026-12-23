@@ -459,6 +459,18 @@ exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
 sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
 """,
         )
+        # Work one whole shift on a database that no other proof has touched.
+        journey = (("identity", "identity/verify_http"), ("sessions", "sessions/verify_http"),
+                   ("seed", "journey/seed"), ("totals", "journey/totals"),
+                   ("journey", "journey/verify_http"))  # fmt: skip
+        script = ""
+        for name, file in journey:
+            code = (ROOT / f"tests/components/{file}.py").read_text(encoding="utf-8")
+            script += f'{name} = {{"__name__": "{name}_shift"}}\n'
+            script += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
+        script += """journey["main"](
+            identity["login"], sessions["serve"], seed, totals["verify"])"""
+        compose("exec", "-T", "api", "python", "-", input_text=script)
         for _ in range(2):
             # Seeding must not recreate the healthy API or change its published port.
             compose("run", "--no-deps", "--build", "--rm", "seed")

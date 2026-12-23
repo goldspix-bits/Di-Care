@@ -11,34 +11,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
-# The runtime login's grants, as listed in the sessions, stock issue, counts, comparison and metrics READMEs.
-RUNTIME_GRANTS = """
-    GRANT SELECT, INSERT ON external_booking, care_session, session_event,
-        service_disposition, command_receipt TO scope_reader;
-    GRANT INSERT ON event_audit, event_outbox TO scope_reader;
-    GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO scope_reader;
-    GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO scope_reader;
-    GRANT SELECT ON stock_lot, stock_item, kit_recipe, recipe_component,
-        service_rate TO scope_reader;
-    GRANT SELECT, INSERT ON serial_use, actual_component, stock_movement TO scope_reader;
-    GRANT SELECT, UPDATE (state, version) ON serial_unit TO scope_reader;
-    GRANT SELECT, INSERT ON count_snapshot, snapshot_movement, count_line, variance_case,
-        variance_reason, invoice_fact, comparison_case,
-        metric_run, metric_member, metric_value TO scope_reader;
-"""
-# One synthetic station with a current release in every active scope.
-RELEASED_STATION = """
-    INSERT INTO centre_loop (operator_id, site_id, entity_id, loop_id, version, status,
-        policy_id, released_at, release_until, confirmed_version, confirmed_at, confirmed_until)
-    SELECT DISTINCT operator_id, site_id, entity_id,
-        '00000000-0000-0000-0000-000000000386'::uuid, 1, 'released',
-        '00000000-0000-0000-0000-000000000387'::uuid, now(), now() + interval '1 hour',
-        1, now(), now() + interval '1 hour'
-    FROM assignment;
-    INSERT INTO centre_station (operator_id, site_id, entity_id, station_id, loop_id)
-    SELECT operator_id, site_id, entity_id,
-        '00000000-0000-0000-0000-000000000385'::uuid, loop_id
-    FROM centre_loop;
+# Serve the synthetic shift from a new database, which only this process prepares.
+SERVER = """
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE browser_journey")
+url = source.set(database="browser_journey")
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+from alembic import command
+from alembic.config import Config
+command.upgrade(Config("alembic.ini"), "head")
+password = secrets.token_hex(24)
+shift["seed"](create_engine(url), "browser_app", "browser_store", password)
+bindings = [
+    dict(subject=person, role="capture",
+         scope={**selection, "principal_id": person, "assignment_id": grant})
+    for selection, person, grant in (
+        (PRIMARY, AVERY, GRANT), (SITE_ONLY, AVERY, SITE_GRANT), (SECOND, BLAIR, GRANT))
+]
+Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
+    origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
+    bindings=bindings)))
+os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
+os.environ["IDENTITY_DATABASE_URL"] = url.set(
+    username="browser_app", password=password).render_as_string(hide_password=False)
+from app.main import app
+uvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)
 """
 
 
@@ -65,21 +64,15 @@ def main() -> None:
         run("docker", "build", "-f", "web/Dockerfile", "-t", project, ".")
         run("npm.cmd" if os.name == "nt" else "npm", "run", "build", "--prefix", "web")
         run(*compose, "up", "--build", "--wait", "--wait-timeout", "180")
-        identity = (ROOT / "tools/ci/services/identity.py").read_text(encoding="utf-8")
-        run(*compose, "exec", "-T", "api", "python", "-", "upgrade", input=identity)
         api = run(*compose, "ps", "-q", "api", capture_output=True).stdout.strip()
         assert api
         source = (ROOT / "tests/components/identity/verify_http.py").read_text(
             encoding="utf-8"
         )
         source = source[: source.index("def main() -> None:")]
-        source += (
-            """\nsource = make_url(os.environ["DATABASE_URL"])\nurl = source.set(database="scope_upgrade")\nos.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)\nfrom alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config("alembic.ini"), "0013")\nadmin = create_engine(url)\npassword = secrets.token_hex(24)\nwith admin.begin() as conn:\n    conn.exec_driver_sql("""
-            + repr(RUNTIME_GRANTS)
-            + """)\n    conn.exec_driver_sql("""
-            + repr(RELEASED_STATION)
-            + """)\n    conn.exec_driver_sql("UPDATE principal SET issuer=%s", (ISSUER,))\n    conn.exec_driver_sql(f"CREATE ROLE scope_http LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}' IN ROLE scope_reader")\nbindings = [dict(subject=person, role="capture", scope={**selection, "principal_id": person, "assignment_id": grant}) for selection, person, grant in ((PRIMARY, AVERY, GRANT), (SITE_ONLY, AVERY, SITE_GRANT), (SECOND, BLAIR, GRANT))]\nPath("/tmp/browser-identity.json").write_text(json.dumps(dict(origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True, bindings=bindings)))\nos.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"\nos.environ["IDENTITY_DATABASE_URL"] = url.set(username="scope_http", password=password).render_as_string(hide_password=False)\nfrom app.main import app\nuvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)\n"""
-        )
+        seed = (ROOT / "tests/components/journey/seed.py").read_text(encoding="utf-8")
+        source += 'shift = {"__name__": "shift_seed"}\n'
+        source += f'exec(compile({seed!r}, "seed.py", "exec"), shift)\n' + SERVER
         with tempfile.TemporaryDirectory(prefix="di-browser-") as folder:
             script = Path(folder) / "server.py"
             script.write_text(source, encoding="utf-8")
