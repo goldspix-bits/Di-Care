@@ -371,6 +371,105 @@
         "title": "CasePage",
         "type": "object"
       },
+      "Check": {
+        "additionalProperties": false,
+        "description": "One reading that the site's policy asks for, with the last one received.",
+        "properties": {
+          "captured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_age_minutes": {
+            "title": "Max Age Minutes",
+            "type": "integer"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "reading_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Id"
+          },
+          "reading_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Unit"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wrong_unit",
+                  "counter_reset",
+                  "future"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kind",
+          "unit",
+          "maximum",
+          "max_age_minutes",
+          "reading_id",
+          "value",
+          "reading_unit",
+          "captured_at",
+          "review"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "CommandReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -1012,6 +1111,146 @@
         "title": "Exposure",
         "type": "object"
       },
+      "Fault": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "fault_id": {
+            "format": "uuid",
+            "title": "Fault Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Id"
+          }
+        },
+        "required": [
+          "fault_id",
+          "asset_id",
+          "station_id",
+          "reason",
+          "owner_id",
+          "due_at",
+          "opened_at"
+        ],
+        "title": "Fault",
+        "type": "object"
+      },
+      "FaultList": {
+        "additionalProperties": false,
+        "description": "Every open fault in the scope, the first one due first.",
+        "properties": {
+          "faults": {
+            "items": {
+              "$ref": "#/components/schemas/Fault"
+            },
+            "title": "Faults",
+            "type": "array"
+          }
+        },
+        "required": [
+          "faults"
+        ],
+        "title": "FaultList",
+        "type": "object"
+      },
+      "FaultRequest": {
+        "additionalProperties": false,
+        "description": "Name the station if the fault takes one out of use. New sessions stop there.\n\n`owner_id` is the person who gets it back in service, and `due_at` when.",
+        "properties": {
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Id"
+          }
+        },
+        "required": [
+          "observed_at",
+          "reason",
+          "owner_id",
+          "due_at"
+        ],
+        "title": "FaultRequest",
+        "type": "object"
+      },
+      "FaultResult": {
+        "additionalProperties": false,
+        "properties": {
+          "fault_id": {
+            "format": "uuid",
+            "title": "Fault Id",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "fault_id"
+        ],
+        "title": "FaultResult",
+        "type": "object"
+      },
       "FinishRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1523,6 +1762,72 @@
         "title": "KitRecipe",
         "type": "object"
       },
+      "LoopView": {
+        "additionalProperties": false,
+        "description": "Everything a person needs to decide. The release checks it all again.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/OpenHold"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "loop_id": {
+            "format": "uuid",
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "loop_version": {
+            "title": "Loop Version",
+            "type": "integer"
+          },
+          "policy_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Revision"
+          },
+          "readiness": {
+            "enum": [
+              "released",
+              "held",
+              "stale",
+              "unknown"
+            ],
+            "title": "Readiness",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id",
+          "loop_version",
+          "readiness",
+          "policy_revision",
+          "checked_at",
+          "holds",
+          "checks"
+        ],
+        "title": "LoopView",
+        "type": "object"
+      },
       "LotList": {
         "additionalProperties": false,
         "properties": {
@@ -1821,6 +2126,32 @@
         "title": "Movement",
         "type": "object"
       },
+      "OpenHold": {
+        "additionalProperties": false,
+        "properties": {
+          "hold_id": {
+            "format": "uuid",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hold_id",
+          "policy_version",
+          "opened_at"
+        ],
+        "title": "OpenHold",
+        "type": "object"
+      },
       "OpenedSupply": {
         "additionalProperties": false,
         "description": "A supply opened for care that was not delivered, in the item's base unit.",
@@ -1958,6 +2289,173 @@
           "quantity"
         ],
         "title": "PlannedComponent",
+        "type": "object"
+      },
+      "ReadingRequest": {
+        "additionalProperties": false,
+        "description": "The value as it was shown, in the unit that was shown. Never convert it.",
+        "properties": {
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "meter_id": {
+            "format": "uuid",
+            "title": "Meter Id",
+            "type": "string"
+          },
+          "unit": {
+            "pattern": "^[A-Za-z0-9%/._-]{1,16}$",
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "meter_id",
+          "value",
+          "unit",
+          "captured_at"
+        ],
+        "title": "ReadingRequest",
+        "type": "object"
+      },
+      "ReadingResult": {
+        "additionalProperties": false,
+        "description": "`review` says why the value cannot be used. `held` means that it stops the loop.",
+        "properties": {
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "reading_id": {
+            "format": "uuid",
+            "title": "Reading Id",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wrong_unit",
+                  "counter_reset",
+                  "future"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review"
+          }
+        },
+        "required": [
+          "receipt",
+          "reading_id",
+          "review",
+          "held"
+        ],
+        "title": "ReadingResult",
+        "type": "object"
+      },
+      "ReleaseRequest": {
+        "additionalProperties": false,
+        "description": "Name one reading for each check, and a proof for `loop.release` on this loop.",
+        "properties": {
+          "policy_revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Policy Revision",
+            "type": "integer"
+          },
+          "proof_id": {
+            "format": "uuid",
+            "title": "Proof Id",
+            "type": "string"
+          },
+          "readings": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Readings",
+            "type": "array"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "released_at": {
+            "format": "date-time",
+            "title": "Released At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "released_at",
+          "policy_revision",
+          "readings",
+          "proof_id",
+          "reason"
+        ],
+        "title": "ReleaseRequest",
+        "type": "object"
+      },
+      "ReleaseResult": {
+        "additionalProperties": false,
+        "properties": {
+          "loop_id": {
+            "format": "uuid",
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "loop_version": {
+            "title": "Loop Version",
+            "type": "integer"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "valid_until": {
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt",
+          "loop_id",
+          "loop_version",
+          "valid_until"
+        ],
+        "title": "ReleaseResult",
+        "type": "object"
+      },
+      "ReturnRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "returned_at": {
+            "format": "date-time",
+            "title": "Returned At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "returned_at"
+        ],
+        "title": "ReturnRequest",
         "type": "object"
       },
       "Review": {
@@ -2669,6 +3167,7 @@
       },
       "StationView": {
         "additionalProperties": false,
+        "description": "A start needs a released loop and a station that is in service.",
         "properties": {
           "loop_id": {
             "format": "uuid",
@@ -2678,6 +3177,10 @@
           "loop_version": {
             "title": "Loop Version",
             "type": "integer"
+          },
+          "out_of_service": {
+            "title": "Out Of Service",
+            "type": "boolean"
           },
           "readiness": {
             "enum": [
@@ -2699,7 +3202,8 @@
           "station_id",
           "loop_id",
           "loop_version",
-          "readiness"
+          "readiness",
+          "out_of_service"
         ],
         "title": "StationView",
         "type": "object"
@@ -3309,6 +3813,95 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/assets/{asset_id}/outages": {
+      "post": {
+        "operationId": "openOutage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Asset Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FaultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Take Out",
+        "tags": [
+          "outages"
+        ]
+      }
+    },
     "/api/v1/billing/comparisons": {
       "post": {
         "operationId": "compareDay",
@@ -3904,6 +4497,63 @@
         ]
       }
     },
+    "/api/v1/loops/{loop_id}": {
+      "get": {
+        "operationId": "readLoop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Loop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoopView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Loop",
+        "tags": [
+          "readings"
+        ]
+      }
+    },
     "/api/v1/loops/{loop_id}/contact": {
       "post": {
         "operationId": "renewContact",
@@ -4057,6 +4707,107 @@
         "summary": "Hold",
         "tags": [
           "loops"
+        ]
+      }
+    },
+    "/api/v1/loops/{loop_id}/release": {
+      "post": {
+        "operationId": "releaseLoop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Loop Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The session version last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The session version last read.",
+              "pattern": "^\"?[1-9][0-9]{0,18}\"?$",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Release",
+        "tags": [
+          "readings"
         ]
       }
     },
@@ -4424,6 +5175,219 @@
         "summary": "Week",
         "tags": [
           "metrics"
+        ]
+      }
+    },
+    "/api/v1/outages": {
+      "get": {
+        "operationId": "readOutages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Listed",
+        "tags": [
+          "outages"
+        ]
+      }
+    },
+    "/api/v1/outages/{fault_id}/return": {
+      "post": {
+        "operationId": "returnAsset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fault_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fault Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Give Back",
+        "tags": [
+          "outages"
+        ]
+      }
+    },
+    "/api/v1/readings": {
+      "post": {
+        "operationId": "recordReading",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record",
+        "tags": [
+          "readings"
         ]
       }
     },
@@ -5428,7 +6392,9 @@
     "counts": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",
-    "sessions": "1.1.0",
+    "outages": "1.0.0",
+    "readings": "1.0.0",
+    "sessions": "1.2.0",
     "stock": "1.0.0",
     "summaries": "1.1.0"
   },

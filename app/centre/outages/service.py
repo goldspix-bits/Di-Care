@@ -147,6 +147,9 @@ def return_asset(
     request: ReturnRequest,
 ) -> Changed:
     access.read(subject, binding, "fault.return")
+    # People who release loops can also return an asset for an absent owner. Ask
+    # now, so that no database lock waits for the relationship service.
+    decides = access.policy.allows(binding, "loop.release") is True
 
     def write(conn: Connection) -> None:
         row = conn.execute(_LOCK, {"fault": fault_id}).one_or_none()
@@ -154,10 +157,8 @@ def return_asset(
             raise Refused(404, "not_found")
         if row.return_event_id is not None:
             raise Refused(409, "already_returned", retry="after_refresh")
-        # People who release loops can also return an asset for an absent owner.
-        if row.owner_id != binding.scope.principal_id:
-            if not access.policy.allows(binding, "loop.release"):
-                raise Refused(403, "not_the_owner")
+        if row.owner_id != binding.scope.principal_id and not decides:
+            raise Refused(403, "not_the_owner")
         conn.execute(_RETURN, {"event": key, "fault": fault_id})
 
     payload = {"fault_id": str(fault_id), **request.model_dump(mode="json")}

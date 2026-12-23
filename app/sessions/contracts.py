@@ -20,7 +20,7 @@ from app.centre.guard.service import Readiness
 from app.finance.contracts.pricing import ServiceDisposition
 from app.sessions.lifecycle import State
 
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.0"
 
 # Reasons are codes, so free text about a patient cannot enter the event record.
 Reason = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
@@ -170,10 +170,13 @@ class RosterPage(Model):
 
 
 class StationView(Model):
+    """A start needs a released loop and a station that is in service."""
+
     station_id: UUID
     loop_id: UUID
     loop_version: int
     readiness: Readiness
+    out_of_service: bool
 
 
 class StationList(Model):

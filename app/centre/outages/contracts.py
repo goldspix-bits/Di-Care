@@ -7,6 +7,8 @@ from pydantic import AwareDatetime
 
 from app.sessions.contracts import CommandReceipt, Model, Reason
 
+CONTRACT_VERSION = "1.0.0"
+
 
 class FaultRequest(Model):
     """Name the station if the fault takes one out of use. New sessions stop there.

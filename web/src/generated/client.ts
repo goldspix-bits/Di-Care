@@ -56,6 +56,17 @@ export type CasePage = {
   cases: Array<VarianceCase>;
   next_cursor: string | null;
 };
+export type Check = {
+  kind: string;
+  unit: string;
+  maximum: string;
+  max_age_minutes: number;
+  reading_id: string | null;
+  value: string | null;
+  reading_unit: string | null;
+  captured_at: string | null;
+  review: "wrong_unit" | "counter_reset" | "future" | null;
+};
 export type CommandReceipt = { event_id: string; accepted_at: string };
 export type CommitResult = {
   receipt: CommandReceipt;
@@ -140,6 +151,24 @@ export type EventEnvelope = {
   origin: "synthetic" | "operational";
 };
 export type Exposure = { currency: string; minor: string };
+export type Fault = {
+  fault_id: string;
+  asset_id: string;
+  station_id: string | null;
+  reason: string;
+  owner_id: string;
+  due_at: string;
+  opened_at: string;
+};
+export type FaultList = { faults: Array<Fault> };
+export type FaultRequest = {
+  observed_at: string;
+  station_id?: string | null;
+  reason: string;
+  owner_id: string;
+  due_at: string;
+};
+export type FaultResult = { receipt: CommandReceipt; fault_id: string };
 export type FinishRequest = {
   occurred_at: string;
   outcome: "completed" | "shortened";
@@ -211,6 +240,15 @@ export type KitRecipe = {
   revision: number;
   components: Array<PlannedComponent>;
 };
+export type LoopView = {
+  loop_id: string;
+  loop_version: number;
+  readiness: "released" | "held" | "stale" | "unknown";
+  policy_revision: number | null;
+  checked_at: string;
+  holds: Array<OpenHold>;
+  checks: Array<Check>;
+};
 export type LotList = { lots: Array<LotView> };
 export type LotView = {
   lot_id: string;
@@ -254,6 +292,11 @@ export type Movement = {
   lot_id: string;
   quantity: string;
 };
+export type OpenHold = {
+  hold_id: string;
+  policy_version: string;
+  opened_at: string;
+};
 export type OpenedSupply = {
   line_id: string;
   item_id: string;
@@ -289,6 +332,32 @@ export type PlannedComponent = {
   base_unit: string;
   quantity: string;
 };
+export type ReadingRequest = {
+  meter_id: string;
+  value: string;
+  unit: string;
+  captured_at: string;
+};
+export type ReadingResult = {
+  receipt: CommandReceipt;
+  reading_id: string;
+  review: "wrong_unit" | "counter_reset" | "future" | null;
+  held: boolean;
+};
+export type ReleaseRequest = {
+  released_at: string;
+  policy_revision: number;
+  readings: Array<string>;
+  proof_id: string;
+  reason: string;
+};
+export type ReleaseResult = {
+  receipt: CommandReceipt;
+  loop_id: string;
+  loop_version: number;
+  valid_until: string;
+};
+export type ReturnRequest = { returned_at: string };
 export type Review = {
   session_id: string;
   source_booking_id: string;
@@ -398,6 +467,7 @@ export type StationView = {
   loop_id: string;
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
+  out_of_service: boolean;
 };
 export type Summary = {
   site_code: string;
@@ -495,6 +565,22 @@ export type Watermarks = {
   sessions: string | null;
   uses: string | null;
 };
+export function openOutage(input: {
+  asset_id: string;
+  key: string;
+  csrf: string;
+  body: FaultRequest;
+  signal?: AbortSignal;
+}): Promise<FaultResult> {
+  return apiPost<FaultResult>(
+    `/api/v1/assets/${encodeURIComponent(input.asset_id)}/outages`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function compareDay(input: {
   key: string;
   csrf: string;
@@ -594,6 +680,15 @@ export function readCount(input: {
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
   return apiGet<KitList>(`/api/v1/kits`, input.signal);
 }
+export function readLoop(input: {
+  loop_id: string;
+  signal?: AbortSignal;
+}): Promise<LoopView> {
+  return apiGet<LoopView>(
+    `/api/v1/loops/${encodeURIComponent(input.loop_id)}`,
+    input.signal,
+  );
+}
 export function renewContact(input: {
   loop_id: string;
   csrf: string;
@@ -623,6 +718,23 @@ export function recordHold(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function releaseLoop(input: {
+  loop_id: string;
+  key: string;
+  version: number;
+  csrf: string;
+  body: ReleaseRequest;
+  signal?: AbortSignal;
+}): Promise<ReleaseResult> {
+  return apiPost<ReleaseResult>(
+    `/api/v1/loops/${encodeURIComponent(input.loop_id)}/release`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
   );
 }
 export function findLots(input: {
@@ -684,6 +796,42 @@ export function readMetricWeek(input: {
   return apiGet<MetricRun>(
     `/api/v1/metrics/weeks/${encodeURIComponent(input.week_start)}`,
     input.signal,
+  );
+}
+export function readOutages(input: {
+  signal?: AbortSignal;
+}): Promise<FaultList> {
+  return apiGet<FaultList>(`/api/v1/outages`, input.signal);
+}
+export function returnAsset(input: {
+  fault_id: string;
+  key: string;
+  csrf: string;
+  body: ReturnRequest;
+  signal?: AbortSignal;
+}): Promise<FaultResult> {
+  return apiPost<FaultResult>(
+    `/api/v1/outages/${encodeURIComponent(input.fault_id)}/return`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function recordReading(input: {
+  key: string;
+  csrf: string;
+  body: ReadingRequest;
+  signal?: AbortSignal;
+}): Promise<ReadingResult> {
+  return apiPost<ReadingResult>(
+    `/api/v1/readings`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readReceipt(input: {

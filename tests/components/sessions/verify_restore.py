@@ -51,6 +51,12 @@ for table in (
     "step_up_proof",
     "loop_hold",
     "writer_contact",
+    "asset_meter",
+    "loop_check",
+    "asset_reading",
+    "asset_fault",
+    "release_evidence",
+    "release_check",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

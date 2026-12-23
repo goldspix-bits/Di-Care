@@ -15,6 +15,9 @@
         },
         "manager": {
           "this": {}
+        },
+        "release": {
+          "this": {}
         }
       },
       "metadata": {
@@ -34,6 +37,13 @@
             ]
           },
           "manager": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "release": {
             "directly_related_user_types": [
               {
                 "type": "user"

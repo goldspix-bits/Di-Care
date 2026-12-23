@@ -1,7 +1,7 @@
 """HTTP routes for roster commits, sessions and station readiness."""
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
@@ -99,6 +99,7 @@ def session_router(
     writer: Caller,
     stock: service.StockPort | None = None,
     blocks: Callable[[Connection], Mapping[UUID, Readiness]] | None = None,
+    faulty: Callable[[Connection], Container[UUID]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["sessions"], responses=ERRORS)
     port = service.UnscannedStock() if stock is None else stock
@@ -259,7 +260,7 @@ def session_router(
     @router.get("/stations", operation_id="readStations", response_model=StationList)
     def station_list(request: Request) -> StationList:
         subject, binding = reader(request)
-        found = stations(access, subject, binding, blocks)
+        found = stations(access, subject, binding, blocks, faulty)
         reader(request)
         return StationList(
             stations=tuple(
@@ -268,6 +269,7 @@ def session_router(
                     loop_id=item.loop_id,
                     loop_version=item.loop_version,
                     readiness=item.readiness,
+                    out_of_service=item.out_of_service,
                 )
                 for item in found
             )

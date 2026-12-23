@@ -9,6 +9,10 @@ from typing import Any
 from fastapi import FastAPI, Request
 from sqlalchemy import create_engine
 
+from app.centre.outages.contracts import CONTRACT_VERSION as OUTAGES_VERSION
+from app.centre.outages.routes import outage_router
+from app.centre.readings.contracts import CONTRACT_VERSION as READINGS_VERSION
+from app.centre.readings.routes import reading_router
 from app.centre.writer.contracts import CONTRACT_VERSION as LOOPS_VERSION
 from app.centre.writer.routes import loop_router
 from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
@@ -46,6 +50,8 @@ def session_document() -> dict[str, Any]:
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
     described.include_router(session_router(access, unavailable, unavailable))
     described.include_router(loop_router(access, unavailable))
+    described.include_router(reading_router(access, unavailable, unavailable))
+    described.include_router(outage_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -62,6 +68,8 @@ def document() -> dict[str, Any]:
     doc["x-contract-versions"] = {
         "sessions": SESSIONS_VERSION,
         "loops": LOOPS_VERSION,
+        "readings": READINGS_VERSION,
+        "outages": OUTAGES_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,

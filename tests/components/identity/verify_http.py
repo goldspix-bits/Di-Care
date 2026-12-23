@@ -144,10 +144,16 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "variance.read",
                 "loop.hold",
                 "loop.contact",
+                "loop.read",
+                "reading.record",
+                "fault.open",
+                "fault.read",
+                "fault.return",
             )
         } | {
             action: False
             for action in (
+                "loop.release",
                 "finance.invoice.import",
                 "finance.compare",
                 "finance.review.read",
