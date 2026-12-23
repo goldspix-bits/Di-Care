@@ -38,6 +38,10 @@ export type ShellViews = {
       sessionVersion?: number;
     },
   ) => Dispose;
+  mountBilling?: (
+    root: HTMLElement,
+    operations: { csrf: () => string; canCompare: boolean },
+  ) => Dispose;
 };
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
@@ -255,12 +259,15 @@ async function workspace(context: Context): Promise<void> {
         `Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
       ),
     );
+    const area = element("section", "");
+    const tabs = element("nav", "");
+    tabs.setAttribute("aria-label", "Work");
+    main.append(tabs, area);
     if (
       views &&
       (profile.actions["roster.preview"] === true ||
         profile.actions["roster.read"] === true)
     ) {
-      const area = element("section", "");
       const openRoster = (selected?: SelectedSession): void => {
         dispose?.();
         area.replaceChildren();
@@ -339,9 +346,27 @@ async function workspace(context: Context): Promise<void> {
         };
         title.focus();
       };
-      main.append(
-        button("Roster", () => openRoster()),
-        area,
+      tabs.append(button("Roster", () => openRoster()));
+    }
+    const mountBilling = views?.mountBilling;
+    if (mountBilling && profile.actions["finance.review.read"] === true) {
+      tabs.append(
+        button("Billing", () => {
+          dispose?.();
+          area.replaceChildren();
+          const viewGeneration = generation;
+          const viewCsrf = csrf;
+          let active = true;
+          const unmount = mountBilling(area, {
+            csrf: () =>
+              active && viewGeneration === generation ? viewCsrf : "",
+            canCompare: profile.actions["finance.compare"] === true,
+          });
+          dispose = () => {
+            active = false;
+            unmount();
+          };
+        }),
       );
     }
     main.append(element("p", "Your site is selected."));

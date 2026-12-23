@@ -128,6 +128,42 @@ def verify_care(admin: Engine, day: date) -> None:
     print("Verified the shift's care records and stock against hand-worked totals.")
 
 
+def _reviews(rows: Callable[..., list[tuple[Any, ...]]]) -> list[tuple[Any, ...]]:
+    return rows(
+        """SELECT DISTINCT ON (1) r.payload->>'source_booking_id', c.state,
+                  ARRAY(SELECT unnest(c.reasons) ORDER BY 1)
+           FROM comparison_case c JOIN care_session s ON s.id = c.session_id
+           JOIN import_row r ON (r.operator_id, r.batch_id, r.line)
+                = (s.operator_id, s.batch_id, s.line)
+           ORDER BY 1, c.revision DESC"""
+    )
+
+
+def verify_correction(admin: Engine, day: date) -> None:
+    """After the second invoice was corrected. Billing moved nothing on the shelf."""
+    verify_care(admin, day)
+    with admin.connect() as conn:
+        rows = reader(conn)
+        found = _reviews(rows)
+        assert found == [
+            REVIEWS[0], ("SHIFT-2", "matched", []), *REVIEWS[2:],
+        ], found  # fmt: skip
+        lines = rows(
+            "SELECT line_ref, revision, amount_minor FROM invoice_fact ORDER BY 1, 2"
+        )
+        assert lines == [
+            ("INV-1", 1, 250_000), ("INV-2", 1, 260_000), ("INV-2", 2, 250_000),
+            ("INV-3", 1, 250_000), ("INV-4", 1, 250_000),
+        ], lines  # fmt: skip
+        # Two comparisons of one day, one of them with a lost answer, and the invoices.
+        assert rows(
+            """SELECT c.revision, c.state FROM comparison_case c
+               JOIN invoice_fact f ON f.id = c.invoice_fact
+               WHERE f.line_ref = 'INV-2' ORDER BY 1"""
+        ) == [(2, "mismatch"), (3, "matched")]
+    print("Verified one corrected invoice, both revisions and unchanged stock.")
+
+
 def verify_office(admin: Engine) -> None:
     """Check the stock count, billing reviews and weekly metrics."""
     with admin.connect() as conn:
@@ -142,14 +178,7 @@ def verify_office(admin: Engine) -> None:
             ("LOT-DZ", "6", "2", True), ("LOT-TUBING", "16", "16", False),
         ], found  # fmt: skip
         assert rows("SELECT code FROM variance_reason") == [("value",)]
-        found = rows(
-            """SELECT DISTINCT ON (1) r.payload->>'source_booking_id', c.state,
-                      ARRAY(SELECT unnest(c.reasons) ORDER BY 1)
-               FROM comparison_case c JOIN care_session s ON s.id = c.session_id
-               JOIN import_row r ON (r.operator_id, r.batch_id, r.line)
-                    = (s.operator_id, s.batch_id, s.line)
-               ORDER BY 1, c.revision DESC"""
-        )
+        found = _reviews(rows)
         assert found == REVIEWS, found
         found = rows(
             "SELECT metric_code, numerator, denominator FROM metric_value ORDER BY 1"

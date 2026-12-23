@@ -27,4 +27,6 @@ The file is imported twice. Every accepted command is sent twice, as after a los
 
 A small helper beside the test server changes the loop and runs that check. It listens inside the disposable container only.
 
-The count, invoices, metrics and summary have no screens yet, so only the HTTP shift covers them.
+Then the billing person compares the day, losing one answer, and opens SHIFT-2. The invoices come in over HTTP, as from a billing system. After its corrected line arrives, the screen shows agreement and both revisions. `verify_correction` checks the rows and that stock did not move.
+
+The count, metrics and summary are not part of the browser shift, so only the HTTP shift covers them.
