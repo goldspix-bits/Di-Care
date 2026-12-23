@@ -41,7 +41,20 @@ Retries, receipts and headers work as described in `app/sessions/README.md`. A c
 
 - Exposure is the size of the difference times the unit cost. It ranks reviews and is not a realised loss or saving.
 - The person who records the count owns its cases until they are reassigned. They are due after `review_days`.
+- A difference that has none of these reasons opens no case. It is still on the count, but a later count does not treat it as an earlier case.
 - A count never changes stock. Decisions, confirmed causes and corrections are not part of this module.
+
+## Historical replay
+
+`python -m tools.replay.stock stock.jsonl bookings.jsonl --value-threshold-inr 2000` writes one line per count with `count_id`, `signed_variance` and `triggers`. It uses the same rules on synthetic files and has no database, so old counts never change live stock.
+
+| Trigger | Live reason |
+| --- | --- |
+| `quantity` | `quantity` |
+| `value` | `value` |
+| `repeat` | `repeat_cause`. The history gives the cause of every difference as known, so each earlier difference counts, also one that opened no case |
+
+Each opening quantity must equal the count before it, every day with bookings needs a count, and the kits issued must equal the `kit_units` of the bookings. A missing line, two versions of a line or any other unclear row stops the whole run.
 
 ## Database
 
