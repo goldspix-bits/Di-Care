@@ -2,7 +2,11 @@ import type {
   CommandReceipt,
   CommitResult,
   FinishRequest,
+  LotList,
+  LotView,
+  OpenedSupply,
   RosterPage,
+  SerialView,
   SessionResult,
   SessionView,
   StartRequest,
@@ -17,6 +21,8 @@ export type {
   CommitResult,
   FinishRequest,
   LastImport,
+  LotView,
+  OpenedSupply,
   RosterPage,
   ScopedPreview,
   SessionResult,
@@ -64,6 +70,8 @@ export type RosterOperations = {
     body: UndeliveredRequest;
   }) => Promise<SessionResult>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;
+  readSerial: (input: { serial: string }) => Promise<SerialView>;
+  findLots: (input: { code: string }) => Promise<LotList>;
   createIdempotencyKey?: () => string;
   now?: () => string;
   initialServiceDate?: string;
