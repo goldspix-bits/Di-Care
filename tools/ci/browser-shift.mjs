@@ -58,6 +58,28 @@ try {
     };
   };
 
+  // Every usable button must be readable, whatever style it inherits.
+  const readable = async () => {
+    const faint = await page.locator("button:enabled").evaluateAll((nodes) => {
+      const light = (color) => {
+        const parts = color.match(/[\d.]+/g).map(Number);
+        const [r, g, b] = parts.slice(0, 3).map((value) => {
+          const part = value / 255;
+          return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      return nodes
+        .filter((node) => {
+          const style = getComputedStyle(node);
+          const [a, b] = [light(style.color), light(style.backgroundColor)];
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5;
+        })
+        .map((node) => node.textContent);
+    });
+    assert.deepEqual(faint, []);
+  };
+
   // A file for another site offers nothing to save. The corrected one is saved twice.
   const upload = (content) =>
     at("roster-file").setInputFiles({
@@ -78,6 +100,7 @@ try {
     await page.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   }
   assert.equal(await at("session-id").count(), 6);
+  await readable();
 
   const choose = async (n) => {
     const item = page.locator(`[data-booking-id="SHIFT-${n}"]`);
@@ -173,6 +196,7 @@ try {
   await at("scan-check-receipt").click();
   await at("recorded-use-id").waitFor();
   assert.equal(await at("scan-submit").isDisabled(), true);
+  await readable();
   await useSeen();
   await page.screenshot({ path: "/browser/shift-scan.png", fullPage: true });
   await back();
