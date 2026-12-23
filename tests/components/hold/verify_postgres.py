@@ -23,7 +23,7 @@ LOOP, OTHER_LOOP, STATION, OTHER_STATION, POLICY = (
     UUID(int=i) for i in range(15_001, 15_006)
 )
 WRITER, SPARE = UUID(int=15_010), UUID(int=15_011)
-DAY = date(2026, 2, 2)
+DAY = date(2026, 5, 4)
 HEADER = b"source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 AT = " WHERE operator_id=%s AND site_id=%s AND entity_id=%s AND loop_id=%s"
@@ -89,7 +89,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     commit_roster(
         access, primary.subject, primary, key(), content, sha256(content).hexdigest(),
-        DAY, datetime(2026, 2, 1, 12, tzinfo=UTC),
+        DAY, datetime(2026, 5, 3, 12, tzinfo=UTC),
     )  # fmt: skip
     drafts = iter(
         read_roster(access, primary.subject, primary, DAY, None, None, 100).sessions
@@ -111,7 +111,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         done = record_hold(
             access, binding.subject, binding, command or key(), loop,
             HoldRequest(
-                device_id=WRITER, observed_at=datetime(2026, 2, 2, 6, tzinfo=UTC),
+                device_id=WRITER, observed_at=datetime(2026, 5, 4, 6, tzinfo=UTC),
                 policy_version="lab-1", kind="tds", value="61", unit="ppm", limit="50",
             ),
         )  # fmt: skip

@@ -68,6 +68,20 @@ export type CompareResult = {
   service_date: string;
   sessions: number;
 };
+export type ContactRequest = {
+  device_id: string;
+  sequence: number;
+  pending: number;
+  holds?: Array<string>;
+};
+export type ContactResult = {
+  loop_id: string;
+  loop_version: number;
+  readiness: "released" | "held" | "stale" | "unknown";
+  checked_at: string;
+  lease_until: string;
+  released: Array<string>;
+};
 export type CountLine = {
   line_id: string;
   item_id: string;
@@ -132,6 +146,20 @@ export type FinishRequest = {
   reason?: string | null;
 };
 export type HealthResponse = { status: "ok" };
+export type HoldRequest = {
+  device_id: string;
+  observed_at: string;
+  policy_version: string;
+  kind: string;
+  value: string;
+  unit: string;
+  limit: string;
+};
+export type HoldResult = {
+  receipt: CommandReceipt;
+  hold_id: string;
+  loop_id: string;
+};
 export type ImportBatch = {
   id: string;
   source: string;
@@ -565,6 +593,37 @@ export function readCount(input: {
 }
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
   return apiGet<KitList>(`/api/v1/kits`, input.signal);
+}
+export function renewContact(input: {
+  loop_id: string;
+  csrf: string;
+  body: ContactRequest;
+  signal?: AbortSignal;
+}): Promise<ContactResult> {
+  return apiPost<ContactResult>(
+    `/api/v1/loops/${encodeURIComponent(input.loop_id)}/contact`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
+  );
+}
+export function recordHold(input: {
+  loop_id: string;
+  key: string;
+  csrf: string;
+  body: HoldRequest;
+  signal?: AbortSignal;
+}): Promise<HoldResult> {
+  return apiPost<HoldResult>(
+    `/api/v1/loops/${encodeURIComponent(input.loop_id)}/holds`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function findLots(input: {
   code: string;

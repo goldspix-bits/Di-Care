@@ -15,6 +15,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
+from app.centre.writer.routes import loop_router
+from app.centre.writer.service import blocks
 from app.finance.comparison.routes import comparison_router
 from app.identity.access import (
     Access,
@@ -61,6 +63,8 @@ PROFILE_ACTIONS = (
     "stock.read",
     "stock.count",
     "variance.read",
+    "loop.hold",
+    "loop.contact",
     "finance.invoice.import",
     "finance.compare",
     "finance.review.read",
@@ -136,7 +140,8 @@ def create_identity_app(
     def writer(request: Request) -> tuple[str, Binding]:
         return selected(authenticated_post(request))
 
-    app.include_router(session_router(access, reader, writer, LedgerStock()))
+    app.include_router(session_router(access, reader, writer, LedgerStock(), blocks))
+    app.include_router(loop_router(access, writer))
     app.include_router(issue_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
