@@ -6,7 +6,13 @@ import {
   type Preview,
   type RowError,
 } from "./contract.js";
-import type { RosterOperations, SessionView, StationView } from "./types.ts";
+import type {
+  LotView,
+  OpenedSupply,
+  RosterOperations,
+  SessionView,
+  StationView,
+} from "./types.ts";
 
 export function localDate(at: Date): string {
   const part = (value: number): string => String(value).padStart(2, "0");
@@ -244,6 +250,11 @@ type RosterState = {
   finishReason: string;
   undeliveredOutcome: "cancelled" | "missed";
   undeliveredReason: string;
+  opened: Array<{ supply: OpenedSupply; label: string }>;
+  openedKind: "serial" | "lot";
+  openedCode: string;
+  openedQty: string;
+  openedMatches: LotView[];
   pendingCommand: PendingCommand | null;
   actionError: string | null;
   actionErrorRetry: "same_key" | "refresh" | "never" | null;
@@ -289,6 +300,11 @@ export function mountRoster(
     finishReason: "",
     undeliveredOutcome: "cancelled",
     undeliveredReason: "",
+    opened: [],
+    openedKind: "serial",
+    openedCode: "",
+    openedQty: "1",
+    openedMatches: [],
     pendingCommand: null,
     actionError: null,
     actionErrorRetry: null,
@@ -343,6 +359,9 @@ export function mountRoster(
     state.finishReason = "";
     state.undeliveredOutcome = "cancelled";
     state.undeliveredReason = "";
+    state.opened = [];
+    state.openedCode = "";
+    state.openedMatches = [];
     if (state.pendingCommand?.kind !== "commit") state.pendingCommand = null;
   }
 
@@ -610,6 +629,173 @@ export function mountRoster(
     }
   }
 
+  function addOpenedLot(lot: LotView, serial?: string): void {
+    const quantity = serial ? "1" : state.openedQty.trim();
+    state.opened.push({
+      supply: {
+        line_id: nextKey(),
+        item_id: lot.item_id,
+        lot_id: lot.lot_id,
+        quantity,
+        ...(serial ? { serial } : {}),
+      },
+      label: `${lot.item_code} · ${serial ?? `lot ${lot.lot_code}`} · qty ${quantity}`,
+    });
+    state.openedCode = "";
+    state.openedMatches = [];
+    if (state.pendingCommand?.kind === "undelivered")
+      state.pendingCommand = null;
+  }
+
+  async function runAddOpened(): Promise<void> {
+    const code = state.openedCode.trim();
+    if (disposed || state.busyAction || !code) return;
+    const byLabel = state.openedKind === "serial";
+    const seq = ++actionSeq;
+    state.busyAction = true;
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    render();
+    let error: string | null = null;
+    try {
+      if (byLabel) {
+        const unit = await operations.readSerial({ serial: code });
+        const lots = unit.lot_code
+          ? (await operations.findLots({ code: unit.lot_code })).lots
+          : [];
+        if (disposed || seq !== actionSeq) return;
+        const lot = lots.find((item) => item.item_code === unit.item_code);
+        if (lot) addOpenedLot(lot, unit.serial);
+        else
+          error =
+            "Only the centre's own dialyzers can be recorded as opened here.";
+      } else {
+        const { lots } = await operations.findLots({ code });
+        if (disposed || seq !== actionSeq) return;
+        if (lots.length === 1) addOpenedLot(lots[0]);
+        else if (lots.length > 1) state.openedMatches = lots;
+        else error = `No lot has the code ${code}.`;
+      }
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      error = formatApiFailure(err).message;
+    }
+    state.busyAction = false;
+    state.actionError = error;
+    render();
+  }
+
+  function buildOpenedSection(): HTMLElement {
+    const box = el("div");
+    box.appendChild(el("h4", undefined, "Supplies already opened"));
+    const row = el("div", "dc-row");
+    const kind = el("select");
+    kind.setAttribute("data-roster-opened-kind", "true");
+    kind.setAttribute("aria-label", "How the supply is identified");
+    for (const [val, label] of [
+      ["serial", "Labelled dialyzer"],
+      ["lot", "Other supply, by lot"],
+    ] as const) {
+      const opt = el("option", undefined, label);
+      opt.value = val;
+      opt.selected = val === state.openedKind;
+      kind.appendChild(opt);
+    }
+    kind.addEventListener(
+      "change",
+      () => {
+        state.openedKind = kind.value as "serial" | "lot";
+        state.openedMatches = [];
+        render();
+      },
+      { signal },
+    );
+    row.appendChild(kind);
+    const code = el("input");
+    code.type = "text";
+    code.value = state.openedCode;
+    code.placeholder =
+      state.openedKind === "serial" ? "Scan the label" : "Scan the lot code";
+    code.setAttribute("aria-label", code.placeholder);
+    code.setAttribute("data-roster-opened-code", "true");
+    code.addEventListener(
+      "input",
+      () => {
+        state.openedCode = code.value;
+      },
+      { signal },
+    );
+    code.addEventListener(
+      "keydown",
+      (event) => {
+        if ((event as KeyboardEvent).key !== "Enter") return;
+        event.preventDefault();
+        void runAddOpened();
+      },
+      { signal },
+    );
+    row.appendChild(code);
+    if (state.openedKind === "lot") {
+      const qty = el("input");
+      qty.type = "text";
+      qty.value = state.openedQty;
+      qty.setAttribute("aria-label", "Quantity opened");
+      qty.setAttribute("data-roster-opened-qty", "true");
+      qty.addEventListener(
+        "input",
+        () => {
+          state.openedQty = qty.value;
+        },
+        { signal },
+      );
+      row.appendChild(qty);
+    }
+    const add = el("button", "dc-btn", "Add opened supply");
+    add.type = "button";
+    add.disabled = state.busyAction;
+    add.setAttribute("data-roster-opened-add", "true");
+    add.addEventListener("click", () => void runAddOpened(), { signal });
+    row.appendChild(add);
+    box.appendChild(row);
+    for (const lot of state.openedMatches) {
+      const choose = el("button", "dc-btn", `Add ${lot.item_code}`);
+      choose.type = "button";
+      choose.setAttribute("data-roster-opened-choice", lot.lot_id);
+      choose.addEventListener(
+        "click",
+        () => {
+          addOpenedLot(lot);
+          render();
+        },
+        { signal },
+      );
+      box.appendChild(choose);
+    }
+    const list = el("ul");
+    for (const entry of state.opened) {
+      const item = el("li", undefined, `${entry.label} `);
+      const remove = el("button", "dc-btn", "Remove");
+      remove.type = "button";
+      remove.disabled = state.busyAction;
+      remove.setAttribute("data-roster-opened-remove", "true");
+      remove.setAttribute("aria-label", `Remove ${entry.label}`);
+      remove.addEventListener(
+        "click",
+        () => {
+          state.opened = state.opened.filter((other) => other !== entry);
+          if (state.pendingCommand?.kind === "undelivered")
+            state.pendingCommand = null;
+          render();
+        },
+        { signal },
+      );
+      item.appendChild(remove);
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+    return box;
+  }
+
   async function runCloseUndelivered(): Promise<void> {
     const session = selectedSession();
     if (disposed || !session || session.state !== "draft") return;
@@ -646,6 +832,7 @@ export function mountRoster(
           occurred_at: pending.occurredAt,
           outcome: state.undeliveredOutcome,
           reason: reasonCode,
+          opened: state.opened.map((entry) => entry.supply),
         },
       });
       if (disposed || seq !== actionSeq) return;
@@ -1143,6 +1330,7 @@ export function mountRoster(
         signal,
       });
       uRow.appendChild(uBtn);
+      undel.appendChild(buildOpenedSection());
       undel.appendChild(uRow);
       card.appendChild(undel);
     }

@@ -194,3 +194,99 @@ test("a started session opens its own scan and returns to it", async () => {
   find('data-session-id="A"').click();
   assert.equal(page.querySelector("[data-roster-open-scan]"), null);
 });
+
+const opening = {
+  readSerial: async () => ({
+    serial: "DZ-3",
+    lot_code: "L-DZ",
+    item_code: "DZ",
+    owner: "OPERATOR",
+  }),
+  findLots: async ({ code }: { code: string }) => ({
+    lots:
+      code === "L-DZ"
+        ? [
+            {
+              lot_id: "lot-x",
+              lot_code: code,
+              item_id: "item-x",
+              item_code: "X",
+            },
+            {
+              lot_id: "lot-dz",
+              lot_code: code,
+              item_id: "item-dz",
+              item_code: "DZ",
+            },
+          ]
+        : [
+            {
+              lot_id: "lot-t",
+              lot_code: code,
+              item_id: "item-t",
+              item_code: "T",
+            },
+          ],
+  }),
+};
+
+test("supplies opened before a cancellation are recorded with it", async () => {
+  const sent: Array<{ body: { opened?: unknown } }> = [];
+  const { find, change } = setup({
+    ...opening,
+    closeUndelivered: async (input: (typeof sent)[number]) => {
+      sent.push(input);
+      throw new Error("Connection lost");
+    },
+  });
+  await settle();
+  const add = async (kind: string, code: string, qty: string) => {
+    change("data-roster-opened-kind", kind);
+    for (const [field, value] of [
+      ["data-roster-opened-code", code],
+      ["data-roster-opened-qty", qty],
+    ]) {
+      const node = page(field);
+      if (!node) continue;
+      node.value = value;
+      node.dispatchEvent({ type: "input" });
+    }
+    find("data-roster-opened-add").click();
+    await settle();
+  };
+  const page = (selector: string) =>
+    find("data-roster-undelivered-section").querySelector(`[${selector}]`);
+  await add("serial", "DZ-3", "");
+  await add("lot", "L-T", "2");
+  const reason = find("data-roster-undelivered-reason");
+  reason.value = "Patient declined";
+  reason.dispatchEvent({ type: "input" });
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  find("data-roster-undelivered-submit").click();
+  await settle();
+
+  assert.deepEqual(sent[0].body.opened, [
+    {
+      line_id: "key-1",
+      item_id: "item-dz",
+      lot_id: "lot-dz",
+      quantity: "1",
+      serial: "DZ-3",
+    },
+    { line_id: "key-2", item_id: "item-t", lot_id: "lot-t", quantity: "2" },
+  ]);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("opened supplies stay with the session they were added to", async () => {
+  const { find, page } = setup(opening);
+  await settle();
+  find("data-roster-opened-code").value = "DZ-3";
+  find("data-roster-opened-code").dispatchEvent({ type: "input" });
+  find("data-roster-opened-add").click();
+  await settle();
+  assert.match(page.textContent, /DZ-3/);
+  find('data-session-id="C"').click();
+  assert.doesNotMatch(page.textContent, /DZ-3/);
+});

@@ -1,8 +1,10 @@
 import {
   commitRoster,
+  findLots,
   finishSession,
   readReceipt,
   readRoster,
+  readSerial,
   readStations,
   recordUndelivered,
   startSession,
@@ -94,6 +96,9 @@ export function mountRosterFromShell(
         signal: controller.signal,
       }),
     readReceipt: ({ key }) => readReceipt({ key, signal: controller.signal }),
+    readSerial: ({ serial }) =>
+      readSerial({ serial, signal: controller.signal }),
+    findLots: ({ code }) => findLots({ code, signal: controller.signal }),
   });
 
   return () => {
