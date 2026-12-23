@@ -337,6 +337,11 @@ export function mountRoster(
     );
   }
 
+  // An answer read before a command must not arrive after it and hide it.
+  function commandsLocked(): boolean {
+    return state.busyAction || state.busyLoad;
+  }
+
   function selectedStation(): StationView | null {
     if (!state.selectedStationId) return state.stations[0] ?? null;
     return (
@@ -366,6 +371,15 @@ export function mountRoster(
     state.openedCode = "";
     state.openedMatches = [];
     if (state.pendingCommand?.kind !== "commit") state.pendingCommand = null;
+  }
+
+  // If the next load fails, no patient of the old date may stay on screen.
+  function changeDate(date: string): void {
+    if (date === state.serviceDate) return;
+    state.serviceDate = date;
+    state.sessions = [];
+    state.counts = {};
+    changeSelection(null);
   }
 
   function selectSession(sessionId: string, restoreFocus = false): void {
@@ -508,7 +522,7 @@ export function mountRoster(
         received_at: res.batch.received_at,
         checksum: res.batch.checksum,
       };
-      if (state.previewDate) state.serviceDate = state.previewDate;
+      if (state.previewDate) changeDate(state.previewDate);
       state.actionNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).`;
       await refreshAll();
     } catch (err) {
@@ -529,6 +543,7 @@ export function mountRoster(
     const station = selectedStation();
     if (
       disposed ||
+      commandsLocked() ||
       !session ||
       !station ||
       session.state !== "draft" ||
@@ -581,7 +596,8 @@ export function mountRoster(
 
   async function runFinish(): Promise<void> {
     const session = selectedSession();
-    if (disposed || !session || session.state !== "started") return;
+    if (disposed || commandsLocked()) return;
+    if (!session || session.state !== "started") return;
     const reasonCode = normalizeReasonCode(state.finishReason);
     if (state.finishOutcome === "shortened" && !reasonCode) {
       state.actionError = "Shortened outcome requires a reason code.";
@@ -801,7 +817,8 @@ export function mountRoster(
 
   async function runCloseUndelivered(): Promise<void> {
     const session = selectedSession();
-    if (disposed || !session || session.state !== "draft") return;
+    if (disposed || commandsLocked()) return;
+    if (!session || session.state !== "draft") return;
     const reasonCode = normalizeReasonCode(state.undeliveredReason);
     if (!reasonCode) {
       state.actionError =
@@ -1034,7 +1051,7 @@ export function mountRoster(
     dateInput.addEventListener(
       "change",
       () => {
-        state.serviceDate = dateInput.value;
+        changeDate(dateInput.value);
         void refreshAll();
       },
       { signal },
@@ -1274,7 +1291,7 @@ export function mountRoster(
         !station ||
         !isLoopReleased(station.readiness) ||
         !state.confirmedPatient ||
-        state.busyAction;
+        commandsLocked();
       startBtn.addEventListener("click", () => void runStart(), { signal });
       card.appendChild(startBtn);
 
@@ -1328,7 +1345,7 @@ export function mountRoster(
       );
       uBtn.type = "button";
       uBtn.setAttribute("data-roster-undelivered-submit", "true");
-      uBtn.disabled = state.busyAction;
+      uBtn.disabled = commandsLocked();
       uBtn.addEventListener("click", () => void runCloseUndelivered(), {
         signal,
       });
@@ -1387,7 +1404,7 @@ export function mountRoster(
       );
       fBtn.type = "button";
       fBtn.setAttribute("data-roster-end-session", "true");
-      fBtn.disabled = state.busyAction;
+      fBtn.disabled = commandsLocked();
       fBtn.addEventListener("click", () => void runFinish(), { signal });
       fRow.appendChild(fBtn);
       fin.appendChild(fRow);
