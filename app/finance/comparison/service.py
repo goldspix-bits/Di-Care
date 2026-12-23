@@ -9,7 +9,7 @@ import binascii
 import json
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -385,15 +385,16 @@ def _compare_one(
     )
 
 
-# The current comparison of each session, with overdue worked out for today.
-_REVIEW = """
+def _review_sql(moment: str, kept: str = "") -> str:
+    """The latest comparison of each session, with overdue worked out for a moment."""
+    return f"""
     SELECT DISTINCT ON (c.session_id) c.*,
            r.payload->>'source_booking_id' AS source_booking_id,
            r.payload->>'booked_service' AS booked_service,
            r.payload->>'payer_code' AS payer_code,
            (r.payload->>'service_date')::date AS booked_date,
            CASE WHEN c.state = 'pending'
-                     AND timezone(w.timezone, statement_timestamp())::date > c.due_on
+                     AND timezone(w.timezone, {moment})::date > c.due_on
                 THEN 'overdue' ELSE c.state END AS shown,
            p.amount_minor AS expected_amount_minor, p.currency AS expected_currency,
            to_jsonb(f) AS invoice
@@ -407,8 +408,27 @@ _REVIEW = """
       ON (p.operator_id, p.rate_revision) = (c.operator_id, c.rate_revision)
     LEFT JOIN public.invoice_fact f ON (f.operator_id, f.site_id, f.entity_key, f.id)
          = (c.operator_id, c.site_id, c.entity_key, c.invoice_fact)
+    {kept}
     ORDER BY c.session_id, c.revision DESC
 """
+
+
+_REVIEW = _review_sql("statement_timestamp()")
+_REVIEW_THEN = _review_sql(
+    "CAST(:cutoff AS timestamptz)", "WHERE c.created_at <= :cutoff"
+)
+
+
+def reviews_at(conn: Connection, cutoff: datetime) -> list[Review]:
+    """Every review as it stood then, on the caller's scoped transaction.
+
+    The caller authorizes. This gives no access to the billing routes.
+    """
+    rows = conn.execute(
+        text(f"SELECT * FROM ({_REVIEW_THEN}) c ORDER BY c.booked_date, c.session_id"),
+        {"cutoff": cutoff},
+    )
+    return [_review(row) for row in rows]
 
 
 def _reviews(conn: Connection, where: str, **params: object) -> list[Review]:

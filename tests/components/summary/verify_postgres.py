@@ -5,7 +5,7 @@ Runs after the weekly metric proof on the same disposable database.
 
 import re
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from typing import Any
@@ -13,10 +13,19 @@ from uuid import UUID
 
 from sqlalchemy import Engine, text
 
+from app.finance.comparison.contracts import CompareRequest, InvoiceImport
+from app.finance.comparison.service import (
+    compare_day,
+    import_invoices,
+    read_reviews,
+    reviews_at,
+)
 from app.identity.access import Access, Binding, FixedRoles
-from app.reporting.metrics.contracts import RunRequest
+from app.identity.scope import scoped_transaction
+from app.reporting.metrics.contracts import MetricRun, RunRequest
 from app.reporting.metrics.rules import monday
 from app.reporting.metrics.service import run_week
+from app.reporting.summary.contracts import Summary
 from app.reporting.summary.service import read_summary, to_pdf
 from app.sessions.lifecycle import Refused
 from app.stock.counts.contracts import CountRequest
@@ -49,6 +58,119 @@ def printed(data: bytes) -> str:
     )
 
 
+def billing_matches(
+    admin: Engine, runtime: Engine, run: MetricRun, found: Summary
+) -> None:
+    """Work the billing part out again from the raw rows, one session at a time."""
+    with admin.connect() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT c.session_id, c.revision, c.state, c.due_on, c.delivered_on,
+                       (r.payload->>'service_date')::date AS booked, c.created_at,
+                       r.payload->>'source_booking_id' AS booking, f.amount_minor AS billed,
+                       timezone(w.timezone, CAST(:cutoff AS timestamptz))::date AS today
+                FROM comparison_case c
+                JOIN care_session s ON s.id = c.session_id
+                JOIN site w ON w.operator_id = c.operator_id AND w.id = c.site_id
+                JOIN import_row r ON r.operator_id = s.operator_id
+                     AND r.batch_id = s.batch_id AND r.line = s.line
+                LEFT JOIN invoice_fact f ON f.id = c.invoice_fact
+                WHERE c.operator_id = :operator AND c.entity_id = :entity"""),
+            {
+                "cutoff": run.cutoff,
+                "operator": PRIMARY.operator_id,
+                "entity": X,
+            },
+        ).all()
+        delivered = set(
+            conn.scalars(
+                text("SELECT session_id FROM metric_member WHERE run_id = :run"),
+                {"run": run.run_id},
+            )
+        )
+    latest: dict[UUID, Any] = {}
+    for row in sorted(rows, key=lambda row: row.revision):
+        if row.created_at <= run.cutoff:
+            latest[row.session_id] = row
+    states = {
+        key: "overdue"
+        if row.state == "pending" and row.today > row.due_on
+        else row.state
+        for key, row in latest.items()
+    }
+    week = dict.fromkeys(
+        ("matched", "pending", "overdue", "mismatch", "unavailable"), 0
+    )
+    for key, row in latest.items():
+        if run.week_start <= (row.delivered_on or row.booked) <= run.week_end:
+            week[states[key]] += 1
+    billing = found.billing
+    assert latest and billing.week.model_dump() == week, (billing.week, week)
+    assert billing.not_compared == len(delivered - latest.keys())
+    expected = {
+        (row.booking, states[key], row.billed)
+        for key, row in latest.items()
+        if states[key] not in ("matched", "pending")
+    }
+    actual = {
+        (i.source_booking_id, i.state, i.invoiced_amount_minor) for i in billing.items
+    }
+    assert expected and actual == expected, (actual, expected)
+    assert billing.outstanding == len(expected)
+    assert billing.last_compared == max(row.created_at for row in latest.values())
+    # Before the first comparison nothing is known. Much later a missing invoice
+    # is overdue, although no row changed.
+    with scoped_transaction(runtime, PRIMARY) as conn:
+        first = min(row.created_at for row in rows)
+        assert reviews_at(conn, first - timedelta(microseconds=1)) == []
+        later = reviews_at(conn, run.cutoff + timedelta(days=400))
+        assert any(row.state == "pending" for row in latest.values())
+        assert {r.state for r in later}.isdisjoint({"pending"})
+
+
+def bill_after_the_cutoff(
+    admin: Engine, access: Access, biller: Binding, run_id: UUID
+) -> None:
+    """Correct one invoice and compare one more day, as billing staff would."""
+    with admin.connect() as conn:
+        line = conn.execute(
+            text("""
+                SELECT f.source, f.line_ref, f.revision + 1 AS revision, f.service_date,
+                       f.code, f.currency, f.ownership, b.source_booking_id
+                FROM invoice_fact f JOIN care_session s ON s.id = f.session_id
+                JOIN external_booking b ON b.booking_id = s.booking_id
+                WHERE f.operator_id = :operator AND f.entity_id = :entity
+                ORDER BY f.revision DESC, f.id LIMIT 1"""),
+            {"operator": PRIMARY.operator_id, "entity": X},
+        ).one()
+    alone = Access(access.engine, "demo", (biller,), FixedRoles())
+    changed = InvoiceImport.model_validate(
+        dict(
+            occurred_at=datetime.now(UTC),
+            lines=[{**line._mapping, "amount_minor": 777}],
+        )
+    )
+    saved = import_invoices(
+        alone, biller.subject, biller, UUID(int=80_003), changed, ()
+    ).result
+    assert saved.added == 1 and saved.reviews[0].compared_at > changed.occurred_at
+    # Also compare a delivered session of the week that had no comparison yet.
+    with admin.connect() as conn:
+        day: date = conn.execute(
+            text("""
+                SELECT (r.payload->>'service_date')::date FROM metric_member m
+                JOIN care_session s ON s.id = m.session_id
+                JOIN import_row r ON r.operator_id = s.operator_id
+                     AND r.batch_id = s.batch_id AND r.line = s.line
+                WHERE m.run_id = :run AND NOT EXISTS (
+                    SELECT FROM comparison_case c WHERE c.session_id = m.session_id)
+                LIMIT 1"""),
+            {"run": run_id},
+        ).scalar_one()
+    request = CompareRequest(occurred_at=datetime.now(UTC), service_date=day)
+    compare_day(alone, biller.subject, biller, UUID(int=80_004), request, ())
+
+
 def verify(admin: Engine, runtime: Engine) -> None:
     nurse = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
     manager = Binding(subject=str(COVER.principal_id), role="manager", scope=COVER)
@@ -56,7 +178,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     site_only = Binding(
         subject=str(SITE_ONLY.principal_id), role="manager", scope=SITE_ONLY
     )
+    biller = Binding(subject=str(PRIMARY.principal_id), role="billing", scope=PRIMARY)
     access = Access(runtime, "demo", (nurse, manager, foreign, site_only), FixedRoles())
+    # The summary is the only way in. The billing pages stay closed to managers.
+    with denied():
+        read_reviews(access, manager.subject, manager)
     ask = (access, manager.subject, manager)
 
     def tables() -> Any:
@@ -79,6 +205,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     first = read_summary(*ask, run.run_id)
     found = first.summary
     assert found.run == run
+    billing_matches(admin, runtime, run, found)
 
     # Recompute every total in SQL, without the service.
     with admin.connect() as conn:
@@ -145,6 +272,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     policy = VariancePolicy(value_threshold_minor=200_000, currency="INR")
     record_count(access, nurse.subject, nurse, UUID(int=80_002), count, policy)
     assert read_cases(*ask).open_cases == len(raw) + 1
+    bill_after_the_cutoff(admin, access, biller, run.run_id)
     again = read_summary(*ask, run.run_id)
     assert again == first and to_pdf(again.summary) == document
 

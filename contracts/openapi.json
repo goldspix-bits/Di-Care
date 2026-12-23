@@ -100,6 +100,214 @@
         "title": "ApiError",
         "type": "object"
       },
+      "Billing": {
+        "additionalProperties": false,
+        "description": "Billing results as they stood at the cutoff.\n\n`week` counts the sessions of this week. `items` lists every session that\nstill needed review, from any week, and `outstanding` counts them.\n`not_compared` counts delivered sessions of this week without a comparison.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillingItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "last_compared": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Compared"
+          },
+          "not_compared": {
+            "title": "Not Compared",
+            "type": "integer"
+          },
+          "outstanding": {
+            "title": "Outstanding",
+            "type": "integer"
+          },
+          "week": {
+            "$ref": "#/components/schemas/BillingCounts"
+          }
+        },
+        "required": [
+          "week",
+          "not_compared",
+          "outstanding",
+          "items",
+          "last_compared"
+        ],
+        "title": "Billing",
+        "type": "object"
+      },
+      "BillingCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "mismatch": {
+            "title": "Mismatch",
+            "type": "integer"
+          },
+          "overdue": {
+            "title": "Overdue",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "matched",
+          "pending",
+          "overdue",
+          "mismatch",
+          "unavailable"
+        ],
+        "title": "BillingCounts",
+        "type": "object"
+      },
+      "BillingItem": {
+        "additionalProperties": false,
+        "description": "One session whose billing needs review. Null means unknown or no invoice.",
+        "properties": {
+          "booked_date": {
+            "format": "date",
+            "title": "Booked Date",
+            "type": "string"
+          },
+          "delivered_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered On"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due On"
+          },
+          "expected_amount_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Amount Minor"
+          },
+          "expected_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Currency"
+          },
+          "invoiced_amount_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoiced Amount Minor"
+          },
+          "invoiced_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoiced Currency"
+          },
+          "reasons": {
+            "items": {
+              "enum": [
+                "not_delivered",
+                "not_finished",
+                "multiple_invoices",
+                "invoice_ownership",
+                "invoice_code",
+                "invoice_date",
+                "invoice_amount",
+                "invoice_currency",
+                "missing_scan",
+                "missing_terms",
+                "missing_rate",
+                "missing_invoice_ownership",
+                "missing_amount",
+                "missing_currency"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "overdue",
+              "mismatch",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_booking_id",
+          "booked_date",
+          "delivered_on",
+          "state",
+          "reasons",
+          "due_on",
+          "expected_amount_minor",
+          "expected_currency",
+          "invoiced_amount_minor",
+          "invoiced_currency"
+        ],
+        "title": "BillingItem",
+        "type": "object"
+      },
       "ByoCheck": {
         "additionalProperties": false,
         "description": "What staff confirmed by eye on the patient's own dialyzer.",
@@ -2330,6 +2538,9 @@
         "additionalProperties": false,
         "description": "One frozen metric run and the stock variances open at its cutoff.\n\nQuantities are listed for each case and never added, because their units\ndiffer. `without_cost` counts the cases that `exposure` cannot include.",
         "properties": {
+          "billing": {
+            "$ref": "#/components/schemas/Billing"
+          },
           "cases": {
             "items": {
               "$ref": "#/components/schemas/VarianceCase"
@@ -2381,7 +2592,8 @@
           "past_due",
           "without_cost",
           "exposure",
-          "cases"
+          "cases",
+          "billing"
         ],
         "title": "Summary",
         "type": "object"
@@ -4891,7 +5103,7 @@
     "metrics": "1.0.0",
     "sessions": "1.1.0",
     "stock": "1.0.0",
-    "summaries": "1.0.0"
+    "summaries": "1.1.0"
   },
   "x-planned-operations": []
 }

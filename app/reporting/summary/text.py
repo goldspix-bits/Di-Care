@@ -1,14 +1,22 @@
 """Total a summary and put it into words, without any storage."""
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
+from app.finance.comparison.contracts import Review
 from app.reporting.metrics.contracts import MetricRun, MetricValue
 from app.reporting.metrics.rules import Metric
-from app.reporting.summary.contracts import Exposure, Summary
+from app.reporting.summary.contracts import (
+    Billing,
+    BillingCounts,
+    BillingItem,
+    Exposure,
+    Summary,
+)
 from app.reporting.summary.pdf import Line
 from app.stock.counts.contracts import VarianceCase
 
@@ -19,6 +27,14 @@ _METRICS: dict[Metric, str] = {
 }
 
 _HUNDREDTHS = {"EUR", "GBP", "INR", "USD"}
+
+
+@dataclass(frozen=True)
+class BillingFacts:
+    """Reviews as they stood at the cutoff, and delivered sessions without one."""
+
+    reviews: tuple[Review, ...]
+    not_compared: int
 
 
 def exposures(cases: Iterable[VarianceCase]) -> tuple[Exposure, ...]:
@@ -33,8 +49,46 @@ def exposures(cases: Iterable[VarianceCase]) -> tuple[Exposure, ...]:
     )
 
 
+def _billing(run: MetricRun, facts: BillingFacts) -> Billing:
+    week = dict.fromkeys(BillingCounts.model_fields, 0)
+    items = []
+    for review in facts.reviews:
+        # A session belongs to the day on which care started, as in the metrics.
+        day = review.delivered_on or review.booked_date
+        if run.week_start <= day <= run.week_end:
+            week[review.state] += 1
+        if review.state == "matched" or review.state == "pending":
+            continue
+        invoice = review.invoice
+        items.append(
+            BillingItem(
+                source_booking_id=review.source_booking_id,
+                booked_date=review.booked_date,
+                delivered_on=review.delivered_on,
+                state=review.state,
+                reasons=review.reasons,
+                due_on=review.due_on,
+                expected_amount_minor=review.expected_amount_minor,
+                expected_currency=review.expected_currency,
+                invoiced_amount_minor=invoice.amount_minor if invoice else None,
+                invoiced_currency=invoice.currency if invoice else None,
+            )
+        )
+    return Billing(
+        week=BillingCounts(**week),
+        not_compared=facts.not_compared,
+        outstanding=len(items),
+        items=tuple(items),
+        last_compared=max((r.compared_at for r in facts.reviews), default=None),
+    )
+
+
 def build(
-    site_code: str, timezone: str, run: MetricRun, cases: Sequence[VarianceCase]
+    site_code: str,
+    timezone: str,
+    run: MetricRun,
+    cases: Sequence[VarianceCase],
+    billing: BillingFacts,
 ) -> Summary:
     zone = ZoneInfo(timezone)
     return Summary(
@@ -50,6 +104,7 @@ def build(
         without_cost=sum(case.exposure_minor is None for case in cases),
         exposure=exposures(cases),
         cases=tuple(cases),
+        billing=_billing(run, billing),
     )
 
 
@@ -77,6 +132,70 @@ def _share(value: MetricValue) -> str:
         return "No delivered sessions, so there is no percentage."
     share = Decimal(100 * value.numerator) / value.denominator
     return f"{value.numerator} of {value.denominator} ({share:.1f}%)"
+
+
+def _amount(minor: int | None, currency: str | None) -> str | None:
+    return None if minor is None or currency is None else _money(currency, str(minor))
+
+
+def _describe_billing(billing: Billing) -> list[Line]:
+    lines = [Line(""), Line("Billing for sessions in this week", "heading")]
+    if billing.last_compared is None:
+        lines.append(Line("No billing comparison was recorded before that time."))
+    else:
+        week = billing.week
+        lines += [
+            Line(f"Matched: {week.matched}"),
+            Line(f"Waiting for an invoice: {week.pending}"),
+            Line(f"Invoice overdue: {week.overdue}"),
+            Line(f"Different from the delivered session: {week.mismatch}"),
+            Line(f"Could not be compared: {week.unavailable}"),
+        ]
+    if billing.not_compared:
+        noun = "session has" if billing.not_compared == 1 else "sessions have"
+        lines.append(
+            Line(f"{billing.not_compared} delivered {noun} not been compared yet.")
+        )
+    if billing.items:
+        lines += [
+            Line(""),
+            Line("Billing to review at that time, from any week", "heading"),
+        ]
+    for item in billing.items:
+        day = (
+            f"booked for {_day(item.booked_date)}"
+            if item.delivered_on is None
+            else f"delivered {_day(item.delivered_on)}"
+        )
+        reasons = ", ".join(
+            "billed but not delivered"
+            if reason == "not_delivered"
+            else reason.replace("_", " ")
+            for reason in item.reasons
+        )
+        if item.state == "overdue" and item.due_on is not None:
+            finding = f"Invoice was due {_day(item.due_on)}."
+        else:
+            label = "Different" if item.state == "mismatch" else "Cannot compare"
+            finding = f"{label}: {reasons}."
+        expected = _amount(item.expected_amount_minor, item.expected_currency)
+        invoiced = _amount(item.invoiced_amount_minor, item.invoiced_currency)
+        if invoiced is not None:
+            billed = f"Invoiced {invoiced}."
+        elif item.state == "overdue":
+            billed = "No invoice."
+        else:
+            billed = "Invoiced amount unknown."
+        lines += [
+            Line(""),
+            Line(f"Booking {item.source_booking_id}, {day}. {finding}"),
+            Line(
+                f"No charge expected. {billed}"
+                if "not_delivered" in item.reasons
+                else f"Expected {expected or 'amount unknown'}. {billed}"
+            ),
+        ]
+    return lines
 
 
 def describe(summary: Summary) -> list[Line]:
@@ -131,6 +250,7 @@ def describe(summary: Summary) -> list[Line]:
             Line(f"Case {case.case_id}"),
             Line(f"Count {case.count_id}"),
         ]
+    lines += _describe_billing(summary.billing)
     lines += [
         Line(""),
         Line("Sources", "heading"),
@@ -139,6 +259,7 @@ def describe(summary: Summary) -> list[Line]:
         Line(f"Roster: {moment(run.sources.roster)}"),
         Line(f"Sessions: {moment(run.sources.sessions)}"),
         Line(f"Uses: {moment(run.sources.uses)}"),
+        Line(f"Billing comparisons: {moment(summary.billing.last_compared)}"),
         Line(f"SHA-256 {digest(summary)}"),
     ]
     return lines
