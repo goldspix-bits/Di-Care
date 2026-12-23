@@ -180,6 +180,7 @@ const ROSTER_STYLES = `
   text-align: left;
   border: 1px solid var(--dc-border);
   background: var(--dc-surface);
+  color: var(--dc-text);
   border-radius: 8px;
   padding: 10px 12px;
   cursor: pointer;
@@ -877,7 +878,7 @@ export function mountRoster(
     box.appendChild(el("h2", undefined, "Last Successful Import"));
     if (!state.lastGoodImport) {
       box.appendChild(
-        el("p", undefined, "No prior successful import on record."),
+        el("p", undefined, "Shown here after you preview or save a file."),
       );
       return box;
     }
