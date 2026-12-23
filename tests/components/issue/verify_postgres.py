@@ -663,9 +663,18 @@ def contend(
 
 def database_rules(runtime: Engine, session: SessionView, used: UUID) -> None:
     """The database refuses what the service would never send."""
+    with scoped_transaction(runtime, PRIMARY) as conn:
+        # Its date is the site's, as for every command.
+        started = conn.execute(
+            text(
+                "SELECT event_id FROM session_event"
+                " WHERE session_id=:s AND kind='started'"
+            ),
+            {"s": session.session_id},
+        ).scalar_one()
     base = dict(
         operator=PRIMARY.operator_id, site=SITE, entity=X, actor=PRIMARY.principal_id,
-        session=session.session_id, event=PRIMARY.assignment_id, used=used,
+        session=session.session_id, event=started, used=used,
         patient=session.patient_id, stranger=UUID(int=1), dz=LOTS["dz"], tb=LOTS["tb"],
     )  # fmt: skip
     insert_use = """INSERT INTO serial_use (operator_id,site_id,entity_id,session_id,serial_id,
