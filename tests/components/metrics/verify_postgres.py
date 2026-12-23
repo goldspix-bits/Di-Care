@@ -135,9 +135,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with admin.connect() as conn:
         today: date = conn.execute(
             text(
-                "SELECT timezone(timezone, now())::date FROM site WHERE id = :s LIMIT 1"
+                "SELECT timezone(timezone, now())::date FROM site"
+                " WHERE operator_id=:o AND id=:s"
             ),
-            {"s": SITE},
+            {"o": PRIMARY.operator_id, "s": SITE},
         ).scalar_one()
     week = monday(today)
 
