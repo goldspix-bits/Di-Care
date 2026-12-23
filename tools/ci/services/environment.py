@@ -222,6 +222,9 @@ def main() -> None:
         hold_checks = (ROOT / "tests/components/hold/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        reading_checks = (
+            ROOT / "tests/components/readings/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -258,6 +261,8 @@ grants = {{"__name__": "grants_check"}}
 exec(compile({grant_checks!r}, "grants_postgres.py", "exec"), grants)
 hold = {{"__name__": "hold_check"}}
 exec(compile({hold_checks!r}, "hold_postgres.py", "exec"), hold)
+readings = {{"__name__": "reading_check"}}
+exec(compile({reading_checks!r}, "reading_postgres.py", "exec"), readings)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -431,6 +436,23 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0015"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='loop_hold'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0016")
+command.downgrade(cfg, "0015")
+command.upgrade(cfg, "0016")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+readings["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0015")
+except Exception as error:
+    assert "Readings exist, or faults" in str(error), error
+else:
+    raise AssertionError("Downgrade erased readings and releases")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0016"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='release_evidence'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

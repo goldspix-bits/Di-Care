@@ -15,6 +15,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
+from app.centre.outages.routes import outage_router
+from app.centre.outages.service import faulty
+from app.centre.readings.routes import reading_router
 from app.centre.writer.routes import loop_router
 from app.centre.writer.service import blocks
 from app.finance.comparison.routes import comparison_router
@@ -65,6 +68,12 @@ PROFILE_ACTIONS = (
     "variance.read",
     "loop.hold",
     "loop.contact",
+    "loop.read",
+    "loop.release",
+    "reading.record",
+    "fault.open",
+    "fault.read",
+    "fault.return",
     "finance.invoice.import",
     "finance.compare",
     "finance.review.read",
@@ -140,8 +149,12 @@ def create_identity_app(
     def writer(request: Request) -> tuple[str, Binding]:
         return selected(authenticated_post(request))
 
-    app.include_router(session_router(access, reader, writer, LedgerStock(), blocks))
+    app.include_router(
+        session_router(access, reader, writer, LedgerStock(), blocks, faulty)
+    )
     app.include_router(loop_router(access, writer))
+    app.include_router(reading_router(access, reader, writer))
+    app.include_router(outage_router(access, reader, writer))
     app.include_router(issue_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))

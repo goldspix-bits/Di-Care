@@ -42,6 +42,10 @@ RUNTIME_GRANTS = """
     GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO {role};
     GRANT SELECT, INSERT ON loop_hold TO {role};
     GRANT SELECT, UPDATE (sequence, pending) ON writer_contact TO {role};
+    GRANT SELECT, INSERT ON asset_reading TO {role};
+    GRANT SELECT ON asset_meter, loop_policy, loop_check, release_evidence, release_check TO {role};
+    GRANT SELECT, INSERT, UPDATE (return_event_id) ON asset_fault TO {role};
+    GRANT EXECUTE ON FUNCTION public.works_here(uuid) TO {role};
 """
 # The store keeper's login. It cannot touch sessions or billing.
 STORE_GRANTS = """

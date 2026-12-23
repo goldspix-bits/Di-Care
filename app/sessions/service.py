@@ -17,7 +17,7 @@ from uuid import UUID, uuid5
 
 from sqlalchemy import Connection, text
 
-from app.centre.guard.service import Start, StartDenied, start_within
+from app.centre.guard.service import Start, StartDenied, StationOut, start_within
 from app.events.service import (
     Command,
     CommandConflict,
@@ -171,6 +171,8 @@ def run_command(
         receipt = submit(access, subject, binding, command, apply)
     except CommandConflict as exc:
         raise Refused(409, "command_conflict") from exc
+    except StationOut as exc:
+        raise Refused(409, "station_out_of_service") from exc
     except StartDenied as exc:
         raise Refused(
             409,

@@ -63,8 +63,18 @@ def exercise(
     assert (answer.json()["readiness"], answer.json()["released"]) == ("held", [])
     assert contact().json()["code"] == "stale_contact"
     assert contact(device_id=key).json()["code"] == "writer_not_designated"
-    release = client.post(f"/api/v1/loops/{LOOP}/release", json={})
-    assert release.status_code == 404
+    release = client.post(
+        f"/api/v1/loops/{LOOP}/release",
+        json={
+            "released_at": datetime.now(UTC).isoformat(),
+            "policy_revision": 1,
+            "readings": [key],
+            "proof_id": key,
+            "reason": "lab_check",
+        },
+        headers={"Idempotency-Key": str(uuid4()), "If-Match": '"1"'},
+    )
+    assert release.status_code == 403, release.text
 
     choose("blair", SECOND)
     # The same loop identifiers exist here. An earlier proof holds another loop.

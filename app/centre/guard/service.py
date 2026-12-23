@@ -5,7 +5,7 @@ operation. Perform the session write with the given connection. Never commit
 inside the operation or use its result as a permit for a later transaction.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, TypeAlias, TypeVar
@@ -27,6 +27,10 @@ class StartDenied(PermissionError):
     def __init__(self, readiness: Readiness = "unknown") -> None:
         super().__init__(readiness)
         self.readiness = readiness
+
+
+class StationOut(StartDenied):
+    """The station itself is out of service, whatever its loop says."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +100,7 @@ class Station:
     loop_id: UUID
     loop_version: int
     readiness: Readiness
+    out_of_service: bool = False
 
 
 _LOCK = text("""
@@ -148,6 +153,8 @@ def start_within(
     except DBAPIError as exc:
         # The database checks holds and writer contact itself.
         code = getattr(exc.orig, "sqlstate", None)
+        if code == "DC003":
+            raise StationOut from exc
         if code in _BLOCKED:
             raise StartDenied(_BLOCKED[code]) from exc
         raise
@@ -179,6 +186,7 @@ def stations(
     subject: str,
     binding: Binding,
     blocks: Callable[[Connection], Mapping[UUID, Readiness]] | None = None,
+    faulty: Callable[[Connection], Container[UUID]] | None = None,
 ) -> list[Station]:
     """Describe readiness for display. Only a guarded start can rely on it."""
     access.read(subject, binding, "station.read")
@@ -195,6 +203,7 @@ def stations(
         ).mappings()
         found = rows.all()
         blocked = {} if blocks is None else blocks(conn)
+        out: Container[UUID] = () if faulty is None else faulty(conn)
         result = []
         for row in found:
             facts = dict(row)
@@ -203,7 +212,9 @@ def stations(
             )
             state = LoopState(**facts)
             readiness = combine(state.readiness(now), blocked.get(loop))
-            result.append(Station(station, loop, state.version, readiness))
+            result.append(
+                Station(station, loop, state.version, readiness, station in out)
+            )
         return result
 
 

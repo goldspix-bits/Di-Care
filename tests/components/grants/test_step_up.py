@@ -236,4 +236,8 @@ def test_the_accepted_actions_are_exactly_the_privileged_ones() -> None:
 
     names = get_args(routes.StepUpAsk.model_fields["action"].annotation)
     assert set(names) == PRIVILEGED
-    assert not any(PRIVILEGED & actions for actions in _ROLES.values())
+    # One role releases loops, and it records none of the evidence.
+    assert {
+        role: PRIVILEGED & held for role, held in _ROLES.items() if PRIVILEGED & held
+    } == {"release": {"loop.release"}}
+    assert not _ROLES["release"] & {"reading.record", "loop.hold", "loop.contact"}

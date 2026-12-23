@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -24,9 +25,13 @@ from fastapi import FastAPI, Request
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL
 
+from app.centre.readings.contracts import ReadingRequest, ReleaseRequest
+from app.centre.readings.service import record_reading, release_loop
 from app.centre.writer.routes import loop_router
 from app.centre.writer.service import blocks
 from app.identity.access import Access, Binding, FixedRoles
+from app.identity.proof import Evidence, issue_proof
+from app.identity.scope import scoped_transaction
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused, session_router
@@ -43,11 +48,13 @@ from tests.components.hold.verify_postgres import (
     WRITER,
     seed,
 )
+from tests.components.readings import verify_postgres as releases
 from tools.ci.services import identity
-from tools.ci.services.identity import PRIMARY, SITE
+from tools.ci.services.identity import BLAIR, PRIMARY, SITE
 
 ROOT = Path(__file__).resolve().parents[3]
 OFFLINE = "http://127.0.0.1:9"
+METER = UUID(int=15_020)
 
 # One device. It reads one JSON command per line and answers each on one line.
 DEVICE = """
@@ -111,6 +118,8 @@ def migrate(owner: URL) -> URL:
         identity.seed(conn)
     command.upgrade(config, "head")
     seed(admin)
+    with admin.begin() as conn:
+        conn.exec_driver_sql("GRANT SELECT ON asset_fault TO scope_reader")
     admin.dispose()
     return owner.set(username="scope_reader", password=password)
 
@@ -173,7 +182,9 @@ def drill(
         read_roster(access, binding.subject, binding, DAY, None, None, 100).sessions
     )
 
-    def server_start(loop: UUID = LOOP, station: UUID = STATION) -> str:
+    def server_start(
+        loop: UUID = LOOP, station: UUID = STATION, version: int = 1
+    ) -> str:
         draft = next(drafts)
         try:
             start_session(
@@ -181,7 +192,7 @@ def drill(
                 draft.version,
                 StartRequest(
                     occurred_at=datetime.now(UTC), station_id=station, loop_id=loop,
-                    loop_version=1, patient_confirmed=True,
+                    loop_version=version, patient_confirmed=True,
                 ),
             )  # fmt: skip
         except Refused as error:
@@ -253,15 +264,49 @@ def drill(
     with Store.open(paths[0], keys[0]) as store:
         assert store.shown_holds(LOOP) == (hold,)
 
-    # The owner stands in for the release command, which does not exist yet.
-    owner_sql(
-        """UPDATE loop_hold SET release_event_id =
-               (SELECT event_id FROM observation WHERE event_id <> %s
-                AND operator_id = %s LIMIT 1) WHERE id = %s""",
-        hold, PRIMARY.operator_id, hold,
-    )  # fmt: skip
+    # Somebody else releases the loop, on a reading taken after the hold.
+    release(admin, access, binding)
     # The device itself waits until the server names the release.
     assert writer.ask(ask="look", **here)[1] is False
     assert writer.ask(ask="report", **here) == ["released", True]
     assert screen.ask(ask="look", **here) == ["released", True]
-    assert server_start() == "started"
+    # The release made a new version, so an old screen has to refresh first.
+    assert server_start() == "release_stale"
+    assert server_start(version=2) == "started"
+
+
+def release(admin: Engine, access: Access, nurse: Binding) -> None:
+    releases.seed(admin)
+    with admin.begin() as conn:
+        for sql in (
+            """INSERT INTO asset_meter VALUES (%s,%s,%s,DEFAULT,%s,%s,'loop',%s,'tds',
+                   'ppm',1,false)""",
+            "INSERT INTO loop_policy VALUES (%s,%s,%s,DEFAULT,%s,%s,1,60)",
+        ):
+            given = (METER, LOOP, LOOP) if "asset_meter" in sql else (METER, LOOP)
+            conn.exec_driver_sql(sql, (*OWNER, *given))
+        conn.exec_driver_sql(
+            "INSERT INTO loop_check VALUES (%s,%s,%s,DEFAULT,%s,1,'tds','ppm',50,30)",
+            (*OWNER, LOOP),
+        )
+    lead = replace(PRIMARY, principal_id=BLAIR, assignment_id=releases.LEAD)
+    decider = Binding(subject=str(BLAIR), role="release", scope=lead)
+    both = replace(access, bindings=(nurse, decider))
+    reading = record_reading(
+        both, nurse.subject, nurse, uuid4(),
+        ReadingRequest(
+            meter_id=METER, value="12", unit="ppm", captured_at=datetime.now(UTC)
+        ),
+    ).result.reading_id  # fmt: skip
+    with scoped_transaction(access.engine, lead) as conn:
+        proof = issue_proof(
+            conn, lead, "loop.release", f"loop/{LOOP}",
+            Evidence("mfa", datetime.now(UTC)),
+        )  # fmt: skip
+    release_loop(
+        both, decider.subject, decider, uuid4(), LOOP, 1,
+        ReleaseRequest(
+            released_at=datetime.now(UTC), policy_revision=1, readings=(reading,),
+            proof_id=proof.proof_id, reason="lab_check",
+        ),
+    )  # fmt: skip
