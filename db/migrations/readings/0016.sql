@@ -124,6 +124,71 @@ CREATE TABLE public.release_check (
         REFERENCES public.asset_reading (operator_id, site_id, entity_key, id)
 );
 
+-- A machine, station or meter that is out of service. It says nothing about
+-- the water, and its return releases nothing.
+CREATE TABLE public.asset_fault (
+    operator_id uuid NOT NULL,
+    site_id uuid NOT NULL,
+    entity_id uuid,
+    entity_key text GENERATED ALWAYS AS (coalesce(entity_id::text, 'site')) STORED,
+    id uuid NOT NULL,
+    asset_id uuid NOT NULL,
+    station_id uuid,
+    reason text NOT NULL CHECK (reason ~ '^[a-z][a-z0-9_]{0,63}$'),
+    owner_id uuid NOT NULL,
+    due_at timestamptz NOT NULL CHECK (isfinite(due_at)),
+    opened_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor_id uuid NOT NULL,
+    return_event_id uuid CHECK (return_event_id <> id),
+    PRIMARY KEY (operator_id, id),
+    FOREIGN KEY (operator_id, id) REFERENCES public.observation,
+    FOREIGN KEY (operator_id, return_event_id) REFERENCES public.observation,
+    FOREIGN KEY (operator_id, owner_id) REFERENCES public.principal,
+    FOREIGN KEY (operator_id, actor_id) REFERENCES public.principal,
+    FOREIGN KEY (operator_id, site_id) REFERENCES public.site,
+    FOREIGN KEY (operator_id, site_id, entity_id) REFERENCES public.site_entity,
+    FOREIGN KEY (operator_id, site_id, entity_key, station_id) REFERENCES public.centre_station
+);
+CREATE UNIQUE INDEX asset_fault_open ON public.asset_fault
+    (operator_id, site_id, entity_key, asset_id) WHERE return_event_id IS NULL;
+
+CREATE FUNCTION public.check_fault_change() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF OLD.return_event_id IS NULL AND NEW.return_event_id IS NOT NULL
+            AND to_jsonb(NEW) - '{return_event_id,entity_key}'::text[]
+              = to_jsonb(OLD) - '{return_event_id,entity_key}'::text[] THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    RAISE EXCEPTION 'A fault can only be closed once' USING ERRCODE = '23514';
+END
+$$;
+CREATE TRIGGER fault_change BEFORE UPDATE OR DELETE ON public.asset_fault
+    FOR EACH ROW EXECUTE FUNCTION public.check_fault_change();
+CREATE TRIGGER fault_truncate BEFORE TRUNCATE ON public.asset_fault
+    FOR EACH STATEMENT EXECUTE FUNCTION public.check_fault_change();
+
+-- After the check for holds and contact, which already locked the station.
+CREATE FUNCTION public.check_station_fault() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF EXISTS (
+        SELECT FROM public.asset_fault f
+        WHERE (f.operator_id, f.site_id, f.entity_key, f.station_id)
+              = (NEW.operator_id, NEW.site_id, NEW.entity_key, NEW.station_id)
+          AND f.return_event_id IS NULL
+    ) THEN
+        RAISE EXCEPTION 'The station is out of service' USING ERRCODE = 'DC003';
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER start_station_fault AFTER UPDATE ON public.care_session
+    FOR EACH ROW WHEN (NEW.state = 'started' AND OLD.state <> 'started')
+    EXECUTE FUNCTION public.check_station_fault();
+
 -- The person behind the current assignment, if it only covers for somebody.
 CREATE FUNCTION public.acting_for() RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

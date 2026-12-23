@@ -53,6 +53,15 @@ def upgrade() -> None:
         "CREATE POLICY capture ON public.asset_reading FOR INSERT "
         f"WITH CHECK ({SCOPE} AND {ACTOR})"
     )
+    op.execute("ALTER TABLE public.asset_fault ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE public.asset_fault FORCE ROW LEVEL SECURITY")
+    op.execute(f"""
+        CREATE POLICY scoped_read ON public.asset_fault FOR SELECT USING ({SCOPE});
+        CREATE POLICY capture ON public.asset_fault FOR INSERT
+            WITH CHECK ({SCOPE} AND {ACTOR} AND return_event_id IS NULL);
+        CREATE POLICY give_back ON public.asset_fault FOR UPDATE
+            USING ({SCOPE}) WITH CHECK ({SCOPE});
+    """)
     for table, commands in OWNER_NEEDS.items():
         owner = f"""current_user = pg_get_userbyid(
             (SELECT relowner FROM pg_class WHERE oid = 'public.{table}'::regclass))"""
@@ -65,14 +74,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for table in ("asset_reading", "release_evidence", "loop_policy"):
+    for table in ("asset_reading", "release_evidence", "loop_policy", "asset_fault"):
         op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
     op.execute("""
         DO $$ BEGIN
             IF EXISTS (SELECT FROM public.asset_reading)
                 OR EXISTS (SELECT FROM public.release_evidence)
+                OR EXISTS (SELECT FROM public.asset_fault)
                 OR EXISTS (SELECT FROM public.loop_policy) THEN
-                RAISE EXCEPTION 'Readings exist or a policy is approved. '
+                RAISE EXCEPTION 'Readings exist, or faults, or an approved policy. '
                     'Repair forward or restore a snapshot' USING ERRCODE = '55000';
             END IF;
         END $$
@@ -83,7 +93,14 @@ def downgrade() -> None:
         if table not in TABLES:
             for command in commands:
                 op.execute(f"DROP POLICY owner_{command.lower()} ON public.{table}")
-    for table in reversed(TABLES):
+    op.execute("DROP TRIGGER start_station_fault ON public.care_session")
+    for table in ("asset_fault", *reversed(TABLES)):
         op.drop_table(table, schema="public")
-    for function in ("hold_on_reading", "judge_reading", "acting_for"):
+    for function in (
+        "check_station_fault",
+        "check_fault_change",
+        "hold_on_reading",
+        "judge_reading",
+        "acting_for",
+    ):
         op.execute(f"DROP FUNCTION public.{function}()")

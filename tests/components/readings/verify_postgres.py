@@ -10,6 +10,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import Engine, text
 
 from app.centre.guard.service import stations
+from app.centre.outages.contracts import FaultRequest, ReturnRequest
+from app.centre.outages.service import faulty, open_fault, read_faults, return_asset
 from app.centre.readings.contracts import ReadingRequest, ReleaseRequest
 from app.centre.readings.service import read_loop, record_reading, release_loop
 from app.centre.writer.contracts import ContactRequest, HoldRequest
@@ -40,6 +42,7 @@ TDS, CHLORINE, HOURS, OTHER_TDS = (UUID(int=i) for i in range(16_010, 16_014))
 LEAD, LEAD_AVERY, LEAD_COVER = (UUID(int=i) for i in range(16_020, 16_023))
 WRITER = UUID(int=16_030)
 DAY = date(2026, 6, 1)
+NOW = datetime.now(UTC)
 HEADER = b"source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 AT = " WHERE operator_id=%s AND site_id=%s AND entity_id=%s AND loop_id=%s"
@@ -74,6 +77,8 @@ def seed(admin: Engine) -> None:
                 ON public.step_up_proof TO scope_reader;
             GRANT SELECT ON public.asset_meter, public.loop_policy, public.loop_check,
                 public.release_evidence, public.release_check TO scope_reader;
+            GRANT SELECT, INSERT, UPDATE (return_event_id)
+                ON public.asset_fault TO scope_reader;
             GRANT EXECUTE ON FUNCTION public.release_loop(uuid, uuid, bigint, integer,
                 uuid[], uuid, text) TO scope_reader;
         """)
@@ -222,7 +227,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ).created  # fmt: skip
 
     content = HEADER + b"".join(
-        f"REL-{n},{SITE},{DAY},AM,REL-PT-{n},HD,PAYER\n".encode() for n in range(20)
+        f"REL-{n},{SITE},{DAY},AM,REL-PT-{n},HD,PAYER\n".encode() for n in range(30)
     )
     commit_roster(
         access, nurse.subject, nurse, uuid4(), content, sha256(content).hexdigest(),
@@ -477,7 +482,100 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("evidence_incomplete", lambda: behind.result(10))
     assert shown() == "held"
     refused("release_held", begin)
+    outages(admin, runtime, access, nurse, helper, releaser, abroad, begin)
     print("Verified readings, reviews, holds and an authorised release on PostgreSQL.")
+
+
+def outages(
+    admin: Engine,
+    runtime: Engine,
+    access: Access,
+    nurse: Binding,
+    helper: Binding,
+    releaser: Binding,
+    abroad: Binding,
+    begin: Callable[..., object],
+) -> None:
+    due = datetime.now(UTC) + timedelta(hours=4)
+
+    def fault(
+        by: Binding = nurse, owner: UUID = AVERY, key: UUID | None = None
+    ) -> UUID:
+        return open_fault(
+            access, by.subject, by, key or uuid4(), OTHER_STATION,
+            FaultRequest(
+                observed_at=NOW, station_id=OTHER_STATION, reason="pump_alarm",
+                owner_id=owner, due_at=due,
+            ),
+        ).result.fault_id  # fmt: skip
+
+    def back(fault_id: UUID, by: Binding = nurse, key: UUID | None = None) -> bool:
+        return return_asset(
+            access, by.subject, by, key or uuid4(), fault_id,
+            ReturnRequest(returned_at=NOW),
+        ).created  # fmt: skip
+
+    def out() -> bool:
+        found = stations(access, nurse.subject, nurse, blocks, faulty)
+        (state,) = {s.out_of_service for s in found if s.station_id == OTHER_STATION}
+        # A fault says nothing about the water.
+        assert {s.readiness for s in found if s.station_id == OTHER_STATION} == {
+            "released"
+        }
+        return state
+
+    begin(OTHER_LOOP, OTHER_STATION)
+    assert not out()
+    refused("unknown_owner", lambda: fault(owner=uuid4()))
+    key = uuid4()
+    assert fault(key=key) == key == fault(key=key)
+    assert out()
+    refused("station_out_of_service", lambda: begin(OTHER_LOOP, OTHER_STATION))
+    refused("already_out_of_service", fault)
+    listed = read_faults(access, nurse.subject, nurse)
+    assert [(f.fault_id, f.owner_id, f.due_at) for f in listed.faults] == [
+        (key, AVERY, due)
+    ]
+    # Only its owner, or a person who releases loops, returns it.
+    refused("not_the_owner", lambda: back(key, helper))
+    refused("not_found", lambda: back(uuid4()))
+    with denied():
+        read_faults(access, abroad.subject, nurse)
+    assert read_faults(access, abroad.subject, abroad).faults == ()
+    refused("not_found", lambda: back(key, abroad))
+    returned = uuid4()
+    assert back(key, key=returned) is True and back(key, key=returned) is False
+    refused("already_returned", lambda: back(key))
+    assert not out() and read_faults(access, nurse.subject, nurse).faults == ()
+    begin(OTHER_LOOP, OTHER_STATION)
+    again = fault()
+    assert back(again, releaser)
+    for sql, code in (
+        ("UPDATE asset_fault SET reason='x'", "42501"),
+        ("DELETE FROM asset_fault", "42501"),
+    ):
+        with denied(code), scoped_transaction(runtime, nurse.scope) as conn:
+            conn.exec_driver_sql(sql)
+    for sql in (
+        "UPDATE asset_fault SET return_event_id=NULL",
+        "UPDATE asset_fault SET owner_id=actor_id, reason='x'",
+        "DELETE FROM asset_fault",
+    ):
+        with denied("23514"), admin.begin() as conn:
+            conn.exec_driver_sql(sql)
+    # A start that waits behind a fault sees it.
+    with ThreadPoolExecutor(2) as pool:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "SELECT 1 FROM centre_station WHERE station_id=%s FOR UPDATE",
+                (OTHER_STATION,),
+            )
+            ahead = pool.submit(fault)
+            until(admin, 1)
+            behind = pool.submit(begin, OTHER_LOOP, OTHER_STATION)
+            until(admin, 2)
+        ahead.result(10)
+        refused("station_out_of_service", lambda: behind.result(10))
 
 
 CALL = text(
