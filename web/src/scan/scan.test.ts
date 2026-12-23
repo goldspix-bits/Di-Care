@@ -204,3 +204,59 @@ test("the keyboard focus survives a redraw", async () => {
     page.ownerDocument.activeElement === find("data-scan-capture-mode"),
   );
 });
+
+test("a refused lot can be replaced and recorded", async () => {
+  const sent: Sent[] = [];
+  const { find, scan, page } = setup({
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      if (sent.length === 1)
+        throw {
+          status: 409,
+          detail: { code: "lot_expired", fields: ["kit.components.0"] },
+        };
+      return {
+        use: recorded,
+        session: { version: 3 },
+        receipt: { event_id: "event-1" },
+      };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(find("data-scan-submit").disabled, true);
+
+  await scan("data-scan-lot-input", "planned");
+  assert.match(page.textContent, /lot_expired/);
+  find("data-scan-remove-component").click();
+  find("data-scan-add-component").click();
+  assert.doesNotMatch(page.textContent, /lot_expired/);
+  assert.equal(find("data-scan-submit").disabled, false);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 2);
+  assert.notEqual(sent[1].key, sent[0].key);
+  find("data-recorded-use-id");
+});
+
+test("changing the kit never lifts the stop on another patient's dialyzer", async () => {
+  const { find, scan, page } = setup({
+    recordUse: async () => {
+      throw { status: 409, detail: { code: "wrong_patient" } };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  assert.match(page.textContent, /belongs to another patient/);
+  assert.equal(find("data-scan-submit").disabled, true);
+});
