@@ -151,10 +151,14 @@ test("a component scanned by mistake can be removed", async () => {
   await scan("data-scan-serial-input", "DZ-1");
   await scan("data-scan-lot-input", "planned");
   find("data-scan-add-component").click();
+  assert.equal(find("data-scan-submit").disabled, false);
   find("data-scan-remove-component").click();
+  assert.equal(find("data-scan-submit").disabled, true);
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
   find("data-scan-submit").click();
   await settle();
-  assert.deepEqual(sent[0].body.kit.components, []);
+  assert.equal(sent[0].body.kit.components.length, 1);
 });
 
 test("a lost reply is retried with the same key and content", async () => {
@@ -168,6 +172,8 @@ test("a lost reply is retried with the same key and content", async () => {
   });
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
   find("data-scan-submit").click();
   for (const tag of ["input", "select", "button"])
     for (const node of page.querySelectorAll(tag))

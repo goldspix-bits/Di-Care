@@ -379,6 +379,7 @@ export function mountScan(
   async function submitUse(): Promise<void> {
     if (disposed || state.busy || state.recordedUse) return;
     if (!state.serial || !state.selectedRecipeId) return;
+    if (state.components.length === 0) return;
     const hardStop = serialHardStopReason(state.serial);
     if (hardStop) {
       state.lastError = `HARD STOP: ${hardStop}`;
@@ -873,6 +874,7 @@ export function mountScan(
     submitBtn.disabled =
       state.busy ||
       state.recordedUse !== null ||
+      state.components.length === 0 ||
       !state.serial ||
       !state.selectedRecipeId ||
       Boolean(state.serial && serialHardStopReason(state.serial)) ||
@@ -887,6 +889,10 @@ export function mountScan(
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
     }
+    if (state.components.length === 0 && !state.recordedUse)
+      submitRow.appendChild(
+        el("span", undefined, "Add the kit lots you used to record this."),
+      );
     card.appendChild(submitRow);
 
     return card;
