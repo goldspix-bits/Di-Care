@@ -414,34 +414,35 @@ _REVIEW = """
 def _reviews(conn: Connection, where: str, **params: object) -> list[Review]:
     rows = conn.execute(
         text(
-            f"SELECT * FROM ({_REVIEW}) c WHERE {where} ORDER BY c.booked_date, c.session_id"
-            + (" LIMIT :limit" if "limit" in params else "")
+            f"""SELECT * FROM ({_REVIEW}) c WHERE {where}
+                ORDER BY c.booked_date, c.session_id"""
         ),
         params,
     )
-    return [
-        Review(
-            session_id=row.session_id,
-            source_booking_id=row.source_booking_id,
-            booked_service=row.booked_service,
-            payer_code=row.payer_code,
-            booked_date=row.booked_date,
-            delivered_on=row.delivered_on,
-            ownership=row.ownership,
-            revision=row.revision,
-            state=row.shown,
-            reasons=tuple(row.reasons),
-            notes=tuple(row.notes),
-            due_on=row.due_on,
-            expected_code=row.expected_code,
-            expected_amount_minor=row.expected_amount_minor,
-            expected_currency=row.expected_currency,
-            rate_revision=row.rate_revision,
-            invoice=None if row.invoice is None else _invoice(row.invoice),
-            compared_at=row.created_at,
-        )
-        for row in rows
-    ]
+    return [_review(row) for row in rows]
+
+
+def _review(row: Any) -> Review:
+    return Review(
+        session_id=row.session_id,
+        source_booking_id=row.source_booking_id,
+        booked_service=row.booked_service,
+        payer_code=row.payer_code,
+        booked_date=row.booked_date,
+        delivered_on=row.delivered_on,
+        ownership=row.ownership,
+        revision=row.revision,
+        state=row.shown,
+        reasons=tuple(row.reasons),
+        notes=tuple(row.notes),
+        due_on=row.due_on,
+        expected_code=row.expected_code,
+        expected_amount_minor=row.expected_amount_minor,
+        expected_currency=row.expected_currency,
+        rate_revision=row.rate_revision,
+        invoice=None if row.invoice is None else _invoice(row.invoice),
+        compared_at=row.created_at,
+    )
 
 
 def _invoice(row: Any) -> InvoiceView:
@@ -454,30 +455,30 @@ def read_review(
 ) -> ReviewDetail:
     access.read(subject, binding, "finance.review.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        current = _reviews(conn, "c.session_id = :session", session=session_id)
-        if not current:
-            raise Refused(404, "not_found")
-        invoices = conn.execute(
-            text("""SELECT * FROM public.invoice_fact WHERE session_id = :session
-                ORDER BY source, line_ref, revision"""),
+        # One statement, so the review, invoices and history agree.
+        row = conn.execute(
+            text(f"""
+                SELECT c.*,
+                       (SELECT coalesce(json_agg(f ORDER BY f.source, f.line_ref, f.revision), '[]')
+                        FROM public.invoice_fact f WHERE f.session_id = c.session_id) AS invoices,
+                       (SELECT json_agg(h ORDER BY h.revision) FROM public.comparison_case h
+                        WHERE h.session_id = c.session_id) AS history
+                FROM ({_REVIEW}) c WHERE c.session_id = :session"""),
             {"session": session_id},
-        ).all()
-        history = conn.execute(
-            text("""SELECT revision, state, reasons, created_at FROM public.comparison_case
-                WHERE session_id = :session ORDER BY revision"""),
-            {"session": session_id},
-        ).all()
+        ).one_or_none()
+    if row is None:
+        raise Refused(404, "not_found")
     return ReviewDetail(
-        review=current[0],
-        invoices=tuple(_invoice(row._mapping) for row in invoices),
+        review=_review(row),
+        invoices=tuple(_invoice(invoice) for invoice in row.invoices),
         history=tuple(
             PastComparison(
-                revision=row.revision,
-                state=row.state,
-                reasons=tuple(row.reasons),
-                compared_at=row.created_at,
+                revision=past["revision"],
+                state=past["state"],
+                reasons=tuple(past["reasons"]),
+                compared_at=past["created_at"],
             )
-            for row in history
+            for past in row.history
         ),
     )
 
@@ -518,13 +519,23 @@ def read_reviews(
         where += " AND (c.booked_date, c.session_id) > (:day, CAST(:session AS uuid))"
         params.update(day=day, session=session)
     with scoped_transaction(access.engine, binding.scope) as conn:
-        totals = {
-            row.shown: row.total
-            for row in conn.execute(
-                text(f"SELECT shown, count(*) AS total FROM ({_REVIEW}) c GROUP BY 1")
-            )
-        }
-        rows = _reviews(conn, where, **params)
+        # One statement, so the counts and the page agree. An empty page still
+        # returns one row, which holds the counts alone.
+        found = conn.execute(
+            text(f"""
+                WITH every AS MATERIALIZED ({_REVIEW}), page AS (
+                    SELECT * FROM every c WHERE {where}
+                    ORDER BY c.booked_date, c.session_id LIMIT :limit
+                )
+                SELECT (SELECT coalesce(json_object_agg(shown, sessions), '{{}}')
+                        FROM (SELECT shown, count(*) AS sessions FROM every GROUP BY 1) t
+                       ) AS totals, page.*
+                FROM (SELECT) AS one LEFT JOIN page ON true
+                ORDER BY page.booked_date, page.session_id"""),
+            params,
+        ).all()
+    totals = found[0].totals
+    rows = [_review(row) for row in found if row.session_id is not None]
     page = rows[:limit]
     states: tuple[ReviewState, ...] = (
         "pending",

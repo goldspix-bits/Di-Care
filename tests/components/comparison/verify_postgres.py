@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from typing import Any
 from uuid import UUID
@@ -471,6 +472,37 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert [r.source_booking_id for r in read_reviews(*billing, "overdue").reviews] == [
         "F-OVERDUE"
     ]
+
+    # Each answer describes one moment, even if an invoice arrives meanwhile.
+    ours = iter(range(20, 30))
+
+    def during(read: Callable[[], Any]) -> Any:
+        pending = True
+
+        def inject(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+            nonlocal pending
+            if pending and "FROM public.comparison_case" in statement:
+                pending = False
+                n = next(ours)
+                late = line("LATER", revision=n, amount_minor=n)
+                if n % 2:
+                    late["amount_minor"] = 250_000
+                with ThreadPoolExecutor(1) as other:
+                    other.submit(send, late).result(timeout=20)
+
+        event.listen(runtime, "after_cursor_execute", inject)
+        try:
+            return read()
+        finally:
+            event.remove(runtime, "after_cursor_execute", inject)
+            assert not pending
+
+    for _ in range(2):
+        listed = during(partial(read_reviews, *billing, "matched"))
+        assert listed.counts["matched"] == len(listed.reviews)
+        shown = during(partial(read_review, *billing, drafts["LATER"].session_id))
+        assert shown.history[-1].revision == shown.review.revision
+        assert shown.invoices[-1] == shown.review.invoice
 
     database_rules(admin, runtime, drafts)
     with admin.connect() as conn:
