@@ -40,4 +40,4 @@ Letters outside Western European alphabets are written as codes such as `\u092a`
 
 ## Database
 
-This module needs no migration and no grant beyond those for metrics, stock counts and billing comparisons.
+This module needs no migration and no grant beyond those for metrics, stock counts, stock decisions and billing comparisons. A correction that is posted after the cutoff does not change the summary.
