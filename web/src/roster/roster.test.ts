@@ -314,3 +314,81 @@ test("the keyboard focus survives a redraw and a running command", async () => {
   await settle();
   assert.ok(focused() === find("data-roster-start"));
 });
+
+test("another day's patients never stay listed under a new date", async () => {
+  const { find, change, page } = setup({
+    readRoster: async ({ service_date }: { service_date: string }) => {
+      if (service_date !== "2026-12-01") throw new Error("Connection lost");
+      return {
+        counts: { draft: 1 },
+        sessions: [session("A", "2026-12-01")],
+        next_cursor: null,
+      };
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+
+  change("data-roster-date", "2026-12-02");
+  await settle();
+  assert.match(page.textContent, /Connection lost/);
+  assert.doesNotMatch(page.textContent, /patient-A/);
+  assert.equal(page.querySelector("[data-roster-start]"), null);
+  assert.equal(page.querySelector("[data-count-draft]"), null);
+});
+
+test("a command waits for a running refresh", async () => {
+  let reply: (value: unknown) => void = () => {};
+  let reads = 0;
+  let starts = 0;
+  const answer = {
+    counts: {},
+    sessions: [session("A", "2026-12-01")],
+    next_cursor: null,
+  };
+  const { find } = setup({
+    readRoster: async () =>
+      ++reads === 1 ? answer : new Promise((resolve) => (reply = resolve)),
+    start: async () => {
+      starts += 1;
+      throw new Error("Connection lost");
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-refresh").click();
+  await settle();
+  for (const button of ["start", "undelivered-submit"])
+    assert.equal(find(`data-roster-${button}`).disabled, true, button);
+  find("data-roster-start").click();
+
+  reply(answer);
+  await settle();
+  assert.equal(starts, 0);
+  assert.equal(find("data-roster-start").disabled, false);
+});
+
+test("a saved file for another day clears the old day's patients", async () => {
+  const { find, chooseFile, page } = setup({
+    preview: async () => preview("2026-12-02", "sum"),
+    commit: async () => ({
+      batch: { id: "batch-1" },
+      bookings: 1,
+      receipt: { event_id: "event-1" },
+    }),
+    readRoster: async ({ service_date }: { service_date: string }) => {
+      if (service_date !== "2026-12-01") throw new Error("Connection lost");
+      return {
+        counts: {},
+        sessions: [session("A", "2026-12-01")],
+        next_cursor: null,
+      };
+    },
+  });
+  await settle();
+  await chooseFile("next.csv");
+  find("data-roster-commit").click();
+  await settle();
+  assert.equal(find("data-roster-date").value, "2026-12-02");
+  assert.doesNotMatch(page.textContent, /patient-A/);
+});
