@@ -800,12 +800,20 @@ sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["ex
                     encoding="utf-8"
                 ),
             ),
+            (
+                "expenses",
+                (
+                    ROOT / "tests/components/expense-integration/verify_http.py"
+                ).read_text(encoding="utf-8"),
+            ),
         ):
             script += f'{name} = {{"__name__": "{name}_grants"}}\n'
             script += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
         script += (
-            'grants["main"](identity, seeds, lambda *services: '
-            'races["main"](grants, identity, seeds, journey, *services))'
+            "def more(*services):\n"
+            '    races["main"](grants, identity, seeds, journey, *services)\n'
+            '    expenses["main"](grants, identity, seeds, *services)\n'
+            'grants["main"](identity, seeds, more)'
         )
         compose("exec", "-T", "api", "python", "-", input_text=script)
         for _ in range(2):
