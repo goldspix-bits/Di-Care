@@ -18,7 +18,7 @@ from app.stock.availability.service import read_availability
 from app.stock.catalogue.service import Catalogue
 from app.stock.counts.contracts import CountRequest
 from app.stock.counts.rules import VariancePolicy
-from app.stock.counts.service import read_cases, record_count
+from app.stock.counts.service import cases_at, read_cases, record_count
 from app.stock.decisions.contracts import (
     Adjustment,
     AdjustmentRequest,
@@ -231,6 +231,20 @@ def verify(admin: Engine, runtime: Engine) -> None:
     case = count(LOTS[0], "128")
     holds(LOTS[0], "unknown", "140")
     assert is_open(case)
+
+    def moment() -> datetime:
+        with admin.connect() as conn:
+            found: datetime = conn.exec_driver_sql(
+                "SELECT clock_timestamp()"
+            ).scalar_one()
+        return found
+
+    def was_open(cutoff: datetime) -> bool:
+        """What a report for that time says, however late somebody reads it."""
+        with scoped_transaction(runtime, avery.scope) as conn:
+            return case in {c.case_id for c in cases_at(conn, cutoff)}
+
+    counted = moment()
     before, key = counts(), uuid4()
     first = ask(case, key=key)
     assert first == key
@@ -282,6 +296,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     grew(before, **posted)
     holds(LOTS[0], "usable", "128")
     assert not is_open(case)
+    corrected = moment()
+    assert was_open(counted) and not was_open(corrected)
     refused("already_requested", lambda: ask(case))
 
     # A correction of the correction is a new movement, once.
@@ -297,6 +313,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
          stock_movement=1, observation=2, command_receipt=2, event_outbox=2)  # fmt: skip
     holds(LOTS[0], "unknown", "140")
     assert is_open(case)
+    assert [was_open(t) for t in (counted, corrected, moment())] == [True, False, True]
     # The difference is still there, so it can be asked for again.
     third = ask(case)
     assert decide(third).revision == 3

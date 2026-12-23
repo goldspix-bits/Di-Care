@@ -415,7 +415,6 @@ command.upgrade(cfg, "0013")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
 metrics["verify"](admin, runtime)
-summary["verify"](admin, runtime)
 runtime.dispose()
 assert ledger() == moved
 try:
@@ -552,6 +551,8 @@ command.downgrade(cfg, "0020")
 command.upgrade(cfg, "0021")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# A summary asks which differences were still open, so it needs their decisions.
+summary["verify"](admin, runtime)
 decisions["verify"](admin, runtime)
 runtime.dispose()
 try:

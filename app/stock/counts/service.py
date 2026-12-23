@@ -377,19 +377,32 @@ def _case(row: Any) -> VarianceCase:
         reasons=tuple(row.reasons),
         owner_id=row.owner,
         due_at=row.due_at,
-        state=row.state,
+        # Every caller asks for open cases. A summary may ask about an earlier time.
+        state="open",
         counted_at=row.cutoff,
         opened_at=row.created_at,
     )
 
 
 def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
-    """Every case open at that time, on the caller's scoped transaction."""
+    """Every case open at that time, on the caller's scoped transaction.
+
+    A later correction or reversal does not change the answer.
+    """
     return [
         _case(row)
         for row in conn.execute(
             text(
-                f"""{_CASES} WHERE c.state = 'open' AND c.created_at <= :cutoff
+                f"""{_CASES} WHERE c.created_at <= :cutoff AND coalesce((
+                        SELECT a.reverses_id IS NOT NULL
+                        FROM public.adjustment_decision d
+                        JOIN public.adjustment a
+                          ON (a.operator_id, a.site_id, a.entity_key, a.id)
+                             = (d.operator_id, d.site_id, d.entity_key, d.adjustment_id)
+                        WHERE (a.operator_id, a.site_id, a.entity_key, a.case_id)
+                              = (c.operator_id, c.site_id, c.entity_key, c.id)
+                          AND d.verdict = 'approve' AND d.created_at <= :cutoff
+                        ORDER BY d.created_at DESC LIMIT 1), true)
                     ORDER BY c.due_at, c.id"""
             ),
             {"cutoff": cutoff},
