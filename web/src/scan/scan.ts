@@ -161,6 +161,7 @@ type ScanState = {
   lastError: string | null;
   lastErrorRetry: "same_key" | "refresh" | "never" | null;
   lastErrorHardStop: boolean;
+  lotRefused: boolean;
   notice: string | null;
   recordedUse: UseView | null;
   busy: boolean;
@@ -209,6 +210,7 @@ export function mountScan(
     lastError: null,
     lastErrorRetry: null,
     lastErrorHardStop: false,
+    lotRefused: false,
     notice: null,
     recordedUse: null,
     busy: false,
@@ -228,6 +230,15 @@ export function mountScan(
   function clearPending(): void {
     state.pendingKey = null;
     state.pendingOccurredAt = null;
+  }
+
+  // A refused lot stops only that kit. Any other stop is about the dialyzer.
+  function kitChanged(): void {
+    clearPending();
+    if (state.lastErrorHardStop && !state.lotRefused) return;
+    state.lastError = null;
+    state.lastErrorRetry = null;
+    state.lastErrorHardStop = false;
   }
 
   function focusSelector(selector: string): void {
@@ -325,7 +336,7 @@ export function mountScan(
     if (!trimmed || disposed || state.busy) return;
     const mySeq = ++seq;
     state.busy = true;
-    state.lastError = null;
+    if (!state.lastErrorHardStop) state.lastError = null;
     render();
     try {
       const res = await operations.findLots({ code: trimmed });
@@ -356,12 +367,10 @@ export function mountScan(
     if (needsSubstitution(lot) && (!subFor || !subReason)) {
       state.lastError =
         "This item is not in the kit. Choose the planned item it replaces and give a reason.";
-      state.lastErrorHardStop = false;
       state.lastErrorRetry = "never";
       render();
       return;
     }
-    state.lastError = null;
     state.components.push({
       line_id: nextKey(),
       lot_id: lot.lot_id,
@@ -376,7 +385,7 @@ export function mountScan(
     state.selectedLotId = null;
     state.substitutedFor = "";
     state.substitutionReason = "";
-    clearPending();
+    kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
   }
@@ -471,6 +480,7 @@ export function mountScan(
       state.lastError = formatted.message;
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
+      state.lotRefused = formatted.code?.startsWith("lot_") ?? false;
       if (formatted.retryable !== "same_key") clearPending();
       if (formatted.code === "use_already_recorded") {
         try {
@@ -847,7 +857,7 @@ export function mountScan(
           "click",
           () => {
             state.components = state.components.filter((other) => other !== c);
-            clearPending();
+            kitChanged();
             render();
           },
           { signal },
