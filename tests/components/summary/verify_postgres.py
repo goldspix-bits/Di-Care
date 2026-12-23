@@ -184,6 +184,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with denied():
         read_reviews(access, manager.subject, manager)
     ask = (access, manager.subject, manager)
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "GRANT SELECT ON public.adjustment, public.adjustment_decision TO scope_reader"
+        )
 
     def tables() -> Any:
         with admin.connect() as conn:

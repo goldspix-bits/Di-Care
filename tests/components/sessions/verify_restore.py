@@ -68,6 +68,9 @@ for table in (
     "sync_device",
     "sync_result",
     "job_lease",
+    "adjustment",
+    "adjustment_decision",
+    "movement_link",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

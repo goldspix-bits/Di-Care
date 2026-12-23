@@ -33,6 +33,8 @@ from app.stock.conflicts.contracts import CONTRACT_VERSION as CONFLICTS_VERSION
 from app.stock.conflicts.routes import conflict_router
 from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
 from app.stock.counts.routes import count_router
+from app.stock.decisions.contracts import CONTRACT_VERSION as DECISIONS_VERSION
+from app.stock.decisions.routes import decision_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
 from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
@@ -64,6 +66,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
     described.include_router(sync_router(access, unavailable, unavailable))
+    described.include_router(decision_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -86,6 +89,7 @@ def document() -> dict[str, Any]:
         "conflicts": CONFLICTS_VERSION,
         "handover": HANDOVER_VERSION,
         "sync": SYNC_VERSION,
+        "decisions": DECISIONS_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,

@@ -68,6 +68,8 @@ _ROLES = {
             "session.terminate",
             "site.read",
             "station.read",
+            "stock.adjustment.read",
+            "stock.adjustment.request",
             "stock.count",
             "stock.hold",
             "stock.read",
@@ -100,6 +102,19 @@ _ROLES = {
             "loop.release",
             "site.read",
             "station.read",
+        }
+    ),
+    # Decides on corrections of the stock. Neither counts nor asks for them.
+    "checker": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "site.read",
+            "stock.adjustment.decide",
+            "stock.adjustment.read",
+            "stock.read",
+            "variance.read",
         }
     ),
     "manager": frozenset(
