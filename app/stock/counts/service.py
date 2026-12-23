@@ -359,13 +359,13 @@ def read_cases(
         after = " AND (c.due_at, c.id) > (:due, CAST(:case AS uuid))"
         params.update(due=due, case=case)
     with scoped_transaction(access.engine, binding.scope) as conn:
-        total: int = conn.execute(
-            text("SELECT count(*) FROM public.variance_case WHERE state = 'open'")
-        ).scalar_one()
-        rows: list[Any] = list(
+        # One statement, so the total and the page show the same moment. An empty
+        # page still returns one row, which holds the total alone.
+        found: list[Any] = list(
             conn.execute(
                 text(
                     """
+                    WITH page AS (
                     SELECT c.*, l.snapshot_id, l.lot_id, t.lot_code, i.code AS item_code,
                            i.base_unit, l.unit_cost_minor, l.currency, s.cutoff,
                            ARRAY(SELECT r.code FROM public.variance_reason r
@@ -384,14 +384,20 @@ def read_cases(
                          = (l.operator_id, l.site_id, l.entity_key, l.lot_id)
                     WHERE c.state = 'open'"""
                     + after
-                    + " ORDER BY c.due_at, c.id LIMIT :limit"
+                    + """ ORDER BY c.due_at, c.id LIMIT :limit
+                    )
+                    SELECT (SELECT count(*) FROM public.variance_case
+                            WHERE state = 'open') AS total, page.*
+                    FROM (SELECT) AS one LEFT JOIN page ON true
+                    ORDER BY page.due_at, page.id"""
                 ),
                 params,
             )
         )
+    rows = [row for row in found if row.id is not None]
     page = rows[:limit]
     return CasePage(
-        open_cases=total,
+        open_cases=found[0].total,
         cases=tuple(
             VarianceCase(
                 case_id=row.id,
