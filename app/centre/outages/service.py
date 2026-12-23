@@ -104,10 +104,8 @@ def open_fault(
             found = conn.scalar(_STATION, {"station": request.station_id})
             if found is None:
                 raise Refused(404, "unknown_station")
-        # Only people who can be seen in this scope. The key below checks again.
         if not conn.scalar(
-            text("SELECT EXISTS (SELECT FROM public.principal WHERE id = :owner)"),
-            {"owner": request.owner_id},
+            text("SELECT public.works_here(:owner)"), {"owner": request.owner_id}
         ):
             raise Refused(422, "unknown_owner", ("owner_id",))
         try:

@@ -45,7 +45,7 @@ The release closes every open hold and creates a new loop version. It ends after
 
 ## Outages
 
-A fault with a `station_id` stops new sessions on that station (`station_out_of_service`). Running sessions can be ended. The fault's owner returns the asset, or a person who may release loops. A return releases no loop, and a release returns no asset.
+A fault with a `station_id` stops new sessions on that station (`station_out_of_service`). Running sessions can be ended. Its owner must have an assignment in the scope (`unknown_owner`). The owner returns the asset, or a person who may release loops. A return releases no loop, and a release returns no asset.
 
 ## Setup
 
@@ -54,7 +54,7 @@ Apply migration 0016, then give the runtime login:
 - SELECT and INSERT on `asset_reading`
 - SELECT, INSERT and UPDATE `(return_event_id)` on `asset_fault`
 - SELECT on `asset_meter`, `loop_policy`, `loop_check`, `release_evidence` and `release_check`
-- EXECUTE on `release_loop(uuid, uuid, bigint, integer, uuid[], uuid, text)`
+- EXECUTE on `release_loop(uuid, uuid, bigint, integer, uuid[], uuid, text)` and `works_here(uuid)`
 
 Grant SELECT on `asset_fault` together with the upgrade. Until then every start fails.
 
