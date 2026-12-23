@@ -55,6 +55,10 @@ class StockPort(Protocol):
         self, conn: Connection, scope: Scope, session_id: UUID
     ) -> ServiceDisposition | None: ...
 
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None: ...
+
     def waste(
         self,
         conn: Connection,
@@ -71,6 +75,11 @@ class UnscannedStock:
     def ownership(
         self, conn: Connection, scope: Scope, session_id: UUID
     ) -> ServiceDisposition | None:
+        return None
+
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None:
         return None
 
     def waste(
@@ -539,7 +548,7 @@ def finish_session(
     request: FinishRequest,
     stock: StockPort,
 ) -> Changed:
-    """End an existing session. No release, scan or price can prevent it."""
+    """End an existing session. No release, missing scan or price prevents it."""
     access.read(subject, binding, "session.terminate")
     target = State(request.outcome)
 
@@ -554,6 +563,12 @@ def finish_session(
             request.occurred_at,
             request.reason,
         )
+        # A scan refuses a time after the end. Refuse the same pair here, so the
+        # order of the two requests does not matter. A valid end always exists,
+        # because the scan's own time is accepted.
+        used_at = stock.used_at(conn, binding.scope, session_id)
+        if used_at is not None and request.occurred_at < used_at:
+            raise Refused(422, "before_recorded_use", ("occurred_at",))
         add_disposition(
             conn,
             binding.scope,

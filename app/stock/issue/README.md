@@ -46,10 +46,10 @@ A patient-owned dialyzer needs `byo_check`, in which staff confirm the serial, t
 - Each session has one accepted use, and each accepted use names one session, one patient and one serial.
 - The first use of an operator unit takes one dialyzer from its lot. Repeats take none. Patient-owned units never do.
 - The first accepted use binds an unassigned unit to its patient.
-- A use may arrive after the session ended, if it happened before the end. It then adds a disposition revision.
+- A use may arrive after the session ended, if it happened at or before the end. An end earlier than a recorded use is refused in the same way, so the order of the two requests does not matter. It then adds a disposition revision.
 - Kit quantities are what was used. They need not equal the recipe. A lot without a recorded expiry is allowed for a component and refused for a dialyzer.
 - A recorded use is never refused because the lot balance is too low. The count shows the difference.
-- Supplies opened for a cancelled or missed session leave stock as waste. A labelled unit is then discarded. If it was used before, it already left stock.
+- Supplies opened for a cancelled or missed session leave stock as waste. A labelled unit is then discarded, and its movement names the serial as its source. If it was used before, it already left stock. A unit that belongs to another patient is refused.
 
 ## Database
 
@@ -59,4 +59,4 @@ Apply migration 0010. In addition to the grants for sessions, give the runtime l
 - SELECT and UPDATE `(state, version)` on `serial_unit`
 - SELECT on `stock_item`, `stock_lot`, `kit_recipe` and `recipe_component`
 
-The upgrade posts one receipt movement for every lot receipt, and one waste movement for every supply already recorded as opened. Later receipts post themselves. The downgrade refuses to run once a use exists or a unit was discarded. Repair forward, or restore a snapshot.
+The upgrade posts one receipt movement for every lot receipt, and one waste movement for every supply already recorded as opened. It stops if such a supply came from a lot with serial labels, because the record cannot say which unit was opened. Later receipts post themselves. The downgrade refuses to run once a use exists or a unit was discarded. Repair forward, or restore a snapshot.

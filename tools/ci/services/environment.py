@@ -200,6 +200,9 @@ def main() -> None:
         issue_checks = (ROOT / "tests/components/issue/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        issue_upgrade = (ROOT / "tests/components/issue/verify_upgrade.py").read_text(
+            encoding="utf-8"
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -224,6 +227,8 @@ catalogue = {{"__name__": "catalogue_check"}}
 exec(compile({catalogue_checks!r}, "catalogue_postgres.py", "exec"), catalogue)
 sessions = {{"__name__": "sessions_check"}}
 exec(compile({session_checks!r}, "sessions_postgres.py", "exec"), sessions)
+unnamed_waste = {{"__name__": "issue_upgrade"}}
+exec(compile({issue_upgrade!r}, "issue_upgrade.py", "exec"), unnamed_waste)
 issue = {{"__name__": "issue_check"}}
 exec(compile({issue_checks!r}, "issue_postgres.py", "exec"), issue)
 source = make_url(os.environ["DATABASE_URL"])
@@ -287,6 +292,7 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0009"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='care_session'::regclass").scalar_one()
+unnamed_waste["verify"](admin, lambda: command.upgrade(cfg, "0010"))
 command.upgrade(cfg, "0010")
 command.downgrade(cfg, "0009")
 with admin.connect() as conn:
