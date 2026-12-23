@@ -1,0 +1,279 @@
+"""Back up one Compose project and restore it into another, empty one."""
+
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from typing import IO, Any
+
+from tools.recovery.archive import read_archive, write_archive
+from tools.recovery.compare import differences, facts
+
+ROOT = Path(__file__).resolve().parents[2]
+APPLICATION, FORMAT = "di_care", 1
+# Login accounts and access relationships belong to the same moment.
+PROVIDERS = {"identity": "keycloak", "relationships": "openfga"}
+OWNER = "demo"
+
+_ROLES = f"""SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolinherit AS inherit,
+        r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
+        r.rolcreaterole AS createrole, r.rolcreatedb AS createdb,
+        ARRAY(SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+              WHERE m.member = r.oid ORDER BY 1) AS member_of
+    FROM pg_roles r WHERE r.rolname !~ '^pg_' AND r.rolname <> '{OWNER}' ORDER BY 1"""
+_TABLES = """SELECT count(*) AS tables FROM pg_tables
+    WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"""
+
+
+class Refusal(Exception):
+    """Nothing was changed."""
+
+
+class RestoreFailed(Exception):
+    """Discard the destination. The source and the backup are unaffected."""
+
+
+def check_manifest(manifest: Mapping[str, Any], secrets: Mapping[str, str]) -> None:
+    for role in manifest["roles"]:
+        if role["superuser"] or role["bypassrls"] or role["createrole"]:
+            raise Refusal(f"Login {role['name']} could ignore the access rules")
+    missing = [name for name in manifest["secrets"] if not secrets.get(name)]
+    if missing:
+        raise Refusal("Missing secrets: " + ", ".join(missing))
+
+
+def check_destination(
+    manifest: Mapping[str, Any], server: str, services: Sequence[str], tables: int
+) -> None:
+    if server == manifest["server"]:
+        raise Refusal("The destination is the server that was backed up")
+    if list(services) != ["postgres"]:
+        raise Refusal("Start only postgres in the destination")
+    if tables:
+        raise Refusal("The destination already holds data")
+
+
+class _Output(io.RawIOBase):
+    """A command's output. A failed command must not look like a short file."""
+
+    def __init__(self, command: Sequence[str]) -> None:
+        self._process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE)
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int = -1, /) -> bytes:
+        assert self._process.stdout
+        piece = self._process.stdout.read(size)
+        if not piece and self._process.wait() != 0:
+            raise RestoreFailed("A database could not be exported")
+        return piece
+
+
+class Stack:
+    def __init__(self, project: str, application: str = APPLICATION) -> None:
+        self.databases = {"application": application, **PROVIDERS}
+        self._compose = (
+            "docker", "compose", "--env-file", ".env.example", "-p", project,
+        )  # fmt: skip
+
+    def _postgres(self, *command: str) -> tuple[str, ...]:
+        return (*self._compose, "exec", "-T", "postgres", *command)
+
+    def _psql(self, database: str, script: str) -> str:
+        done = subprocess.run(
+            self._postgres(
+                "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", OWNER, "-d", database
+            ),
+            cwd=ROOT,
+            input=script.encode(),
+            capture_output=True,
+        )
+        if done.returncode:
+            # The script can hold a password. Show only what the server said.
+            raise RestoreFailed(done.stderr.decode(errors="replace").strip()[:500])
+        return done.stdout.decode()
+
+    def queries(self, database: str, statements: Sequence[str]) -> list[list[Any]]:
+        """Run every statement in one session. Each answers with one line."""
+        found = self._psql(
+            database,
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n"
+            + "".join(
+                f"SELECT coalesce(jsonb_agg(q), '[]') FROM ({sql}) AS q;\n"
+                for sql in statements
+            )
+            + "COMMIT;",
+        ).splitlines()
+        if len(found) != len(statements):
+            raise RestoreFailed("A comparison is incomplete")
+        return [json.loads(line) for line in found]
+
+    def query(self, database: str, sql: str) -> list[Any]:
+        return self.queries(database, [sql])[0]
+
+    def services(self) -> list[str]:
+        listed = subprocess.run(
+            (*self._compose, "ps", "--services", "--status", "running"),
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        return sorted(listed.split())
+
+    def server(self) -> str:
+        (row,) = self.query(
+            "postgres",
+            "SELECT system_identifier::text AS id FROM pg_control_system()",
+        )
+        return str(row["id"])
+
+    def tables(self) -> int:
+        return sum(
+            self.query(database, _TABLES)[0]["tables"]
+            for database in self.databases.values()
+        )
+
+    def facts(self) -> dict[str, Any]:
+        return {
+            name: facts(partial(self.queries, database))
+            for name, database in self.databases.items()
+        }
+
+    def dump(self, database: str) -> IO[bytes]:
+        return _Output(  # type: ignore[return-value]
+            self._postgres("pg_dump", "-U", OWNER, "-Fc", database)
+        )
+
+    def load(self, database: str, dump: Path) -> None:
+        with dump.open("rb") as file:
+            done = subprocess.run(
+                self._postgres(
+                    "pg_restore", "-U", OWNER, "--exit-on-error",
+                    "--single-transaction", "-d", database,
+                ),
+                cwd=ROOT,
+                stdin=file,
+                capture_output=True,
+            )  # fmt: skip
+        if done.returncode:
+            raise RestoreFailed(done.stderr.decode(errors="replace").strip()[:500])
+
+    def add_roles(
+        self, roles: Sequence[Mapping[str, Any]], secrets: Mapping[str, str]
+    ) -> None:
+        def quoted(value: str, mark: str) -> str:
+            return mark + value.replace(mark, mark * 2) + mark
+
+        lines = ["BEGIN;", "SET LOCAL standard_conforming_strings = on;"]
+        for role in roles:
+            options = [
+                word if role[key] else "NO" + word
+                for key, word in (
+                    ("login", "LOGIN"),
+                    ("inherit", "INHERIT"),
+                    ("createdb", "CREATEDB"),
+                )
+            ]
+            if role["login"]:
+                options.append("PASSWORD " + quoted(secrets[role["name"]], "'"))
+            name = quoted(role["name"], '"')
+            lines.append(
+                f"CREATE ROLE {name} NOSUPERUSER NOBYPASSRLS NOCREATEROLE"
+                f" {' '.join(options)};"
+            )
+        for role in roles:
+            for group in role["member_of"]:
+                lines.append(
+                    f"GRANT {quoted(group, chr(34))} TO {quoted(role['name'], chr(34))};"
+                )
+        self._psql("postgres", "\n".join([*lines, "COMMIT;"]))
+
+
+def backup(
+    source: Stack,
+    path: Path,
+    key: bytes,
+    config: Sequence[Path] = (),
+    secrets: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Write one encrypted file. Secrets are listed by name, never by value."""
+    if source.services() != ["postgres"]:
+        raise Refusal("Stop every service except postgres, so that nothing changes")
+    roles = source.query("postgres", _ROLES)
+    required = sorted({r["name"] for r in roles if r["login"]} | set(secrets))
+    before = source.facts()
+    manifest = {
+        "format": FORMAT,
+        "taken_at": datetime.now(UTC).isoformat(),
+        "server": source.server(),
+        "roles": roles,
+        "secrets": required,
+        "config": [file.name for file in config],
+        "facts": before,
+    }
+    check_manifest(manifest, {name: "present" for name in required})
+    entries: dict[str, IO[bytes]] = {
+        "manifest.json": io.BytesIO(json.dumps(manifest).encode())
+    }
+    for file in config:
+        entries["config-" + file.name] = io.BytesIO(file.read_bytes())
+    for name, database in source.databases.items():
+        entries[name + ".dump"] = source.dump(database)
+    write_archive(path, key, entries)
+    if changed := differences(before, source.facts()):
+        path.unlink()
+        raise Refusal("Data changed during the backup: " + ", ".join(changed[:5]))
+    return manifest
+
+
+def restore(
+    target: Stack, path: Path, key: bytes, secrets: Mapping[str, str], output: Path
+) -> dict[str, Any]:
+    """Restore into an empty project, compare every fact and write the report."""
+    if output.exists():
+        raise Refusal("The output folder already exists")
+    work = Path(tempfile.mkdtemp(prefix="di-care-restore-"))
+    try:
+        opened = work / "opened"
+        read_archive(path, key, opened)
+        manifest = json.loads((opened / "manifest.json").read_text(encoding="utf-8"))
+        if manifest["format"] != FORMAT:
+            raise Refusal("This version cannot restore the backup")
+        check_manifest(manifest, secrets)
+        check_destination(manifest, target.server(), target.services(), target.tables())
+        target.add_roles(manifest["roles"], secrets)
+        for name, database in target.databases.items():
+            target.load(database, opened / (name + ".dump"))
+        found = target.facts()
+        roles = target.query("postgres", _ROLES)
+        changed = differences(
+            {"facts": manifest["facts"], "roles": manifest["roles"]},
+            {"facts": found, "roles": roles},
+        )
+        output.mkdir(parents=True)
+        for name in manifest["config"]:
+            shutil.copyfile(opened / ("config-" + name), output / name)
+        report = {
+            "taken_at": manifest["taken_at"],
+            "restored_at": datetime.now(UTC).isoformat(),
+            "matches": not changed,
+            "differences": changed,
+            "tables": {name: len(part["tables"]) for name, part in found.items()},
+            "totals": found["application"]["totals"],
+        }
+        (output / "report.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+        )
+    finally:
+        # The opened backup is readable. Never leave it behind.
+        shutil.rmtree(work, ignore_errors=True)
+    if changed:
+        raise RestoreFailed("The restored data differs: " + ", ".join(changed[:5]))
+    return report
