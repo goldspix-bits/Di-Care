@@ -665,7 +665,7 @@ def database_rules(runtime: Engine, session: SessionView, used: UUID) -> None:
     """The database refuses what the service would never send."""
     with scoped_transaction(runtime, PRIMARY) as conn:
         # Its date is the site's, as for every command.
-        started = conn.execute(
+        started: UUID = conn.execute(
             text(
                 "SELECT event_id FROM session_event"
                 " WHERE session_id=:s AND kind='started'"
