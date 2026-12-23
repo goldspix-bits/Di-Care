@@ -290,3 +290,27 @@ test("opened supplies stay with the session they were added to", async () => {
   find('data-session-id="C"').click();
   assert.doesNotMatch(page.textContent, /DZ-3/);
 });
+
+test("the keyboard focus survives a redraw and a running command", async () => {
+  let finish: (value: unknown) => void = () => {};
+  const { page, find } = setup({
+    start: () => new Promise((resolve) => (finish = resolve)),
+  });
+  await settle();
+  const focused = () => page.ownerDocument.activeElement;
+  const press = (selector: string): void => {
+    find(selector).focus();
+    find(selector).click();
+  };
+  press('data-session-id="C"');
+  assert.ok(focused() === find('data-session-id="C"'));
+  press("data-roster-confirm");
+  assert.ok(focused() === find("data-roster-confirm"));
+  press("data-roster-start");
+  finish({
+    session: { ...session("C", "2026-12-01"), version: 2 },
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  assert.ok(focused() === find("data-roster-start"));
+});
