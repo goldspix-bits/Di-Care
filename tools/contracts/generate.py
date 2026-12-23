@@ -21,6 +21,8 @@ from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.contracts import CONTRACT_VERSION as EXPENSES_VERSION
 from app.finance.expenses.routes import expense_router
+from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
+from app.followup.routes import followup_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
 from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
@@ -70,6 +72,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(sync_router(access, unavailable, unavailable))
     described.include_router(decision_router(access, unavailable, unavailable))
     described.include_router(expense_router(access, unavailable, unavailable))
+    described.include_router(followup_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -94,6 +97,7 @@ def document() -> dict[str, Any]:
         "sync": SYNC_VERSION,
         "decisions": DECISIONS_VERSION,
         "expenses": EXPENSES_VERSION,
+        "followup": FOLLOWUP_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,

@@ -243,6 +243,9 @@ def main() -> None:
         expense_checks = (
             ROOT / "tests/components/expenses/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        followup_checks = (
+            ROOT / "tests/components/followup/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
@@ -297,6 +300,8 @@ sys.modules[double.__name__] = double
 exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
 expenses = {{"__name__": "expense_check"}}
 exec(compile({expense_checks!r}, "expense_postgres.py", "exec"), expenses)
+followup = {{"__name__": "followup_check"}}
+exec(compile({followup_checks!r}, "followup_postgres.py", "exec"), followup)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -590,6 +595,23 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0022"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='expense'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0023")
+command.downgrade(cfg, "0022")
+command.upgrade(cfg, "0023")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+followup["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0022")
+except Exception as error:
+    assert "Incidents exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased incidents")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0023"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='incident'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
@@ -645,6 +667,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         expense_http = (ROOT / "tests/components/expenses/verify_http.py").read_text(
             encoding="utf-8"
         )
+        followup_http = (ROOT / "tests/components/followup/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
             encoding="utf-8"
         )
@@ -695,7 +720,9 @@ comparison = {{"__name__": "comparison_http"}}
 exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
 expenses = {{"__name__": "expense_http"}}
 exec(compile({expense_http!r}, "expense_http.py", "exec"), expenses)
-sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], expenses["exercise"], managed=(metrics["exercise"], summary["exercise"]))
+followup = {{"__name__": "followup_http"}}
+exec(compile({followup_http!r}, "followup_http.py", "exec"), followup)
+sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], expenses["exercise"], managed=(metrics["exercise"], summary["exercise"], followup["exercise"]))
 """,
         )
         # Work one whole shift on a database that no other proof has touched.
