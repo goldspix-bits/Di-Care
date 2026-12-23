@@ -13,6 +13,7 @@ import jwt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.finance.comparison.terms import BillingTerm
+from app.finance.expenses.policy import ExpensePolicy
 from app.identity.access import Binding, PolicyUnavailable
 from app.identity.relationships import Relationships
 from app.stock.counts.rules import VariancePolicy
@@ -40,6 +41,7 @@ class Settings(BaseModel):
     local_demo: bool = False
     variance: VariancePolicy | None = None
     billing: tuple[BillingTerm, ...] = ()
+    expenses: ExpensePolicy | None = None
     relationships: Relationships | None = None
     step_up: StepUp | None = None
 

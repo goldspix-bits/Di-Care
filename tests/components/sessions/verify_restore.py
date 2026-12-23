@@ -71,6 +71,10 @@ for table in (
     "adjustment",
     "adjustment_decision",
     "movement_link",
+    "expense",
+    "expense_decision",
+    "export_line",
+    "export_ack",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

@@ -22,6 +22,7 @@ from app.centre.readings.routes import reading_router
 from app.centre.writer.routes import loop_router
 from app.centre.writer.service import blocks
 from app.finance.comparison.routes import comparison_router
+from app.finance.expenses.routes import expense_router
 from app.identity.access import (
     Access,
     Authorizer,
@@ -96,6 +97,9 @@ PROFILE_ACTIONS = (
     "finance.invoice.import",
     "finance.compare",
     "finance.review.read",
+    "finance.expense.read",
+    "finance.expense.request",
+    "finance.expense.decide",
     "metrics.run",
     "metrics.read",
     "summary.read",
@@ -106,7 +110,7 @@ class StepUpAsk(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # Keep equal to access.PRIVILEGED.
-    action: Literal["loop.release", "stock.adjustment.decide"]
+    action: Literal["loop.release", "stock.adjustment.decide", "finance.expense.decide"]
     object_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,199}$")]
 
 
@@ -184,6 +188,7 @@ def create_identity_app(
     app.include_router(metric_router(access, reader, writer))
     app.include_router(summary_router(access, reader))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
+    app.include_router(expense_router(access, reader, writer, settings.expenses))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:

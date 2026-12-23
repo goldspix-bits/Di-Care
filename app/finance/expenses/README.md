@@ -1,0 +1,59 @@
+# Expenses
+
+Enters one bill, has somebody independent approve it, and sends it to a ledger exactly once. It serves synthetic installations only. It never pays anybody, submits a claim or changes stock.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/expenses` | Enter one maintenance bill (billing) |
+| `POST /api/v1/expenses/{expense_id}/reversals` | Ask to take back an accepted expense (billing) |
+| `POST /api/v1/expenses/{expense_id}/decision` | Approve, return or reject a request (approver) |
+| `GET /api/v1/expenses` | Open requests first, then the newest others, 200 at most |
+
+Every POST needs an `Idempotency-Key`. Amounts are in the smallest unit, such as paise.
+
+## From bill to ledger
+
+1. Billing enters the bill, with its number in `source_ref`. The same bill cannot be entered twice.
+2. An approver decides. `approve` makes one export line, in the same transaction. `return` and `reject` send nothing, and the bill can then be entered again as the next revision.
+3. The export job sends every line without a final answer. All tries of a line have the same key, so a lost answer cannot make a second line.
+4. A mistake is taken back by a reversal with its own decision. It sends the opposite amount and names the original line. This works only once the ledger has accepted the original. When the ledger accepts the reversal, the corrected bill can be entered.
+
+| `export.status` | Meaning |
+| --- | --- |
+| `pending` | Not sent yet, or the answer was lost. It is sent again |
+| `delayed` | The ledger has it, but has not decided. It is asked again |
+| `accepted`, `rejected` | Final |
+| `reversed` | Accepted, and later taken back |
+
+## Who may decide
+
+The role `approver`, with a fresh second factor for `finance.expense.decide` on `expense/{expense_id}`. It cannot be the person who asked, under any role, nor somebody who could act for that person at the time (`not_independent`).
+
+## Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `policy_missing` | No limit is configured, so nobody can enter an expense |
+| `over_limit`, `currency_mismatch` | Outside the configured limit |
+| `duplicate_source` | This bill is open or already in the ledger |
+| `already_requested` | A reversal of this expense is open |
+| `already_decided` | Somebody else was faster |
+| `not_accepted` | The ledger has not accepted the expense, so there is nothing to take back |
+| `not_reversible` | The expense is not approved, is a reversal, or is already reversed |
+| `not_now` | `decided_at` is more than five minutes from now |
+
+## Setup
+
+Apply migration 0022, then give the runtime login:
+
+- SELECT and INSERT on `expense` and `export_ack`
+- SELECT on `expense_decision` and `export_line`
+- EXECUTE on `decide_expense(uuid, uuid, text, uuid, text)`
+
+Add `expenses` with `limit_minor` and `currency` to the identity configuration. Load the authorization model with the relation `approver`, and give it to people who do not enter bills.
+
+A worker calls `export_pending` in `exporter.py` with an HTTP client for the ledger. No ledger address is configured in this repository. The ledger must keep one line for each `Idempotency-Key` and answer `POST /lines` with `status` and `receiver_ref`. `tests/doubles/receiver.py` shows the expected behaviour. Keep `seconds` longer than the timeout of the client.
+
+The downgrade is refused once an expense exists.
+
+**Known gaps:** each expense can have one approved reversal. If the ledger rejects it, somebody has to settle that outside this service. The only category is `maintenance`.

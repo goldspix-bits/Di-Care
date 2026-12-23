@@ -246,6 +246,56 @@ export type EventResult = {
   status: "accepted" | "contested" | "quarantined" | "conflict" | "retry";
   reason: string | null;
 };
+export type Expense = {
+  expense_id: string;
+  revision: number;
+  source_ref: string;
+  category: "maintenance";
+  amount_minor: number;
+  currency: string;
+  reason: string | null;
+  evidence_ref: string;
+  reverses_id: string | null;
+  state: "open" | "returned" | "rejected" | "approved";
+  requested_by: string;
+  requested_at: string;
+  decision: ExpenseDecision | null;
+  export: ExpenseExport | null;
+};
+export type ExpenseDecision = {
+  decision_id: string;
+  verdict: "approve" | "return" | "reject";
+  reason: string;
+  decided_by: string;
+  acting_for: string | null;
+  decided_at: string;
+};
+export type ExpenseDecisionRequest = {
+  decided_at: string;
+  verdict: "approve" | "return" | "reject";
+  reason: string;
+  proof_id: string;
+};
+export type ExpenseExport = {
+  line_id: string;
+  status: "pending" | "delayed" | "accepted" | "rejected" | "reversed";
+  receiver_ref: string | null;
+};
+export type ExpenseList = { expenses: Array<Expense> };
+export type ExpenseRequest = {
+  requested_at: string;
+  source_ref: string;
+  category: "maintenance";
+  amount_minor: number;
+  currency: string;
+  evidence_ref: string;
+};
+export type ExpenseResult = { receipt: CommandReceipt; expense: Expense };
+export type ExpenseReversalRequest = {
+  requested_at: string;
+  reason: string;
+  evidence_ref: string;
+};
 export type Exposure = { currency: string; minor: string };
 export type Fault = {
   fault_id: string;
@@ -966,6 +1016,58 @@ export function readDisputes(input: {
   signal?: AbortSignal;
 }): Promise<DisputeList> {
   return apiGet<DisputeList>(`/api/v1/disputes`, input.signal);
+}
+export function listExpenses(input: {
+  signal?: AbortSignal;
+}): Promise<ExpenseList> {
+  return apiGet<ExpenseList>(`/api/v1/expenses`, input.signal);
+}
+export function requestExpense(input: {
+  key: string;
+  csrf: string;
+  body: ExpenseRequest;
+  signal?: AbortSignal;
+}): Promise<ExpenseResult> {
+  return apiPost<ExpenseResult>(
+    `/api/v1/expenses`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decideExpense(input: {
+  expense_id: string;
+  key: string;
+  csrf: string;
+  body: ExpenseDecisionRequest;
+  signal?: AbortSignal;
+}): Promise<ExpenseResult> {
+  return apiPost<ExpenseResult>(
+    `/api/v1/expenses/${encodeURIComponent(input.expense_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function requestExpenseReversal(input: {
+  expense_id: string;
+  key: string;
+  csrf: string;
+  body: ExpenseReversalRequest;
+  signal?: AbortSignal;
+}): Promise<ExpenseResult> {
+  return apiPost<ExpenseResult>(
+    `/api/v1/expenses/${encodeURIComponent(input.expense_id)}/reversals`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function closeHandoverTask(input: {
   task_id: string;
