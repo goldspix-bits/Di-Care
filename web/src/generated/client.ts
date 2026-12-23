@@ -84,6 +84,7 @@ export type EventEnvelope = {
   site_timezone: string;
   origin: "synthetic" | "operational";
 };
+export type Exposure = { currency: string; minor: string };
 export type FinishRequest = {
   occurred_at: string;
   outcome: "completed" | "shortened";
@@ -329,6 +330,18 @@ export type StationView = {
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
 };
+export type Summary = {
+  site_code: string;
+  timezone: string;
+  run: MetricRun;
+  opened_in_week: number;
+  outstanding: number;
+  past_due: number;
+  without_cost: number;
+  exposure: Array<Exposure>;
+  cases: Array<VarianceCase>;
+};
+export type SummaryResult = { digest: string; summary: Summary };
 export type TenantScope = {
   operator_id: string;
   entity_id?: string;
@@ -707,6 +720,24 @@ export function readStations(input: {
 }): Promise<StationList> {
   return apiGet<StationList>(`/api/v1/stations`, input.signal);
 }
+export function readSummary(input: {
+  run_id: string;
+  signal?: AbortSignal;
+}): Promise<SummaryResult> {
+  return apiGet<SummaryResult>(
+    `/api/v1/summaries/${encodeURIComponent(input.run_id)}`,
+    input.signal,
+  );
+}
+export function readSummaryPdf(input: {
+  run_id: string;
+  signal?: AbortSignal;
+}): Promise<Blob> {
+  return apiBlob(
+    `/api/v1/summaries/${encodeURIComponent(input.run_id)}/pdf`,
+    input.signal,
+  );
+}
 export function readVarianceCases(input: {
   cursor?: string | null;
   limit?: number;
@@ -764,6 +795,15 @@ export async function apiGet<T>(
   });
   if (!response.ok) throw await failure(response);
   return response.json() as Promise<T>;
+}
+async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw await failure(response);
+  return response.blob();
 }
 export async function apiPost<T>(
   path: string,

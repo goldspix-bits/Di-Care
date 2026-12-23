@@ -690,6 +690,27 @@
         "title": "EventEnvelope",
         "type": "object"
       },
+      "Exposure": {
+        "additionalProperties": false,
+        "description": "An estimate in the smallest currency unit, never a loss or a saving.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "minor": {
+            "pattern": "^-?[0-9]{1,40}(\\.[0-9]{1,6})?$",
+            "title": "Minor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "minor"
+        ],
+        "title": "Exposure",
+        "type": "object"
+      },
       "FinishRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2303,6 +2324,85 @@
           "readiness"
         ],
         "title": "StationView",
+        "type": "object"
+      },
+      "Summary": {
+        "additionalProperties": false,
+        "description": "One frozen metric run and the stock variances open at its cutoff.\n\nQuantities are listed for each case and never added, because their units\ndiffer. `without_cost` counts the cases that `exposure` cannot include.",
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/VarianceCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "exposure": {
+            "items": {
+              "$ref": "#/components/schemas/Exposure"
+            },
+            "title": "Exposure",
+            "type": "array"
+          },
+          "opened_in_week": {
+            "title": "Opened In Week",
+            "type": "integer"
+          },
+          "outstanding": {
+            "title": "Outstanding",
+            "type": "integer"
+          },
+          "past_due": {
+            "title": "Past Due",
+            "type": "integer"
+          },
+          "run": {
+            "$ref": "#/components/schemas/MetricRun"
+          },
+          "site_code": {
+            "title": "Site Code",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "without_cost": {
+            "title": "Without Cost",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_code",
+          "timezone",
+          "run",
+          "opened_in_week",
+          "outstanding",
+          "past_due",
+          "without_cost",
+          "exposure",
+          "cases"
+        ],
+        "title": "Summary",
+        "type": "object"
+      },
+      "SummaryResult": {
+        "additionalProperties": false,
+        "description": "`digest` is the SHA-256 of the summary. The PDF prints the same value.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          }
+        },
+        "required": [
+          "digest",
+          "summary"
+        ],
+        "title": "SummaryResult",
         "type": "object"
       },
       "TenantScope": {
@@ -4576,6 +4676,121 @@
         ]
       }
     },
+    "/api/v1/summaries/{run_id}": {
+      "get": {
+        "operationId": "readSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Summary",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/api/v1/summaries/{run_id}/pdf": {
+      "get": {
+        "operationId": "readSummaryPdf",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The same summary as a document"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Document",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
     "/api/v1/variance-cases": {
       "get": {
         "operationId": "readVarianceCases",
@@ -4675,7 +4890,8 @@
     "counts": "1.0.0",
     "metrics": "1.0.0",
     "sessions": "1.1.0",
-    "stock": "1.0.0"
+    "stock": "1.0.0",
+    "summaries": "1.0.0"
   },
   "x-planned-operations": []
 }

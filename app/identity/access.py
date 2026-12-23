@@ -80,6 +80,7 @@ _ROLES = {
             "metrics.read",
             "metrics.run",
             "site.read",
+            "summary.read",
             "variance.read",
         }
     ),

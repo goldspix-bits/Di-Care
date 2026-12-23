@@ -74,7 +74,9 @@ def test_profile_flags_follow_denied_action() -> None:
     session = Session(Identity("opaque-id", time() + 60), binding)
 
     def read(subject: str, current: Binding, action: str) -> str:
-        if action == "roster.preview" or action.startswith(("finance.", "metrics.")):
+        if action == "roster.preview" or action.startswith(
+            ("finance.", "metrics.", "summary.")
+        ):
             raise PermissionError
         return "site"
 
@@ -105,4 +107,5 @@ def test_profile_flags_follow_denied_action() -> None:
             "finance.review.read": False,
             "metrics.run": False,
             "metrics.read": False,
+            "summary.read": False,
         }

@@ -225,6 +225,11 @@ def latest_run(conn: Connection, week_start: date) -> MetricRun | None:
     )
 
 
+def find_run(conn: Connection, run_id: UUID) -> MetricRun | None:
+    """One exact run on the caller's scoped transaction. The caller authorizes."""
+    return _load(conn, "r.id = :run", run=run_id)
+
+
 def read_week(
     access: Access, subject: str, binding: Binding, week_start: date
 ) -> MetricRun:
@@ -239,7 +244,7 @@ def read_week(
 def read_run(access: Access, subject: str, binding: Binding, run_id: UUID) -> MetricRun:
     access.read(subject, binding, "metrics.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        run = _load(conn, "r.id = :run", run=run_id)
+        run = find_run(conn, run_id)
     if run is None:
         raise Refused(404, "not_found")
     return run
@@ -260,7 +265,7 @@ def read_sessions(
     if not 0 < limit <= MAX_PAGE:
         raise Refused(422, "invalid_limit", ("limit",))
     with scoped_transaction(access.engine, binding.scope) as conn:
-        if _load(conn, "r.id = :run", run=run_id) is None:
+        if find_run(conn, run_id) is None:
             raise Refused(404, "not_found")
         rows = conn.execute(
             text("""
