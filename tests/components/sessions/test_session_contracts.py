@@ -97,12 +97,12 @@ def test_patient_identity_is_stable_and_separate_per_operator() -> None:
 
 def test_published_contract_describes_every_session_route() -> None:
     document = json.loads(Path("contracts/openapi.json").read_text(encoding="utf-8"))
-    assert document["x-contract-versions"] == {"sessions": "1.0.0"}
+    assert document["x-contract-versions"]["sessions"] == "1.1.0"
     published = {
         (method, path)
         for path, item in document["paths"].items()
-        for method in item
-        if path.startswith("/api/")
+        for method, operation in item.items()
+        if "sessions" in operation.get("tags", [])
     }
     assert published == {
         ("post", "/api/v1/rosters/commit"),

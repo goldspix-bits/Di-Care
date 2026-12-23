@@ -5,6 +5,11 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type ByoCheck = {
+  serial_matches: true;
+  model_matches: true;
+  not_expired: true;
+};
 export type CommandReceipt = { event_id: string; accepted_at: string };
 export type CommitResult = {
   receipt: CommandReceipt;
@@ -45,10 +50,48 @@ export type ImportBatch = {
   received_at: string;
   checksum: string;
 };
+export type Kit = { recipe_id: string; components: Array<KitComponent> };
+export type KitComponent = {
+  line_id: string;
+  lot_id: string;
+  quantity: string;
+  substituted_for?: string | null;
+  substitution_reason?: string | null;
+};
+export type KitList = { kits: Array<KitRecipe> };
+export type KitRecipe = {
+  recipe_id: string;
+  code: string;
+  revision: number;
+  components: Array<PlannedComponent>;
+};
+export type LotList = { lots: Array<LotView> };
+export type LotView = {
+  lot_id: string;
+  lot_code: string;
+  item_id: string;
+  item_code: string;
+  base_unit: string;
+  expiry: string | null;
+  labelled: boolean;
+};
+export type Movement = {
+  kind: "issue" | "use";
+  lot_id: string;
+  quantity: string;
+};
 export type OpenedSupply = {
   line_id: string;
   item_id: string;
   lot_id: string;
+  quantity: string;
+  serial?: string | null;
+};
+export type PlannedComponent = {
+  line: number;
+  item_id: string;
+  item_code: string;
+  base_unit: string;
   quantity: string;
 };
 export type RosterPage = {
@@ -56,6 +99,20 @@ export type RosterPage = {
   counts: Record<string, number>;
   sessions: Array<SessionView>;
   next_cursor: string | null;
+};
+export type SerialView = {
+  serial_id: string;
+  serial: string;
+  owner: "OPERATOR" | "BYO";
+  state: "AVAILABLE" | "EXHAUSTED" | "DISCARDED" | "HELD";
+  version: number;
+  uses: number;
+  max_uses: number;
+  in_use: boolean;
+  patient_id: string | null;
+  item_code: string | null;
+  lot_code: string | null;
+  expiry: string | null;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };
@@ -111,6 +168,46 @@ export type UndeliveredRequest = {
   reason: string;
   opened?: Array<OpenedSupply>;
 };
+export type UseRequest = {
+  occurred_at: string;
+  serial: string;
+  serial_version: number;
+  capture: "barcode" | "manual";
+  capture_reason?: string | null;
+  byo_check?: ByoCheck | null;
+  kit: Kit;
+};
+export type UseResult = {
+  receipt: CommandReceipt;
+  use: UseView;
+  session: SessionView;
+};
+export type UseView = {
+  use_id: string;
+  session_id: string;
+  serial_id: string;
+  serial: string;
+  use_no: number;
+  max_uses: number;
+  ownership: ServiceDisposition;
+  capture: "barcode" | "manual";
+  verification: "operator_lot" | "byo_visual";
+  occurred_at: string;
+  recorded_at: string;
+  components: Array<UsedComponent>;
+  movements: Array<Movement>;
+};
+export type UsedComponent = {
+  line_id: string;
+  lot_id: string;
+  lot_code: string;
+  item_id: string;
+  item_code: string;
+  base_unit: string;
+  quantity: string;
+  substituted_for: string | null;
+  substitution_reason: string | null;
+};
 export function recordUndelivered(input: {
   booking_id: string;
   key: string;
@@ -126,6 +223,18 @@ export function recordUndelivered(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
+  return apiGet<KitList>(`/api/v1/kits`, input.signal);
+}
+export function findLots(input: {
+  code: string;
+  signal?: AbortSignal;
+}): Promise<LotList> {
+  return apiGet<LotList>(
+    `/api/v1/lots` + queryString({ code: input.code }),
+    input.signal,
   );
 }
 export function readReceipt(input: {
@@ -180,6 +289,15 @@ export function commitRoster(input: {
     },
   );
 }
+export function readSerial(input: {
+  serial: string;
+  signal?: AbortSignal;
+}): Promise<SerialView> {
+  return apiGet<SerialView>(
+    `/api/v1/serials/${encodeURIComponent(input.serial)}`,
+    input.signal,
+  );
+}
 export function readSession(input: {
   session_id: string;
   signal?: AbortSignal;
@@ -216,6 +334,32 @@ export function startSession(input: {
 }): Promise<SessionResult> {
   return apiPost<SessionResult>(
     `/api/v1/sessions/${encodeURIComponent(input.session_id)}/start`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function readUse(input: {
+  session_id: string;
+  signal?: AbortSignal;
+}): Promise<UseView> {
+  return apiGet<UseView>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/use`,
+    input.signal,
+  );
+}
+export function recordUse(input: {
+  session_id: string;
+  key: string;
+  version: number;
+  csrf: string;
+  body: UseRequest;
+  signal?: AbortSignal;
+}): Promise<UseResult> {
+  return apiPost<UseResult>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/uses`,
     input.csrf,
     JSON.stringify(input.body),
     "application/json",

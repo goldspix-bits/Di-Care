@@ -96,4 +96,6 @@ def test_profile_flags_follow_denied_action() -> None:
             "session.start": True,
             "session.terminate": True,
             "session.close_undelivered": True,
+            "session.record_use": True,
+            "stock.read": True,
         }

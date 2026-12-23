@@ -50,7 +50,7 @@ IfMatch = Annotated[
     ),
 ]
 
-_ERRORS: dict[int | str, dict[str, Any]] = {
+ERRORS: dict[int | str, dict[str, Any]] = {
     status: {"$ref": f"#/components/responses/Error{status}"}
     for status in (401, 403, 404, 409, 422, 503)
 }
@@ -80,7 +80,7 @@ def is_csv(request: Request) -> bool:
     return media_type.strip().lower() == "text/csv"
 
 
-def _version(value: str) -> int:
+def session_version(value: str) -> int:
     version = int(re.sub('"', "", value))
     if version >= 2**63:
         raise Refused(422, "invalid_request", ("If-Match",))
@@ -98,7 +98,7 @@ def session_router(
     writer: Caller,
     stock: service.StockPort | None = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/v1", tags=["sessions"], responses=_ERRORS)
+    router = APIRouter(prefix="/api/v1", tags=["sessions"], responses=ERRORS)
     port = service.UnscannedStock() if stock is None else stock
 
     # Authenticate again after the work. A logout or switch meanwhile must not
@@ -188,7 +188,7 @@ def session_router(
     ) -> SessionResult:
         subject, binding = writer(request)
         done = service.start_session(
-            access, subject, binding, key, session_id, _version(version), body
+            access, subject, binding, key, session_id, session_version(version), body
         )
         writer(request)
         response.status_code = 201 if done.created else 200
@@ -211,7 +211,14 @@ def session_router(
     ) -> SessionResult:
         subject, binding = writer(request)
         done = service.finish_session(
-            access, subject, binding, key, session_id, _version(version), body, port
+            access,
+            subject,
+            binding,
+            key,
+            session_id,
+            session_version(version),
+            body,
+            port,
         )
         writer(request)
         response.status_code = 201 if done.created else 200
@@ -234,7 +241,14 @@ def session_router(
     ) -> SessionResult:
         subject, binding = writer(request)
         done = service.record_undelivered(
-            access, subject, binding, key, booking_id, _version(version), body, port
+            access,
+            subject,
+            binding,
+            key,
+            booking_id,
+            session_version(version),
+            body,
+            port,
         )
         writer(request)
         response.status_code = 201 if done.created else 200

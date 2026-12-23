@@ -51,8 +51,10 @@ class FixedRoles:
             "roster.read",
             "session.close_undelivered",
             "session.read",
+            "session.record_use",
             "session.start",
             "session.terminate",
+            "stock.read",
         }
 
     def allows(self, binding: Binding, action: str) -> bool:

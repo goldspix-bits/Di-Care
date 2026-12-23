@@ -55,6 +55,10 @@ class StockPort(Protocol):
         self, conn: Connection, scope: Scope, session_id: UUID
     ) -> ServiceDisposition | None: ...
 
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None: ...
+
     def waste(
         self,
         conn: Connection,
@@ -71,6 +75,11 @@ class UnscannedStock:
     def ownership(
         self, conn: Connection, scope: Scope, session_id: UUID
     ) -> ServiceDisposition | None:
+        return None
+
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None:
         return None
 
     def waste(
@@ -130,7 +139,7 @@ def _params(scope: Scope) -> dict[str, UUID | None]:
     )
 
 
-def _submit(
+def run_command(
     access: Access,
     subject: str,
     binding: Binding,
@@ -320,7 +329,7 @@ def commit_roster(
                 ],
             )
 
-    receipt, created = _submit(
+    receipt, created = run_command(
         access,
         subject,
         binding,
@@ -358,7 +367,7 @@ def commit_roster(
         checksum=actual,
     )
     return Committed(
-        CommitResult(receipt=_receipt(receipt), batch=batch, bookings=len(distinct)),
+        CommitResult(receipt=to_receipt(receipt), batch=batch, bookings=len(distinct)),
         created,
     )
 
@@ -385,7 +394,7 @@ def _row_payload(site_code: str, row: Booking) -> dict[str, str]:
     return dict(zip(COLUMNS, values, strict=True))
 
 
-def _receipt(receipt: Receipt) -> CommandReceipt:
+def to_receipt(receipt: Receipt) -> CommandReceipt:
     return CommandReceipt(event_id=receipt.event_id, accepted_at=receipt.accepted_at)
 
 
@@ -416,7 +425,10 @@ _ADD_DISPOSITION = text("""
     INSERT INTO public.service_disposition
         (operator_id, site_id, entity_id, session_id, revision, ownership, status,
          review_reasons, actor_id)
-    VALUES (:operator, :site, :entity, :session, 1, :ownership, 'review', :reasons, :actor)
+    SELECT :operator, :site, CAST(:entity AS uuid), CAST(:session AS uuid),
+           coalesce(max(revision), 0) + 1, CAST(:ownership AS text), 'review',
+           CAST(:reasons AS text[]), CAST(:actor AS uuid)
+    FROM public.service_disposition WHERE session_id = :session
 """)
 
 
@@ -456,6 +468,27 @@ def _advance(
     conn.execute(_ADD_EVENT, params)
 
 
+def add_disposition(
+    conn: Connection,
+    scope: Scope,
+    session_id: UUID,
+    ownership: ServiceDisposition | None,
+) -> None:
+    """Append the next revision. The caller holds the session lock."""
+    reasons = ["missing_rate"]
+    if ownership is None:
+        reasons.insert(0, "missing_scan")
+    conn.execute(
+        _ADD_DISPOSITION,
+        dict(
+            **_params(scope),
+            session=session_id,
+            ownership=ownership.value if ownership else None,
+            reasons=reasons,
+        ),
+    )
+
+
 def start_session(
     access: Access,
     subject: str,
@@ -485,7 +518,7 @@ def start_session(
             ),
         )
 
-    receipt, created = _submit(
+    receipt, created = run_command(
         access,
         subject,
         binding,
@@ -515,7 +548,7 @@ def finish_session(
     request: FinishRequest,
     stock: StockPort,
 ) -> Changed:
-    """End an existing session. No release, scan or price can prevent it."""
+    """End an existing session. No release, missing scan or price prevents it."""
     access.read(subject, binding, "session.terminate")
     target = State(request.outcome)
 
@@ -530,21 +563,20 @@ def finish_session(
             request.occurred_at,
             request.reason,
         )
-        ownership = stock.ownership(conn, binding.scope, session_id)
-        reasons = ["missing_rate"]
-        if ownership is None:
-            reasons.insert(0, "missing_scan")
-        conn.execute(
-            _ADD_DISPOSITION,
-            dict(
-                **_params(binding.scope),
-                session=session_id,
-                ownership=ownership.value if ownership else None,
-                reasons=reasons,
-            ),
+        # A scan refuses a time after the end. Refuse the same pair here, so the
+        # order of the two requests does not matter. A valid end always exists,
+        # because the scan's own time is accepted.
+        used_at = stock.used_at(conn, binding.scope, session_id)
+        if used_at is not None and request.occurred_at < used_at:
+            raise Refused(422, "before_recorded_use", ("occurred_at",))
+        add_disposition(
+            conn,
+            binding.scope,
+            session_id,
+            stock.ownership(conn, binding.scope, session_id),
         )
 
-    receipt, created = _submit(
+    receipt, created = run_command(
         access,
         subject,
         binding,
@@ -596,7 +628,7 @@ def record_undelivered(
         )
         stock.waste(conn, binding.scope, session_id, key, request.opened)
 
-    receipt, created = _submit(
+    receipt, created = run_command(
         access,
         subject,
         binding,
@@ -607,7 +639,10 @@ def record_undelivered(
             "session_id": str(session_id),
             "version": version,
             "reason": request.reason,
-            "opened": [line.model_dump(mode="json") for line in request.opened],
+            "opened": [
+                line.model_dump(mode="json", exclude_none=True)
+                for line in request.opened
+            ],
         },
         write,
     )
@@ -673,7 +708,7 @@ def _view(row: Any) -> SessionView:
     )
 
 
-def _load(conn: Connection, session_id: UUID) -> SessionView:
+def load_session(conn: Connection, session_id: UUID) -> SessionView:
     row = conn.execute(
         text(_VIEW + " WHERE s.id = :session"), {"session": session_id}
     ).one_or_none()
@@ -686,8 +721,8 @@ def _changed(
     access: Access, binding: Binding, receipt: Receipt, session_id: UUID, created: bool
 ) -> Changed:
     with scoped_transaction(access.engine, binding.scope) as conn:
-        session = _load(conn, session_id)
-    return Changed(SessionResult(receipt=_receipt(receipt), session=session), created)
+        session = load_session(conn, session_id)
+    return Changed(SessionResult(receipt=to_receipt(receipt), session=session), created)
 
 
 def read_session(
@@ -695,7 +730,7 @@ def read_session(
 ) -> SessionView:
     access.read(subject, binding, "session.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        return _load(conn, session_id)
+        return load_session(conn, session_id)
 
 
 def _encode_cursor(shift_code: str, session_id: UUID) -> str:
