@@ -253,6 +253,9 @@ def main() -> None:
         reconcile_checks = (
             ROOT / "tests/components/reconcile/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        recompute_checks = (
+            ROOT / "tests/components/recompute/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
@@ -316,6 +319,8 @@ sys.modules[history.__name__] = history
 exec(compile({stock_replay!r}, "stock_replay.py", "exec"), history.__dict__)
 reconcile = {{"__name__": "reconcile_check"}}
 exec(compile({reconcile_checks!r}, "reconcile_postgres.py", "exec"), reconcile)
+recompute = {{"__name__": "recompute_check"}}
+exec(compile({recompute_checks!r}, "recompute_postgres.py", "exec"), recompute)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -634,6 +639,7 @@ assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 digests["verify"](admin, runtime)
 reconcile["verify"](admin, runtime)
+recompute["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0023")

@@ -656,6 +656,112 @@
         "title": "CasePage",
         "type": "object"
       },
+      "CentreWeek": {
+        "additionalProperties": false,
+        "description": "The latest digest that the caller got from one centre. Null means none.",
+        "properties": {
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
+          },
+          "digest_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest Id"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fresh",
+                  "stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness"
+          },
+          "queue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Queue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "site_code": {
+            "title": "Site Code",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/MetricValue"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_id",
+          "entity_id",
+          "site_code",
+          "digest_id",
+          "revision",
+          "freshness",
+          "definition_version",
+          "values",
+          "queue"
+        ],
+        "title": "CentreWeek",
+        "type": "object"
+      },
       "Check": {
         "additionalProperties": false,
         "description": "One reading that the site's policy asks for, with the last one received.",
@@ -4331,6 +4437,60 @@
         "title": "PlannedComponent",
         "type": "object"
       },
+      "PooledValue": {
+        "additionalProperties": false,
+        "description": "Sums over `centres`. Null counts mean that no centre had a figure.\n\n`left_out` centres had no digest, no figure, or one with another definition.",
+        "properties": {
+          "centres": {
+            "title": "Centres",
+            "type": "integer"
+          },
+          "denominator": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominator"
+          },
+          "left_out": {
+            "title": "Left Out",
+            "type": "integer"
+          },
+          "metric": {
+            "enum": [
+              "verified_coverage",
+              "unverified_capture",
+              "no_recorded_use"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "numerator": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numerator"
+          }
+        },
+        "required": [
+          "metric",
+          "numerator",
+          "denominator",
+          "centres",
+          "left_out"
+        ],
+        "title": "PooledValue",
+        "type": "object"
+      },
       "Proposal": {
         "additionalProperties": false,
         "description": "A new date. Its session is only known once that roster is imported.",
@@ -5207,6 +5367,82 @@
           "reason"
         ],
         "title": "RevokeRequest",
+        "type": "object"
+      },
+      "Rollup": {
+        "additionalProperties": false,
+        "description": "`complete` means that no centre was left out of any figure.",
+        "properties": {
+          "centres": {
+            "items": {
+              "$ref": "#/components/schemas/CentreWeek"
+            },
+            "title": "Centres",
+            "type": "array"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fresh",
+                  "stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/PooledValue"
+            },
+            "title": "Values",
+            "type": "array"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "definition_version",
+          "complete",
+          "freshness",
+          "values",
+          "waiting",
+          "centres"
+        ],
+        "title": "Rollup",
         "type": "object"
       },
       "RosterPage": {
@@ -6862,6 +7098,49 @@
         "title": "VarianceCase",
         "type": "object"
       },
+      "Waiting": {
+        "additionalProperties": false,
+        "description": "Sums over the centres that have a digest, each as of its own `as_of`.",
+        "properties": {
+          "expense_decisions": {
+            "title": "Expense Decisions",
+            "type": "integer"
+          },
+          "follow_ups": {
+            "$ref": "#/components/schemas/Workload"
+          },
+          "handover_tasks": {
+            "$ref": "#/components/schemas/Workload"
+          },
+          "held_loops": {
+            "title": "Held Loops",
+            "type": "integer"
+          },
+          "missing_readings": {
+            "title": "Missing Readings",
+            "type": "integer"
+          },
+          "stock_decisions": {
+            "title": "Stock Decisions",
+            "type": "integer"
+          },
+          "unassigned_sessions": {
+            "title": "Unassigned Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "missing_readings",
+          "held_loops",
+          "handover_tasks",
+          "follow_ups",
+          "unassigned_sessions",
+          "stock_decisions",
+          "expense_decisions"
+        ],
+        "title": "Waiting",
+        "type": "object"
+      },
       "Watermarks": {
         "additionalProperties": false,
         "description": "When each source last recorded anything here. Null means never.",
@@ -8015,6 +8294,63 @@
           }
         },
         "summary": "Revise",
+        "tags": [
+          "digests"
+        ]
+      }
+    },
+    "/api/v1/digests/weeks/{week_start}/rollup": {
+      "get": {
+        "operationId": "readRollup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "week_start",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Week Start",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rollup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Rollup",
         "tags": [
           "digests"
         ]
@@ -12076,7 +12412,7 @@
     "conflicts": "1.0.0",
     "counts": "1.0.0",
     "decisions": "1.0.0",
-    "digests": "1.0.0",
+    "digests": "1.1.0",
     "expenses": "1.0.0",
     "followup": "1.0.0",
     "handover": "1.0.0",

@@ -15,6 +15,7 @@ from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.jobs.service import LostLease, finish_job, take_job
 from app.reporting.digest.contracts import (
+    CentreWeek,
     Digest,
     DigestContent,
     DigestEntry,
@@ -22,9 +23,11 @@ from app.reporting.digest.contracts import (
     DigestResult,
     Queue,
     RevisionRequest,
+    Rollup,
     SourceKind,
     Workload,
 )
+from app.reporting.digest.rollup import pool
 from app.reporting.digest.text import describe_digest, judge
 from app.reporting.metrics.contracts import RunRequest
 from app.reporting.metrics.service import write_run
@@ -297,6 +300,55 @@ def read_digest(
     if row is None:
         raise Refused(404, "not_found")
     return _digest(row)
+
+
+def _centre(
+    access: Access, subject: str, binding: Binding, week_start: date
+) -> CentreWeek:
+    code = access.read(subject, binding, "digest.read")
+    query = (
+        _READ + _MINE + " WHERE d.week_start = :week ORDER BY d.revision DESC LIMIT 1"
+    )
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        row = conn.execute(text(query), {"week": week_start}).one_or_none()
+    digest = None if row is None else _digest(row)
+    run = digest.content.summary.run if digest else None
+    return CentreWeek(
+        site_id=binding.scope.site_id,
+        entity_id=binding.scope.entity_id,
+        site_code=code,
+        digest_id=digest.digest_id if digest else None,
+        revision=digest.revision if digest else None,
+        freshness=digest.freshness if digest else None,
+        definition_version=run.definition_version if run else None,
+        values=run.values if run else (),
+        queue=digest.content.queue if digest else None,
+    )
+
+
+def read_rollup(
+    access: Access, subject: str, binding: Binding, week_start: date
+) -> Rollup:
+    """One week over every centre of this operator where the caller reads digests now.
+
+    Each centre is read under its own assignment. One that refuses is not mentioned.
+    If the access service gives no answer, the whole request fails.
+    """
+    access.read(subject, binding, "digest.read")
+    if week_start.weekday():
+        raise Refused(422, "invalid_week", ("week_start",))
+    found: dict[tuple[str, str], CentreWeek] = {}
+    for other in access.bindings:
+        scope = other.scope
+        if other.subject != subject or scope.operator_id != binding.scope.operator_id:
+            continue
+        try:
+            centre = _centre(access, subject, other, week_start)
+        except PermissionError:
+            continue
+        # Two assignments at one place are still one centre.
+        found[centre.site_code, str(scope.entity_id)] = centre
+    return pool(week_start, [found[key] for key in sorted(found)])
 
 
 def to_pdf(digest: Digest) -> bytes:
