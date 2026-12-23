@@ -12,6 +12,7 @@ from app.reporting.digest.contracts import (
     DigestList,
     DigestResult,
     RevisionRequest,
+    Rollup,
 )
 from app.sessions.routes import ERRORS, Caller, IdempotencyKey
 
@@ -26,6 +27,16 @@ def digest_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     def digests(request: Request, response: Response) -> DigestList:
         subject, binding = reader(request)
         found = service.list_digests(access, subject, binding)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return found
+
+    @router.get(
+        "/weeks/{week_start}/rollup", operation_id="readRollup", response_model=Rollup
+    )
+    def rollup(request: Request, response: Response, week_start: date) -> Rollup:
+        subject, binding = reader(request)
+        found = service.read_rollup(access, subject, binding, week_start)
         reader(request)
         response.headers["cache-control"] = "no-store"
         return found

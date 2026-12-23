@@ -100,6 +100,17 @@ export type CasePage = {
   cases: Array<VarianceCase>;
   next_cursor: string | null;
 };
+export type CentreWeek = {
+  site_id: string;
+  entity_id: string | null;
+  site_code: string;
+  digest_id: string | null;
+  revision: number | null;
+  freshness: "fresh" | "stale" | null;
+  definition_version: number | null;
+  values: Array<MetricValue>;
+  queue: Queue | null;
+};
 export type Check = {
   kind: string;
   unit: string;
@@ -605,6 +616,13 @@ export type PlannedComponent = {
   base_unit: string;
   quantity: string;
 };
+export type PooledValue = {
+  metric: "verified_coverage" | "unverified_capture" | "no_recorded_use";
+  numerator: number | null;
+  denominator: number | null;
+  centres: number;
+  left_out: number;
+};
 export type Proposal = { service_date: string; session_id?: string | null };
 export type Quarantine = {
   events: Array<QuarantinedEvent>;
@@ -740,6 +758,15 @@ export type RevisionRequest = {
   reason: string;
 };
 export type RevokeRequest = { occurred_at: string; reason: string };
+export type Rollup = {
+  week_start: string;
+  definition_version: number | null;
+  complete: boolean;
+  freshness: "fresh" | "stale" | null;
+  values: Array<PooledValue>;
+  waiting: Waiting | null;
+  centres: Array<CentreWeek>;
+};
 export type RosterPage = {
   service_date: string;
   counts: Record<string, number>;
@@ -980,6 +1007,15 @@ export type VarianceCase = {
   counted_at: string;
   opened_at: string;
 };
+export type Waiting = {
+  missing_readings: number;
+  held_loops: number;
+  handover_tasks: Workload;
+  follow_ups: Workload;
+  unassigned_sessions: number;
+  stock_decisions: number;
+  expense_decisions: number;
+};
 export type Watermarks = {
   roster: string | null;
   sessions: string | null;
@@ -1173,6 +1209,15 @@ export function reviseDigest(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readRollup(input: {
+  week_start: string;
+  signal?: AbortSignal;
+}): Promise<Rollup> {
+  return apiGet<Rollup>(
+    `/api/v1/digests/weeks/${encodeURIComponent(input.week_start)}/rollup`,
+    input.signal,
   );
 }
 export function readDigest(input: {

@@ -61,6 +61,10 @@ def exercise(
     listed = client.get(INBOX)
     assert listed.headers["cache-control"] == "no-store"
     assert digest["digest_id"] in [d["digest_id"] for d in listed.json()["digests"]]
+    pooled = client.get(f"{INBOX}/weeks/{week}/rollup")
+    assert pooled.headers["cache-control"] == "no-store"
+    # Blair also works for the other operator, which is not part of this.
+    assert [c["digest_id"] for c in pooled.json()["centres"]] == [digest["digest_id"]]
     link = f"{INBOX}/{digest['digest_id']}"
     assert client.get(link).json() == digest
     document = client.get(link + "/pdf")
@@ -70,7 +74,7 @@ def exercise(
 
     # The link alone gives nothing to anybody else, or after logging out.
     choose("avery", FIRST)
-    for path in (INBOX, link, link + "/pdf"):
+    for path in (INBOX, f"{INBOX}/weeks/{week}/rollup", link, link + "/pdf"):
         assert client.get(path).status_code == 403
     client.cookies.clear()
     assert client.get(link + "/pdf").status_code == 401

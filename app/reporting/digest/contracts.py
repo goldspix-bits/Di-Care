@@ -7,10 +7,12 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field
 
 from app.centre.handover.contracts import MissingReading
+from app.reporting.metrics.contracts import MetricValue
+from app.reporting.metrics.rules import Metric
 from app.reporting.summary.contracts import Summary
 from app.sessions.contracts import CommandReceipt, Model, Reason
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 SourceKind = Literal["roster", "sessions", "uses", "readings", "billing"]
 Freshness = Literal["fresh", "stale"]
@@ -85,3 +87,54 @@ class RevisionRequest(Model):
 class DigestResult(Model):
     receipt: CommandReceipt
     digest: Digest
+
+
+class CentreWeek(Model):
+    """The latest digest that the caller got from one centre. Null means none."""
+
+    site_id: UUID
+    entity_id: UUID | None
+    site_code: str
+    digest_id: UUID | None
+    revision: int | None
+    freshness: Freshness | None
+    definition_version: int | None
+    values: tuple[MetricValue, ...]
+    queue: Queue | None
+
+
+class PooledValue(Model):
+    """Sums over `centres`. Null counts mean that no centre had a figure.
+
+    `left_out` centres had no digest, no figure, or one with another definition.
+    """
+
+    metric: Metric
+    numerator: int | None
+    denominator: int | None
+    centres: int
+    left_out: int
+
+
+class Waiting(Model):
+    """Sums over the centres that have a digest, each as of its own `as_of`."""
+
+    missing_readings: int
+    held_loops: int
+    handover_tasks: Workload
+    follow_ups: Workload
+    unassigned_sessions: int
+    stock_decisions: int
+    expense_decisions: int
+
+
+class Rollup(Model):
+    """`complete` means that no centre was left out of any figure."""
+
+    week_start: date
+    definition_version: int | None
+    complete: bool
+    freshness: Freshness | None
+    values: tuple[PooledValue, ...]
+    waiting: Waiting | None
+    centres: tuple[CentreWeek, ...]
