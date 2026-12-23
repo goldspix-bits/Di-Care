@@ -1,0 +1,60 @@
+# Synthetic roster sessions
+
+This module commits an accepted roster file, gives each booking one draft session, and records what actually happened. It serves synthetic installations only. The routes exist when the identity service is configured. The wire contract is in `contracts/openapi.json`, with its version under `x-contract-versions.sessions`. Typed calls are in `web/src/generated/client.ts`.
+
+## Routes
+
+| Route | Action checked | Result |
+| --- | --- | --- |
+| `POST /api/v1/rosters/commit` | `roster.commit` | Accepts the previewed CSV bytes and creates drafts |
+| `GET /api/v1/rosters` | `roster.read` | One service date, counts by state and pages of sessions |
+| `GET /api/v1/sessions/{session_id}` | `session.read` | One session |
+| `POST /api/v1/sessions/{session_id}/start` | `session.start` | Starts a draft under a current release |
+| `POST /api/v1/sessions/{session_id}/finish` | `session.terminate` | Records `completed` or `shortened` |
+| `POST /api/v1/bookings/{booking_id}/outcome` | `session.close_undelivered` | Records `cancelled` or `missed`, with any opened supplies |
+| `GET /api/v1/stations` | `station.read` | Stations with loop version and readiness |
+| `GET /api/v1/receipts/{key}` | `events.read` | Whether your own command was saved |
+
+Every write needs the same-origin session, `X-CSRF-Token` and `Idempotency-Key`. Session writes also need `If-Match` with the version last read. Commands additionally require the `events.submit` action.
+
+## Retrying
+
+Create one UUID for each intended change and send it as `Idempotency-Key`. After a timeout, repeat the identical request with the same key, including `occurred_at`. A new change returns 201. A repeat returns 200 with the original receipt and the session as it is now. Different content under a used key returns 409 `command_conflict`. `GET /receipts/{key}` returns 404 when nothing was saved for the signed-in person.
+
+Committing the same file under a new key returns the original batch and creates nothing.
+
+## Errors
+
+| Status and code | Meaning |
+| --- | --- |
+| 409 `release_held`, `release_unknown` | The loop has no usable release. Do not retry automatically |
+| 409 `release_stale` | The release or the loop version sent is out of date. Read the stations again |
+| 409 `stale_version`, `session_ended`, `transition_not_allowed` | The session changed. Read it again |
+| 409 `command_conflict` | The key was used for something else |
+| 422 `roster_rejected` | `fields` lists lines and columns. Preview the file for details |
+| 422 `reversed_times`, `time_in_future` | Check `occurred_at` |
+| 422 `unknown_lot` | An opened supply does not match a lot in this scope |
+| 422 `serial_required` | An opened supply comes from a lot with serial labels |
+| 404 `not_found` | Absent, or outside the selected scope |
+
+## Rules
+
+- The start guard locks the station and loop, checks the release before and after the write, and supplies the recorded start time from the database clock. Readiness from `GET /stations` is for display.
+- Ending a session never consults the loop, a scan or billing data. Missing facts leave the disposition in `review`, with `missing_scan` or `missing_rate`.
+- Each delivered session has one disposition at revision 1. Cancelled and missed sessions have none.
+- Opened supplies are kept with the outcome event. They are waste and never a use. Stock posting is a separate module behind `StockPort`. A lot with serial labels is refused here, because this version cannot name the unit that was wasted.
+- An occurrence time may be at most five minutes ahead of the database clock. An end equal to the start is valid.
+- Reasons are lowercase codes and are required for every outcome except `completed`.
+- `patient_id` is derived from the operator and the register's patient reference. `patient_ref` is the register's own label.
+
+## Database
+
+Apply migration 0009. In addition to the grants described for identity, preview and command receipts, give the runtime login:
+
+- SELECT and INSERT on `external_booking`, `care_session`, `session_event` and `service_disposition`
+- UPDATE on `care_session (state, version, station_id, loop_version)`
+- SELECT and INSERT on `import_batch`, `import_row` and `observation`
+- SELECT and UPDATE `(operator_id)` on `centre_loop` and `centre_station`, which PostgreSQL requires for the guard's shared locks
+- SELECT on `stock_lot`, `serial_unit` and `service_rate`
+
+The upgrade gives every existing booking a stable `booking_id`. It creates no sessions for them. Commit the file again to add the missing drafts. The downgrade refuses to run once any session exists. Repair forward, or restore a snapshot.

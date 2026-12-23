@@ -5,6 +5,19 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type CommandReceipt = { event_id: string; accepted_at: string };
+export type CommitResult = {
+  receipt: CommandReceipt;
+  batch: ImportBatch;
+  bookings: number;
+};
+export type Disposition = {
+  revision: number;
+  status: "review" | "confirmed";
+  ownership: ServiceDisposition | null;
+  rate_revision: string | null;
+  review_reasons: Array<"missing_scan" | "missing_rate">;
+};
 export type EventEnvelope = {
   event_id: string;
   schema_version: 1;
@@ -19,12 +32,202 @@ export type EventEnvelope = {
   site_timezone: string;
   origin: "synthetic" | "operational";
 };
+export type FinishRequest = {
+  occurred_at: string;
+  outcome: "completed" | "shortened";
+  reason?: string | null;
+};
 export type HealthResponse = { status: "ok" };
+export type ImportBatch = {
+  id: string;
+  source: string;
+  source_date: string;
+  received_at: string;
+  checksum: string;
+};
+export type OpenedSupply = {
+  line_id: string;
+  item_id: string;
+  lot_id: string;
+  quantity: string;
+};
+export type RosterPage = {
+  service_date: string;
+  counts: Record<string, number>;
+  sessions: Array<SessionView>;
+  next_cursor: string | null;
+};
+export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
+export type SessionResult = { receipt: CommandReceipt; session: SessionView };
+export type SessionView = {
+  session_id: string;
+  booking_id: string;
+  source_booking_id: string;
+  service_date: string;
+  shift_code: string;
+  patient_ref: string;
+  patient_id: string;
+  booked_service: string;
+  payer_code: string;
+  state: State;
+  version: number;
+  station_id: string | null;
+  loop_version: number | null;
+  started_at: string | null;
+  ended_at: string | null;
+  reason: string | null;
+  opened: Array<OpenedSupply>;
+  disposition: Disposition | null;
+};
+export type StartRequest = {
+  occurred_at: string;
+  station_id: string;
+  loop_id: string;
+  loop_version: number;
+  patient_confirmed: true;
+};
+export type State =
+  | "draft"
+  | "started"
+  | "completed"
+  | "shortened"
+  | "cancelled"
+  | "missed";
+export type StationList = { stations: Array<StationView> };
+export type StationView = {
+  station_id: string;
+  loop_id: string;
+  loop_version: number;
+  readiness: "released" | "held" | "stale" | "unknown";
+};
 export type TenantScope = {
   operator_id: string;
   entity_id?: string;
   site_id?: string;
 };
+export type UndeliveredRequest = {
+  occurred_at: string;
+  outcome: "cancelled" | "missed";
+  reason: string;
+  opened?: Array<OpenedSupply>;
+};
+export function recordUndelivered(input: {
+  booking_id: string;
+  key: string;
+  version: number;
+  csrf: string;
+  body: UndeliveredRequest;
+  signal?: AbortSignal;
+}): Promise<SessionResult> {
+  return apiPost<SessionResult>(
+    `/api/v1/bookings/${encodeURIComponent(input.booking_id)}/outcome`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function readReceipt(input: {
+  key: string;
+  signal?: AbortSignal;
+}): Promise<CommandReceipt> {
+  return apiGet<CommandReceipt>(
+    `/api/v1/receipts/${encodeURIComponent(input.key)}`,
+    input.signal,
+  );
+}
+export function readRoster(input: {
+  service_date: string;
+  shift_code?: string | null;
+  cursor?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<RosterPage> {
+  return apiGet<RosterPage>(
+    `/api/v1/rosters` +
+      queryString({
+        service_date: input.service_date,
+        shift_code: input.shift_code,
+        cursor: input.cursor,
+        limit: input.limit,
+      }),
+    input.signal,
+  );
+}
+export function commitRoster(input: {
+  source_date: string;
+  occurred_at: string;
+  key: string;
+  checksum: string;
+  csrf: string;
+  body: string;
+  signal?: AbortSignal;
+}): Promise<CommitResult> {
+  return apiPost<CommitResult>(
+    `/api/v1/rosters/commit` +
+      queryString({
+        source_date: input.source_date,
+        occurred_at: input.occurred_at,
+      }),
+    input.csrf,
+    input.body,
+    "text/csv",
+    input.signal,
+    {
+      "Idempotency-Key": String(input.key),
+      "X-Roster-SHA256": String(input.checksum),
+    },
+  );
+}
+export function readSession(input: {
+  session_id: string;
+  signal?: AbortSignal;
+}): Promise<SessionView> {
+  return apiGet<SessionView>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}`,
+    input.signal,
+  );
+}
+export function finishSession(input: {
+  session_id: string;
+  key: string;
+  version: number;
+  csrf: string;
+  body: FinishRequest;
+  signal?: AbortSignal;
+}): Promise<SessionResult> {
+  return apiPost<SessionResult>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/finish`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function startSession(input: {
+  session_id: string;
+  key: string;
+  version: number;
+  csrf: string;
+  body: StartRequest;
+  signal?: AbortSignal;
+}): Promise<SessionResult> {
+  return apiPost<SessionResult>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/start`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function readStations(input: {
+  signal?: AbortSignal;
+}): Promise<StationList> {
+  return apiGet<StationList>(`/api/v1/stations`, input.signal);
+}
 export async function health(
   base: URL,
   request = fetch,
@@ -39,9 +242,26 @@ export type Context = {
   entity_id: string | null;
 };
 export class ApiFailure extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public detail: ApiError | null = null,
+  ) {
     super(`HTTP ${status}`);
   }
+}
+async function failure(response: Response): Promise<ApiFailure> {
+  const detail: unknown = await response.json().catch(() => null);
+  const known =
+    typeof detail === "object" && detail !== null && "code" in detail;
+  return new ApiFailure(response.status, known ? (detail as ApiError) : null);
+}
+function queryString(
+  values: Record<string, string | number | null | undefined>,
+): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(values))
+    if (value !== undefined && value !== null) query.set(name, String(value));
+  return `?${query}`;
 }
 export async function apiGet<T>(
   path: string,
@@ -52,7 +272,7 @@ export async function apiGet<T>(
     signal,
     cache: "no-store",
   });
-  if (!response.ok) throw new ApiFailure(response.status);
+  if (!response.ok) throw await failure(response);
   return response.json() as Promise<T>;
 }
 export async function apiPost<T>(
@@ -61,16 +281,17 @@ export async function apiPost<T>(
   body?: string,
   contentType = "application/json",
   signal?: AbortSignal,
+  headers: Record<string, string> = {},
 ): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "x-csrf-token": csrf, "content-type": contentType },
+    headers: { ...headers, "x-csrf-token": csrf, "content-type": contentType },
     body,
     signal,
     cache: "no-store",
   });
-  if (!response.ok) throw new ApiFailure(response.status);
+  if (!response.ok) throw await failure(response);
   return response.status === 204
     ? (undefined as T)
     : (response.json() as Promise<T>);

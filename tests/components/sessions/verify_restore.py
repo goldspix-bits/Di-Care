@@ -1,0 +1,34 @@
+"""Compare a restored database with its source, row for row."""
+
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+snapshots = []
+for name in ("scope_roster", "scope_roster_restore"):
+    engine = create_engine(source.set(database=name))
+    with engine.connect() as conn:
+        tables: list[str] = list(
+            conn.exec_driver_sql(
+                "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1"
+            )
+            .scalars()
+            .all()
+        )
+        snapshots.append(
+            {
+                table: conn.exec_driver_sql(
+                    f"SELECT count(*), md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) FROM {table} t"
+                ).one()
+                for table in tables
+            }
+        )
+    engine.dispose()
+original, restored = snapshots
+assert original == restored
+for table in ("care_session", "session_event", "service_disposition", "assignment"):
+    assert original[table][0] > 0, table
+print(f"Verified {len(original)} restored tables against their source.")

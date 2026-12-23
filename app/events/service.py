@@ -33,24 +33,23 @@ class Command:
     command_key: UUID
     event_id: UUID
     correlation_id: UUID
-    device_id: UUID
-    sequence: int
+    device_id: UUID | None
+    sequence: int | None
     event_type: str
     occurred_at: datetime
     payload: dict[str, JsonValue]
     destination: str
 
     def __post_init__(self) -> None:
-        for key in (
-            self.command_key,
-            self.event_id,
-            self.correlation_id,
-            self.device_id,
-        ):
+        keys: list[object] = [self.command_key, self.event_id, self.correlation_id]
+        # Capture without an enrolled device has neither a device nor a sequence.
+        if self.device_id is not None or self.sequence is not None:
+            keys.append(self.device_id)
+            if type(self.sequence) is not int or not 0 < self.sequence < 2**63:
+                raise ValueError("Device sequence must be a positive bigint")
+        for key in keys:
             if not isinstance(key, UUID) or key.int == 0:
                 raise ValueError("Command identifiers must be nonzero UUIDs")
-        if type(self.sequence) is not int or not 0 < self.sequence < 2**63:
-            raise ValueError("Device sequence must be a positive bigint")
         if self.occurred_at.utcoffset() is None:
             raise ValueError("Occurrence must include a time zone")
         if not all(
@@ -74,7 +73,7 @@ class Command:
             {
                 "event_id": str(self.event_id),
                 "correlation_id": str(self.correlation_id),
-                "device_id": str(self.device_id),
+                "device_id": str(self.device_id) if self.device_id else None,
                 "device_sequence": self.sequence,
                 "event_type": self.event_type,
                 "occurred_at": self.occurred_at.astimezone(UTC).isoformat(),
@@ -109,7 +108,8 @@ _OBSERVE = text("""
          correlation_id, occurred_at, business_date, site_timezone, payload, device_id, device_sequence)
     SELECT :operator, :event, :site, :entity, :actor, :type, 1,
            :correlation, :occurred, timezone(s.timezone, CAST(:occurred AS timestamptz))::date,
-           s.timezone, CAST(:payload AS jsonb), :device, :sequence
+           s.timezone, CAST(:payload AS jsonb),
+           CAST(:device AS uuid), CAST(:sequence AS bigint)
     FROM public.site s
     WHERE s.operator_id = :operator AND s.id = :site
     ON CONFLICT DO NOTHING

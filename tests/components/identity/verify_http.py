@@ -126,7 +126,20 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
         client.headers["x-csrf-token"] = result.json()["csrf"]
         profile = client.get("/api/v1/me").json()
         assert profile["context"] == selected
-        assert profile["actions"] == {"site.read": True, "roster.preview": True}
+        assert profile["actions"] == {
+            action: True
+            for action in (
+                "site.read",
+                "station.read",
+                "roster.preview",
+                "roster.commit",
+                "roster.read",
+                "session.read",
+                "session.start",
+                "session.terminate",
+                "session.close_undelivered",
+            )
+        }
         stale(old)
         assert read(client, entity=selected["entity_id"]).json() == {"local_key": SITE}
         assert (

@@ -18,3 +18,5 @@ def test_default_deny_with_minimal_reader() -> None:
     assert not matrix.permits("capture", "approval")
     assert not matrix.permits("admin", "site.read")
     assert not matrix.permits("unknown", "context.select")
+    assert not matrix.permits("admin", "session.start")
+    assert not matrix.permits("capture", "session.release")

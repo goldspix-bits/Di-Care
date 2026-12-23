@@ -1,7 +1,7 @@
 """Optional read-only identity surface, served under the application's origin."""
 
 import time
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -15,21 +15,37 @@ from starlette.middleware.base import RequestResponseEndpoint
 from app.identity.access import (
     Access,
     Authorizer,
+    Binding,
     FixedRoles,
     PolicyUnavailable,
     Selection,
 )
+from app.identity.errors import error
 from app.identity.oidc import Challenge, InvalidLogin, Provider, Settings
 from app.identity.sessions import Session, Sessions
-from app.roster.preview import MAX_BYTES, PreviewError
+from app.roster.preview import PreviewError
 from app.roster.service import ScopedPreview, scoped_preview
+from app.sessions.lifecycle import Refused
+from app.sessions.routes import (
+    TooLarge,
+    is_csv,
+    read_body,
+    refused,
+    session_router,
+)
 
-
-def error(status: int, code: str, retry: str = "never") -> JSONResponse:
-    return JSONResponse(
-        dict(code=code, correlation_id=str(uuid4()), retry=retry, fields=[]),
-        status_code=status,
-    )
+# Shown to the signed-in person. The authorizer decides again on every request.
+PROFILE_ACTIONS = (
+    "site.read",
+    "station.read",
+    "roster.preview",
+    "roster.commit",
+    "roster.read",
+    "session.read",
+    "session.start",
+    "session.terminate",
+    "session.close_undelivered",
+)
 
 
 def create_identity_app(
@@ -76,6 +92,20 @@ def create_identity_app(
         if request.headers.get("x-csrf-token") != session.csrf:
             raise PermissionError
         return session
+
+    def selected(session: Session) -> tuple[str, Binding]:
+        if session.binding is None:
+            raise PermissionError
+        return session.identity.subject, session.binding
+
+    app.add_exception_handler(Refused, refused)
+    app.include_router(
+        session_router(
+            access,
+            reader=lambda request: selected(sessions.current(token(request))),
+            writer=lambda request: selected(authenticated_post(request)),
+        )
+    )
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -132,7 +162,7 @@ def create_identity_app(
             raise PermissionError
         actions = {}
         if binding is not None:
-            for action in ("site.read", "roster.preview"):
+            for action in PROFILE_ACTIONS:
                 try:
                     access.read(session.identity.subject, binding, action)
                     actions[action] = True
@@ -182,22 +212,19 @@ def create_identity_app(
         session = authenticated_post(request)
         if session.binding is None:
             raise PermissionError
-        media_type = request.headers.get("content-type", "").partition(";")[0]
-        if media_type.lower() != "text/csv":
+        if not is_csv(request):
             return error(415, "invalid_content_type")
-
-        content = bytearray()
-        async for chunk in request.stream():
-            if len(content) + len(chunk) > MAX_BYTES:
-                return error(413, "file_too_large")
-            content.extend(chunk)
+        try:
+            content = await read_body(request)
+        except TooLarge:
+            return error(413, "file_too_large")
         try:
             result = await run_in_threadpool(
                 scoped_preview,
                 access,
                 session.identity.subject,
                 session.binding,
-                bytes(content),
+                content,
                 request.headers.get("x-roster-sha256"),
             )
         except PreviewError as exc:

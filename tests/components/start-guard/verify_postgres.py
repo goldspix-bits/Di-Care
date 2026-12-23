@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import Connection, Engine, text
 
 from app.centre.guard.service import Start, StartDenied, start, terminate
-from app.identity.access import Access, Binding, FixedRoles
+from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from tools.ci.services.identity import (
     OBSERVATION,
@@ -21,6 +21,11 @@ from tools.ci.services.identity import (
 
 STATION, LOOP, POLICY, EVENT = (UUID(int=i) for i in range(201, 205))
 REQUEST = Start(STATION, LOOP, 3)
+
+
+class ContextOnly:
+    def allows(self, binding: Binding, action: str) -> bool:
+        return action == "context.select"
 
 
 class SyntheticCommands:
@@ -103,7 +108,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
             start(access, subject, binding, request, forbidden)
     with denied():
         start(
-            Access(runtime, "demo", bindings, FixedRoles()),
+            Access(runtime, "demo", bindings, ContextOnly()),
             subject,
             binding,
             REQUEST,

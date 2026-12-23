@@ -55,3 +55,25 @@ def test_denies_unverified_or_stale_release(state: LoopState) -> None:
 def test_refuses_bad_revision(version: int) -> None:
     with pytest.raises(StartDenied):
         replace(REQUEST, version=version)
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (CURRENT, "released"),
+        (replace(CURRENT, status="held"), "held"),
+        (replace(CURRENT, status="held", policy_id=None), "held"),
+        (replace(CURRENT, status="unknown"), "unknown"),
+        (replace(CURRENT, confirmed_at=None), "unknown"),
+        (replace(CURRENT, confirmed_version=6), "stale"),
+        (replace(CURRENT, release_until=NOW), "stale"),
+    ],
+)
+def test_readiness_separates_held_stale_and_unknown(
+    state: LoopState, expected: str
+) -> None:
+    assert state.readiness(NOW) == expected
+    if expected != "released":
+        with pytest.raises(StartDenied) as denial:
+            state.require_current(REQUEST, NOW)
+        assert denial.value.readiness == expected

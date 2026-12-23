@@ -8,19 +8,24 @@ inside the operation or use its result as a permit for a later transaction.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TypeVar
+from typing import Literal, TypeAlias, TypeVar
 from uuid import UUID
 
 from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
-from app.identity.scope import scoped_transaction
+from app.identity.scope import Scope, scoped_transaction
 
 T = TypeVar("T")
+Readiness: TypeAlias = Literal["released", "held", "stale", "unknown"]
 
 
 class StartDenied(PermissionError):
     """No confirmed release for this station and revision."""
+
+    def __init__(self, readiness: Readiness = "unknown") -> None:
+        super().__init__(readiness)
+        self.readiness = readiness
 
 
 @dataclass(frozen=True)
@@ -48,19 +53,41 @@ class LoopState:
     confirmed_at: datetime | None
     confirmed_until: datetime | None
 
-    def require_current(self, request: Start, now: datetime) -> None:
-        if not (
-            self.version == request.version == self.confirmed_version
-            and self.status == "released"
-            and self.policy_id is not None
-            and self.released_at is not None
-            and self.release_until is not None
-            and self.confirmed_at is not None
-            and self.confirmed_until is not None
+    def readiness(self, now: datetime) -> Readiness:
+        if self.status == "held":
+            return "held"
+        if (
+            self.status != "released"
+            or self.policy_id is None
+            or self.released_at is None
+            or self.release_until is None
+            or self.confirmed_version is None
+            or self.confirmed_at is None
+            or self.confirmed_until is None
+        ):
+            return "unknown"
+        if (
+            self.version == self.confirmed_version
             and self.released_at <= self.confirmed_at <= now
             and now < min(self.release_until, self.confirmed_until)
         ):
-            raise StartDenied
+            return "released"
+        return "stale"
+
+    def require_current(self, request: Start, now: datetime) -> None:
+        readiness = self.readiness(now)
+        if readiness != "released":
+            raise StartDenied(readiness)
+        if self.version != request.version:
+            raise StartDenied("stale")
+
+
+@dataclass(frozen=True)
+class Station:
+    station_id: UUID
+    loop_id: UUID
+    loop_version: int
+    readiness: Readiness
 
 
 _LOCK = text("""
@@ -83,6 +110,33 @@ def _verify(conn: Connection, state: LoopState, request: Start) -> None:
     state.require_current(request, now)
 
 
+def start_within(
+    conn: Connection, scope: Scope, request: Start, write: Callable[[Connection], T]
+) -> T:
+    """Guard a write in the caller's scoped transaction. Authorize the start first."""
+    row = (
+        conn.execute(
+            _LOCK,
+            dict(
+                operator=scope.operator_id,
+                site=scope.site_id,
+                entity=scope.entity_id,
+                station=request.station_id,
+                loop=request.loop_id,
+            ),
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise StartDenied
+    state = LoopState(**row)
+    _verify(conn, state, request)
+    result = write(conn)
+    _verify(conn, state, request)
+    return result
+
+
 def start(
     access: Access,
     subject: str,
@@ -96,28 +150,34 @@ def start(
     fallback to local, previously checked or client-provided release data.
     """
     access.read(subject, binding, "session.start")
-    scope = binding.scope
-    with scoped_transaction(access.engine, scope) as conn:
-        row = (
-            conn.execute(
-                _LOCK,
-                dict(
-                    operator=scope.operator_id,
-                    site=scope.site_id,
-                    entity=scope.entity_id,
-                    station=request.station_id,
-                    loop=request.loop_id,
-                ),
-            )
-            .mappings()
-            .one_or_none()
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        return start_within(
+            conn, binding.scope, request, lambda current: write(current, request)
         )
-        if row is None:
-            raise StartDenied
-        state = LoopState(**row)
-        _verify(conn, state, request)
-        result = write(conn, request)
-        _verify(conn, state, request)
+
+
+def stations(access: Access, subject: str, binding: Binding) -> list[Station]:
+    """Describe readiness for display. Only a guarded start can rely on it."""
+    access.read(subject, binding, "station.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        rows = conn.execute(
+            text("""
+                SELECT s.station_id, s.loop_id, l.version, l.status, l.policy_id,
+                       l.released_at, l.release_until, l.confirmed_version,
+                       l.confirmed_at, l.confirmed_until, clock_timestamp() AS now
+                FROM public.centre_station s
+                JOIN public.centre_loop l USING (operator_id, site_id, entity_key, loop_id)
+                ORDER BY s.station_id
+            """)
+        ).mappings()
+        result = []
+        for row in rows:
+            facts = dict(row)
+            station, loop, now = (
+                facts.pop(k) for k in ("station_id", "loop_id", "now")
+            )
+            state = LoopState(**facts)
+            result.append(Station(station, loop, state.version, state.readiness(now)))
         return result
 
 
