@@ -44,6 +44,7 @@ LEAD, LEAD_AVERY, LEAD_COVER = (UUID(int=i) for i in range(16_020, 16_023))
 WRITER = UUID(int=16_030)
 DAY = date(2026, 6, 1)
 NOW = datetime.now(UTC)
+OUTSIDER = UUID(int=16_900)
 HEADER = b"source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 AT = " WHERE operator_id=%s AND site_id=%s AND entity_id=%s AND loop_id=%s"
@@ -80,6 +81,7 @@ def seed(admin: Engine) -> None:
                 public.release_evidence, public.release_check TO scope_reader;
             GRANT SELECT, INSERT, UPDATE (return_event_id)
                 ON public.asset_fault TO scope_reader;
+            GRANT EXECUTE ON FUNCTION public.works_here(uuid) TO scope_reader;
             GRANT EXECUTE ON FUNCTION public.release_loop(uuid, uuid, bigint, integer,
                 uuid[], uuid, text) TO scope_reader;
         """)
@@ -532,7 +534,19 @@ def outages(
 
     begin(OTHER_LOOP, OTHER_STATION)
     assert not out()
+    with admin.begin() as conn:
+        # Known to the operator, but with no assignment here.
+        conn.exec_driver_sql(
+            """INSERT INTO principal (operator_id,id,issuer,subject)
+               VALUES (%s,%s,'demo',%s)""",
+            (PRIMARY.operator_id, OUTSIDER, str(OUTSIDER)),
+        )
     refused("unknown_owner", lambda: fault(owner=uuid4()))
+    # A colleague can own it, but nobody from another place.
+    for_blair = fault(owner=BLAIR)
+    refused("not_the_owner", lambda: back(for_blair))
+    assert back(for_blair, helper)
+    refused("unknown_owner", lambda: fault(owner=OUTSIDER))
     key = uuid4()
     assert fault(key=key) == key == fault(key=key)
     assert out()
