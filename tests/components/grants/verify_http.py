@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -95,7 +95,12 @@ def served(app: Any) -> Iterator[None]:
     assert not thread.is_alive()
 
 
-def main(identity: dict[str, Any], seeds: dict[str, Any]) -> None:
+def main(
+    identity: dict[str, Any],
+    seeds: dict[str, Any],
+    more: Callable[[Engine, Engine, Any, Callable[[], None]], None] | None = None,
+) -> None:
+    """`more` runs on the same database, with the same real services."""
     from alembic import command
     from alembic.config import Config
 
@@ -184,6 +189,8 @@ def main(identity: dict[str, Any], seeds: dict[str, Any]) -> None:
             browser(identity) as lead,
         ):
             release_journey(identity, nurse, lead)
+        if more is not None:
+            more(admin, runtime, settings, sync)
         assert operator_sync() == "Relationships match the assignments.\n"
         # The wrong, empty database must not wipe the store.
         empty = create_engine(source)
