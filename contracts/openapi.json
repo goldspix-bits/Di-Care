@@ -515,6 +515,135 @@
         "title": "Check",
         "type": "object"
       },
+      "Claim": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_id": {
+            "format": "uuid",
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "accepted",
+              "contested"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "patient_id": {
+            "format": "uuid",
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "format": "uuid",
+            "title": "Recorded By",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_id",
+          "session_id",
+          "patient_id",
+          "decision",
+          "reason",
+          "occurred_at",
+          "received_at",
+          "recorded_by"
+        ],
+        "title": "Claim",
+        "type": "object"
+      },
+      "ClaimResult": {
+        "additionalProperties": false,
+        "description": "`use` is the recorded use of an accepted claim. A contested claim is kept\nfor review under `dispute_id`, and its unit is held.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "accepted",
+              "contested"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "dispute_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispute Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionView"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UseView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "receipt",
+          "decision",
+          "reason",
+          "dispute_id",
+          "use",
+          "session"
+        ],
+        "title": "ClaimResult",
+        "type": "object"
+      },
       "CommandReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -1041,6 +1170,70 @@
           "review_reasons"
         ],
         "title": "Disposition",
+        "type": "object"
+      },
+      "Dispute": {
+        "additionalProperties": false,
+        "description": "The claims in the order they were received. An accepted claim in an open\ndispute is itself in doubt.",
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/Claim"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "dispute_id": {
+            "format": "uuid",
+            "title": "Dispute Id",
+            "type": "string"
+          },
+          "expected_version": {
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "string"
+          },
+          "serial_id": {
+            "format": "uuid",
+            "title": "Serial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "serial_id",
+          "serial",
+          "expected_version",
+          "opened_at",
+          "claims"
+        ],
+        "title": "Dispute",
+        "type": "object"
+      },
+      "DisputeList": {
+        "additionalProperties": false,
+        "description": "Open disputes, the oldest first.",
+        "properties": {
+          "disputes": {
+            "items": {
+              "$ref": "#/components/schemas/Dispute"
+            },
+            "title": "Disputes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "disputes"
+        ],
+        "title": "DisputeList",
         "type": "object"
       },
       "EventEnvelope": {
@@ -4967,6 +5160,51 @@
         ]
       }
     },
+    "/api/v1/disputes": {
+      "get": {
+        "operationId": "readDisputes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Disputes",
+        "tags": [
+          "conflicts"
+        ]
+      }
+    },
     "/api/v1/kits": {
       "get": {
         "operationId": "readKits",
@@ -6545,6 +6783,95 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/claims": {
+      "post": {
+        "operationId": "submitUseClaim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Claim",
+        "tags": [
+          "conflicts"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/finish": {
       "post": {
         "operationId": "finishSession",
@@ -7462,6 +7789,7 @@
   "x-contract-versions": {
     "availability": "1.0.0",
     "billing": "1.0.0",
+    "conflicts": "1.0.0",
     "counts": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",

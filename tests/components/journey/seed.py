@@ -48,6 +48,7 @@ RUNTIME_GRANTS = """
     GRANT SELECT ON lot_availability TO {role};
     GRANT SELECT, INSERT, UPDATE (cancel_event_id) ON stock_reservation TO {role};
     GRANT SELECT, INSERT, UPDATE (lift_event_id) ON stock_hold TO {role};
+    GRANT SELECT, INSERT ON transfer_leg, serial_claim, dispute, dispute_member TO {role};
     GRANT SELECT, INSERT ON transfer_leg TO {role};
     GRANT EXECUTE ON FUNCTION public.works_here(uuid) TO {role};
 """

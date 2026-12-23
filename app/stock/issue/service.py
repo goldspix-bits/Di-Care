@@ -12,7 +12,7 @@ from uuid import UUID
 from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
-from app.identity.scope import scoped_transaction
+from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused, State, require_time
 from app.sessions.service import add_disposition, load_session, run_command, to_receipt
 from app.stock.issue.contracts import (
@@ -78,6 +78,133 @@ _ADD_COMPONENT = text("""
 """)
 
 
+def apply_use(
+    conn: Connection,
+    scope: Scope,
+    key: UUID,
+    session_id: UUID,
+    version: int | None,
+    request: UseRequest,
+) -> None:
+    """Accept one use on the caller's transaction, or refuse before any write.
+
+    Without a version, the use counts whatever happened to the session since.
+    """
+    session = conn.execute(_LOCK_SESSION, {"session": session_id}).one_or_none()
+    if session is None:
+        raise Refused(404, "not_found")
+    if version is not None and session.version != version:
+        raise Refused(409, "stale_version", retry="after_refresh")
+    state = State(session.state)
+    if state is State.DRAFT:
+        raise Refused(409, "session_not_started", retry="after_refresh")
+    if state in (State.CANCELLED, State.MISSED):
+        raise Refused(409, "session_not_delivered")
+    facts = conn.execute(_FACTS, {"session": session_id, "event": key}).one()
+    require_time(request.occurred_at, facts.now, facts.started_at)
+    if facts.ended_at is not None and request.occurred_at > facts.ended_at:
+        raise Refused(422, "after_session_end", ("occurred_at",))
+    if facts.recorded:
+        raise Refused(409, "use_already_recorded", retry="after_refresh")
+    lock_lots(conn, scope, [line.lot_id for line in request.kit.components])
+    found = lock_serial(conn, request.serial)
+    if found is None:
+        raise Refused(422, "unknown_serial", ("serial",))
+    row, history = found
+    lots = read_lots(
+        conn,
+        [line.lot_id for line in request.kit.components]
+        + ([row.lot_id] if row.lot_id else []),
+    )
+    ownership = check_unit(
+        Unit(
+            owner=row.owner,
+            state=row.state,
+            version=row.version,
+            max_uses=row.max_uses,
+            uses=history.uses,
+            patient=row.patient_ref or history.patient,
+            expiry=lots[row.lot_id].expiry if row.lot_id else None,
+            in_use=history.in_use,
+        ),
+        patient=session.patient_ref,
+        version=request.serial_version,
+        day=facts.day,
+        byo_checked=request.byo_check is not None,
+    )
+    planned = set(
+        conn.scalars(
+            text("""SELECT item_id FROM public.recipe_component
+                WHERE recipe_id = :recipe"""),
+            {"recipe": request.kit.recipe_id},
+        )
+    )
+    if not planned:
+        raise Refused(422, "unknown_recipe", ("kit.recipe_id",))
+    components = [
+        Component(
+            line.line_id,
+            line.lot_id,
+            Decimal(line.quantity),
+            line.substituted_for,
+            line.substitution_reason,
+        )
+        for line in request.kit.components
+    ]
+    check_kit(
+        components,
+        {id: Lot(lot.item_id, lot.expiry, lot.labelled) for id, lot in lots.items()},
+        planned,
+        facts.day,
+    )
+    base = dict(
+        operator=scope.operator_id,
+        site=scope.site_id,
+        entity=scope.entity_id,
+        actor=scope.principal_id,
+    )
+    use_no = history.uses + 1
+    use_id = conn.scalar(
+        _ADD_USE,
+        dict(
+            **base,
+            session=session_id,
+            serial=row.id,
+            use_no=use_no,
+            patient=session.patient_ref,
+            capture=request.capture,
+            verification="byo_visual" if row.owner == "BYO" else "operator_lot",
+            event=key,
+        ),
+    )
+    set_serial_state(conn, row, "EXHAUSTED" if use_no == row.max_uses else "AVAILABLE")
+    conn.execute(
+        _ADD_COMPONENT,
+        [
+            dict(
+                **base,
+                id=line.line_id,
+                use=use_id,
+                line=number,
+                lot=line.lot_id,
+                quantity=line.quantity,
+                planned=line.substituted_for,
+                reason=line.substitution_reason,
+            )
+            for number, line in enumerate(components, 1)
+        ],
+    )
+    movements: list[tuple[str, UUID, Decimal, UUID, UUID | None]] = [
+        ("use", line.lot_id, line.quantity, line.line_id, None) for line in components
+    ]
+    if row.owner == "OPERATOR" and use_no == 1:
+        movements.insert(0, ("issue", row.lot_id, Decimal(1), use_id, row.id))
+    post(conn, scope, session_id, key, movements)
+    if state is not State.STARTED:
+        # The session ended before its scan arrived.
+        add_disposition(conn, scope, session_id, ownership)
+
+
 def record_use(
     access: Access,
     subject: str,
@@ -91,125 +218,7 @@ def record_use(
     scope = binding.scope
 
     def write(conn: Connection) -> None:
-        session = conn.execute(_LOCK_SESSION, {"session": session_id}).one_or_none()
-        if session is None:
-            raise Refused(404, "not_found")
-        if session.version != version:
-            raise Refused(409, "stale_version", retry="after_refresh")
-        state = State(session.state)
-        if state is State.DRAFT:
-            raise Refused(409, "session_not_started", retry="after_refresh")
-        if state in (State.CANCELLED, State.MISSED):
-            raise Refused(409, "session_not_delivered")
-        facts = conn.execute(_FACTS, {"session": session_id, "event": key}).one()
-        if facts.recorded:
-            raise Refused(409, "use_already_recorded", retry="after_refresh")
-        require_time(request.occurred_at, facts.now, facts.started_at)
-        if facts.ended_at is not None and request.occurred_at > facts.ended_at:
-            raise Refused(422, "after_session_end", ("occurred_at",))
-        lock_lots(conn, scope, [line.lot_id for line in request.kit.components])
-        found = lock_serial(conn, request.serial)
-        if found is None:
-            raise Refused(422, "unknown_serial", ("serial",))
-        row, history = found
-        lots = read_lots(
-            conn,
-            [line.lot_id for line in request.kit.components]
-            + ([row.lot_id] if row.lot_id else []),
-        )
-        ownership = check_unit(
-            Unit(
-                owner=row.owner,
-                state=row.state,
-                version=row.version,
-                max_uses=row.max_uses,
-                uses=history.uses,
-                patient=row.patient_ref or history.patient,
-                expiry=lots[row.lot_id].expiry if row.lot_id else None,
-                in_use=history.in_use,
-            ),
-            patient=session.patient_ref,
-            version=request.serial_version,
-            day=facts.day,
-            byo_checked=request.byo_check is not None,
-        )
-        planned = set(
-            conn.scalars(
-                text("""SELECT item_id FROM public.recipe_component
-                    WHERE recipe_id = :recipe"""),
-                {"recipe": request.kit.recipe_id},
-            )
-        )
-        if not planned:
-            raise Refused(422, "unknown_recipe", ("kit.recipe_id",))
-        components = [
-            Component(
-                line.line_id,
-                line.lot_id,
-                Decimal(line.quantity),
-                line.substituted_for,
-                line.substitution_reason,
-            )
-            for line in request.kit.components
-        ]
-        check_kit(
-            components,
-            {
-                id: Lot(lot.item_id, lot.expiry, lot.labelled)
-                for id, lot in lots.items()
-            },
-            planned,
-            facts.day,
-        )
-        base = dict(
-            operator=scope.operator_id,
-            site=scope.site_id,
-            entity=scope.entity_id,
-            actor=scope.principal_id,
-        )
-        use_no = history.uses + 1
-        use_id = conn.scalar(
-            _ADD_USE,
-            dict(
-                **base,
-                session=session_id,
-                serial=row.id,
-                use_no=use_no,
-                patient=session.patient_ref,
-                capture=request.capture,
-                verification="byo_visual" if row.owner == "BYO" else "operator_lot",
-                event=key,
-            ),
-        )
-        set_serial_state(
-            conn, row, "EXHAUSTED" if use_no == row.max_uses else "AVAILABLE"
-        )
-        conn.execute(
-            _ADD_COMPONENT,
-            [
-                dict(
-                    **base,
-                    id=line.line_id,
-                    use=use_id,
-                    line=number,
-                    lot=line.lot_id,
-                    quantity=line.quantity,
-                    planned=line.substituted_for,
-                    reason=line.substitution_reason,
-                )
-                for number, line in enumerate(components, 1)
-            ],
-        )
-        movements: list[tuple[str, UUID, Decimal, UUID, UUID | None]] = [
-            ("use", line.lot_id, line.quantity, line.line_id, None)
-            for line in components
-        ]
-        if row.owner == "OPERATOR" and use_no == 1:
-            movements.insert(0, ("issue", row.lot_id, Decimal(1), use_id, row.id))
-        post(conn, scope, session_id, key, movements)
-        if state is not State.STARTED:
-            # The session ended before its scan arrived.
-            add_disposition(conn, scope, session_id, ownership)
+        apply_use(conn, scope, key, session_id, version, request)
 
     receipt, created = run_command(
         access,
@@ -226,7 +235,7 @@ def record_use(
         write,
     )
     with scoped_transaction(access.engine, scope) as conn:
-        use = _load_use(conn, session_id)
+        use = load_use(conn, session_id)
         session = load_session(conn, session_id)
     assert use is not None
     return Recorded(
@@ -238,7 +247,7 @@ def _number(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
-def _load_use(conn: Connection, session_id: UUID) -> UseView | None:
+def load_use(conn: Connection, session_id: UUID) -> UseView | None:
     row = conn.execute(
         text("""SELECT u.id, u.session_id, u.serial_id, s.serial, s.owner, u.use_no,
                    s.max_uses, u.capture, u.verification_kind, o.occurred_at, u.created_at
@@ -302,7 +311,7 @@ def read_use(
     access.read(subject, binding, "session.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
         load_session(conn, session_id)
-        use = _load_use(conn, session_id)
+        use = load_use(conn, session_id)
     if use is None:
         raise Refused(404, "use_not_recorded")
     return use
