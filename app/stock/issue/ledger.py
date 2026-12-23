@@ -1,5 +1,6 @@
 """Stock effects of session outcomes, posted on the caller's transaction."""
 
+from collections.abc import Iterable
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -60,6 +61,20 @@ def set_serial_state(conn: Connection, unit: Any, state: str) -> None:
     )
     if changed.rowcount != 1:
         raise Refused(409, "serial_changed", ("serial",), "after_refresh")
+
+
+def lock_lots(conn: Connection, scope: Scope, lots: Iterable[UUID]) -> None:
+    """Hold off labelling. Lock the session first, then lots, then serials."""
+    for lot in sorted(set(lots)):
+        conn.execute(
+            text("SELECT public.lock_stock_lot(:operator, :site, :entity, :lot)"),
+            dict(
+                operator=scope.operator_id,
+                site=scope.site_id,
+                entity=str(scope.entity_id) if scope.entity_id else "site",
+                lot=lot,
+            ),
+        )
 
 
 def read_lots(conn: Connection, lots: list[UUID]) -> dict[UUID, Any]:
@@ -133,6 +148,7 @@ class LedgerStock:
     ) -> None:
         if not opened:
             return
+        lock_lots(conn, scope, [line.lot_id for line in opened])
         lots = read_lots(conn, [line.lot_id for line in opened])
         patient: UUID = conn.execute(
             text("SELECT patient_ref FROM public.care_session WHERE id = :session"),
