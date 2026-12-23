@@ -104,3 +104,4 @@ def downgrade() -> None:
         "acting_for",
     ):
         op.execute(f"DROP FUNCTION public.{function}()")
+    op.execute("DROP FUNCTION public.works_here(uuid)")

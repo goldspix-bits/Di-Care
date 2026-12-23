@@ -202,6 +202,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION public.acting_for() FROM PUBLIC;
 
+-- Whether a person has an assignment here now, so that work can be given to them.
+-- It answers only for the caller's own active scope.
+CREATE FUNCTION public.works_here(person uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT public.scope_active() AND EXISTS (
+        SELECT FROM public.assignment a
+        WHERE a.operator_id::text = current_setting('care.operator_id', true)
+          AND a.site_id::text = current_setting('care.site_id', true)
+          AND coalesce(a.entity_id::text, 'site') = current_setting('care.entity_id', true)
+          AND a.principal_id = person
+          AND a.revoked_at IS NULL
+          AND a.starts_at <= statement_timestamp() AND statement_timestamp() < a.expires_at
+    )
+$$;
+REVOKE ALL ON FUNCTION public.works_here(uuid) FROM PUBLIC;
+
 -- Runs as the owner, so that nobody has to be able to read assignments.
 CREATE FUNCTION public.judge_reading() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
