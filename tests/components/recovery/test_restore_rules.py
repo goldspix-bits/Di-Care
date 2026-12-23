@@ -1,6 +1,7 @@
 """Refusals that must happen before a restore touches its destination."""
 
 import copy
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -86,3 +87,13 @@ def test_every_difference_is_named() -> None:
         "application.tables.public.site",
     ]
     assert differences(facts, {}) != []
+
+
+def test_a_rehearsal_has_no_way_out() -> None:
+    root = Path(__file__).resolve().parents[3]
+    text = (root / "compose.isolated.yaml").read_text(encoding="utf-8")
+    assert "networks:\n  default:\n    internal: true\n" in text
+    # Every service that opens a port gives it up here, so none joins another network.
+    services = (root / "compose.yaml").read_text(encoding="utf-8")
+    assert services.count("    ports:\n") == text.count("    ports: !reset []\n") == 2
+    assert "networks:" not in services

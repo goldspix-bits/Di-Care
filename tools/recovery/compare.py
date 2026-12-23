@@ -51,6 +51,12 @@ _TOTALS = {
     "open_holds": ("loop_hold", "(release_event_id IS NULL)", "count(*)"),
     "invoices": ("invoice_fact", "'all'", "count(*)"),
     "metric_runs": ("metric_run", "'all'", "count(*)"),
+    "access": ("assignment", "relation", "count(*) FILTER (WHERE revoked_at IS NULL)"),
+    "serial_uses": ("serial_use", "capture", "count(*)"),
+    "stock_decisions": ("adjustment_decision", "verdict", "count(*)"),
+    "open_tasks": ("handover_task", "(closed_event_id IS NULL)", "count(*)"),
+    "expenses": ("expense", "state", "sum(amount_minor)"),
+    "digests": ("digest_revision", "freshness", "count(*)"),
     "audit": ("event_audit", "decision", "count(*)"),
 }
 
