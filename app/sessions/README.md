@@ -33,16 +33,18 @@ Committing the same file under a new key returns the original batch and creates 
 | 409 `command_conflict` | The key was used for something else |
 | 422 `roster_rejected` | `fields` lists lines and columns. Preview the file for details |
 | 422 `reversed_times`, `time_in_future` | Check `occurred_at` |
+| 422 `before_recorded_use` | The end is earlier than the recorded scan. Correct the time and send it again. The time of the scan itself is accepted |
 | 422 `unknown_lot`, `unknown_serial`, `serial_required` | An opened supply does not match a lot or unit in this scope, or a labelled unit was not scanned |
+| 409 `wrong_patient` | An opened unit belongs to another patient. Nothing was discarded |
 | 409 `serial_unavailable` | An opened unit is in use, used up or already discarded |
 | 404 `not_found` | Absent, or outside the selected scope |
 
 ## Rules
 
 - The start guard locks the station and loop, checks the release before and after the write, and supplies the recorded start time from the database clock. Readiness from `GET /stations` is for display.
-- Ending a session never consults the loop, a scan or billing data. Missing facts leave the disposition in `review`, with `missing_scan` or `missing_rate`.
+- Ending a session never consults the loop or billing data, and never needs a scan. A recorded scan only limits the end time. Missing facts leave the disposition in `review`, with `missing_scan` or `missing_rate`.
 - Each delivered session gets a disposition at revision 1. A scan that arrives later adds a revision. Cancelled and missed sessions have none.
-- Opened supplies are kept with the outcome event. They are waste and never a use. `app/stock/issue` posts them through `StockPort`. An opened unit from a labelled lot needs its `serial`.
+- Opened supplies are kept with the outcome event. They are waste and never a use. `app/stock/issue` posts them through `StockPort`. An opened unit from a labelled lot needs its `serial`, and may not belong to another patient.
 - An occurrence time may be at most five minutes ahead of the database clock. An end equal to the start is valid.
 - Reasons are lowercase codes and are required for every outcome except `completed`.
 - `patient_id` is derived from the operator and the register's patient reference. `patient_ref` is the register's own label.

@@ -159,6 +159,8 @@ CREATE UNIQUE INDEX movement_receipt_once ON public.stock_movement
     (operator_id, site_id, entity_key, source_ref) WHERE kind = 'receipt';
 CREATE UNIQUE INDEX movement_issue_once ON public.stock_movement
     (operator_id, site_id, entity_key, source_ref) WHERE kind = 'issue';
+CREATE UNIQUE INDEX movement_waste_once ON public.stock_movement
+    (operator_id, site_id, entity_key, source_ref) WHERE kind = 'waste';
 CREATE INDEX movement_lot ON public.stock_movement
     (operator_id, site_id, entity_key, lot_id, created_at);
 CREATE INDEX movement_session ON public.stock_movement
@@ -186,6 +188,22 @@ BEGIN
               AND e.kind IN ('cancelled', 'missed')
         ) THEN
             RAISE EXCEPTION 'Waste needs its undelivered outcome' USING ERRCODE = '23514';
+        END IF;
+        -- A labelled unit leaves stock only together with its own serial.
+        IF EXISTS (
+            SELECT FROM public.serial_unit s
+            WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+                  = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id)
+        ) AND (NEW.qty_signed <> -1 OR NOT EXISTS (
+            SELECT FROM public.serial_unit s
+            JOIN public.care_session c USING (operator_id, site_id, entity_key)
+            WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id, s.id)
+                  = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id, NEW.source_ref)
+              AND s.state = 'DISCARDED' AND c.id = NEW.session_id
+              AND (s.patient_ref IS NULL OR s.patient_ref = c.patient_ref)
+        )) THEN
+            RAISE EXCEPTION 'Waste of a labelled lot needs its discarded serial'
+                USING ERRCODE = '23514';
         END IF;
     ELSIF NOT EXISTS (
         SELECT FROM public.serial_use u
@@ -240,6 +258,21 @@ CREATE TRIGGER receipt_movement AFTER INSERT ON public.lot_receipt
     FOR EACH ROW EXECUTE FUNCTION public.post_receipt_movement();
 
 -- Supplies already recorded as opened for undelivered care become waste movements.
+-- An earlier record cannot say which labelled unit was opened. Deducting it would
+-- leave that unit available, so stop and let staff identify it first.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT FROM public.session_event e
+        JOIN public.observation o USING (operator_id, event_id)
+        CROSS JOIN LATERAL jsonb_array_elements(coalesce(o.payload->'opened', '[]'::jsonb)) AS opened
+        JOIN public.serial_unit s ON (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+             = (e.operator_id, e.site_id, e.entity_key, (opened->>'lot_id')::uuid)
+        WHERE e.kind IN ('cancelled', 'missed')
+    ) THEN
+        RAISE EXCEPTION 'Waste of a labelled lot names no serial. Correct the record first'
+            USING ERRCODE = '55000';
+    END IF;
+END $$;
 INSERT INTO public.stock_movement
     (operator_id, site_id, entity_id, event_id, line, kind, lot_id, qty_signed,
      session_id, source_ref, created_at, actor_id)

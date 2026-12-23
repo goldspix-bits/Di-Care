@@ -55,6 +55,10 @@ class StockPort(Protocol):
         self, conn: Connection, scope: Scope, session_id: UUID
     ) -> ServiceDisposition | None: ...
 
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None: ...
+
     def waste(
         self,
         conn: Connection,
@@ -73,6 +77,11 @@ class UnscannedStock:
     ) -> ServiceDisposition | None:
         return None
 
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None:
+        return None
+
     def waste(
         self,
         conn: Connection,
@@ -84,14 +93,22 @@ class UnscannedStock:
         if not opened:
             return
         known = {
-            (row.id, row.item_id)
+            (row.id, row.item_id): row.labelled
             for row in conn.execute(
-                text("SELECT id, item_id FROM public.stock_lot WHERE id = ANY(:lots)"),
+                text("""SELECT l.id, l.item_id, EXISTS (
+                        SELECT FROM public.serial_unit s
+                        WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+                              = (l.operator_id, l.site_id, l.entity_key, l.id)
+                    ) AS labelled
+                    FROM public.stock_lot l WHERE l.id = ANY(:lots)"""),
                 {"lots": [line.lot_id for line in opened]},
             )
         }
         if any((line.lot_id, line.item_id) not in known for line in opened):
             raise Refused(422, "unknown_lot", ("opened",))
+        # Without a serial, the wasted unit would stay available for a patient.
+        if any(known[line.lot_id, line.item_id] for line in opened):
+            raise Refused(422, "serial_required", ("opened",))
 
 
 @dataclass(frozen=True)
@@ -531,7 +548,7 @@ def finish_session(
     request: FinishRequest,
     stock: StockPort,
 ) -> Changed:
-    """End an existing session. No release, scan or price can prevent it."""
+    """End an existing session. No release, missing scan or price prevents it."""
     access.read(subject, binding, "session.terminate")
     target = State(request.outcome)
 
@@ -546,6 +563,12 @@ def finish_session(
             request.occurred_at,
             request.reason,
         )
+        # A scan refuses a time after the end. Refuse the same pair here, so the
+        # order of the two requests does not matter. A valid end always exists,
+        # because the scan's own time is accepted.
+        used_at = stock.used_at(conn, binding.scope, session_id)
+        if used_at is not None and request.occurred_at < used_at:
+            raise Refused(422, "before_recorded_use", ("occurred_at",))
         add_disposition(
             conn,
             binding.scope,
@@ -753,27 +776,28 @@ def read_roster(
         )
         params.update(after_shift=after_shift, after_session=after_session)
     with scoped_transaction(access.engine, binding.scope) as conn:
-        # One statement snapshot per query. Lock out neither readers nor writers.
-        counts = conn.execute(
-            text(
-                """SELECT s.state, count(*) AS total FROM public.care_session s
-                JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
-                     = (s.operator_id, s.batch_id, s.line)"""
-                + where
-                + " GROUP BY s.state"
-            ),
-            {k: v for k, v in params.items() if k in ("day", "shift")},
-        ).all()
-        rows = conn.execute(
-            text(
-                _VIEW
-                + page
-                + " ORDER BY r.payload->>'shift_code' COLLATE \"C\", s.id LIMIT :limit"
-            ),
+        # One statement, so the counts and the page show the same moment. An
+        # empty page still returns one row, which holds the counts alone.
+        found = conn.execute(
+            text(f"""
+                WITH total AS (
+                    SELECT s.state, count(*) AS sessions FROM public.care_session s
+                    JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+                         = (s.operator_id, s.batch_id, s.line)
+                    {where} GROUP BY s.state
+                ), page AS (
+                    {_VIEW} {page}
+                    ORDER BY r.payload->>'shift_code' COLLATE "C", s.id LIMIT :limit
+                )
+                SELECT (SELECT coalesce(json_object_agg(state, sessions), '{{}}')
+                        FROM total) AS totals, page.*
+                FROM (SELECT) AS one LEFT JOIN page ON true
+                ORDER BY page.booking->>'shift_code' COLLATE "C", page.session_id"""),
             params,
         ).all()
+    rows = [row for row in found if row.session_id is not None]
+    totals = found[0].totals
     views = tuple(_view(row) for row in rows[:limit])
-    totals = {row.state: row.total for row in counts}
     return RosterPage(
         service_date=service_date,
         counts={state: totals.get(state.value, 0) for state in State},

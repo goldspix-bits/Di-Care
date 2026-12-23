@@ -1,5 +1,6 @@
 """Stock effects of session outcomes, posted on the caller's transaction."""
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -111,6 +112,17 @@ class LedgerStock:
         ).one_or_none()
         return None if row is None else ownership_of(row.owner, row.use_no)
 
+    def used_at(
+        self, conn: Connection, scope: Scope, session_id: UUID
+    ) -> datetime | None:
+        return conn.execute(
+            text("""SELECT o.occurred_at FROM public.serial_use u
+                JOIN public.observation o
+                  ON (o.operator_id, o.event_id) = (u.operator_id, u.event_id)
+                WHERE u.session_id = :session"""),
+            {"session": session_id},
+        ).scalar_one_or_none()
+
     def waste(
         self,
         conn: Connection,
@@ -119,8 +131,15 @@ class LedgerStock:
         event_id: UUID,
         opened: tuple[OpenedSupply, ...],
     ) -> None:
+        if not opened:
+            return
         lots = read_lots(conn, [line.lot_id for line in opened])
+        patient: UUID = conn.execute(
+            text("SELECT patient_ref FROM public.care_session WHERE id = :session"),
+            {"session": session_id},
+        ).scalar_one()
         issued: set[UUID] = set()
+        units: dict[UUID, UUID] = {}
         for line in opened:
             lot = lots.get(line.lot_id)
             if lot is None or lot.item_id != line.item_id:
@@ -135,9 +154,12 @@ class LedgerStock:
             if found is None or found[0].lot_id != line.lot_id:
                 raise Refused(422, "unknown_serial", ("opened",))
             unit, history = found
+            if (unit.patient_ref or history.patient) not in (None, patient):
+                raise Refused(409, "wrong_patient", ("opened",))
             if history.in_use or unit.state != "AVAILABLE":
                 raise Refused(409, "serial_unavailable", ("opened",), "after_refresh")
             set_serial_state(conn, unit, "DISCARDED")
+            units[line.line_id] = unit.id
             if history.uses:
                 issued.add(line.line_id)
         # A unit used before left stock on its first use.
@@ -147,7 +169,12 @@ class LedgerStock:
             session_id,
             event_id,
             [
-                ("waste", line.lot_id, Decimal(line.quantity), line.line_id)
+                (
+                    "waste",
+                    line.lot_id,
+                    Decimal(line.quantity),
+                    units.get(line.line_id, line.line_id),
+                )
                 for line in opened
                 if line.line_id not in issued
             ],

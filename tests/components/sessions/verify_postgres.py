@@ -1,5 +1,6 @@
 """Exercise roster commits and session outcomes under real grants and locks."""
 
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -21,11 +22,12 @@ from app.roster.preview import PreviewError
 from app.sessions.contracts import (
     FinishRequest,
     OpenedSupply,
+    RosterPage,
     SessionView,
     StartRequest,
     UndeliveredRequest,
 )
-from app.sessions.lifecycle import Refused
+from app.sessions.lifecycle import Refused, State
 from app.sessions.service import (
     Changed,
     Committed,
@@ -90,7 +92,8 @@ def seed(admin: Engine) -> None:
                 public.session_event, public.service_disposition TO scope_reader;
             GRANT UPDATE (state, version, station_id, loop_version)
                 ON public.care_session TO scope_reader;
-            GRANT SELECT ON public.stock_lot, public.service_rate TO scope_reader;
+            GRANT SELECT ON public.stock_lot, public.serial_unit,
+                public.service_rate TO scope_reader;
         """)
         for scope in (PRIMARY, SECOND, SITE_ONLY):
             owner = (scope.operator_id, scope.site_id, scope.entity_id)
@@ -529,6 +532,22 @@ def verify(admin: Engine, runtime: Engine) -> None:
             day(other_operator)["BK-2"], "cancelled", (opened,), binding=other_operator
         ),
     )
+    # A labelled unit must be identified, and this command cannot name a serial.
+    with admin.connect() as conn:
+        labelled = conn.exec_driver_sql(
+            """SELECT u.lot_id, l.item_id FROM serial_unit u
+               JOIN stock_lot l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+                    = (u.operator_id, u.site_id, u.entity_key, u.lot_id)
+               WHERE u.operator_id=%s AND u.entity_id=%s LIMIT 1""",
+            (PRIMARY.operator_id, X),
+        ).one()
+    unnamed = OpenedSupply(
+        line_id=key(), item_id=labelled.item_id, lot_id=labelled.lot_id, quantity="1"
+    )
+    refused(
+        "serial_required",
+        lambda: undelivered(sessions["BK-2"], "cancelled", (opened, unnamed)),
+    )
     grew(saved)
     cancelled = undelivered(sessions["BK-2"], "cancelled", (opened,)).result.session
     assert cancelled.opened == (opened,) and cancelled.disposition is None
@@ -607,9 +626,52 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "SELECT decision, count(*) FROM event_audit WHERE command_key=%s GROUP BY 1 ORDER BY 1",
             (ended_key,),
         ).all() == [("accepted", 1), ("denied", 1), ("redacted", 1), ("replayed", 1)]
+    # The counts and the listed sessions describe the same moment.
+    later = date(2026, 1, 6)
+
+    def add(name: str) -> SessionView:
+        content = HEADER + f"{name},{SITE},{later},AM,PT-9,HD,PAYER\n".encode()
+        commit_roster(
+            access, primary.subject, primary, key(), content,
+            sha256(content).hexdigest(), later, now(),
+        )  # fmt: skip
+        (found,) = [
+            view
+            for view in read_roster(access, primary.subject, primary, later).sessions
+            if view.source_booking_id == name
+        ]
+        return found
+
+    draft = add("BK-20")
+    read = partial(read_roster, access, primary.subject, primary, later)
+    steady_roster(runtime, read, lambda: undelivered(draft, "cancelled"))
+    steady_roster(runtime, read, lambda: add("BK-21"))
     print(
         "Verified roster commits, guarded starts, outcomes, waste, replay, races and isolation."
     )
+
+
+def steady_roster(
+    runtime: Engine, read: Callable[[], RosterPage], change: Callable[[], object]
+) -> None:
+    """Commit a change right after the first roster query of one read."""
+    pending = True
+
+    def inject(conn: Connection, cursor: Any, statement: str, *rest: Any) -> None:
+        nonlocal pending
+        if pending and "care_session s" in statement:
+            pending = False
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(change).result(timeout=20)
+
+    event.listen(runtime, "after_cursor_execute", inject)
+    try:
+        page = read()
+    finally:
+        event.remove(runtime, "after_cursor_execute", inject)
+    assert not pending and page.next_cursor is None
+    seen = {state: 0 for state in State} | Counter(v.state for v in page.sessions)
+    assert page.counts == seen, (page.counts, seen)
 
 
 def rolled_back(

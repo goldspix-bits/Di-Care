@@ -76,7 +76,7 @@ BOOKINGS = {
     "A1": "PA", "A2": "PA", "A3": "PA", "A4": "PA", "B1": "PB", "B2": "PB",
     "C1": "PC", "C2": "PC", "D1": "PD", "E1": "PE", "F1": "PF", "F2": "PF",
     "G1": "PG", "G2": "PG", "H1": "PH", "I1": "PI", "J1": "PJ", "K1": "PK",
-    "L1": "PL",
+    "L1": "PL", "M1": "PM", "M2": "PN",
 }  # fmt: skip
 
 
@@ -140,7 +140,7 @@ def seed(admin: Engine, runtime: Engine) -> None:
         PRIMARY, RECIPE, "HD-KIT", 1,
         [(UUID(int=33_001), TUBING, "1"), (UUID(int=33_002), SALINE, "0.5")],
     )  # fmt: skip
-    for n in range(1, 10):
+    for n in range(1, 12):
         catalogue.issue_label(
             PRIMARY, UUID(int=34_000 + n), f"use-{n}", "OPERATOR", 2, "WAREHOUSE",
             LOTS["dz"], UUID(int=32_002),
@@ -204,10 +204,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
             ),
         ).result.session  # fmt: skip
 
-    def finish(session: SessionView) -> SessionView:
+    def finish(session: SessionView, at: datetime | None = None) -> SessionView:
         return finish_session(
             *who, key(), session.session_id, session.version,
-            FinishRequest(occurred_at=now(), outcome="completed"), stock,
+            FinishRequest(occurred_at=at or now(), outcome="completed"), stock,
         ).result.session  # fmt: skip
 
     def undelivered(name: str, *opened: OpenedSupply) -> SessionView:
@@ -370,6 +370,36 @@ def verify(admin: Engine, runtime: Engine) -> None:
         service_disposition=1, **accepted,
     )  # fmt: skip
 
+    # The same times give the same answer, whichever request arrives first.
+    def in_order(name: str, serial: str, scan_first: bool) -> SessionView:
+        running, ended = start(name), now() + timedelta(seconds=1)
+        scanned = ended + timedelta(seconds=1)
+        steps: list[Callable[[], object]] = [
+            # Read the session again, as a client does after any change.
+            lambda: use(
+                read_session(*who, drafts[name].session_id),
+                request(serial, occurred_at=scanned),
+            ),
+            partial(finish, running, ended),
+        ]
+        if not scan_first:
+            steps.reverse()
+        steps[0]()
+        code = "before_recorded_use" if scan_first else "after_session_end"
+        assert refused(code, steps[1]).fields == ("occurred_at",)
+        if scan_first:
+            # Ending stays possible. The scan's own time is accepted.
+            assert read_session(*who, running.session_id).state == "started"
+            running = finish(running, scanned)
+        return read_session(*who, running.session_id)
+
+    m1 = in_order("M1", "use-10", scan_first=True)
+    assert m1.state == "completed" and m1.disposition
+    assert m1.disposition.ownership == "FIRST"
+    m2 = in_order("M2", "use-11", scan_first=False)
+    assert m2.state == "completed" and m2.disposition
+    assert m2.disposition.ownership is None
+
     # Opened supplies leave stock once, under the outcome that wasted them.
     def opened(lot: UUID, item: UUID, serial: str | None = None) -> OpenedSupply:
         return OpenedSupply(
@@ -392,6 +422,19 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("session_not_delivered", lambda: use(d1, request("use-6")))
     e1 = start("E1")
     refused("serial_unavailable", lambda: use(e1, request("use-5", 1)))
+    # A cancellation cannot discard a unit that belongs to someone else, whether
+    # the association comes from the label or from an earlier use.
+    before = counts()
+    Catalogue(runtime).issue_label(
+        PRIMARY, UUID(int=34_090), "use-named", "OPERATOR", 2, "WAREHOUSE",
+        LOTS["dz"], UUID(int=32_002), patient_ref=patient["A1"],
+    )  # fmt: skip
+    assert patient["A1"] != patient["C2"]
+    for serial in ("USE-2", "USE-NAMED", "USE-1"):
+        held = read_serial(*who, serial)
+        refused("wrong_patient", partial(undelivered, "C2", dz(serial)))
+        assert read_serial(*who, serial) == held
+    grew(before)
     # USE-4 left stock at its first use, so discarding it moves nothing.
     before = counts()
     undelivered("C2", dz("use-4"))
@@ -447,11 +490,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
     used_nine = isinstance(results[0], Recorded)
 
     database_rules(runtime, start("L1"), first.result.use.use_id)
+    labelled_waste_rules(runtime, wasted.session_id)
 
     # Totals worked out by hand from the story above, not from the service.
-    # Dialyzers: 1, 2, 4, 5 (waste), 6, 7, 8, 9. Kits: every use except USE-2's,
+    # Dialyzers: 1, 2, 4, 5 (waste), 6, 7, 8, 9, 10. Kits: every use except USE-2's,
     # which took two spares; one extra tubing was opened and wasted.
-    kits = 8 if used_nine else 7
+    kits = 9 if used_nine else 8
     with admin.connect() as conn:
         balances: dict[UUID, Decimal] = dict(
             conn.exec_driver_sql(
@@ -463,7 +507,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
             .all()
         )
         assert balances == {
-            LOTS["dz"]: 20 - 8,
+            LOTS["dz"]: 20 - 9,
             LOTS["old"]: 2,
             LOTS["tb"]: 50 - kits - 1,
             LOTS["sl"]: 50 - Decimal("0.5") * kits,
@@ -561,6 +605,28 @@ def database_rules(runtime: Engine, session: SessionView, used: UUID) -> None:
     with scoped_transaction(runtime, PRIMARY) as conn:
         assert conn.execute(text(insert_use.format(**good)), base).rowcount == 1
         conn.rollback()
+
+
+def labelled_waste_rules(runtime: Engine, session: UUID) -> None:
+    """Waste from a labelled lot must name one unit that this event discarded."""
+    insert = """INSERT INTO stock_movement (operator_id,site_id,entity_id,event_id,line,
+        kind,lot_id,qty_signed,session_id,source_ref,actor_id)
+        SELECT :operator,:site,:entity,e.event_id,50,'waste',:lot,{quantity},:session,
+               {source},:actor
+        FROM session_event e WHERE e.session_id=:session AND e.kind='cancelled'"""
+    unit = "(SELECT id FROM serial_unit WHERE serial='{}')"
+    base = dict(
+        operator=PRIMARY.operator_id, site=SITE, entity=X, actor=PRIMARY.principal_id,
+        session=session, lot=LOTS["dz"], stranger=UUID(int=1),
+    )  # fmt: skip
+    for code, quantity, source in (
+        ("23514", "-1", ":stranger"),
+        ("23514", "-1", unit.format("USE-3")),  # still available
+        ("23514", "-2", unit.format("USE-5")),
+        ("23505", "-1", unit.format("USE-5")),  # already deducted
+    ):
+        with denied(code), scoped_transaction(runtime, PRIMARY) as conn:
+            conn.execute(text(insert.format(quantity=quantity, source=source)), base)
 
 
 def rolled_back(
