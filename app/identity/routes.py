@@ -51,6 +51,7 @@ from app.sessions.routes import (
 from app.stock.availability.routes import availability_router
 from app.stock.conflicts.routes import conflict_router
 from app.stock.counts.routes import count_router
+from app.stock.decisions.routes import decision_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
 from app.sync.routes import sync_router
@@ -89,6 +90,9 @@ PROFILE_ACTIONS = (
     "device.enrol",
     "device.revoke",
     "sync.read",
+    "stock.adjustment.read",
+    "stock.adjustment.request",
+    "stock.adjustment.decide",
     "finance.invoice.import",
     "finance.compare",
     "finance.review.read",
@@ -174,6 +178,7 @@ def create_identity_app(
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(sync_router(access, reader, writer))
+    app.include_router(decision_router(access, reader, writer))
     app.include_router(issue_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))

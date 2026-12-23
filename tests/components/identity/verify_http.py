@@ -157,11 +157,14 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "handover.close",
                 "handover.close_clinical",
                 "device.sync",
+                "stock.adjustment.read",
+                "stock.adjustment.request",
             )
         } | {
             action: False
             for action in (
                 "loop.release",
+                "stock.adjustment.decide",
                 "sync.read",
                 "device.revoke",
                 "device.enrol",

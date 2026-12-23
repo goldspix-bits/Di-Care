@@ -56,6 +56,10 @@ RUNTIME_GRANTS = """
     GRANT SELECT, INSERT, UPDATE (status, reason, settled_at) ON sync_result TO {role};
     GRANT SELECT, INSERT, UPDATE (fence, lease_until, attempt, finished_at) ON job_lease TO {role};
     GRANT EXECUTE ON FUNCTION public.covered_at(timestamptz) TO {role};
+    GRANT SELECT, INSERT ON adjustment TO {role};
+    GRANT SELECT ON adjustment_decision, movement_link TO {role};
+    GRANT EXECUTE ON FUNCTION
+        public.decide_adjustment(uuid, uuid, text, uuid, text) TO {role};
 """
 # The store keeper's login. It cannot touch sessions or billing.
 STORE_GRANTS = """
