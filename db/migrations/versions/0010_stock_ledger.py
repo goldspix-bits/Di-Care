@@ -57,6 +57,7 @@ def downgrade() -> None:
     """)
     op.execute("ALTER TABLE public.serial_unit FORCE ROW LEVEL SECURITY")
     op.execute("DROP TRIGGER receipt_movement ON public.lot_receipt")
+    op.execute("DROP TRIGGER label_stock ON public.serial_unit")
     for table in ("stock_movement", "actual_component", "serial_use"):
         op.drop_table(table, schema="public")
     op.execute("DROP POLICY allocate ON public.serial_unit")
@@ -69,7 +70,9 @@ def downgrade() -> None:
     for function in (
         "post_receipt_movement",
         "check_stock_movement",
+        "check_label_stock",
         "check_serial_use",
         "check_serial_change",
     ):
         op.execute(f"DROP FUNCTION public.{function}()")
+    op.execute("DROP FUNCTION public.lock_stock_lot(uuid, uuid, text, uuid)")

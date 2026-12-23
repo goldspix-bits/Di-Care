@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, event, text
+from sqlalchemy.exc import IntegrityError
 
 from app.centre.guard.service import stations
 from app.identity.access import Access, Binding, FixedRoles
@@ -77,6 +78,7 @@ BOOKINGS = {
     "C1": "PC", "C2": "PC", "D1": "PD", "E1": "PE", "F1": "PF", "F2": "PF",
     "G1": "PG", "G2": "PG", "H1": "PH", "I1": "PI", "J1": "PJ", "K1": "PK",
     "L1": "PL", "M1": "PM", "M2": "PN",
+    "N1": "PO", "N2": "PO", "N3": "PO",
 }  # fmt: skip
 
 
@@ -457,7 +459,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # Compete for one serial: same patient, two patients, and one command twice.
     def race(serial: str, *calls: Callable[[], object]) -> list[object]:
-        return contend(admin, serial, list(calls))
+        return contend(admin, serial_lock(serial), list(calls))
 
     f1, f2 = start("F1"), start("F2")
     results = race(
@@ -488,6 +490,53 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     assert sum(isinstance(r, str) for r in results) == 1, results
     used_nine = isinstance(results[0], Recorded)
+
+    # A unit wasted before it had a label can never be labelled and issued. Each
+    # lot below received exactly one dialyzer.
+    def single(n: int) -> tuple[UUID, Callable[[], object], Callable[[], object]]:
+        base, lot = 35_000 + n * 10, UUID(int=35_005 + n * 10)
+        Catalogue(runtime).receive(
+            PRIMARY, UUID(int=base), "supplier", f"ONE-{n}", UUID(int=base + 1), DIALYZER,
+            UUID(int=DIALYZER.int + 1000), "1", lot, f"ONE-{n}", today, UUID(int=base + 2),
+        )  # fmt: skip
+
+        def label() -> object:
+            try:
+                Catalogue(runtime).issue_label(
+                    PRIMARY, UUID(int=base + 3), f"ONE-{n}", "OPERATOR", 2, "WAREHOUSE",
+                    lot, UUID(int=base + 2),
+                )  # fmt: skip
+            except IntegrityError as error:
+                assert "stock on hand" in str(error.orig), error
+                return "not_on_hand"
+            return "labelled"
+
+        return lot, label, lambda: undelivered(f"N{n}", opened(lot, DIALYZER))
+
+    today = datetime.now(UTC).date()
+    one, label, waste = single(1)
+    waste()
+    assert label() == "not_on_hand"
+    refused("unknown_serial", lambda: use(e1, request("one-1")))
+    # Whichever command takes the lot first wins, and the other is refused.
+    for n, waste_first in ((2, True), (3, False)):
+        one, label, waste = single(n)
+        calls = [waste, label] if waste_first else [label, waste]
+        results = contend(admin, lot_lock(one), calls)
+        if not waste_first:
+            results.reverse()
+        wasted_one, labelled = results
+        if waste_first:
+            assert labelled == "not_on_hand" and isinstance(wasted_one, SessionView)
+        else:
+            assert (labelled, wasted_one) == ("labelled", "serial_required")
+        with admin.connect() as conn:
+            assert conn.exec_driver_sql(
+                """SELECT (SELECT count(*) FROM serial_unit WHERE lot_id=%s)
+                        - (SELECT sum(qty_signed) FROM stock_movement
+                           WHERE lot_id=%s AND kind='waste')""",
+                (one, one),
+            ).scalar_one() in (None, 1)
 
     database_rules(runtime, start("L1"), first.result.use.use_id)
     labelled_waste_rules(runtime, wasted.session_id)
@@ -526,10 +575,22 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
 
 
+def serial_lock(serial: str) -> tuple[str, tuple[object, ...]]:
+    return "SELECT 1 FROM serial_unit WHERE serial=%s FOR UPDATE", (serial,)
+
+
+def lot_lock(lot: UUID) -> tuple[str, tuple[object, ...]]:
+    return "SELECT public.lock_stock_lot(%s, %s, %s, %s)", (
+        PRIMARY.operator_id, SITE, str(X), lot,
+    )  # fmt: skip
+
+
 def contend(
-    admin: Engine, serial: str, calls: list[Callable[[], object]]
+    admin: Engine,
+    lock: tuple[str, tuple[object, ...]],
+    calls: list[Callable[[], object]],
 ) -> list[object]:
-    """Queue every call behind the serial's lock, then let them compete."""
+    """Queue every call behind one lock, in order, then let them compete."""
 
     def settle(call: Callable[[], object]) -> object:
         try:
@@ -538,20 +599,21 @@ def contend(
             return error.code
 
     with admin.connect() as holder, ThreadPoolExecutor(len(calls)) as pool:
-        holder.exec_driver_sql(
-            "SELECT 1 FROM serial_unit WHERE serial=%s FOR UPDATE", (serial,)
-        )
-        pending = [pool.submit(settle, call) for call in calls]
+        holder.exec_driver_sql(*lock)
+        pending = []
         deadline = monotonic() + 10
         with admin.connect() as probe:
             probe.execution_options(isolation_level="AUTOCOMMIT")
-            while probe.exec_driver_sql("""SELECT count(*) FROM pg_stat_activity
-                    WHERE datname=current_database() AND usename='scope_reader'
-                      AND cardinality(pg_blocking_pids(pid)) > 0""").scalar_one() < len(
-                calls
-            ):
-                assert monotonic() < deadline, "No lock wait observed"
-                sleep(0.02)
+            for call in calls:
+                pending.append(pool.submit(settle, call))
+                while (
+                    probe.exec_driver_sql("""SELECT count(*) FROM pg_stat_activity
+                        WHERE datname=current_database() AND usename='scope_reader'
+                          AND cardinality(pg_blocking_pids(pid)) > 0""").scalar_one()
+                    < len(pending)
+                ):
+                    assert monotonic() < deadline, "No lock wait observed"
+                    sleep(0.02)
         holder.commit()
         return [future.result(timeout=10) for future in pending]
 
@@ -627,6 +689,29 @@ def labelled_waste_rules(runtime: Engine, session: UUID) -> None:
     ):
         with denied(code), scoped_transaction(runtime, PRIMARY) as conn:
             conn.execute(text(insert.format(quantity=quantity, source=source)), base)
+    # A dialyzer with a label cannot leave as a kit component either.
+    component = UUID(int=39_001)
+    with scoped_transaction(runtime, PRIMARY) as conn:
+        found: UUID = conn.execute(
+            text("""INSERT INTO actual_component (operator_id,site_id,entity_id,id,use_id,
+                    line,lot_id,qty,actor_id)
+                SELECT :operator,:site,:entity,:component,u.id,49,:lot,1,:actor
+                FROM serial_use u LIMIT 1 RETURNING use_id"""),
+            {**base, "component": component},
+        ).scalar_one()
+        try:
+            conn.execute(
+                text("""INSERT INTO stock_movement (operator_id,site_id,entity_id,event_id,
+                        line,kind,lot_id,qty_signed,session_id,source_ref,actor_id)
+                    SELECT :operator,:site,:entity,u.event_id,50,'use',:lot,-1,u.session_id,
+                           :component,:actor FROM serial_use u WHERE u.id = :used"""),
+                {**base, "component": component, "used": found},
+            )
+        except IntegrityError as error:
+            assert "not a kit component" in str(error.orig), error
+        else:
+            raise AssertionError("A labelled unit left as a kit component")
+        conn.rollback()
 
 
 def rolled_back(
