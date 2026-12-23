@@ -1,4 +1,6 @@
-"""Exchange holds and contact with the server, over a signed-in HTTP client.
+"""Exchange holds, contact and queued events with the server.
+
+The HTTP client is signed in as the person who uses the device.
 
 Only the device designated for a loop records its readings and calls `report`.
 Every other screen calls `look`. No answer means no start.
@@ -12,10 +14,11 @@ from uuid import UUID
 
 import httpx
 
-from devices.hold.store import Answer, Hold, Store
+from devices.hold.store import Answer, Event, Hold, Store
 
 MOST_HOLDS = 50  # As the server allows in one report.
 LOOK_SECONDS = 10.0
+FINAL = ("accepted", "contested", "quarantined", "conflict")
 
 
 class Link:
@@ -87,6 +90,55 @@ class Link:
             return None
         self._store.apply_released(hold for hold in shown if hold in named)
         return answer
+
+    def _send(self, recorded_by: UUID, events: tuple[Event, ...]) -> int:
+        """Settle what the server answered. Returns the HTTP status, or 0."""
+        try:
+            response = self._http.request(
+                "POST",
+                f"/api/v1/devices/{self._store.device_id}/sync",
+                json={
+                    "events": [
+                        {
+                            "sequence": event.sequence,
+                            "event_id": str(event.event_id),
+                            "recorded_by": str(recorded_by),
+                            "body": event.body,
+                        }
+                        for event in events
+                    ]
+                },
+            )
+            if response.status_code != 200:
+                return response.status_code
+            sent = {(event.sequence, str(event.event_id)) for event in events}
+            answers = [
+                (UUID(row["event_id"]), row["status"], row["reason"])
+                for row in response.json()["results"]
+                if (row["sequence"], row["event_id"]) in sent and row["status"] in FINAL
+            ]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return 0
+        for answer in answers:
+            self._store.settle(*answer)
+        return 200
+
+    def sync(self, recorded_by: UUID, now: datetime) -> None:
+        """Send what this person recorded, until nothing is due or no answer comes."""
+        while events := self._store.waiting(recorded_by, now):
+            status = self._send(recorded_by, events)
+            if status == 422:
+                # The server cannot read one of them. Find it, and send the others.
+                for event in events:
+                    status = self._send(recorded_by, (event,))
+                    if status == 422:
+                        self._store.settle(event.event_id, "rejected", None)
+                    elif status != 200:
+                        break
+            # This skips everything that was settled.
+            self._store.postpone(events, now)
+            if status not in (200, 422):
+                return
 
     def look(self, loop_id: UUID) -> Answer | None:
         """Read the shared state of a loop that another device writes for."""

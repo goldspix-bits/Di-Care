@@ -35,6 +35,8 @@ from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
 from app.stock.counts.routes import count_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
+from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
+from app.sync.routes import sync_router
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
@@ -61,6 +63,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
+    described.include_router(sync_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -82,6 +85,7 @@ def document() -> dict[str, Any]:
         "availability": AVAILABILITY_VERSION,
         "conflicts": CONFLICTS_VERSION,
         "handover": HANDOVER_VERSION,
+        "sync": SYNC_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,
@@ -120,8 +124,9 @@ def document() -> dict[str, Any]:
 def ts_type(schema: dict[str, Any]) -> str:
     if "$ref" in schema:
         return str(schema["$ref"]).rsplit("/", 1)[-1]
-    if "anyOf" in schema:
-        return " | ".join(ts_type(option) for option in schema["anyOf"])
+    for choice in ("anyOf", "oneOf"):
+        if choice in schema:
+            return " | ".join(ts_type(option) for option in schema[choice])
     if "const" in schema:
         return json.dumps(schema["const"])
     if "enum" in schema:

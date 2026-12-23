@@ -1,0 +1,58 @@
+# Device replay
+
+Accepts what a device recorded without a connection. Nothing is lost, and nothing counts twice.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/v1/devices/{device_id}/sync` | Send up to 50 events, in the order of their sequence |
+| `POST /api/v1/devices/{device_id}/enrol` | Register a device (manager) |
+| `POST /api/v1/devices/{device_id}/revoke` | Stop a device for good (manager) |
+| `GET /api/v1/sync/quarantine` | Events that a person has to look at (manager) |
+
+Enrol and revoke need an `Idempotency-Key`. In a batch, each event brings its own.
+
+## Events
+
+An event is a `use` of a dialyzer, a `reading` or a `hold`. The device gives it a `sequence` and an `event_id`, which never change. A release always needs the server, so it is no event.
+
+| Status | Meaning |
+| --- | --- |
+| `accepted` | Done |
+| `contested` | Kept, and a review is open, for example because two devices used the same unit |
+| `quarantined` | Kept as evidence, without any effect. `reason` says why |
+| `conflict` | Another event already has this sequence or identifier. This one was not saved |
+| `retry` | Not finished. The person who recorded it has to send it again |
+
+All of them are final, except `retry`. Send an event again until a final answer arrives, and never change it.
+
+An event is quarantined with these reasons, or with the reason of the command that refused it:
+
+- `device_revoked`: a manager had stopped the device before the event arrived. An event that arrived earlier still counts.
+- `other_person`: somebody else is signed in now.
+- `no_cover`: the person did not have the same role here at that time.
+- `clock_ahead`: the event is more than five minutes in the future.
+
+A hold can only stop a loop. So it counts whoever is signed in and whatever the clock says, unless the device is revoked. The loop of a revoked device stops anyway when its contact ends.
+
+## Safe after a stop
+
+Each event is saved first, then carried out under its `event_id`, and then its outcome is noted. If the server stops in between, the next identical request continues from there.
+
+## Quarantine
+
+`total` counts the events in quarantine, and `waiting` those that were saved but not finished. `oldest_received_at` is the age of the oldest of both, for monitoring. The list has the oldest 200. There is no command yet that decides on a quarantined event.
+
+## Jobs
+
+`app/jobs` lets one worker at a time do a job. `take_job` gives a lease with a rising number. `finish_job` commits the effect and the end of the job together, and refuses a worker whose lease was taken over (`LostLease`).
+
+## Setup
+
+Apply migration 0020, then give the runtime login:
+
+- SELECT, INSERT and UPDATE `(revoked_at, revoked_event_id)` on `sync_device`
+- SELECT, INSERT and UPDATE `(status, reason, settled_at)` on `sync_result`
+- SELECT, INSERT and UPDATE `(fence, lease_until, attempt, finished_at)` on `job_lease`
+- EXECUTE on `covered_at(timestamptz)`
+
+`key_ref` says where the key of a device is kept. Never store the key itself. The downgrade is refused once a device or a job exists.
