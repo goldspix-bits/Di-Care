@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 # Serve the synthetic shift from a new database, which only this process prepares.
-SERVER = """
+SERVER = '''
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -23,7 +23,8 @@ from alembic import command
 from alembic.config import Config
 command.upgrade(Config("alembic.ini"), "head")
 password = secrets.token_hex(24)
-shift["seed"](create_engine(url), "browser_app", "browser_store", password)
+admin = create_engine(url)
+day = shift["seed"](admin, "browser_app", "browser_store", password)
 bindings = [
     dict(subject=person, role="capture",
          scope={**selection, "principal_id": person, "assignment_id": grant})
@@ -36,9 +37,38 @@ Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
+class Control(BaseHTTPRequestHandler):
+    """What the screens cannot do: change the loop, and read the final rows."""
+    def reply(self, status, body):
+        self.send_response(status)
+        self.end_headers()
+        self.wfile.write(body.encode())
+    def do_GET(self):
+        self.reply(200, json.dumps(dict(day=str(day), roster=shift["roster"](day).decode())))
+    def do_POST(self):
+        try:
+            if self.path == "/verify":
+                totals["verify_care"](admin, day)
+                self.reply(200, "Database totals match")
+                return
+            status = self.path.removeprefix("/loop/")
+            assert status in ("held", "released")
+            with admin.begin() as conn:
+                changed = conn.exec_driver_sql(
+                    "UPDATE centre_loop SET version=version+1, status=%s,"
+                    " confirmed_version=version+1, confirmed_at=now()", (status,))
+                assert changed.rowcount == 1
+            self.reply(200, status)
+        except Exception as error:
+            self.reply(500, repr(error))
+
+Thread(target=HTTPServer(("127.0.0.1", 8767), Control).serve_forever, daemon=True).start()
 from app.main import app
 uvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)
-"""
+'''
 
 
 def main() -> None:
@@ -71,8 +101,13 @@ def main() -> None:
         )
         source = source[: source.index("def main() -> None:")]
         seed = (ROOT / "tests/components/journey/seed.py").read_text(encoding="utf-8")
-        source += 'shift = {"__name__": "shift_seed"}\n'
-        source += f'exec(compile({seed!r}, "seed.py", "exec"), shift)\n' + SERVER
+        totals = (ROOT / "tests/components/journey/totals.py").read_text(
+            encoding="utf-8"
+        )
+        for name, code in (("shift", seed), ("totals", totals)):
+            source += f'{name} = {{"__name__": "{name}"}}\n'
+            source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
+        source += SERVER
         with tempfile.TemporaryDirectory(prefix="di-browser-") as folder:
             script = Path(folder) / "server.py"
             script.write_text(source, encoding="utf-8")
@@ -118,9 +153,8 @@ def main() -> None:
             else:
                 run("docker", "exec", api, "cat", "/tmp/browser-server.log")
                 raise RuntimeError("Synthetic browser server did not become ready")
-            shutil.copy(
-                ROOT / "tools/ci/browser-test.mjs", Path(folder) / "browser-test.mjs"
-            )
+            for name in ("browser-test.mjs", "browser-shift.mjs"):
+                shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
                 ROOT / "web/node_modules/playwright",
                 Path(folder) / "node_modules/playwright",
@@ -140,11 +174,14 @@ def main() -> None:
                 "-w",
                 "/browser",
                 "mcr.microsoft.com/playwright:v1.57.0-noble",
-                "node",
-                "/browser/browser-test.mjs",
+                "sh",
+                "-c",
+                "node browser-test.mjs && node browser-shift.mjs",
             )
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
+                for name in ("shift-scan.png", "shift-roster.png"):
+                    shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:
         subprocess.run(
             ["docker", "rm", "-f", web_container],

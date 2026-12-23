@@ -21,8 +21,10 @@ This proof installs into an empty database, works one shift over real HTTP and c
 
 The file is imported twice. Every accepted command is sent twice, as after a lost reply. The dialyzer count then finds two instead of six.
 
-## Use it with a browser
+## In the browser
 
-The seed creates everything that the screens read, and `roster(day)` returns the file to import. After the browser has worked the clinical part of the shift, call `verify_care` in `totals.py`. `verify_office` also needs the count, invoices and metric run.
+`--suite browser` serves the same seed and works the clinical part again with the real screens, from the import to all six outcomes. `tools/ci/browser-shift.mjs` holds the steps. Two answers are lost on the way, one for a start and one for a scan. A loop is held after the screen last looked. `verify_care` in `totals.py` then checks the rows, as it does after the HTTP shift.
 
-The browser suite does not drive the shift yet. It covers sign-in, context choice and logout.
+A small helper beside the test server changes the loop and runs that check. It listens inside the disposable container only.
+
+The count, invoices, metrics and summary have no screens yet, so only the HTTP shift covers them.
