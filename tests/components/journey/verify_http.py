@@ -275,10 +275,23 @@ def manager(day: date, admin: Engine, client: httpx.Client, login: Login) -> Non
         "No dialyzer recorded: 0 of 4 (0.0%)",
         "Estimated exposure: INR 2,400.00",
         "DZ, lot LOT-DZ: -4 each. Exposure INR 2,400.00.",
+        "Matched: 1",
+        "Waiting for an invoice: 1",
+        "Different from the delivered session: 3",
+        "Expected INR 2,500.00. Invoiced INR 2,600.00.",
+        "Expected INR 1,500.00. Invoiced INR 2,500.00.",
+        "No charge expected. Invoiced INR 2,500.00.",
         data.json()["digest"],
     ):
         assert expected in shown, (expected, shown)
-    assert "SYN-1" not in shown and "SHIFT-" not in shown
+    billing = summary["billing"]
+    assert sorted(i["source_booking_id"] for i in billing["items"]) == [
+        "SHIFT-2", "SHIFT-3", "SHIFT-4",
+    ]  # fmt: skip
+    assert (billing["outstanding"], billing["not_compared"]) == (3, 0)
+    # The document names bookings, never patients. Billing itself stays closed.
+    assert "SYN-1" not in shown
+    assert client.get("/api/v1/billing/reviews").status_code == 403
 
     # The link alone is worth nothing.
     for person, context in (("avery", FIRST), ("blair", SECOND)):

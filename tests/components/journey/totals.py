@@ -99,7 +99,7 @@ def verify_care(admin: Engine, day: date) -> None:
         # A patient's own dialyzer leaves no movement at all.
         assert rows(
             """SELECT count(*) FROM stock_movement m JOIN serial_unit s
-               ON s.id = m.source_ref WHERE s.owner = 'BYO'"""
+               ON s.id = m.serial_id WHERE s.owner = 'BYO'"""
         ) == [(0,)]
         found = rows(
             """SELECT s.serial, s.state, count(u.id)::int FROM serial_unit s
