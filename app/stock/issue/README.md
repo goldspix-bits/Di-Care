@@ -60,5 +60,6 @@ Apply migration 0010. In addition to the grants for sessions, give the runtime l
 - SELECT and INSERT on `serial_use`, `actual_component` and `stock_movement`
 - SELECT and UPDATE `(state, version)` on `serial_unit`
 - SELECT on `stock_item`, `stock_lot`, `kit_recipe` and `recipe_component`
+- From migration 0018, SELECT and INSERT on `serial_claim`, or every use fails. See `app/stock/conflicts/README.md`
 
 The upgrade posts one receipt movement for every lot receipt, and one waste movement for every supply already recorded as opened. It stops if such a supply came from a lot with serial labels, because the record cannot say which unit was opened. Later receipts post themselves. The downgrade refuses to run once a use exists or a unit was discarded. Repair forward, or restore a snapshot.

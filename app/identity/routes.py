@@ -48,6 +48,7 @@ from app.sessions.routes import (
     session_router,
 )
 from app.stock.availability.routes import availability_router
+from app.stock.conflicts.routes import conflict_router
 from app.stock.counts.routes import count_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
@@ -160,6 +161,7 @@ def create_identity_app(
     app.include_router(reading_router(access, reader, writer))
     app.include_router(outage_router(access, reader, writer))
     app.include_router(availability_router(access, reader, writer))
+    app.include_router(conflict_router(access, reader, writer))
     app.include_router(issue_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))

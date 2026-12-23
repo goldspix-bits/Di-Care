@@ -73,6 +73,24 @@ export type Check = {
   captured_at: string | null;
   review: "wrong_unit" | "counter_reset" | "future" | null;
 };
+export type Claim = {
+  claim_id: string;
+  session_id: string;
+  patient_id: string;
+  decision: "accepted" | "contested";
+  reason: string | null;
+  occurred_at: string;
+  received_at: string;
+  recorded_by: string;
+};
+export type ClaimResult = {
+  receipt: CommandReceipt;
+  decision: "accepted" | "contested";
+  reason: string | null;
+  dispute_id: string | null;
+  use: UseView | null;
+  session: SessionView;
+};
 export type CommandReceipt = { event_id: string; accepted_at: string };
 export type CommitResult = {
   receipt: CommandReceipt;
@@ -142,6 +160,15 @@ export type Disposition = {
   rate_revision: string | null;
   review_reasons: Array<"missing_scan" | "missing_rate">;
 };
+export type Dispute = {
+  dispute_id: string;
+  serial_id: string;
+  serial: string;
+  expected_version: number;
+  opened_at: string;
+  claims: Array<Claim>;
+};
+export type DisputeList = { disputes: Array<Dispute> };
 export type EventEnvelope = {
   event_id: string;
   schema_version: 1;
@@ -744,6 +771,11 @@ export function readCount(input: {
     input.signal,
   );
 }
+export function readDisputes(input: {
+  signal?: AbortSignal;
+}): Promise<DisputeList> {
+  return apiGet<DisputeList>(`/api/v1/disputes`, input.signal);
+}
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
   return apiGet<KitList>(`/api/v1/kits`, input.signal);
 }
@@ -1016,6 +1048,22 @@ export function readSession(input: {
   return apiGet<SessionView>(
     `/api/v1/sessions/${encodeURIComponent(input.session_id)}`,
     input.signal,
+  );
+}
+export function submitUseClaim(input: {
+  session_id: string;
+  key: string;
+  csrf: string;
+  body: UseRequest;
+  signal?: AbortSignal;
+}): Promise<ClaimResult> {
+  return apiPost<ClaimResult>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/claims`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function finishSession(input: {
