@@ -147,11 +147,23 @@ def seed(admin: Engine) -> None:
         )
 
 
+def site_day(admin: Engine) -> date:
+    """Today at the site. The UTC date is behind it for part of every day."""
+    with admin.connect() as conn:
+        day: date = conn.execute(
+            text(
+                "SELECT timezone(timezone, now())::date FROM site WHERE id=:s LIMIT 1"
+            ),
+            {"s": SITE},
+        ).scalar_one()
+    return day
+
+
 def verify(admin: Engine, runtime: Engine) -> None:
     seed(admin)
     Catalogue(runtime).receive(
         PRIMARY, UUID(int=61_201), "supplier", "BILL-GRN", UUID(int=61_202), DIALYZER,
-        CONVERSION, "40", DIALYZERS, "BILL-dz", datetime.now(UTC).date(), RECEIPT,
+        CONVERSION, "40", DIALYZERS, "BILL-dz", site_day(admin), RECEIPT,
     )  # fmt: skip
     care = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
     # A different person, holding only the billing role.
@@ -182,7 +194,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         actual = {t: after[t] - before[t] for t in TABLES if after[t] != before[t]}
         assert actual == expected, actual
 
-    today = now().date()
+    today = site_day(admin)
     payers = {"NOTERMS": "OTHER", "NORATE": "UNPRICED", "WRONGMAP": "MISMAPPED"}
     names = (
         "MATCH", "LATER", "OVERDUE", "DUETODAY", "AMOUNT", "REASONS", "NOSCAN", "CANCEL",
@@ -546,7 +558,7 @@ def database_rules(
         event=PRIMARY.assignment_id, session=drafts["AMOUNT"].session_id, last=last.id, elsewhere=elsewhere,
         invoice=last.invoice_fact, old=old, rate=FIRST_RATE, stranger=UUID(int=1),
         other=drafts["MATCH"].session_id, next=last.revision + 1,
-        day=datetime.now(UTC).date(),
+        day=site_day(admin),
     )  # fmt: skip
     case = """INSERT INTO comparison_case (operator_id,site_id,entity_id,session_id,revision,
         supersedes,invoice_fact,delivered_on,ownership,expected_code,rate_revision,due_on,
