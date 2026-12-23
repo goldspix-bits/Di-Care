@@ -5,6 +5,11 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type Availability = {
+  as_of: string;
+  day: string;
+  items: Array<ItemStock>;
+};
 export type Billing = {
   week: BillingCounts;
   not_compared: number;
@@ -51,6 +56,7 @@ export type ByoCheck = {
   model_matches: true;
   not_expired: true;
 };
+export type CancelRequest = { cancelled_at: string };
 export type CasePage = {
   open_cases: number;
   cases: Array<VarianceCase>;
@@ -225,6 +231,14 @@ export type InvoiceView = {
   ownership: ServiceDisposition | null;
   received_at: string;
 };
+export type ItemStock = {
+  item_id: string;
+  code: string;
+  base_unit: string;
+  usable: string | null;
+  known_usable: string;
+  lots: Array<LotStock>;
+};
 export type Kit = { recipe_id: string; components: Array<KitComponent> };
 export type KitComponent = {
   line_id: string;
@@ -240,6 +254,7 @@ export type KitRecipe = {
   revision: number;
   components: Array<PlannedComponent>;
 };
+export type LiftRequest = { lifted_at: string };
 export type LoopView = {
   loop_id: string;
   loop_version: number;
@@ -250,6 +265,15 @@ export type LoopView = {
   checks: Array<Check>;
 };
 export type LotList = { lots: Array<LotView> };
+export type LotStock = {
+  lot_id: string;
+  lot_code: string;
+  expiry: string | null;
+  status: "usable" | "expired" | "held" | "unknown";
+  on_hand: string | null;
+  reserved: string;
+  usable: string | null;
+};
 export type LotView = {
   lot_id: string;
   lot_code: string;
@@ -344,6 +368,11 @@ export type ReadingResult = {
   review: "wrong_unit" | "counter_reset" | "future" | null;
   held: boolean;
 };
+export type ReceiveRequest = {
+  received_at: string;
+  lot_id: string;
+  quantity: string;
+};
 export type ReleaseRequest = {
   released_at: string;
   policy_revision: number;
@@ -356,6 +385,13 @@ export type ReleaseResult = {
   loop_id: string;
   loop_version: number;
   valid_until: string;
+};
+export type ReserveRequest = {
+  reserved_at: string;
+  lot_id: string;
+  quantity: string;
+  source_ref: string;
+  expires_at: string;
 };
 export type ReturnRequest = { returned_at: string };
 export type Review = {
@@ -411,6 +447,13 @@ export type RosterPage = {
 };
 export type RunRequest = { occurred_at: string; week_start: string };
 export type RunResult = { receipt: CommandReceipt; run: MetricRun };
+export type SendRequest = {
+  sent_at: string;
+  lot_id: string;
+  quantity: string;
+  to_site_id: string;
+  to_entity_id: string | null;
+};
 export type SerialView = {
   serial_id: string;
   serial: string;
@@ -469,6 +512,8 @@ export type StationView = {
   readiness: "released" | "held" | "stale" | "unknown";
   out_of_service?: boolean;
 };
+export type StockHoldRequest = { held_at: string; reason: string };
+export type StockResult = { receipt: CommandReceipt; id: string };
 export type Summary = {
   site_code: string;
   timezone: string;
@@ -487,6 +532,19 @@ export type TenantScope = {
   entity_id?: string;
   site_id?: string;
 };
+export type Transfer = {
+  transfer_id: string;
+  direction: "sent" | "incoming";
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  expiry: string | null;
+  sent_at: string;
+  sent: string;
+  received: string | null;
+  missing: string | null;
+};
+export type TransferList = { transfers: Array<Transfer> };
 export type UndeliveredRequest = {
   occurred_at: string;
   outcome: "cancelled" | "missed";
@@ -579,6 +637,15 @@ export function openOutage(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readAvailability(input: {
+  day?: string | null;
+  signal?: AbortSignal;
+}): Promise<Availability> {
+  return apiGet<Availability>(
+    `/api/v1/availability` + queryString({ day: input.day }),
+    input.signal,
   );
 }
 export function compareDay(input: {
@@ -746,6 +813,22 @@ export function findLots(input: {
     input.signal,
   );
 }
+export function holdLot(input: {
+  lot_id: string;
+  key: string;
+  csrf: string;
+  body: StockHoldRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/lots/${encodeURIComponent(input.lot_id)}/holds`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function runMetricWeek(input: {
   key: string;
   csrf: string;
@@ -841,6 +924,37 @@ export function readReceipt(input: {
   return apiGet<CommandReceipt>(
     `/api/v1/receipts/${encodeURIComponent(input.key)}`,
     input.signal,
+  );
+}
+export function reserveStock(input: {
+  key: string;
+  csrf: string;
+  body: ReserveRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/reservations`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function cancelReservation(input: {
+  reservation_id: string;
+  key: string;
+  csrf: string;
+  body: CancelRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/reservations/${encodeURIComponent(input.reservation_id)}/cancel`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readRoster(input: {
@@ -969,6 +1083,22 @@ export function readStations(input: {
 }): Promise<StationList> {
   return apiGet<StationList>(`/api/v1/stations`, input.signal);
 }
+export function liftStockHold(input: {
+  hold_id: string;
+  key: string;
+  csrf: string;
+  body: LiftRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/stock-holds/${encodeURIComponent(input.hold_id)}/lift`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function readSummary(input: {
   run_id: string;
   signal?: AbortSignal;
@@ -985,6 +1115,42 @@ export function readSummaryPdf(input: {
   return apiBlob(
     `/api/v1/summaries/${encodeURIComponent(input.run_id)}/pdf`,
     input.signal,
+  );
+}
+export function readTransfers(input: {
+  signal?: AbortSignal;
+}): Promise<TransferList> {
+  return apiGet<TransferList>(`/api/v1/transfers`, input.signal);
+}
+export function sendTransfer(input: {
+  key: string;
+  csrf: string;
+  body: SendRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/transfers`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function receiveTransfer(input: {
+  transfer_id: string;
+  key: string;
+  csrf: string;
+  body: ReceiveRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/transfers/${encodeURIComponent(input.transfer_id)}/receive`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readVarianceCases(input: {

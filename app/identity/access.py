@@ -63,7 +63,10 @@ _ROLES = {
             "site.read",
             "station.read",
             "stock.count",
+            "stock.hold",
             "stock.read",
+            "stock.reserve",
+            "stock.transfer",
             "variance.read",
         }
     ),

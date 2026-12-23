@@ -57,6 +57,9 @@ for table in (
     "asset_fault",
     "release_evidence",
     "release_check",
+    "stock_reservation",
+    "stock_hold",
+    "transfer_leg",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")
