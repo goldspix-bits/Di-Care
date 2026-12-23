@@ -1,0 +1,179 @@
+"""Durable loop holds, and the lease of the device that writes for a loop.
+
+The database refuses a start on a held loop or without a current lease. Nothing
+here can release a loop.
+"""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from sqlalchemy import Connection, text
+
+from app.centre.guard.service import LoopState, Readiness, combine
+from app.centre.writer.contracts import (
+    ContactRequest,
+    ContactResult,
+    HoldRequest,
+    HoldResult,
+)
+from app.identity.access import Access, Binding
+from app.identity.scope import Scope, scoped_transaction
+from app.sessions.contracts import CommandReceipt
+from app.sessions.lifecycle import Refused
+from app.sessions.service import run_command
+
+# Exclusive, so that a start waits for the result or finishes first.
+_LOCK = text("""
+    SELECT version, status, policy_id, released_at, release_until,
+           confirmed_version, confirmed_at, confirmed_until
+    FROM public.centre_loop
+    WHERE operator_id = :operator AND site_id = :site
+      AND entity_id IS NOT DISTINCT FROM CAST(:entity AS uuid) AND loop_id = :loop
+    FOR UPDATE
+""")
+_HOLD = text("""
+    INSERT INTO public.loop_hold
+        (operator_id, site_id, entity_id, id, loop_id, policy_version, actor_id)
+    VALUES (:operator, :site, :entity, :event, :loop, :policy, :actor)
+""")
+_WRITER = text("""
+    SELECT device_id, sequence FROM public.writer_contact WHERE loop_id = :loop
+""")
+_REPORT = text("""
+    UPDATE public.writer_contact SET sequence = :sequence, pending = :pending
+    WHERE loop_id = :loop RETURNING lease_until
+""")
+_RELEASED = text("""
+    SELECT id FROM public.loop_hold
+    WHERE loop_id = :loop AND id = ANY(:holds) AND release_event_id IS NOT NULL
+""")
+_BLOCKS = text("""
+    SELECT loop_id, 'held' AS state FROM public.loop_hold WHERE release_event_id IS NULL
+    UNION ALL
+    SELECT loop_id, 'unknown' FROM public.writer_contact
+    WHERE (lease_until > clock_timestamp()) IS NOT TRUE
+""")
+
+
+@dataclass(frozen=True)
+class Held:
+    """`created` is false when an identical earlier command supplied the receipt."""
+
+    result: HoldResult
+    created: bool
+
+
+def blocks(conn: Connection) -> dict[UUID, Readiness]:
+    """Loops in this scope that cannot start, with the stronger reason."""
+    found: dict[UUID, Readiness] = {}
+    for row in conn.execute(_BLOCKS):
+        if found.get(row.loop_id) != "held":
+            found[row.loop_id] = row.state
+    return found
+
+
+def _lock(conn: Connection, scope: Scope, loop_id: UUID) -> LoopState:
+    row = (
+        conn.execute(
+            _LOCK,
+            dict(
+                operator=scope.operator_id,
+                site=scope.site_id,
+                entity=scope.entity_id,
+                loop=loop_id,
+            ),
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise Refused(404, "unknown_loop")
+    return LoopState(**row)
+
+
+def record_hold(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    loop_id: UUID,
+    request: HoldRequest,
+) -> Held:
+    """Any device may report a hold. The key is the identifier it saved locally."""
+    access.read(subject, binding, "loop.hold")
+    scope = binding.scope
+
+    def write(conn: Connection) -> None:
+        _lock(conn, scope, loop_id)
+        conn.execute(
+            _HOLD,
+            dict(
+                operator=scope.operator_id,
+                site=scope.site_id,
+                entity=scope.entity_id,
+                event=key,
+                loop=loop_id,
+                policy=request.policy_version,
+                actor=scope.principal_id,
+            ),
+        )
+
+    receipt, created = run_command(
+        access,
+        subject,
+        binding,
+        key,
+        "loop.held",
+        request.observed_at,
+        {"loop_id": str(loop_id), **request.model_dump(mode="json")},
+        write,
+    )
+    return Held(
+        HoldResult(
+            receipt=CommandReceipt(
+                event_id=receipt.event_id, accepted_at=receipt.accepted_at
+            ),
+            hold_id=receipt.event_id,
+            loop_id=loop_id,
+        ),
+        created,
+    )
+
+
+def renew_contact(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    loop_id: UUID,
+    request: ContactRequest,
+) -> ContactResult:
+    """Renew the writer's lease, or end it when events still wait on the device."""
+    access.read(subject, binding, "loop.contact")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        state = _lock(conn, binding.scope, loop_id)
+        writer = conn.execute(_WRITER, {"loop": loop_id}).one_or_none()
+        if writer is None or writer.device_id != request.device_id:
+            raise Refused(409, "writer_not_designated")
+        if request.sequence <= writer.sequence:
+            raise Refused(409, "stale_contact")
+        lease = conn.execute(
+            _REPORT,
+            dict(sequence=request.sequence, pending=request.pending, loop=loop_id),
+        ).scalar_one_or_none()
+        if lease is None:  # The assignment ended while this waited.
+            raise PermissionError
+        released = set(
+            conn.scalars(_RELEASED, dict(loop=loop_id, holds=list(request.holds)))
+        )
+        blocked = blocks(conn).get(loop_id)
+        now = conn.scalar(text("SELECT clock_timestamp() WHERE public.scope_active()"))
+        if now is None:
+            raise PermissionError
+        return ContactResult(
+            loop_id=loop_id,
+            loop_version=state.version,
+            readiness=combine(state.readiness(now), blocked),
+            checked_at=now,
+            lease_until=lease,
+            released=tuple(hold for hold in request.holds if hold in released),
+        )
