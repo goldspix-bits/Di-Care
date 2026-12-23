@@ -166,6 +166,47 @@ CREATE INDEX movement_lot ON public.stock_movement
 CREATE INDEX movement_session ON public.stock_movement
     (operator_id, site_id, entity_key, session_id) WHERE session_id IS NOT NULL;
 
+-- Labelling a lot and taking unlabelled stock from it share one balance. Both
+-- hold this lock, so neither can miss the other. Take several in lot order.
+CREATE FUNCTION public.lock_stock_lot(operator uuid, site uuid, entity text, lot uuid)
+RETURNS void LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
+    SELECT pg_advisory_xact_lock(
+        hashtextextended(concat_ws(':', 'lot', operator, site, entity, lot), 0))
+$$;
+
+-- A label needs a unit that is still there. Units that left without a label,
+-- as waste or in a kit, can never be labelled afterwards.
+CREATE FUNCTION public.check_label_stock() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    scope_key text := coalesce(NEW.entity_id::text, 'site');
+    on_hand numeric;
+    labels bigint;
+BEGIN
+    IF NEW.owner <> 'OPERATOR' THEN
+        RETURN NEW;
+    END IF;
+    PERFORM public.lock_stock_lot(NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id);
+    SELECT count(*) INTO labels FROM public.serial_unit s
+    WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+          = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id);
+    -- Labelled units are counted by their label, whatever happened to them.
+    SELECT coalesce(sum(m.qty_signed), 0) INTO on_hand FROM public.stock_movement m
+    WHERE (m.operator_id, m.site_id, m.entity_key, m.lot_id)
+          = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id)
+      AND NOT EXISTS (
+          SELECT FROM public.serial_unit s
+          WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id, s.id)
+                = (m.operator_id, m.site_id, m.entity_key, m.lot_id, m.source_ref));
+    IF labels + 1 > on_hand THEN
+        RAISE EXCEPTION 'Serial labels exceed the stock on hand' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER label_stock BEFORE INSERT ON public.serial_unit
+    FOR EACH ROW EXECUTE FUNCTION public.check_label_stock();
+
 CREATE FUNCTION public.check_stock_movement() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE scope_key text := coalesce(NEW.entity_id::text, 'site');
@@ -179,6 +220,9 @@ BEGIN
           AND o.site_id = NEW.site_id AND o.entity_id IS NOT DISTINCT FROM NEW.entity_id
     ) THEN
         RAISE EXCEPTION 'Movement belongs to another scope' USING ERRCODE = '23503';
+    END IF;
+    IF NEW.kind IN ('use', 'waste') THEN
+        PERFORM public.lock_stock_lot(NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id);
     END IF;
     IF NEW.kind = 'waste' THEN
         IF NOT EXISTS (
@@ -222,6 +266,12 @@ BEGIN
               END
     ) THEN
         RAISE EXCEPTION 'Movement does not match its accepted use' USING ERRCODE = '23514';
+    ELSIF NEW.kind = 'use' AND EXISTS (
+        SELECT FROM public.serial_unit s
+        WHERE (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+              = (NEW.operator_id, NEW.site_id, scope_key, NEW.lot_id)
+    ) THEN
+        RAISE EXCEPTION 'A labelled unit is not a kit component' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END

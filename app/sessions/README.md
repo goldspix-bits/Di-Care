@@ -49,6 +49,15 @@ Committing the same file under a new key returns the original batch and creates 
 - Reasons are lowercase codes and are required for every outcome except `completed`.
 - `patient_id` is derived from the operator and the register's patient reference. `patient_ref` is the register's own label.
 
+## When an end is refused because of a scan
+
+`before_recorded_use` means that the entered end is earlier than the dialyzer scan already saved for the session. A dialyzer cannot be used after the session ended, so one of the two times is wrong. This is most likely a mistyped end, or two devices whose clocks differ.
+
+- Nothing is saved, and the session stays `started`. Physical care is not affected, but the station still shows the session as running and the serial stays in use until the end is recorded.
+- Show the scan time next to the entered end. It is `occurred_at` in `GET /sessions/{session_id}/use`. Staff correct the end and send it again with a new key.
+- Any time from the scan onwards is accepted at once, so staff can always end the session. Never make them wait, and never change the time without asking them.
+- If the scan has the wrong time, record the true end no earlier than the scan and report it. A saved scan cannot be corrected in this version.
+
 ## Database
 
 Apply migration 0009. In addition to the grants described for identity, preview and command receipts, give the runtime login:
