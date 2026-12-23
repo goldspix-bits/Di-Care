@@ -33,6 +33,8 @@ from app.sessions.routes import (
     refused,
     session_router,
 )
+from app.stock.issue.ledger import LedgerStock
+from app.stock.issue.routes import issue_router
 
 # Shown to the signed-in person. The authorizer decides again on every request.
 PROFILE_ACTIONS = (
@@ -45,6 +47,8 @@ PROFILE_ACTIONS = (
     "session.start",
     "session.terminate",
     "session.close_undelivered",
+    "session.record_use",
+    "stock.read",
 )
 
 
@@ -99,13 +103,15 @@ def create_identity_app(
         return session.identity.subject, session.binding
 
     app.add_exception_handler(Refused, refused)
-    app.include_router(
-        session_router(
-            access,
-            reader=lambda request: selected(sessions.current(token(request))),
-            writer=lambda request: selected(authenticated_post(request)),
-        )
-    )
+
+    def reader(request: Request) -> tuple[str, Binding]:
+        return selected(sessions.current(token(request)))
+
+    def writer(request: Request) -> tuple[str, Binding]:
+        return selected(authenticated_post(request))
+
+    app.include_router(session_router(access, reader, writer, LedgerStock()))
+    app.include_router(issue_router(access, reader, writer))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:

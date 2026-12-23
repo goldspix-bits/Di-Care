@@ -197,6 +197,9 @@ def main() -> None:
         session_checks = (
             ROOT / "tests/components/sessions/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        issue_checks = (ROOT / "tests/components/issue/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -221,6 +224,8 @@ catalogue = {{"__name__": "catalogue_check"}}
 exec(compile({catalogue_checks!r}, "catalogue_postgres.py", "exec"), catalogue)
 sessions = {{"__name__": "sessions_check"}}
 exec(compile({session_checks!r}, "sessions_postgres.py", "exec"), sessions)
+issue = {{"__name__": "issue_check"}}
+exec(compile({issue_checks!r}, "issue_postgres.py", "exec"), issue)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -282,10 +287,27 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0009"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='care_session'::regclass").scalar_one()
+command.upgrade(cfg, "0010")
+command.downgrade(cfg, "0009")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT to_regclass('stock_movement')").scalar_one() is None
+command.upgrade(cfg, "0010")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+issue["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0009")
+except Exception as error:
+    assert "Uses exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased accepted uses")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0010"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='serial_use'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
-print("Verified scoped roster previews, start guard, command receipts, session outcomes and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         # Restore the finished journey elsewhere and compare every business row.
@@ -316,6 +338,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         session_http = (ROOT / "tests/components/sessions/verify_http.py").read_text(
             encoding="utf-8"
         )
+        issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         compose(
             "exec",
             "-T",
@@ -327,7 +352,9 @@ identity = {{"__name__": "identity_http"}}
 exec(compile({http_checks!r}, "identity_http.py", "exec"), identity)
 sessions = {{"__name__": "sessions_http"}}
 exec(compile({session_http!r}, "sessions_http.py", "exec"), sessions)
-sessions["main"](identity["login"], "scope_roster")
+issue = {{"__name__": "issue_http"}}
+exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
+sessions["main"](identity["login"], "scope_roster", issue["exercise"])
 """,
         )
         for _ in range(2):

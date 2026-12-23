@@ -11,14 +11,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
-# The runtime login's grants, as listed in app/sessions/README.md.
+# The runtime login's grants, as listed in the sessions and stock issue READMEs.
 RUNTIME_GRANTS = """
     GRANT SELECT, INSERT ON external_booking, care_session, session_event,
         service_disposition, command_receipt TO scope_reader;
     GRANT INSERT ON event_audit, event_outbox TO scope_reader;
     GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO scope_reader;
     GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO scope_reader;
-    GRANT SELECT ON stock_lot, service_rate TO scope_reader;
+    GRANT SELECT ON stock_lot, stock_item, kit_recipe, recipe_component,
+        service_rate TO scope_reader;
+    GRANT SELECT, INSERT ON serial_use, actual_component, stock_movement TO scope_reader;
+    GRANT SELECT, UPDATE (state, version) ON serial_unit TO scope_reader;
 """
 # One synthetic station with a current release in every active scope.
 RELEASED_STATION = """
@@ -68,7 +71,7 @@ def main() -> None:
         )
         source = source[: source.index("def main() -> None:")]
         source += (
-            """\nsource = make_url(os.environ["DATABASE_URL"])\nurl = source.set(database="scope_upgrade")\nos.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)\nfrom alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config("alembic.ini"), "0009")\nadmin = create_engine(url)\npassword = secrets.token_hex(24)\nwith admin.begin() as conn:\n    conn.exec_driver_sql("""
+            """\nsource = make_url(os.environ["DATABASE_URL"])\nurl = source.set(database="scope_upgrade")\nos.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)\nfrom alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config("alembic.ini"), "0010")\nadmin = create_engine(url)\npassword = secrets.token_hex(24)\nwith admin.begin() as conn:\n    conn.exec_driver_sql("""
             + repr(RUNTIME_GRANTS)
             + """)\n    conn.exec_driver_sql("""
             + repr(RELEASED_STATION)

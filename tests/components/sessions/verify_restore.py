@@ -29,6 +29,14 @@ for name in ("scope_roster", "scope_roster_restore"):
     engine.dispose()
 original, restored = snapshots
 assert original == restored
-for table in ("care_session", "session_event", "service_disposition", "assignment"):
+for table in (
+    "care_session",
+    "session_event",
+    "service_disposition",
+    "assignment",
+    "serial_use",
+    "actual_component",
+    "stock_movement",
+):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

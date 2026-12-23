@@ -6,8 +6,10 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -18,19 +20,38 @@ from app.centre.guard.service import Readiness
 from app.finance.contracts.pricing import ServiceDisposition
 from app.sessions.lifecycle import State
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 # Reasons are codes, so free text about a patient cannot enter the event record.
 Reason = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 Quantity = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,14}(\.[0-9]{1,6})?$")]
+
+
+def _positive(value: str) -> str:
+    if Decimal(value) <= 0:
+        raise ValueError("A quantity must be positive")
+    return value
+
+
+def _normalized(value: object) -> object:
+    return value.strip().upper() if isinstance(value, str) else value
+
+
+PositiveQuantity = Annotated[Quantity, AfterValidator(_positive)]
+# The same form the catalogue uses for uniqueness.
+Serial = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9_.-]*$", max_length=200),
+    BeforeValidator(_normalized),
+]
 Version = Annotated[int, Field(gt=0, lt=2**63)]
 
 
-class _Model(BaseModel):
+class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class StartRequest(_Model):
+class StartRequest(Model):
     occurred_at: AwareDatetime
     station_id: UUID
     loop_id: UUID
@@ -38,7 +59,7 @@ class StartRequest(_Model):
     patient_confirmed: Literal[True]
 
 
-class FinishRequest(_Model):
+class FinishRequest(Model):
     occurred_at: AwareDatetime
     outcome: Literal["completed", "shortened"]
     reason: Reason | None = None
@@ -50,22 +71,26 @@ class FinishRequest(_Model):
         return self
 
 
-class OpenedSupply(_Model):
+class OpenedSupply(Model):
     """A supply opened for care that was not delivered, in the item's base unit."""
 
     line_id: UUID
     item_id: UUID
     lot_id: UUID
-    quantity: Quantity
+    quantity: PositiveQuantity
+    serial: Annotated[
+        Serial | None,
+        Field(description="Required for a labelled unit, which is then discarded."),
+    ] = None
 
     @model_validator(mode="after")
-    def positive(self) -> "OpenedSupply":
-        if Decimal(self.quantity) <= 0:
-            raise ValueError("An opened quantity must be positive")
+    def one_unit(self) -> "OpenedSupply":
+        if self.serial is not None and Decimal(self.quantity) != 1:
+            raise ValueError("A serial identifies exactly one unit")
         return self
 
 
-class UndeliveredRequest(_Model):
+class UndeliveredRequest(Model):
     occurred_at: AwareDatetime
     outcome: Literal["cancelled", "missed"]
     reason: Reason
@@ -78,12 +103,12 @@ class UndeliveredRequest(_Model):
         return self
 
 
-class CommandReceipt(_Model):
+class CommandReceipt(Model):
     event_id: UUID
     accepted_at: datetime
 
 
-class ImportBatch(_Model):
+class ImportBatch(Model):
     id: UUID
     source: str
     source_date: date
@@ -91,7 +116,7 @@ class ImportBatch(_Model):
     checksum: str
 
 
-class CommitResult(_Model):
+class CommitResult(Model):
     """`bookings` counts distinct bookings in the file, new or already known."""
 
     receipt: CommandReceipt
@@ -99,7 +124,7 @@ class CommitResult(_Model):
     bookings: int
 
 
-class Disposition(_Model):
+class Disposition(Model):
     """`status` is review while any reason remains."""
 
     revision: int
@@ -109,7 +134,7 @@ class Disposition(_Model):
     review_reasons: tuple[Literal["missing_scan", "missing_rate"], ...]
 
 
-class SessionView(_Model):
+class SessionView(Model):
     session_id: UUID
     booking_id: UUID
     source_booking_id: str
@@ -130,12 +155,12 @@ class SessionView(_Model):
     disposition: Disposition | None
 
 
-class SessionResult(_Model):
+class SessionResult(Model):
     receipt: CommandReceipt
     session: SessionView
 
 
-class RosterPage(_Model):
+class RosterPage(Model):
     """`counts` covers the whole filtered roster, not only this page."""
 
     service_date: date
@@ -144,12 +169,12 @@ class RosterPage(_Model):
     next_cursor: str | None
 
 
-class StationView(_Model):
+class StationView(Model):
     station_id: UUID
     loop_id: UUID
     loop_version: int
     readiness: Readiness
 
 
-class StationList(_Model):
+class StationList(Model):
     stations: tuple[StationView, ...]
