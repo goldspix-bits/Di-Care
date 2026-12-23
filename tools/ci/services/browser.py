@@ -18,7 +18,7 @@ RUNTIME_GRANTS = """
     GRANT INSERT ON event_audit, event_outbox TO scope_reader;
     GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO scope_reader;
     GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO scope_reader;
-    GRANT SELECT ON stock_lot, service_rate TO scope_reader;
+    GRANT SELECT ON stock_lot, serial_unit, service_rate TO scope_reader;
 """
 # One synthetic station with a current release in every active scope.
 RELEASED_STATION = """
