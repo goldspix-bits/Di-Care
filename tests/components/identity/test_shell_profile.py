@@ -105,7 +105,7 @@ def test_profile_flags_follow_denied_action() -> None:
             "loop.hold": True,
             "loop.contact": True,
             "loop.read": True,
-            "loop.release": False,
+            "loop.release": True,
             "reading.record": True,
             "fault.open": True,
             "fault.read": True,

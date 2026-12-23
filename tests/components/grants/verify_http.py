@@ -14,11 +14,13 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import Thread
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from uuid import UUID, uuid4
 
 import httpx
 import uvicorn
@@ -172,6 +174,16 @@ def main(identity: dict[str, Any], seeds: dict[str, Any]) -> None:
             browser(identity) as cover,
         ):
             exercise(identity, admin, client, settings, sync, nurse, cover)
+        reader, decider = release_people(identity, admin)
+        people = settings.model_copy(update={"bindings": (reader, decider)})
+        sync()
+        # The shipped roles, confirmed by the service. Nothing is added here.
+        with (
+            served(create_identity_app(people, runtime)),
+            browser(identity) as nurse,
+            browser(identity) as lead,
+        ):
+            release_journey(identity, nurse, lead)
         assert operator_sync() == "Relationships match the assignments.\n"
         # The wrong, empty database must not wipe the store.
         empty = create_engine(source)
@@ -348,3 +360,137 @@ def exercise(
     for route in ("/api/v1/approvals", "/api/v1/clearance"):
         assert nurse.post(route, json={}).status_code == 404
     assert json.loads(nurse.get("/api/v1/me").text)["context"] == primary
+
+
+LOOP, STATION, TDS = (str(UUID(int=i)) for i in (17_001, 17_002, 17_003))
+
+
+def release_people(identity: dict[str, Any], admin: Engine) -> tuple[Any, Any]:
+    """Blair reads and Avery decides. Only Avery has a second factor."""
+    from app.identity.access import Binding
+    from app.identity.scope import Scope
+
+    a, site, y = (UUID(str(identity[name])) for name in ("A", "SITE", "Y"))
+    found = []
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run("""
+            GRANT SELECT, INSERT ON public.command_receipt, public.loop_hold,
+                public.asset_reading TO scope_reader;
+            GRANT INSERT ON public.event_audit, public.event_outbox TO scope_reader;
+            GRANT SELECT, UPDATE (operator_id)
+                ON public.centre_loop, public.centre_station TO scope_reader;
+            GRANT SELECT ON public.writer_contact, public.asset_fault, public.asset_meter,
+                public.loop_policy, public.loop_check, public.release_evidence,
+                public.release_check TO scope_reader;
+            GRANT EXECUTE ON FUNCTION public.release_loop(uuid, uuid, bigint, integer,
+                uuid[], uuid, text) TO scope_reader;
+        """)
+        for number, name, role in (
+            (17_010, "BLAIR", "capture"),
+            (17_011, "AVERY", "release"),
+        ):
+            person, grant = UUID(str(identity[name])), UUID(int=number)
+            run(
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,%s,'v1',
+                    now()-interval '1 hour',now()+interval '1 day')""",
+                (a, grant, person, site, y, role),
+            )
+            scope = Scope(a, person, site, y, grant)
+            found.append(Binding(subject=str(person), role=role, scope=scope))
+        owner = (a, site, y)
+        run(
+            """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version)
+               VALUES (%s,%s,%s,%s,1)""",
+            (*owner, LOOP),
+        )
+        run(
+            """INSERT INTO centre_station (operator_id,site_id,entity_id,station_id,loop_id)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (*owner, STATION, LOOP),
+        )
+        run(
+            """INSERT INTO asset_meter VALUES (%s,%s,%s,DEFAULT,%s,%s,'loop',%s,'tds',
+                   'ppm',1,false)""",
+            (*owner, TDS, LOOP, LOOP),
+        )
+        run(
+            "INSERT INTO loop_policy VALUES (%s,%s,%s,DEFAULT,%s,%s,1,60)",
+            (*owner, UUID(int=17_020), LOOP),
+        )
+        run(
+            "INSERT INTO loop_check VALUES (%s,%s,%s,DEFAULT,%s,1,'tds','ppm',50,30)",
+            (*owner, LOOP),
+        )
+    return found[0], found[1]
+
+
+def release_journey(
+    identity: dict[str, Any], nurse: httpx.Client, lead: httpx.Client
+) -> None:
+    context = {**identity["PRIMARY"], "entity_id": identity["Y"]}
+    for page, name in ((nurse, "blair"), (lead, "avery")):
+        login = returned(identity, page, name)
+        assert login.status_code == 200, login.text
+        page.headers["x-csrf-token"] = login.json()["csrf"]
+        chosen = page.post("/api/v1/me/context", json=context)
+        assert chosen.status_code == 200, chosen.text
+        page.headers["x-csrf-token"] = chosen.json()["csrf"]
+
+    def send(
+        page: httpx.Client, path: str, body: dict[str, Any], key: str | None = None
+    ) -> httpx.Response:
+        headers = {"Idempotency-Key": key or str(uuid4()), "If-Match": '"1"'}
+        return page.post("/api/v1/" + path, json=body, headers=headers)
+
+    def read(value: str) -> dict[str, Any]:
+        moment = datetime.now(UTC).isoformat()
+        body = {"meter_id": TDS, "value": value, "unit": "ppm", "captured_at": moment}
+        answer = send(nurse, "readings", body)
+        assert answer.status_code == 201, answer.text
+        return dict(answer.json())
+
+    def state(page: httpx.Client) -> str:
+        (station,) = page.get("/api/v1/stations").json()["stations"]
+        assert station["out_of_service"] is False
+        return str(station["readiness"])
+
+    # A loop that nobody released yet is unknown. A high reading holds it.
+    assert state(nurse) == "unknown"
+    assert read("61")["held"] is True and state(nurse) == "held"
+    good = read("12")
+    assert (good["held"], good["review"], state(lead)) == (False, None, "held")
+    view = lead.get(f"/api/v1/loops/{LOOP}").json()
+    assert view["checks"][0]["reading_id"] == good["reading_id"]
+    decision = {
+        "released_at": datetime.now(UTC).isoformat(),
+        "policy_revision": view["policy_revision"],
+        "readings": [good["reading_id"]],
+        "proof_id": str(uuid4()),
+        "reason": "lab_check",
+    }
+    path = f"loops/{LOOP}/release"
+    ask = {"action": "loop.release", "object_ref": f"loop/{LOOP}"}
+    # Reading and deciding stay apart, in both directions.
+    assert send(nurse, path, decision).status_code == 403
+    assert nurse.post(STEP_UP, json=ask).status_code == 403
+    assert send(lead, "readings", {}).status_code in (403, 422)
+    refusal = send(lead, path, decision)
+    assert (refusal.status_code, refusal.json()["code"]) == (403, "step_up_required")
+    location = lead.post(STEP_UP, json=ask).json()["location"]
+    # The provider accepts each code once, so take the next one.
+    back = provider_login(identity, location, "avery", one_time_code(1))
+    assert back is not None
+    proof = lead.get(back)
+    assert proof.status_code == 200, proof.text
+    decision["proof_id"] = proof.json()["proof_id"]
+    key = str(uuid4())
+    released = send(lead, path, decision, key)
+    assert (released.status_code, released.json()["loop_version"]) == (201, 2), (
+        released.text
+    )
+    again = send(lead, path, decision, key)
+    assert (again.status_code, again.json()) == (200, released.json())
+    assert state(nurse) == state(lead) == "released"
+    assert send(lead, path, decision).json()["code"] == "step_up_required"
+    print("Verified a loop release with a real second factor over HTTP.")
