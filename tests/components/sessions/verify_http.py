@@ -24,7 +24,7 @@ from sqlalchemy.engine import make_url
 
 ORIGIN = "http://127.0.0.1:8765"
 ISSUER = "http://oidc:8080/realms/di-care-demo"
-A, B, SITE, X, GRANT = (str(UUID(int=i)) for i in (1, 2, 3, 5, 7))
+A, B, SITE, X, GRANT, COVER = (str(UUID(int=i)) for i in (1, 2, 3, 5, 7, 8))
 AVERY = "6eab261a-6fc6-4779-bd00-000000000001"
 BLAIR = "6eab261a-6fc6-4779-bd00-000000000002"
 FIRST = {"operator_id": A, "site_id": SITE, "entity_id": X}
@@ -263,10 +263,14 @@ def main(
     bindings = [
         dict(
             subject=person,
-            role="capture",
-            scope={**selection, "principal_id": person, "assignment_id": GRANT},
+            role=role,
+            scope={**selection, "principal_id": person, "assignment_id": grant},
         )
-        for selection, person in ((FIRST, AVERY), (SECOND, BLAIR))
+        for selection, person, role, grant in (
+            (FIRST, AVERY, "capture", GRANT),
+            (SECOND, BLAIR, "capture", GRANT),
+            (FIRST, BLAIR, "billing", COVER),
+        )
     ]
     with TemporaryDirectory() as folder:
         path = Path(folder) / "identity.json"
@@ -278,6 +282,19 @@ def main(
                     client_id="di-care-local",
                     local_demo=True,
                     variance={"value_threshold_minor": 200_000, "currency": "INR"},
+                    billing=[
+                        dict(
+                            booked_service="HD",
+                            payer="PAYER",
+                            ownership=ownership,
+                            setting="centre",
+                            contract="SYN-26",
+                            package="HD",
+                            service="HD-" + ownership,
+                            invoice_due_days=7,
+                        )
+                        for ownership in ("FIRST", "REPEAT", "BYO")
+                    ],
                     bindings=bindings,
                 )
             )

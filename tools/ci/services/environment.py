@@ -203,6 +203,9 @@ def main() -> None:
         count_checks = (ROOT / "tests/components/counts/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        comparison_checks = (
+            ROOT / "tests/components/comparison/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -231,6 +234,8 @@ issue = {{"__name__": "issue_check"}}
 exec(compile({issue_checks!r}, "issue_postgres.py", "exec"), issue)
 counts = {{"__name__": "counts_check"}}
 exec(compile({count_checks!r}, "counts_postgres.py", "exec"), counts)
+comparison = {{"__name__": "comparison_check"}}
+exec(compile({comparison_checks!r}, "comparison_postgres.py", "exec"), comparison)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -329,10 +334,27 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0011"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='count_snapshot'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0012")
+command.downgrade(cfg, "0011")
+command.upgrade(cfg, "0012")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+comparison["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0011")
+except Exception as error:
+    assert "Comparisons exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased billing comparisons")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0012"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='comparison_case'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
-print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts, billing comparisons and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         # Restore the finished journey elsewhere and compare every business row.
@@ -369,6 +391,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         count_http = (ROOT / "tests/components/counts/verify_http.py").read_text(
             encoding="utf-8"
         )
+        comparison_http = (
+            ROOT / "tests/components/comparison/verify_http.py"
+        ).read_text(encoding="utf-8")
         compose(
             "exec",
             "-T",
@@ -384,7 +409,9 @@ issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
 counts = {{"__name__": "counts_http"}}
 exec(compile({count_http!r}, "counts_http.py", "exec"), counts)
-sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"])
+comparison = {{"__name__": "comparison_http"}}
+exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
+sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"])
 """,
         )
         for _ in range(2):

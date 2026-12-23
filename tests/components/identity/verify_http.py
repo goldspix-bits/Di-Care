@@ -143,6 +143,13 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "stock.count",
                 "variance.read",
             )
+        } | {
+            action: False
+            for action in (
+                "finance.invoice.import",
+                "finance.compare",
+                "finance.review.read",
+            )
         }
         stale(old)
         assert read(client, entity=selected["entity_id"]).json() == {"local_key": SITE}

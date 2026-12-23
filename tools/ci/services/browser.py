@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
-# The runtime login's grants, as listed in the sessions, stock issue and counts READMEs.
+# The runtime login's grants, as listed in the sessions, stock issue, counts and comparison READMEs.
 RUNTIME_GRANTS = """
     GRANT SELECT, INSERT ON external_booking, care_session, session_event,
         service_disposition, command_receipt TO scope_reader;
@@ -23,7 +23,7 @@ RUNTIME_GRANTS = """
     GRANT SELECT, INSERT ON serial_use, actual_component, stock_movement TO scope_reader;
     GRANT SELECT, UPDATE (state, version) ON serial_unit TO scope_reader;
     GRANT SELECT, INSERT ON count_snapshot, snapshot_movement, count_line, variance_case,
-        variance_reason TO scope_reader;
+        variance_reason, invoice_fact, comparison_case TO scope_reader;
 """
 # One synthetic station with a current release in every active scope.
 RELEASED_STATION = """
@@ -73,7 +73,7 @@ def main() -> None:
         )
         source = source[: source.index("def main() -> None:")]
         source += (
-            """\nsource = make_url(os.environ["DATABASE_URL"])\nurl = source.set(database="scope_upgrade")\nos.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)\nfrom alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config("alembic.ini"), "0011")\nadmin = create_engine(url)\npassword = secrets.token_hex(24)\nwith admin.begin() as conn:\n    conn.exec_driver_sql("""
+            """\nsource = make_url(os.environ["DATABASE_URL"])\nurl = source.set(database="scope_upgrade")\nos.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)\nfrom alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config("alembic.ini"), "0012")\nadmin = create_engine(url)\npassword = secrets.token_hex(24)\nwith admin.begin() as conn:\n    conn.exec_driver_sql("""
             + repr(RUNTIME_GRANTS)
             + """)\n    conn.exec_driver_sql("""
             + repr(RELEASED_STATION)
