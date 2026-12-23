@@ -59,8 +59,8 @@ try {
   };
 
   // Every usable button must be readable, whatever style it inherits.
-  const readable = async () => {
-    const faint = await page.locator("button:enabled").evaluateAll((nodes) => {
+  const readable = async (view = page) => {
+    const faint = await view.locator("button:enabled").evaluateAll((nodes) => {
       const light = (color) => {
         const parts = color.match(/[\d.]+/g).map(Number);
         const [r, g, b] = parts.slice(0, 3).map((value) => {
@@ -273,6 +273,98 @@ try {
   await other.getByText("No sessions loaded for this service date.").waitFor();
 
   console.log(await control("/verify"));
+
+  // A nurse has no way to billing, on the screen or past it.
+  assert.equal(await page.getByRole("button", { name: "Billing", exact: true }).count(), 0);
+  const status = (view, path) =>
+    view.evaluate(async (url) => (await fetch(url)).status, `/api/v1/billing/${path}`);
+  assert.equal(await status(page, "reviews"), 403);
+
+  // The billing person of the first operator. The page shows where a bill is wrong.
+  await other.getByRole("button", { name: "Change site" }).click();
+  const chosen = other.waitForResponse((r) => r.url().endsWith("/api/v1/me/context"));
+  await other.getByRole("button", { name: /Operator 0+-0+-0+-0+-0+1 / }).click();
+  const { csrf } = await (await chosen).json();
+  await other.getByRole("button", { name: "Billing", exact: true }).click();
+  const bill = (name, value) =>
+    other.locator(value === undefined ? `[data-${name}]` : `[data-${name}="${value}"]`);
+  await other.getByText("Nothing matches this choice.").waitFor();
+
+  // Comparing the day loses its answer. The same request is sent once more.
+  const keys = [];
+  await other.route("**/billing/comparisons", async (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 1) return route.continue();
+    assert.equal((await route.fetch()).status(), 201);
+    return route.abort();
+  });
+  await bill("billing-date").fill(day);
+  await bill("billing-compare").click();
+  await other.getByRole("button", { name: "Try again (same request)" }).click();
+  await other.getByText(`Compared the bookings of ${day}.`).waitFor();
+  assert.equal(new Set(keys).size, 1);
+  assert.equal(keys.length, 2);
+  await bill("billing-count", "pending/4").waitFor();
+
+  // The invoices arrive from the billing system, not from a screen.
+  const invoices = async (lines) => {
+    const answer = await other.evaluate(
+      async ([token, body]) => {
+        const response = await fetch("/api/v1/billing/invoices", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-csrf-token": token,
+            "idempotency-key": crypto.randomUUID(),
+          },
+          body: JSON.stringify(body),
+        });
+        return [response.status, await response.text()];
+      },
+      [csrf, { occurred_at: new Date().toISOString(), lines }],
+    );
+    assert.equal(answer[0], 201, answer[1]);
+  };
+  const line = (n, amount, revision = 1) => ({
+    source: "ledger", line_ref: `INV-${n}`, revision, source_booking_id: `SHIFT-${n}`,
+    service_date: day, code: "HD-FIRST", amount_minor: amount, currency: "INR",
+    ownership: "FIRST",
+  });
+  await invoices([line(1, 250000), line(2, 260000), line(3, 250000), line(4, 250000)]);
+  await bill("billing-refresh").click();
+  await bill("billing-count", "mismatch/3").waitFor();
+  const second = other.getByRole("button", { name: /SHIFT-2/ });
+  await second.focus();
+  await other.keyboard.press("Enter");
+  await bill("review-state", "mismatch").waitFor();
+  assert.match(await bill("billing-difference").innerText(), /100\.00 INR/);
+  assert.equal(await second.evaluate((node) => node === document.activeElement), true);
+
+  // The corrected line is compared again at once. Both revisions stay readable.
+  await invoices([line(2, 250000, 2)]);
+  await bill("billing-refresh").click();
+  await bill("review-state", "matched").waitFor();
+  await bill("invoice-line", "ledger/INV-2/1/replaced").waitFor();
+  await bill("invoice-line", "ledger/INV-2/2/current").waitFor();
+  assert.equal(await bill("billing-difference").count(), 0);
+  await bill("billing-count", "mismatch/2").waitFor();
+  assert.equal(await second.count(), 0);
+  await readable(other);
+  await other.screenshot({ path: "/browser/shift-billing.png", fullPage: true });
+
+  // The direct link shows nothing to a nurse, or to the other operator.
+  const link = `reviews/${await other.evaluate(
+    async () => (await (await fetch("/api/v1/billing/reviews?state=matched")).json()).reviews[0].session_id,
+  )}`;
+  assert.equal(await status(other, link), 200);
+  assert.equal(await status(page, link), 403);
+  await other.getByRole("button", { name: "Change site" }).click();
+  await other.getByRole("button", { name: /Operator 0+-0+-0+-0+-0+2 / }).click();
+  await other.getByRole("button", { name: "Roster", exact: true }).waitFor();
+  assert.equal(await other.getByRole("button", { name: "Billing", exact: true }).count(), 0);
+  assert.equal(await status(other, link), 403);
+  assert.equal(await bill("billing-drawer").count(), 0);
+  console.log(await control("/verify-billing"));
   console.log("Worked one shift in the browser and matched the hand-worked totals.");
 } catch (error) {
   for (const context of browser.contexts())

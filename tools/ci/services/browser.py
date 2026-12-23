@@ -31,9 +31,15 @@ bindings = [
     for selection, person, grant in (
         (PRIMARY, AVERY, GRANT), (SITE_ONLY, AVERY, SITE_GRANT), (SECOND, BLAIR, GRANT))
 ]
+bindings.append(dict(subject=BLAIR, role="billing",
+    scope={**PRIMARY, "principal_id": BLAIR, "assignment_id": str(shift["COVER"])}))
+billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
+                setting="centre", contract="SYN-26", package="HD",
+                service="HD-" + ownership, invoice_due_days=7)
+           for ownership in ("FIRST", "REPEAT", "BYO")]
 Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
     origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
-    bindings=bindings)))
+    bindings=bindings, billing=billing)))
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
@@ -50,8 +56,9 @@ class Control(BaseHTTPRequestHandler):
         self.reply(200, json.dumps(dict(day=str(day), roster=shift["roster"](day).decode())))
     def do_POST(self):
         try:
-            if self.path == "/verify":
-                totals["verify_care"](admin, day)
+            if self.path in ("/verify", "/verify-billing"):
+                check = "verify_care" if self.path == "/verify" else "verify_correction"
+                totals[check](admin, day)
                 self.reply(200, "Database totals match")
                 return
             status = self.path.removeprefix("/loop/")
@@ -163,24 +170,29 @@ def main() -> None:
                 ROOT / "web/node_modules/playwright-core",
                 Path(folder) / "node_modules/playwright-core",
             )
-            run(
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "container:" + api,
-                "-v",
-                str(folder) + ":/browser",
-                "-w",
-                "/browser",
-                "mcr.microsoft.com/playwright:v1.57.0-noble",
-                "sh",
-                "-c",
-                "node browser-test.mjs && node browser-shift.mjs",
-            )
+            try:
+                run(
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--network",
+                    "container:" + api,
+                    "-v",
+                    str(folder) + ":/browser",
+                    "-w",
+                    "/browser",
+                    "mcr.microsoft.com/playwright:v1.57.0-noble",
+                    "sh",
+                    "-c",
+                    "node browser-test.mjs && node browser-shift.mjs",
+                )
+            except subprocess.CalledProcessError:
+                # The reason is often on the server's side.
+                run("docker", "exec", api, "tail", "-60", "/tmp/browser-server.log")
+                raise
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
-                for name in ("shift-scan.png", "shift-roster.png"):
+                for name in ("shift-scan.png", "shift-roster.png", "shift-billing.png"):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:
         subprocess.run(
