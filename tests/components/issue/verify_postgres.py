@@ -91,8 +91,20 @@ def refused(code: str, call: Callable[[], object]) -> Refused:
     raise AssertionError(f"Expected {code}")
 
 
+def site_day(admin: Engine) -> date:
+    """Today at the site. The UTC date is behind it for part of every day."""
+    with admin.connect() as conn:
+        day: date = conn.execute(
+            text(
+                "SELECT timezone(timezone, now())::date FROM site WHERE id=:s LIMIT 1"
+            ),
+            {"s": SITE},
+        ).scalar_one()
+    return day
+
+
 def seed(admin: Engine, runtime: Engine) -> None:
-    today = datetime.now(UTC).date()
+    today = site_day(admin)
     with admin.begin() as conn:
         conn.exec_driver_sql("""
             GRANT SELECT, INSERT ON public.serial_use, public.actual_component,
@@ -513,7 +525,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
         return lot, label, lambda: undelivered(f"N{n}", opened(lot, DIALYZER))
 
-    today = datetime.now(UTC).date()
+    today = site_day(admin)
     one, label, waste = single(1)
     waste()
     assert label() == "not_on_hand"
