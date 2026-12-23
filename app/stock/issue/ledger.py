@@ -40,9 +40,9 @@ _LOTS = text("""
 _MOVE = text("""
     INSERT INTO public.stock_movement
         (operator_id, site_id, entity_id, event_id, line, kind, lot_id, qty_signed,
-         session_id, source_ref, actor_id)
+         session_id, source_ref, serial_id, actor_id)
     VALUES (:operator, :site, :entity, :event, :line, :kind, :lot, :quantity,
-            :session, :source, :actor)
+            :session, :source, :serial, :actor)
 """)
 
 
@@ -86,9 +86,9 @@ def post(
     scope: Scope,
     session_id: UUID,
     event_id: UUID,
-    movements: list[tuple[str, UUID, Decimal, UUID]],
+    movements: list[tuple[str, UUID, Decimal, UUID, UUID | None]],
 ) -> None:
-    """Deduct each (kind, lot, positive quantity, source) once for this event."""
+    """Deduct each (kind, lot, positive quantity, source, labelled unit) once."""
     if movements:
         conn.execute(
             _MOVE,
@@ -105,8 +105,11 @@ def post(
                     lot=lot,
                     quantity=-quantity,
                     source=source,
+                    serial=serial,
                 )
-                for line, (kind, lot, quantity, source) in enumerate(movements, 1)
+                for line, (kind, lot, quantity, source, serial) in enumerate(
+                    movements, 1
+                )
             ],
         )
 
@@ -189,7 +192,8 @@ class LedgerStock:
                     "waste",
                     line.lot_id,
                     Decimal(line.quantity),
-                    units.get(line.line_id, line.line_id),
+                    line.line_id,
+                    units.get(line.line_id),
                 )
                 for line in opened
                 if line.line_id not in issued
