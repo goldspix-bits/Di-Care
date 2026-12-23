@@ -26,6 +26,8 @@ WRITER, SPARE = UUID(int=15_010), UUID(int=15_011)
 DAY = date(2026, 5, 4)
 HEADER = b"source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
+WAITING = """SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'"""
 AT = " WHERE operator_id=%s AND site_id=%s AND entity_id=%s AND loop_id=%s"
 
 
@@ -251,6 +253,19 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with denied("42501"), scoped_transaction(runtime, PRIMARY) as conn:
         insert(conn, replace(PRIMARY, entity_id=None), first)
 
+    # The site replaces the writer while a report from the old one waits.
+    with ThreadPoolExecutor(1) as pool:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE writer_contact SET device_id=%s" + AT, (SPARE, *OWNER, LOOP)
+            )
+            late = pool.submit(contact, 5)
+            until(admin, WAITING, 1)
+        refused("writer_not_designated", lambda: late.result(10))
+    assert shown() == "unknown"
+    owner_sql("UPDATE writer_contact SET device_id=%s" + AT, WRITER, *OWNER, LOOP)
+    contact(4)
+
     race(admin, begin, hold, lambda: contact(5, pending=1))
     print("Verified durable holds and writer contact on PostgreSQL.")
 
@@ -271,8 +286,6 @@ def race(
     lose: Callable[[], object],
 ) -> None:
     """A start that waits behind a hold or lost contact must see it afterwards."""
-    waiting = """SELECT count(*) FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'"""
 
     def queued(first: Callable[[], object], code: str) -> None:
         with ThreadPoolExecutor(2) as pool:
@@ -281,9 +294,9 @@ def race(
                     "SELECT 1 FROM centre_loop" + AT + " FOR UPDATE", (*OWNER, LOOP)
                 )
                 ahead = pool.submit(first)
-                until(admin, waiting, 1)
+                until(admin, WAITING, 1)
                 behind = pool.submit(begin)
-                until(admin, waiting, 2)
+                until(admin, WAITING, 2)
             ahead.result(10)
             refused(code, lambda: behind.result(10))
 

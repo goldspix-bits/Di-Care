@@ -38,6 +38,7 @@ _HOLD = text("""
 """)
 _WRITER = text("""
     SELECT device_id, sequence FROM public.writer_contact WHERE loop_id = :loop
+    FOR UPDATE
 """)
 _REPORT = text("""
     UPDATE public.writer_contact SET sequence = :sequence, pending = :pending
