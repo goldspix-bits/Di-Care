@@ -361,7 +361,8 @@ BEGIN
       AND r.id = ANY (evidence) AND r.review IS NULL AND r.value <= c.maximum
       AND r.captured_at <= moment
       AND r.captured_at > moment - c.max_age_minutes * interval '1 minute'
-      AND (held_since IS NULL OR r.captured_at > held_since)
+      -- Received too, because the clock of a device can run ahead.
+      AND (held_since IS NULL OR least(r.captured_at, r.received_at) > held_since)
       -- Only the last reading of its kind on this loop speaks for it.
       AND NOT EXISTS (
           SELECT FROM public.asset_reading later

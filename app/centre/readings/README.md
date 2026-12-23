@@ -61,7 +61,7 @@ Grant SELECT on `asset_fault` together with the upgrade. Until then every start 
 The database owner adds the site's approved configuration:
 
 - `asset_meter`: each meter with its asset, loop, kind and unit
-- `loop_policy` and `loop_check`: a revision for each loop, with a maximum and age for every kind. Add both in one transaction. To change a policy, add the next revision. Earlier ones cannot be edited.
+- `loop_policy` and `loop_check`: a revision for each loop, with a maximum and age for every kind. Add both in one transaction. To change a policy, add the next revision. Earlier ones cannot be edited. A release that was given under the earlier revision lasts until it ends.
 - An assignment with the relation `release` for each person who may decide
 
 With OpenFGA, create a new store with `python -m app.identity.sync --create-store`, because the model has a new relation. Put its identifiers in the settings and synchronise.

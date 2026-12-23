@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from time import sleep
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
@@ -368,6 +369,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
         LOOP,
     )
     assert shown() == "stale"
+    # The clock of this device runs ahead, so its times look newer than the hold.
+    early = (read("9", ago=-0.03), read("0", CHLORINE, ago=-0.03))
     # A hold from a device counts like one from a reading, and so does its reporter.
     reported = record_hold(
         access, nurse.subject, nurse, uuid4(), LOOP,
@@ -378,6 +381,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
     ).result.hold_id  # fmt: skip
     # Evidence from before the hold cannot answer it.
     refused("evidence_incomplete", lambda: release(*evidence, revision=2))
+    sleep(2.5)
+    contact(3)
+    refused("evidence_incomplete", lambda: release(*early, revision=2))
     evidence = (read("10"), read("0", CHLORINE))
 
     # The runtime cannot take any of these steps by itself.
@@ -415,7 +421,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("unknown_meter", lambda b=other: read("1", by=b))  # type: ignore[misc]
 
     # Two releases of one version: exactly one wins.
-    contact(3)
+    contact(4)
     with ThreadPoolExecutor(2) as pool:
         now = version()
         both = [
@@ -431,7 +437,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     begin()
 
     # Without a hold, a release still needs recent readings from somebody else.
-    contact(4)
+    contact(5)
     old = (read("9", ago=40), read("0", CHLORINE, ago=40))
     refused("evidence_incomplete", lambda: release(*old, revision=2))
     evidence = (read("9"), read("0", CHLORINE))
@@ -468,7 +474,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # A reading over the limit that waits ahead of a release wins.
     evidence = (read("9"), read("0", CHLORINE))
-    contact(5)
+    contact(6)
     with ThreadPoolExecutor(2) as pool:
         with admin.begin() as conn:
             conn.exec_driver_sql(
