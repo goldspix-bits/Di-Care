@@ -24,6 +24,7 @@ from app.identity.access import (
 from app.identity.errors import error
 from app.identity.oidc import Challenge, InvalidLogin, Provider, Settings
 from app.identity.sessions import Session, Sessions
+from app.reporting.metrics.routes import metric_router
 from app.roster.preview import PreviewError
 from app.roster.service import ScopedPreview, scoped_preview
 from app.sessions.lifecycle import Refused
@@ -56,6 +57,8 @@ PROFILE_ACTIONS = (
     "finance.invoice.import",
     "finance.compare",
     "finance.review.read",
+    "metrics.run",
+    "metrics.read",
 )
 
 
@@ -120,6 +123,7 @@ def create_identity_app(
     app.include_router(session_router(access, reader, writer, LedgerStock()))
     app.include_router(issue_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
+    app.include_router(metric_router(access, reader, writer))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
 
     @app.exception_handler(RequestValidationError)

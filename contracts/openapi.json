@@ -1196,6 +1196,201 @@
         "title": "LotView",
         "type": "object"
       },
+      "MetricRun": {
+        "additionalProperties": false,
+        "description": "One frozen result. `week_complete` is false if the week was not over.",
+        "properties": {
+          "cutoff": {
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "definition_version": {
+            "title": "Definition Version",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/Watermarks"
+          },
+          "unresolved_sessions": {
+            "title": "Unresolved Sessions",
+            "type": "integer"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/MetricValue"
+            },
+            "title": "Values",
+            "type": "array"
+          },
+          "week_complete": {
+            "title": "Week Complete",
+            "type": "boolean"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "week_start",
+          "week_end",
+          "definition_version",
+          "cutoff",
+          "week_complete",
+          "unresolved_sessions",
+          "sources",
+          "values"
+        ],
+        "title": "MetricRun",
+        "type": "object"
+      },
+      "MetricSession": {
+        "additionalProperties": false,
+        "description": "Facts as they were at the cutoff of the run.",
+        "properties": {
+          "captures": {
+            "items": {
+              "enum": [
+                "barcode",
+                "manual"
+              ],
+              "type": "string"
+            },
+            "title": "Captures",
+            "type": "array"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "boolean"
+          },
+          "delivered_on": {
+            "format": "date",
+            "title": "Delivered On",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "source_booking_id",
+          "delivered_on",
+          "captures",
+          "counted"
+        ],
+        "title": "MetricSession",
+        "type": "object"
+      },
+      "MetricSessionPage": {
+        "additionalProperties": false,
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/MetricSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions",
+          "next_cursor"
+        ],
+        "title": "MetricSessionPage",
+        "type": "object"
+      },
+      "MetricValue": {
+        "additionalProperties": false,
+        "description": "Null counts are unknown. A zero denominator has no percentage.",
+        "properties": {
+          "denominator": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominator"
+          },
+          "metric": {
+            "enum": [
+              "verified_coverage",
+              "unverified_capture",
+              "no_recorded_use"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "numerator": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Numerator"
+          },
+          "unknown_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_roster",
+                  "no_eligible_sessions"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Reason"
+          }
+        },
+        "required": [
+          "metric",
+          "numerator",
+          "denominator",
+          "unknown_reason"
+        ],
+        "title": "MetricValue",
+        "type": "object"
+      },
       "Movement": {
         "additionalProperties": false,
         "description": "A signed change to one lot. Patient-owned dialyzers never appear here.",
@@ -1678,6 +1873,44 @@
           "next_cursor"
         ],
         "title": "RosterPage",
+        "type": "object"
+      },
+      "RunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "week_start"
+        ],
+        "title": "RunRequest",
+        "type": "object"
+      },
+      "RunResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "run": {
+            "$ref": "#/components/schemas/MetricRun"
+          }
+        },
+        "required": [
+          "receipt",
+          "run"
+        ],
+        "title": "RunResult",
         "type": "object"
       },
       "SerialView": {
@@ -2536,6 +2769,55 @@
         ],
         "title": "VarianceCase",
         "type": "object"
+      },
+      "Watermarks": {
+        "additionalProperties": false,
+        "description": "When each source last recorded anything here. Null means never.",
+        "properties": {
+          "roster": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roster"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          },
+          "uses": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uses"
+          }
+        },
+        "required": [
+          "roster",
+          "sessions",
+          "uses"
+        ],
+        "title": "Watermarks",
+        "type": "object"
       }
     }
   },
@@ -3195,6 +3477,315 @@
         "summary": "Lots",
         "tags": [
           "stock"
+        ]
+      }
+    },
+    "/api/v1/metrics/runs": {
+      "post": {
+        "operationId": "runMetricWeek",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Run",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/runs/{run_id}": {
+      "get": {
+        "operationId": "readMetricRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "One",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/runs/{run_id}/sessions": {
+      "get": {
+        "operationId": "readMetricSessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "enum": [
+                "verified_coverage",
+                "unverified_capture",
+                "no_recorded_use"
+              ],
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "counted",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Counted"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricSessionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Sessions",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/metrics/weeks/{week_start}": {
+      "get": {
+        "operationId": "readMetricWeek",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "week_start",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Week Start",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Week",
+        "tags": [
+          "metrics"
         ]
       }
     },
@@ -4082,6 +4673,7 @@
   "x-contract-versions": {
     "billing": "1.0.0",
     "counts": "1.0.0",
+    "metrics": "1.0.0",
     "sessions": "1.1.0",
     "stock": "1.0.0"
   },

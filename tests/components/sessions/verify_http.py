@@ -7,6 +7,7 @@ Run via stdin after the PostgreSQL proof, on the disposable database it leaves.
 import json
 import os
 import secrets
+import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from uuid import UUID, uuid4
 import httpx
 import uvicorn
 from sqlalchemy import Engine, create_engine
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 
 ORIGIN = "http://127.0.0.1:8765"
 ISSUER = "http://oidc:8080/realms/di-care-demo"
@@ -245,31 +246,23 @@ def exercise(
         ]
 
 
-def main(
-    login: Callable[[httpx.Client, str], str],
-    database: str,
-    *more: Callable[[Engine, httpx.Client, Callable[[httpx.Client, str], str]], None],
+Login = Callable[[httpx.Client, str], str]
+Journey = Callable[[Engine, httpx.Client, Login], None]
+
+
+def serve(
+    admin: Engine, url: URL, login: Login, role: str, journeys: tuple[Journey, ...]
 ) -> None:
-    source = make_url(os.environ["DATABASE_URL"])
-    assert source.host == "postgres" and source.database == "di_care"
-    url = source.set(database=database)
-    admin = create_engine(url)
-    password = secrets.token_hex(24)
-    with admin.begin() as conn:
-        conn.exec_driver_sql("UPDATE principal SET issuer=%s", (ISSUER,))
-        conn.exec_driver_sql(
-            f"CREATE ROLE sessions_http LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}' IN ROLE scope_reader"
-        )
     bindings = [
         dict(
             subject=person,
-            role=role,
+            role=held,
             scope={**selection, "principal_id": person, "assignment_id": grant},
         )
-        for selection, person, role, grant in (
+        for selection, person, held, grant in (
             (FIRST, AVERY, "capture", GRANT),
             (SECOND, BLAIR, "capture", GRANT),
-            (FIRST, BLAIR, "billing", COVER),
+            (FIRST, BLAIR, role, COVER),
         )
     ]
     with TemporaryDirectory() as folder:
@@ -300,9 +293,9 @@ def main(
             )
         )
         os.environ["DI_CARE_IDENTITY_CONFIG"] = str(path)
-        os.environ["IDENTITY_DATABASE_URL"] = url.set(
-            username="sessions_http", password=password
-        ).render_as_string(hide_password=False)
+        os.environ["IDENTITY_DATABASE_URL"] = url.render_as_string(hide_password=False)
+        # The configuration is read on import, as in a new process.
+        sys.modules.pop("app.main", None)
         from app.main import app, engine
 
         server = uvicorn.Server(
@@ -320,7 +313,7 @@ def main(
             with httpx.Client(
                 base_url=ORIGIN, headers={"Origin": ORIGIN}, trust_env=False, timeout=20
             ) as client:
-                for journey in (exercise, *more):
+                for journey in journeys:
                     client.cookies.clear()
                     journey(admin, client, login)
         finally:
@@ -328,5 +321,25 @@ def main(
             thread.join(timeout=10)
             engine.dispose()
         assert not thread.is_alive()
+
+
+def main(
+    login: Login, database: str, *more: Journey, managed: tuple[Journey, ...] = ()
+) -> None:
+    """Run the journeys, then restart with Blair as a manager for `managed`."""
+    source = make_url(os.environ["DATABASE_URL"])
+    assert source.host == "postgres" and source.database == "di_care"
+    url = source.set(database=database)
+    admin = create_engine(url)
+    password = secrets.token_hex(24)
+    with admin.begin() as conn:
+        conn.exec_driver_sql("UPDATE principal SET issuer=%s", (ISSUER,))
+        conn.exec_driver_sql(
+            f"CREATE ROLE sessions_http LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}' IN ROLE scope_reader"
+        )
+    runtime = url.set(username="sessions_http", password=password)
+    serve(admin, runtime, login, "billing", (exercise, *more))
+    if managed:
+        serve(admin, runtime, login, "manager", managed)
     admin.dispose()
     print("Verified the roster and session journey over HTTP with named logins.")

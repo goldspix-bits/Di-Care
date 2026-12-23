@@ -74,7 +74,7 @@ def test_profile_flags_follow_denied_action() -> None:
     session = Session(Identity("opaque-id", time() + 60), binding)
 
     def read(subject: str, current: Binding, action: str) -> str:
-        if action == "roster.preview" or action.startswith("finance."):
+        if action == "roster.preview" or action.startswith(("finance.", "metrics.")):
             raise PermissionError
         return "site"
 
@@ -103,4 +103,6 @@ def test_profile_flags_follow_denied_action() -> None:
             "finance.invoice.import": False,
             "finance.compare": False,
             "finance.review.read": False,
+            "metrics.run": False,
+            "metrics.read": False,
         }

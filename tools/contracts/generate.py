@@ -13,6 +13,8 @@ from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
 from app.finance.comparison.routes import comparison_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
+from app.reporting.metrics.routes import metric_router
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
 from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
@@ -41,6 +43,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(session_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
+    described.include_router(metric_router(access, unavailable, unavailable))
     described.include_router(comparison_router(access, unavailable, unavailable))
     return described.openapi()
 
@@ -55,6 +58,7 @@ def document() -> dict[str, Any]:
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,
+        "metrics": METRICS_VERSION,
     }
     schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
@@ -210,7 +214,7 @@ def outputs() -> dict[Path, str]:
             '  const known = typeof detail === "object" && detail !== null && "code" in detail;',
             "  return new ApiFailure(response.status, known ? (detail as ApiError) : null);",
             "}",
-            "function queryString(values: Record<string, string | number | null | undefined>): string {",
+            "function queryString(values: Record<string, string | number | boolean | null | undefined>): string {",
             "  const query = new URLSearchParams();",
             "  for (const [name, value] of Object.entries(values)) if (value !== undefined && value !== null) query.set(name, String(value));",
             "  return `?${query}`;",

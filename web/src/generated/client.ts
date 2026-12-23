@@ -151,6 +151,34 @@ export type LotView = {
   expiry: string | null;
   labelled: boolean;
 };
+export type MetricRun = {
+  run_id: string;
+  week_start: string;
+  week_end: string;
+  definition_version: number;
+  cutoff: string;
+  week_complete: boolean;
+  unresolved_sessions: number;
+  sources: Watermarks;
+  values: Array<MetricValue>;
+};
+export type MetricSession = {
+  session_id: string;
+  source_booking_id: string;
+  delivered_on: string;
+  captures: Array<"barcode" | "manual">;
+  counted: boolean;
+};
+export type MetricSessionPage = {
+  sessions: Array<MetricSession>;
+  next_cursor: string | null;
+};
+export type MetricValue = {
+  metric: "verified_coverage" | "unverified_capture" | "no_recorded_use";
+  numerator: number | null;
+  denominator: number | null;
+  unknown_reason: "no_roster" | "no_eligible_sessions" | null;
+};
 export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
@@ -242,6 +270,8 @@ export type RosterPage = {
   sessions: Array<SessionView>;
   next_cursor: string | null;
 };
+export type RunRequest = { occurred_at: string; week_start: string };
+export type RunResult = { receipt: CommandReceipt; run: MetricRun };
 export type SerialView = {
   serial_id: string;
   serial: string;
@@ -377,6 +407,11 @@ export type VarianceCase = {
   counted_at: string;
   opened_at: string;
 };
+export type Watermarks = {
+  roster: string | null;
+  sessions: string | null;
+  uses: string | null;
+};
 export function compareDay(input: {
   key: string;
   csrf: string;
@@ -482,6 +517,58 @@ export function findLots(input: {
 }): Promise<LotList> {
   return apiGet<LotList>(
     `/api/v1/lots` + queryString({ code: input.code }),
+    input.signal,
+  );
+}
+export function runMetricWeek(input: {
+  key: string;
+  csrf: string;
+  body: RunRequest;
+  signal?: AbortSignal;
+}): Promise<RunResult> {
+  return apiPost<RunResult>(
+    `/api/v1/metrics/runs`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readMetricRun(input: {
+  run_id: string;
+  signal?: AbortSignal;
+}): Promise<MetricRun> {
+  return apiGet<MetricRun>(
+    `/api/v1/metrics/runs/${encodeURIComponent(input.run_id)}`,
+    input.signal,
+  );
+}
+export function readMetricSessions(input: {
+  run_id: string;
+  metric: "verified_coverage" | "unverified_capture" | "no_recorded_use";
+  counted?: boolean | null;
+  cursor?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<MetricSessionPage> {
+  return apiGet<MetricSessionPage>(
+    `/api/v1/metrics/runs/${encodeURIComponent(input.run_id)}/sessions` +
+      queryString({
+        metric: input.metric,
+        counted: input.counted,
+        cursor: input.cursor,
+        limit: input.limit,
+      }),
+    input.signal,
+  );
+}
+export function readMetricWeek(input: {
+  week_start: string;
+  signal?: AbortSignal;
+}): Promise<MetricRun> {
+  return apiGet<MetricRun>(
+    `/api/v1/metrics/weeks/${encodeURIComponent(input.week_start)}`,
     input.signal,
   );
 }
@@ -659,7 +746,7 @@ async function failure(response: Response): Promise<ApiFailure> {
   return new ApiFailure(response.status, known ? (detail as ApiError) : null);
 }
 function queryString(
-  values: Record<string, string | number | null | undefined>,
+  values: Record<string, string | number | boolean | null | undefined>,
 ): string {
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(values))
