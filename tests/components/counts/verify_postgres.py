@@ -143,9 +143,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # Earlier confirmed causes, exactly 28 and 29 site days before today. Only a
     # later decision may confirm a cause, so the fixture sets it as the owner.
-    today = now().date()
     for name, age in (("day28", 28), ("day29", 29)):
-        at = datetime.combine(today - timedelta(days=age), now().timetz())
+        at = now() - timedelta(days=age)
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
             conn.exec_driver_sql(
