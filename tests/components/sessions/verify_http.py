@@ -180,7 +180,7 @@ def exercise(
         {"outcome": "cancelled", "reason": "patient_declined", "opened": [waste]},
     )
     assert cancelled.status_code == 201
-    assert cancelled.json()["session"]["opened"] == [waste]
+    assert cancelled.json()["session"]["opened"] == [{**waste, "serial": None}]
     assert (
         send(
             f"bookings/{drafts['WEB-4']['booking_id']}/outcome",
@@ -245,7 +245,11 @@ def exercise(
         ]
 
 
-def main(login: Callable[[httpx.Client, str], str], database: str) -> None:
+def main(
+    login: Callable[[httpx.Client, str], str],
+    database: str,
+    *more: Callable[[Engine, httpx.Client, Callable[[httpx.Client, str], str]], None],
+) -> None:
     source = make_url(os.environ["DATABASE_URL"])
     assert source.host == "postgres" and source.database == "di_care"
     url = source.set(database=database)
@@ -298,7 +302,9 @@ def main(login: Callable[[httpx.Client, str], str], database: str) -> None:
             with httpx.Client(
                 base_url=ORIGIN, headers={"Origin": ORIGIN}, trust_env=False, timeout=20
             ) as client:
-                exercise(admin, client, login)
+                for journey in (exercise, *more):
+                    client.cookies.clear()
+                    journey(admin, client, login)
         finally:
             server.should_exit = True
             thread.join(timeout=10)

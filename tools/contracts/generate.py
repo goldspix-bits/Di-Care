@@ -13,10 +13,13 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
+from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
+from app.stock.issue.routes import issue_router
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
 CLIENT = ROOT / "web/src/generated/client.ts"
+ANNOTATIONS = ("x-contract-versions", "x-planned-operations")
 
 
 def load_schema(name: str) -> dict[str, Any]:
@@ -32,6 +35,7 @@ def session_document() -> dict[str, Any]:
     described = FastAPI()
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
     described.include_router(session_router(access, unavailable, unavailable))
+    described.include_router(issue_router(access, unavailable, unavailable))
     return described.openapi()
 
 
@@ -39,7 +43,8 @@ def document() -> dict[str, Any]:
     doc = app.openapi().copy()
     sessions = session_document()
     doc["paths"] = {**doc["paths"], **sessions["paths"]}
-    doc["x-contract-versions"] = {"sessions": SESSIONS_VERSION}
+    doc["x-planned-operations"] = []
+    doc["x-contract-versions"] = {"sessions": SESSIONS_VERSION, "stock": STOCK_VERSION}
     schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
     schemas["TenantScope"] = schemas["EventEnvelope"]["properties"]["scope"]
@@ -66,9 +71,6 @@ def document() -> dict[str, Any]:
             for status, message in errors.items()
         },
     }
-    doc["x-planned-operations"] = [
-        {"method": "POST", "path": "/api/v1/sessions/{id}/uses", "available": False}
-    ]
     return doc
 
 
@@ -229,6 +231,9 @@ def outputs() -> dict[Path, str]:
 def compatible(previous: Any, current: Any, path: tuple[str, ...] = ()) -> None:
     """Reject changed or removed contract elements and newly mandatory fields."""
     if isinstance(previous, dict) and isinstance(current, dict):
+        if not path:
+            # Notes about the contract, not part of what a client relies on.
+            previous = {k: v for k, v in previous.items() if k not in ANNOTATIONS}
         if isinstance(previous.get("type"), str):
             additions = current.keys() - previous.keys()
             if additions - {"properties", "description", "title", "examples"}:

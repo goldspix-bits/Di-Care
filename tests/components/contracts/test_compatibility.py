@@ -37,6 +37,13 @@ def test_schema_changes() -> None:
         compatible(baseline, current)
 
 
+def test_annotations_may_change_but_routes_may_not() -> None:
+    baseline = {"paths": {"/a": {}}, "x-planned-operations": [{"path": "/b"}]}
+    compatible(baseline, {"paths": {"/a": {}, "/b": {}}})
+    with pytest.raises(ValueError, match="/a"):
+        compatible(baseline, {**baseline, "paths": {}})
+
+
 def test_generated_artifacts_and_route_availability() -> None:
     first = outputs()
     assert outputs() == first

@@ -100,6 +100,34 @@
         "title": "ApiError",
         "type": "object"
       },
+      "ByoCheck": {
+        "additionalProperties": false,
+        "description": "What staff confirmed by eye on the patient's own dialyzer.",
+        "properties": {
+          "model_matches": {
+            "const": true,
+            "title": "Model Matches",
+            "type": "boolean"
+          },
+          "not_expired": {
+            "const": true,
+            "title": "Not Expired",
+            "type": "boolean"
+          },
+          "serial_matches": {
+            "const": true,
+            "title": "Serial Matches",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "serial_matches",
+          "model_matches",
+          "not_expired"
+        ],
+        "title": "ByoCheck",
+        "type": "object"
+      },
       "CommandReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -383,6 +411,237 @@
         "title": "ImportBatch",
         "type": "object"
       },
+      "Kit": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/KitComponent"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Components",
+            "type": "array"
+          },
+          "recipe_id": {
+            "format": "uuid",
+            "title": "Recipe Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipe_id",
+          "components"
+        ],
+        "title": "Kit",
+        "type": "object"
+      },
+      "KitComponent": {
+        "additionalProperties": false,
+        "description": "An actual lot, in the item's base unit. A substitute names what it replaced.",
+        "properties": {
+          "line_id": {
+            "format": "uuid",
+            "title": "Line Id",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "substituted_for": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Substituted For"
+          },
+          "substitution_reason": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Substitution Reason"
+          }
+        },
+        "required": [
+          "line_id",
+          "lot_id",
+          "quantity"
+        ],
+        "title": "KitComponent",
+        "type": "object"
+      },
+      "KitList": {
+        "additionalProperties": false,
+        "description": "Only the latest revision of each recipe.",
+        "properties": {
+          "kits": {
+            "items": {
+              "$ref": "#/components/schemas/KitRecipe"
+            },
+            "title": "Kits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kits"
+        ],
+        "title": "KitList",
+        "type": "object"
+      },
+      "KitRecipe": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "recipe_id": {
+            "format": "uuid",
+            "title": "Recipe Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recipe_id",
+          "code",
+          "revision",
+          "components"
+        ],
+        "title": "KitRecipe",
+        "type": "object"
+      },
+      "LotList": {
+        "additionalProperties": false,
+        "properties": {
+          "lots": {
+            "items": {
+              "$ref": "#/components/schemas/LotView"
+            },
+            "title": "Lots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lots"
+        ],
+        "title": "LotList",
+        "type": "object"
+      },
+      "LotView": {
+        "additionalProperties": false,
+        "description": "`labelled` lots are consumed by scanning a serial, never as a component.",
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "labelled": {
+            "title": "Labelled",
+            "type": "boolean"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lot_id",
+          "lot_code",
+          "item_id",
+          "item_code",
+          "base_unit",
+          "expiry",
+          "labelled"
+        ],
+        "title": "LotView",
+        "type": "object"
+      },
+      "Movement": {
+        "additionalProperties": false,
+        "description": "A signed change to one lot. Patient-owned dialyzers never appear here.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "issue",
+              "use"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^-?[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "lot_id",
+          "quantity"
+        ],
+        "title": "Movement",
+        "type": "object"
+      },
       "OpenedSupply": {
         "additionalProperties": false,
         "description": "A supply opened for care that was not delivered, in the item's base unit.",
@@ -406,6 +665,20 @@
             "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
             "title": "Quantity",
             "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for a labelled unit, which is then discarded.",
+            "title": "Serial"
           }
         },
         "required": [
@@ -415,6 +688,42 @@
           "quantity"
         ],
         "title": "OpenedSupply",
+        "type": "object"
+      },
+      "PlannedComponent": {
+        "additionalProperties": false,
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "item_id",
+          "item_code",
+          "base_unit",
+          "quantity"
+        ],
+        "title": "PlannedComponent",
         "type": "object"
       },
       "RosterPage": {
@@ -462,6 +771,117 @@
           "next_cursor"
         ],
         "title": "RosterPage",
+        "type": "object"
+      },
+      "SerialView": {
+        "additionalProperties": false,
+        "description": "`patient_id` is null until the unit is associated with a patient.",
+        "properties": {
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "in_use": {
+            "title": "In Use",
+            "type": "boolean"
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Code"
+          },
+          "lot_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Code"
+          },
+          "max_uses": {
+            "title": "Max Uses",
+            "type": "integer"
+          },
+          "owner": {
+            "enum": [
+              "OPERATOR",
+              "BYO"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "patient_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patient Id"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "string"
+          },
+          "serial_id": {
+            "format": "uuid",
+            "title": "Serial Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "AVAILABLE",
+              "EXHAUSTED",
+              "DISCARDED",
+              "HELD"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "uses": {
+            "title": "Uses",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "serial_id",
+          "serial",
+          "owner",
+          "state",
+          "version",
+          "uses",
+          "max_uses",
+          "in_use",
+          "patient_id",
+          "item_code",
+          "lot_code",
+          "expiry"
+        ],
+        "title": "SerialView",
         "type": "object"
       },
       "ServiceDisposition": {
@@ -804,6 +1224,257 @@
         ],
         "title": "UndeliveredRequest",
         "type": "object"
+      },
+      "UseRequest": {
+        "additionalProperties": false,
+        "description": "`serial_version` is the version last read for the scanned serial.",
+        "properties": {
+          "byo_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByoCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture": {
+            "enum": [
+              "barcode",
+              "manual"
+            ],
+            "title": "Capture",
+            "type": "string"
+          },
+          "capture_reason": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Reason"
+          },
+          "kit": {
+            "$ref": "#/components/schemas/Kit"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "serial": {
+            "maxLength": 200,
+            "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+            "title": "Serial",
+            "type": "string"
+          },
+          "serial_version": {
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Serial Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "serial",
+          "serial_version",
+          "capture",
+          "kit"
+        ],
+        "title": "UseRequest",
+        "type": "object"
+      },
+      "UseResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionView"
+          },
+          "use": {
+            "$ref": "#/components/schemas/UseView"
+          }
+        },
+        "required": [
+          "receipt",
+          "use",
+          "session"
+        ],
+        "title": "UseResult",
+        "type": "object"
+      },
+      "UseView": {
+        "additionalProperties": false,
+        "properties": {
+          "capture": {
+            "enum": [
+              "barcode",
+              "manual"
+            ],
+            "title": "Capture",
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/UsedComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "max_uses": {
+            "title": "Max Uses",
+            "type": "integer"
+          },
+          "movements": {
+            "items": {
+              "$ref": "#/components/schemas/Movement"
+            },
+            "title": "Movements",
+            "type": "array"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "ownership": {
+            "$ref": "#/components/schemas/ServiceDisposition"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "string"
+          },
+          "serial_id": {
+            "format": "uuid",
+            "title": "Serial Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "use_id": {
+            "format": "uuid",
+            "title": "Use Id",
+            "type": "string"
+          },
+          "use_no": {
+            "title": "Use No",
+            "type": "integer"
+          },
+          "verification": {
+            "enum": [
+              "operator_lot",
+              "byo_visual"
+            ],
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "use_id",
+          "session_id",
+          "serial_id",
+          "serial",
+          "use_no",
+          "max_uses",
+          "ownership",
+          "capture",
+          "verification",
+          "occurred_at",
+          "recorded_at",
+          "components",
+          "movements"
+        ],
+        "title": "UseView",
+        "type": "object"
+      },
+      "UsedComponent": {
+        "additionalProperties": false,
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "line_id": {
+            "format": "uuid",
+            "title": "Line Id",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "substituted_for": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Substituted For"
+          },
+          "substitution_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Substitution Reason"
+          }
+        },
+        "required": [
+          "line_id",
+          "lot_id",
+          "lot_code",
+          "item_id",
+          "item_code",
+          "base_unit",
+          "quantity",
+          "substituted_for",
+          "substitution_reason"
+        ],
+        "title": "UsedComponent",
+        "type": "object"
       }
     }
   },
@@ -911,6 +1582,109 @@
         "summary": "Outcome",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/v1/kits": {
+      "get": {
+        "operationId": "readKits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Kits",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
+    "/api/v1/lots": {
+      "get": {
+        "operationId": "findLots",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Lots",
+        "tags": [
+          "stock"
         ]
       }
     },
@@ -1181,6 +1955,64 @@
         ]
       }
     },
+    "/api/v1/serials/{serial}": {
+      "get": {
+        "operationId": "readSerial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "serial",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+              "title": "Serial",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SerialView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Serial Unit",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}": {
       "get": {
         "operationId": "readSession",
@@ -1440,6 +2272,164 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/use": {
+      "get": {
+        "operationId": "readUse",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Use",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/uses": {
+      "post": {
+        "operationId": "recordUse",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The session version last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The session version last read.",
+              "pattern": "^\"?[1-9][0-9]{0,18}\"?$",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
     "/api/v1/stations": {
       "get": {
         "operationId": "readStations",
@@ -1505,13 +2495,8 @@
     }
   },
   "x-contract-versions": {
-    "sessions": "1.0.0"
+    "sessions": "1.1.0",
+    "stock": "1.0.0"
   },
-  "x-planned-operations": [
-    {
-      "available": false,
-      "method": "POST",
-      "path": "/api/v1/sessions/{id}/uses"
-    }
-  ]
+  "x-planned-operations": []
 }
