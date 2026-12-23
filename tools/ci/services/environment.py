@@ -215,6 +215,9 @@ def main() -> None:
         summary_checks = (
             ROOT / "tests/components/summary/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        grant_checks = (ROOT / "tests/components/grants/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -247,6 +250,8 @@ counts = {{"__name__": "counts_check"}}
 exec(compile({count_checks!r}, "counts_postgres.py", "exec"), counts)
 comparison = {{"__name__": "comparison_check"}}
 exec(compile({comparison_checks!r}, "comparison_postgres.py", "exec"), comparison)
+grants = {{"__name__": "grants_check"}}
+exec(compile({grant_checks!r}, "grants_postgres.py", "exec"), grants)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -386,6 +391,23 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='metric_run'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0014")
+command.downgrade(cfg, "0013")
+command.upgrade(cfg, "0014")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+grants["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0013")
+except Exception as error:
+    assert "Cover was revoked or proofs exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased ended cover")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='step_up_proof'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
@@ -471,6 +493,21 @@ sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["e
         script += """journey["main"](
             identity["login"], sessions["serve"], seed, totals["verify"])"""
         compose("exec", "-T", "api", "python", "-", input_text=script)
+        script = ""
+        for name, code in (
+            ("identity", http_checks),
+            ("seeds", identity),
+            (
+                "grants",
+                (ROOT / "tests/components/grants/verify_http.py").read_text(
+                    encoding="utf-8"
+                ),
+            ),
+        ):
+            script += f'{name} = {{"__name__": "{name}_grants"}}\n'
+            script += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
+        script += 'grants["main"](identity, seeds)'
+        compose("exec", "-T", "api", "python", "-", input_text=script)
         for _ in range(2):
             # Seeding must not recreate the healthy API or change its published port.
             compose("run", "--no-deps", "--build", "--rm", "seed")
@@ -501,6 +538,30 @@ except HTTPError as error:
     }
 else:
     raise AssertionError("worker readiness did not degrade")
+""",
+        )
+        compose(
+            "exec",
+            "-T",
+            "api",
+            "python",
+            "-",
+            input_text="""from uuid import UUID
+
+from app.identity.access import Binding, PolicyUnavailable
+from app.identity.relationships import RelationshipPolicy, Relationships
+from app.identity.scope import Scope
+
+policy = RelationshipPolicy(
+    Relationships(url="http://openfga:8080", store="S", model="M")
+)
+scope = Scope(*(UUID(int=i) for i in range(1, 6)))
+try:
+    policy.allows(Binding(subject="s", role="capture", scope=scope), "site.read")
+except PolicyUnavailable:
+    pass
+else:
+    raise AssertionError("A stopped relationship service allowed access")
 """,
         )
         compose("start", "openfga")

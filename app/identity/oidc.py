@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -13,11 +14,20 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.finance.comparison.terms import BillingTerm
 from app.identity.access import Binding, PolicyUnavailable
+from app.identity.relationships import Relationships
 from app.stock.counts.rules import VariancePolicy
 
 
 class InvalidLogin(Exception):
     pass
+
+
+class StepUp(BaseModel):
+    """The provider's name for a login with a second factor."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    acr: str = Field(min_length=1)
 
 
 class Settings(BaseModel):
@@ -30,6 +40,8 @@ class Settings(BaseModel):
     local_demo: bool = False
     variance: VariancePolicy | None = None
     billing: tuple[BillingTerm, ...] = ()
+    relationships: Relationships | None = None
+    step_up: StepUp | None = None
 
     @model_validator(mode="after")
     def check_deployment(self) -> "Settings":
@@ -44,6 +56,8 @@ class Settings(BaseModel):
                 )
         elif origin.scheme != "https" or issuer.scheme != "https":
             raise ValueError("HTTPS required")
+        elif self.relationships and not self.relationships.encrypted:
+            raise ValueError("HTTPS required for the relationship service")
         for url in (issuer, origin):
             if (
                 not url.hostname
@@ -74,11 +88,17 @@ class Challenge:
     nonce: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     expires: float = field(default_factory=lambda: time.time() + 180)
 
+    @property
+    def started(self) -> float:
+        return self.expires - 180
+
 
 @dataclass(frozen=True)
 class Identity:
     subject: str
     expires: float
+    acr: str | None = None
+    authenticated_at: int | None = None
 
 
 @dataclass(frozen=True)
@@ -106,12 +126,15 @@ class Provider:
             endpoints[name] = url
         return endpoints
 
-    def begin(self, challenge: Challenge) -> str:
+    def begin(self, challenge: Challenge, acr: str | None = None) -> str:
         with httpx.Client(timeout=5, trust_env=False) as client:
             endpoint = self.metadata(client)["authorization_endpoint"]
         digest = hashlib.sha256(challenge.verifier.encode()).digest()
+        # The provider may still answer with a lower level. The caller checks it.
+        essential = {"id_token": {"acr": {"essential": True, "values": [acr]}}}
         query = urlencode(
             dict(
+                **({"claims": json.dumps(essential)} if acr else {}),
                 client_id=self.settings.client_id,
                 response_type="code",
                 scope="openid",
@@ -175,7 +198,13 @@ class Provider:
                 or time.time() >= challenge.expires
             ):
                 raise InvalidLogin
-            return Identity(claims["sub"], min(claims["exp"], time.time() + 900))
+            acr, at = claims.get("acr"), claims.get("auth_time")
+            return Identity(
+                claims["sub"],
+                min(claims["exp"], time.time() + 900),
+                acr if isinstance(acr, str) else None,
+                at if type(at) is int else None,
+            )
         except (
             jwt.PyJWTError,
             KeyError,

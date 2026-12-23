@@ -1,12 +1,15 @@
 """Optional read-only identity surface, served under the application's origin."""
 
 import time
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -23,7 +26,10 @@ from app.identity.access import (
 )
 from app.identity.errors import error
 from app.identity.oidc import Challenge, InvalidLogin, Provider, Settings
-from app.identity.sessions import Session, Sessions
+from app.identity.proof import Evidence, issue_proof
+from app.identity.relationships import RelationshipPolicy
+from app.identity.scope import scoped_transaction
+from app.identity.sessions import Session, Sessions, StepUpRequest
 from app.reporting.metrics.routes import metric_router
 from app.reporting.summary.routes import summary_router
 from app.roster.preview import PreviewError
@@ -64,6 +70,14 @@ PROFILE_ACTIONS = (
 )
 
 
+class StepUpAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Keep equal to access.PRIVILEGED.
+    action: Literal["loop.release", "stock.adjustment.decide"]
+    object_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,199}$")]
+
+
 def create_identity_app(
     settings: Settings, engine: Engine, policy: Authorizer | None = None
 ) -> FastAPI:
@@ -73,12 +87,12 @@ def create_identity_app(
         docs_url=None,
         redoc_url=None,
     )
-    access = Access(
-        engine,
-        settings.issuer,
-        settings.bindings,
-        FixedRoles() if policy is None else policy,
-    )
+    if policy is None and settings.relationships is not None:
+        policy = RelationshipPolicy(settings.relationships)
+    elif policy is None:
+        policy = FixedRoles()
+    model = policy.model if isinstance(policy, RelationshipPolicy) else None
+    access = Access(engine, settings.issuer, settings.bindings, policy, model)
     provider = Provider(settings)
     sessions = Sessions()
     secure = not settings.local_demo
@@ -157,12 +171,55 @@ def create_identity_app(
         set_cookie(response, challenge, pending)
         return response
 
+    @app.post("/api/v1/auth/step-up")
+    def step_up(request: Request, ask: StepUpAsk) -> dict[str, str]:
+        """Start a second-factor login for one action. The session stays as it is."""
+        session = authenticated_post(request)
+        subject, binding = selected(session)
+        if settings.step_up is None:
+            raise Refused(403, "step_up_unavailable")
+        access.read(subject, binding, ask.action)
+        challenge = Challenge()
+        location = provider.begin(challenge, settings.step_up.acr)
+        sessions.step_up(
+            token(request),
+            StepUpRequest(challenge, session, ask.action, ask.object_ref),
+        )
+        return {"location": location}
+
+    def approve(request: Request, started: StepUpRequest, code: str) -> dict[str, str]:
+        identity = provider.finish(started.challenge, code)
+        # The person may have switched or locked while the provider answered.
+        session = sessions.current(token(request))
+        if session is not started.session or settings.step_up is None:
+            raise InvalidLogin
+        subject, binding = selected(session)
+        at = identity.authenticated_at
+        if (
+            identity.subject != subject
+            or identity.acr != settings.step_up.acr
+            or at is None
+            # The provider's clock may be a little behind.
+            or at < started.challenge.started - 30
+        ):
+            raise Refused(403, "step_up_required")
+        access.read(subject, binding, started.action)
+        evidence = Evidence(identity.acr, datetime.fromtimestamp(at, UTC))
+        with scoped_transaction(engine, binding.scope) as conn:
+            proof = issue_proof(
+                conn, binding.scope, started.action, started.object_ref, evidence
+            )
+        expires = proof.expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return {"proof_id": str(proof.proof_id), "expires_at": expires}
+
     @app.get("/callback")
     def callback(
         request: Request, response: Response, code: str, state: str
     ) -> dict[str, str]:
-        challenge = sessions.consume(token(request), state)
-        identity = provider.finish(challenge, code)
+        started = sessions.consume(token(request), state)
+        if isinstance(started, StepUpRequest):
+            return approve(request, started, code)
+        identity = provider.finish(started, code)
         access.contexts(identity.subject)
         session = Session(identity)
         set_cookie(response, session, sessions.issue(session, token(request)))

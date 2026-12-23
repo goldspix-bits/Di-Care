@@ -27,10 +27,21 @@ class Pending:
     expires: float
 
 
+@dataclass(frozen=True)
+class StepUpRequest:
+    """A second-factor login for one action, started inside a live session."""
+
+    challenge: Challenge
+    session: Session
+    action: str
+    object_ref: str
+
+
 @dataclass
 class Lineage:
     token: str
     entry: Challenge | Pending | Session
+    step_up: StepUpRequest | None = None
 
 
 class Sessions:
@@ -52,10 +63,24 @@ class Sessions:
                 raise InvalidLogin
             return current
 
-    def consume(self, token: str, state: str) -> Challenge:
+    def step_up(self, token: str, request: StepUpRequest) -> None:
         with self._lock:
             line = self._active(token)
-            challenge = line.entry
+            if line.entry is not request.session:
+                raise InvalidLogin
+            line.step_up = request
+
+    def consume(self, token: str, state: str) -> Challenge | StepUpRequest:
+        with self._lock:
+            line = self._active(token)
+            request = line.step_up
+            if isinstance(line.entry, Session) and request is not None:
+                challenge = request.challenge
+                if state != challenge.state or challenge.expires <= time.time():
+                    raise InvalidLogin
+                line.step_up = None
+                return request
+            challenge = line.entry  # type: ignore[assignment]
             if not isinstance(challenge, Challenge) or state != challenge.state:
                 raise InvalidLogin
             line.entry = Pending(challenge.expires)
@@ -99,5 +124,6 @@ class Sessions:
             else:
                 line.token = token
                 line.entry = entry
+                line.step_up = None
             self._entries[token] = line
             return token

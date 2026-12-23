@@ -87,6 +87,10 @@ _ROLES = {
 }
 
 
+# Actions that also need a fresh second factor. No role holds one of them yet.
+PRIVILEGED = frozenset({"loop.release", "stock.adjustment.decide"})
+
+
 class FixedRoles:
     def permits(self, role: str, action: str) -> bool:
         return action in _ROLES.get(role, frozenset())
@@ -101,12 +105,20 @@ class Access:
     issuer: str
     bindings: tuple[Binding, ...]
     policy: Authorizer
+    # Set with a relationship service: the model each assignment must be synced to.
+    policy_model: str | None = None
 
     def read(self, subject: str, binding: Binding, action: str) -> str:
         if binding.subject != subject or binding not in self.bindings:
             raise PermissionError
+        # Ask first, so that no database connection waits for the service.
+        if self.policy.allows(binding, action) is not True:
+            raise PermissionError
         with scoped_transaction(self.engine, binding.scope) as conn:
-            if self.policy.allows(binding, action) is not True:
+            if self.policy_model is not None and not conn.scalar(
+                text("SELECT public.policy_synced(:model, :role)"),
+                {"model": self.policy_model, "role": binding.role},
+            ):
                 raise PermissionError
             # RLS rechecks the selected assignment on this statement. Never
             # resolve identity from a subject, role or principal in a request.
