@@ -17,7 +17,6 @@ from tools.ci.services.identity import (
     PRIMARY,
     SECOND,
     SITE_ONLY,
-    TEMP,
     A,
     denied,
 )
@@ -58,11 +57,6 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
 
 def cover_rules(admin: Engine, runtime: Engine) -> None:
-    def change(sql: str) -> None:
-        with admin.begin() as conn:
-            changed = conn.exec_driver_sql(sql, (A, TEMP)).rowcount
-            assert changed == 1, changed
-
     # The upgrade kept the cover that was already approved, with its own window.
     with admin.connect() as conn:
         assert conn.exec_driver_sql("""
@@ -73,44 +67,62 @@ def cover_rules(admin: Engine, runtime: Engine) -> None:
             WHERE a.delegated_from IS NOT NULL""").one() == (1, True)
     assert active(runtime, COVER)
 
-    # Ending the cover stops the delegate at once, even on an open transaction.
-    with scoped_transaction(runtime, COVER) as conn:
-        change("""UPDATE public.cover_grant SET revoked_at = now()
-            WHERE operator_id = %s AND assignment_id = %s""")
-        assert conn.scalar(text("SELECT count(*) FROM public.site")) == 0
-    assert not active(runtime, COVER) and active(runtime, PRIMARY)
-    with denied("55000"):
-        change("""UPDATE public.cover_grant SET revoked_at = NULL
-            WHERE operator_id = %s AND assignment_id = %s""")
-
-    # A delegated assignment without cover gives nothing.
-    late = uuid4()
-    with admin.begin() as conn:
-        conn.exec_driver_sql(
-            """INSERT INTO public.assignment
-                   (operator_id, id, principal_id, site_id, entity_id, relation,
-                    model_version, starts_at, expires_at, delegated_from)
-               VALUES (%s, %s, %s, %s, %s, 'capture', 'v1',
-                       now() - interval '1 hour', now() + interval '1 hour', %s)""",
-            (A, late, COVER.principal_id, COVER.site_id, COVER.entity_id, GRANT),
-        )
-    covered = replace(COVER, assignment_id=late)
-    assert not active(runtime, covered)
+    # Later proofs use that cover, so the rest works on assignments of its own.
     add = """INSERT INTO public.cover_grant
         (operator_id, assignment_id, delegate_id, starts_at, ends_at)
         VALUES (%s, %s, %s, now() + %s * interval '1 minute',
                 now() + %s * interval '1 minute')"""
-    for delegate, start, end in (
+
+    def delegate() -> Scope:
+        assignment = uuid4()
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                """INSERT INTO public.assignment
+                       (operator_id, id, principal_id, site_id, entity_id, relation,
+                        model_version, starts_at, expires_at, delegated_from)
+                   VALUES (%s, %s, %s, %s, %s, 'capture', 'v1',
+                           now() - interval '1 hour', now() + interval '1 hour', %s)""",
+                (
+                    A,
+                    assignment,
+                    COVER.principal_id,
+                    COVER.site_id,
+                    COVER.entity_id,
+                    GRANT,
+                ),
+            )
+        return replace(COVER, assignment_id=assignment)
+
+    # A delegated assignment without cover gives nothing.
+    late = delegate()
+    assert not active(runtime, late)
+    for person, start, end in (
         (PRIMARY.principal_id, -5, 5),  # not the person who was assigned
         (COVER.principal_id, -5, 600),  # longer than the assignment
     ):
         with denied("23514"), admin.begin() as conn:
-            conn.exec_driver_sql(add, (A, late, delegate, start, end))
+            conn.exec_driver_sql(add, (A, late.assignment_id, person, start, end))
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(add, (A, GRANT, PRIMARY.principal_id, -5, 5))
     with admin.begin() as conn:
-        conn.exec_driver_sql(add, (A, late, COVER.principal_id, 10, 20))
-    assert not active(runtime, covered), "cover has not started"
+        conn.exec_driver_sql(add, (A, late.assignment_id, COVER.principal_id, 10, 20))
+    assert not active(runtime, late), "cover has not started"
+
+    # Ending the cover stops the delegate at once, even on an open transaction.
+    covered = delegate()
+    with admin.begin() as conn:
+        conn.exec_driver_sql(add, (A, covered.assignment_id, COVER.principal_id, -5, 5))
+    assert active(runtime, covered)
+    change = """UPDATE public.cover_grant SET revoked_at = {}
+        WHERE operator_id = %s AND assignment_id = %s"""
+    with scoped_transaction(runtime, covered) as conn:
+        with admin.begin() as other:
+            other.exec_driver_sql(change.format("now()"), (A, covered.assignment_id))
+        assert conn.scalar(text("SELECT count(*) FROM public.site")) == 0
+    assert not active(runtime, covered)
+    assert active(runtime, PRIMARY) and active(runtime, COVER)
+    with denied("55000"), admin.begin() as conn:
+        conn.exec_driver_sql(change.format("NULL"), (A, covered.assignment_id))
     with denied("42501"), scoped_transaction(runtime, PRIMARY) as conn:
         conn.exec_driver_sql("SELECT count(*) FROM public.cover_grant")
 
