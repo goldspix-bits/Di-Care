@@ -63,6 +63,8 @@ for table in (
     "serial_claim",
     "dispute",
     "dispute_member",
+    "shift_check",
+    "handover_task",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

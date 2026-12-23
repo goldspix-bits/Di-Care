@@ -152,6 +152,10 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "fault.open",
                 "fault.read",
                 "fault.return",
+                "handover.read",
+                "handover.record",
+                "handover.close",
+                "handover.close_clinical",
             )
         } | {
             action: False

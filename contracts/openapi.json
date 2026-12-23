@@ -515,6 +515,77 @@
         "title": "Check",
         "type": "object"
       },
+      "CheckRequest": {
+        "additionalProperties": false,
+        "description": "`previous_revision` is the revision that the person saw, or 0.",
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "previous_revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 0.0,
+            "title": "Previous Revision",
+            "type": "integer"
+          },
+          "recipe_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipe Id"
+          },
+          "staff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffCount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tasks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TaskRequest"
+            },
+            "maxItems": 100,
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_at",
+          "previous_revision"
+        ],
+        "title": "CheckRequest",
+        "type": "object"
+      },
+      "CheckResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "shift": {
+            "$ref": "#/components/schemas/ShiftReadiness"
+          }
+        },
+        "required": [
+          "receipt",
+          "shift"
+        ],
+        "title": "CheckResult",
+        "type": "object"
+      },
       "Claim": {
         "additionalProperties": false,
         "properties": {
@@ -642,6 +713,46 @@
           "session"
         ],
         "title": "ClaimResult",
+        "type": "object"
+      },
+      "CloseTaskRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "closed_at": {
+            "format": "date-time",
+            "title": "Closed At",
+            "type": "string"
+          },
+          "outcome": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "closed_at",
+          "outcome"
+        ],
+        "title": "CloseTaskRequest",
+        "type": "object"
+      },
+      "CloseTaskResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt",
+          "task_id"
+        ],
+        "title": "CloseTaskResult",
         "type": "object"
       },
       "CommandReceipt": {
@@ -2068,6 +2179,37 @@
         "title": "LiftRequest",
         "type": "object"
       },
+      "LoopReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "loop_id": {
+            "format": "uuid",
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "readiness": {
+            "enum": [
+              "released",
+              "held",
+              "stale",
+              "unknown"
+            ],
+            "title": "Readiness",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "loop_id",
+          "version",
+          "readiness"
+        ],
+        "title": "LoopReadiness",
+        "type": "object"
+      },
       "LoopView": {
         "additionalProperties": false,
         "description": "Everything a person needs to decide. The release checks it all again.",
@@ -2475,6 +2617,26 @@
           "unknown_reason"
         ],
         "title": "MetricValue",
+        "type": "object"
+      },
+      "MissingReading": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop_id": {
+            "format": "uuid",
+            "title": "Loop Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id",
+          "kind"
+        ],
+        "title": "MissingReading",
         "type": "object"
       },
       "Movement": {
@@ -2891,6 +3053,55 @@
           "expires_at"
         ],
         "title": "ReserveRequest",
+        "type": "object"
+      },
+      "Resource": {
+        "additionalProperties": false,
+        "description": "`have` is null when nobody knows. Never add the shortages of two resources.",
+        "properties": {
+          "have": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Have"
+          },
+          "need": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Need"
+          },
+          "short": {
+            "title": "Short",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "short",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "need",
+          "have",
+          "short"
+        ],
+        "title": "Resource",
         "type": "object"
       },
       "ReturnRequest": {
@@ -3592,6 +3803,142 @@
         "title": "SessionView",
         "type": "object"
       },
+      "ShiftReadiness": {
+        "additionalProperties": false,
+        "description": "The shift now, with the open tasks. `revision` is the last saved check.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "bookings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bookings"
+          },
+          "gaps": {
+            "items": {
+              "enum": [
+                "roster_missing",
+                "stations_short",
+                "kits_short",
+                "kits_unknown",
+                "staff_short",
+                "staff_unknown",
+                "release_blocked",
+                "release_unknown",
+                "readings_missing"
+              ],
+              "type": "string"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "kits": {
+            "$ref": "#/components/schemas/Resource"
+          },
+          "loops": {
+            "items": {
+              "$ref": "#/components/schemas/LoopReadiness"
+            },
+            "title": "Loops",
+            "type": "array"
+          },
+          "missing_readings": {
+            "items": {
+              "$ref": "#/components/schemas/MissingReading"
+            },
+            "title": "Missing Readings",
+            "type": "array"
+          },
+          "recipe_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipe Id"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "shift_code": {
+            "title": "Shift Code",
+            "type": "string"
+          },
+          "staff": {
+            "$ref": "#/components/schemas/Resource"
+          },
+          "stations": {
+            "$ref": "#/components/schemas/Resource"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "service_date",
+          "shift_code",
+          "as_of",
+          "revision",
+          "recipe_id",
+          "bookings",
+          "stations",
+          "kits",
+          "staff",
+          "loops",
+          "missing_readings",
+          "gaps",
+          "tasks"
+        ],
+        "title": "ShiftReadiness",
+        "type": "object"
+      },
+      "StaffCount": {
+        "additionalProperties": false,
+        "description": "Counted by a person. The product has no staff roster.",
+        "properties": {
+          "needed": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Needed",
+            "type": "integer"
+          },
+          "present": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Present",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "present",
+          "needed"
+        ],
+        "title": "StaffCount",
+        "type": "object"
+      },
       "StartRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3825,6 +4172,117 @@
           "summary"
         ],
         "title": "SummaryResult",
+        "type": "object"
+      },
+      "Task": {
+        "additionalProperties": false,
+        "properties": {
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "gap",
+              "action",
+              "clinical"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "subject_ref": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Ref"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "reason",
+          "subject_ref",
+          "owner_id",
+          "due_at",
+          "opened_at"
+        ],
+        "title": "Task",
+        "type": "object"
+      },
+      "TaskRequest": {
+        "additionalProperties": false,
+        "description": "A gap uses its own name as the reason. Only other tasks have a subject.",
+        "properties": {
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "gap",
+              "action",
+              "clinical"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "subject_ref": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Ref"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "owner_id",
+          "due_at"
+        ],
+        "title": "TaskRequest",
         "type": "object"
       },
       "TenantScope": {
@@ -5202,6 +5660,95 @@
         "summary": "Disputes",
         "tags": [
           "conflicts"
+        ]
+      }
+    },
+    "/api/v1/handover-tasks/{task_id}/close": {
+      "post": {
+        "operationId": "closeHandoverTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseTaskResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseTaskResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Close",
+        "tags": [
+          "handover"
         ]
       }
     },
@@ -7232,6 +7779,191 @@
         ]
       }
     },
+    "/api/v1/shifts/{service_date}/{shift_code}/checks": {
+      "post": {
+        "operationId": "recordShiftCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Service Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "shift_code",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Shift Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Check",
+        "tags": [
+          "handover"
+        ]
+      }
+    },
+    "/api/v1/shifts/{service_date}/{shift_code}/readiness": {
+      "get": {
+        "operationId": "readShift",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "service_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Service Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "shift_code",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Shift Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recipe_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recipe Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftReadiness"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Shift",
+        "tags": [
+          "handover"
+        ]
+      }
+    },
     "/api/v1/stations": {
       "get": {
         "operationId": "readStations",
@@ -7791,6 +8523,7 @@
     "billing": "1.0.0",
     "conflicts": "1.0.0",
     "counts": "1.0.0",
+    "handover": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",
     "outages": "1.0.0",

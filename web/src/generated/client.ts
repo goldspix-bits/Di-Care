@@ -73,6 +73,14 @@ export type Check = {
   captured_at: string | null;
   review: "wrong_unit" | "counter_reset" | "future" | null;
 };
+export type CheckRequest = {
+  checked_at: string;
+  previous_revision: number;
+  recipe_id?: string | null;
+  staff?: StaffCount | null;
+  tasks?: Array<TaskRequest>;
+};
+export type CheckResult = { receipt: CommandReceipt; shift: ShiftReadiness };
 export type Claim = {
   claim_id: string;
   session_id: string;
@@ -91,6 +99,8 @@ export type ClaimResult = {
   use: UseView | null;
   session: SessionView;
 };
+export type CloseTaskRequest = { closed_at: string; outcome: string };
+export type CloseTaskResult = { receipt: CommandReceipt; task_id: string };
 export type CommandReceipt = { event_id: string; accepted_at: string };
 export type CommitResult = {
   receipt: CommandReceipt;
@@ -282,6 +292,11 @@ export type KitRecipe = {
   components: Array<PlannedComponent>;
 };
 export type LiftRequest = { lifted_at: string };
+export type LoopReadiness = {
+  loop_id: string;
+  version: number;
+  readiness: "released" | "held" | "stale" | "unknown";
+};
 export type LoopView = {
   loop_id: string;
   loop_version: number;
@@ -338,6 +353,7 @@ export type MetricValue = {
   denominator: number | null;
   unknown_reason: "no_roster" | "no_eligible_sessions" | null;
 };
+export type MissingReading = { loop_id: string; kind: string };
 export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
@@ -419,6 +435,12 @@ export type ReserveRequest = {
   quantity: string;
   source_ref: string;
   expires_at: string;
+};
+export type Resource = {
+  status: "ready" | "short" | "unknown";
+  need: number | null;
+  have: number | null;
+  short: number;
 };
 export type ReturnRequest = { returned_at: string };
 export type Review = {
@@ -517,6 +539,32 @@ export type SessionView = {
   opened: Array<OpenedSupply>;
   disposition: Disposition | null;
 };
+export type ShiftReadiness = {
+  service_date: string;
+  shift_code: string;
+  as_of: string;
+  revision: number;
+  recipe_id: string | null;
+  bookings: number | null;
+  stations: Resource;
+  kits: Resource;
+  staff: Resource;
+  loops: Array<LoopReadiness>;
+  missing_readings: Array<MissingReading>;
+  gaps: Array<
+    | "roster_missing"
+    | "stations_short"
+    | "kits_short"
+    | "kits_unknown"
+    | "staff_short"
+    | "staff_unknown"
+    | "release_blocked"
+    | "release_unknown"
+    | "readings_missing"
+  >;
+  tasks: Array<Task>;
+};
+export type StaffCount = { present: number; needed: number };
 export type StartRequest = {
   occurred_at: string;
   station_id: string;
@@ -554,6 +602,22 @@ export type Summary = {
   billing: Billing;
 };
 export type SummaryResult = { digest: string; summary: Summary };
+export type Task = {
+  task_id: string;
+  kind: "gap" | "action" | "clinical";
+  reason: string;
+  subject_ref: string | null;
+  owner_id: string;
+  due_at: string;
+  opened_at: string;
+};
+export type TaskRequest = {
+  kind: "gap" | "action" | "clinical";
+  reason: string;
+  subject_ref?: string | null;
+  owner_id: string;
+  due_at: string;
+};
 export type TenantScope = {
   operator_id: string;
   entity_id?: string;
@@ -775,6 +839,22 @@ export function readDisputes(input: {
   signal?: AbortSignal;
 }): Promise<DisputeList> {
   return apiGet<DisputeList>(`/api/v1/disputes`, input.signal);
+}
+export function closeHandoverTask(input: {
+  task_id: string;
+  key: string;
+  csrf: string;
+  body: CloseTaskRequest;
+  signal?: AbortSignal;
+}): Promise<CloseTaskResult> {
+  return apiPost<CloseTaskResult>(
+    `/api/v1/handover-tasks/${encodeURIComponent(input.task_id)}/close`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
   return apiGet<KitList>(`/api/v1/kits`, input.signal);
@@ -1124,6 +1204,35 @@ export function recordUse(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function recordShiftCheck(input: {
+  service_date: string;
+  shift_code: string;
+  key: string;
+  csrf: string;
+  body: CheckRequest;
+  signal?: AbortSignal;
+}): Promise<CheckResult> {
+  return apiPost<CheckResult>(
+    `/api/v1/shifts/${encodeURIComponent(input.service_date)}/${encodeURIComponent(input.shift_code)}/checks`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readShift(input: {
+  service_date: string;
+  shift_code: string;
+  recipe_id?: string | null;
+  signal?: AbortSignal;
+}): Promise<ShiftReadiness> {
+  return apiGet<ShiftReadiness>(
+    `/api/v1/shifts/${encodeURIComponent(input.service_date)}/${encodeURIComponent(input.shift_code)}/readiness` +
+      queryString({ recipe_id: input.recipe_id }),
+    input.signal,
   );
 }
 export function readStations(input: {
