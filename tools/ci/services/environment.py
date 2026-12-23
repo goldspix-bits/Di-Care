@@ -206,6 +206,9 @@ def main() -> None:
         comparison_checks = (
             ROOT / "tests/components/comparison/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        metric_checks = (
+            ROOT / "tests/components/metrics/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         issue_upgrade = (ROOT / "tests/components/issue/verify_upgrade.py").read_text(
             encoding="utf-8"
         )
@@ -241,6 +244,8 @@ counts = {{"__name__": "counts_check"}}
 exec(compile({count_checks!r}, "counts_postgres.py", "exec"), counts)
 comparison = {{"__name__": "comparison_check"}}
 exec(compile({comparison_checks!r}, "comparison_postgres.py", "exec"), comparison)
+metrics = {{"__name__": "metric_check"}}
+exec(compile({metric_checks!r}, "metric_postgres.py", "exec"), metrics)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -357,10 +362,28 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0012"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='comparison_case'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0013")
+command.downgrade(cfg, "0012")
+command.upgrade(cfg, "0013")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+metrics["verify"](admin, runtime)
+runtime.dispose()
+assert ledger() == moved
+try:
+    command.downgrade(cfg, "0012")
+except Exception as error:
+    assert "Metric runs exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased metric runs")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='metric_run'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
-print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts, billing comparisons and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts, billing comparisons, weekly metrics and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         # Restore the finished journey elsewhere and compare every business row.
@@ -397,6 +420,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         count_http = (ROOT / "tests/components/counts/verify_http.py").read_text(
             encoding="utf-8"
         )
+        metric_http = (ROOT / "tests/components/metrics/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         comparison_http = (
             ROOT / "tests/components/comparison/verify_http.py"
         ).read_text(encoding="utf-8")
@@ -415,9 +441,11 @@ issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
 counts = {{"__name__": "counts_http"}}
 exec(compile({count_http!r}, "counts_http.py", "exec"), counts)
+metrics = {{"__name__": "metric_http"}}
+exec(compile({metric_http!r}, "metric_http.py", "exec"), metrics)
 comparison = {{"__name__": "comparison_http"}}
 exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
-sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"])
+sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"],))
 """,
         )
         for _ in range(2):

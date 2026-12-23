@@ -43,6 +43,9 @@ for table in (
     "variance_reason",
     "invoice_fact",
     "comparison_case",
+    "metric_run",
+    "metric_member",
+    "metric_value",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

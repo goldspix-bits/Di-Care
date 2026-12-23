@@ -72,6 +72,17 @@ _ROLES = {
             "site.read",
         }
     ),
+    "manager": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "metrics.read",
+            "metrics.run",
+            "site.read",
+            "variance.read",
+        }
+    ),
 }
 
 

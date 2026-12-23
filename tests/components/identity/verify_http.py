@@ -149,6 +149,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "finance.invoice.import",
                 "finance.compare",
                 "finance.review.read",
+                "metrics.run",
+                "metrics.read",
             )
         }
         stale(old)
