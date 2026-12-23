@@ -234,6 +234,40 @@
         "title": "AdjustmentResult",
         "type": "object"
       },
+      "AffectedSession": {
+        "additionalProperties": false,
+        "description": "Nobody can report an affected session without an owner and a due time.",
+        "properties": {
+          "action": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Action",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "owner_id",
+          "due_at",
+          "action"
+        ],
+        "title": "AffectedSession",
+        "type": "object"
+      },
       "ApiError": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -507,6 +541,41 @@
           "invoiced_currency"
         ],
         "title": "BillingItem",
+        "type": "object"
+      },
+      "BookedSession": {
+        "additionalProperties": false,
+        "properties": {
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "shift_code": {
+            "title": "Shift Code",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          }
+        },
+        "required": [
+          "session_id",
+          "source_booking_id",
+          "service_date",
+          "shift_code",
+          "state"
+        ],
+        "title": "BookedSession",
         "type": "object"
       },
       "ByoCheck": {
@@ -2400,6 +2469,283 @@
         "title": "FinishRequest",
         "type": "object"
       },
+      "FollowUp": {
+        "additionalProperties": false,
+        "description": "`session` is the original booking. A replacement never takes its place.\n\nWhile the state is `proposed`, the replacement is only a suggestion.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "follow_up_id": {
+            "format": "uuid",
+            "title": "Follow Up Id",
+            "type": "string"
+          },
+          "incident_id": {
+            "format": "uuid",
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "proposed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed On"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replacement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session": {
+            "$ref": "#/components/schemas/BookedSession"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "proposed",
+              "rebooked",
+              "done",
+              "not_needed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "follow_up_id",
+          "incident_id",
+          "session",
+          "revision",
+          "state",
+          "owner_id",
+          "due_at",
+          "action",
+          "reason",
+          "proposed_on",
+          "replacement",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "FollowUp",
+        "type": "object"
+      },
+      "FollowUpList": {
+        "additionalProperties": false,
+        "description": "Unresolved follow-ups, the earliest due first, and lost sessions without one.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "follow_ups": {
+            "items": {
+              "$ref": "#/components/schemas/FollowUp"
+            },
+            "title": "Follow Ups",
+            "type": "array"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "unassigned": {
+            "items": {
+              "$ref": "#/components/schemas/BookedSession"
+            },
+            "title": "Unassigned",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "follow_ups",
+          "unassigned",
+          "more"
+        ],
+        "title": "FollowUpList",
+        "type": "object"
+      },
+      "FollowUpResult": {
+        "additionalProperties": false,
+        "properties": {
+          "follow_up": {
+            "$ref": "#/components/schemas/FollowUp"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "follow_up"
+        ],
+        "title": "FollowUpResult",
+        "type": "object"
+      },
+      "FollowUpWithHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "follow_up_id": {
+            "format": "uuid",
+            "title": "Follow Up Id",
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "incident_id": {
+            "format": "uuid",
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "proposed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed On"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replacement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session": {
+            "$ref": "#/components/schemas/BookedSession"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "proposed",
+              "rebooked",
+              "done",
+              "not_needed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "follow_up_id",
+          "incident_id",
+          "session",
+          "revision",
+          "state",
+          "owner_id",
+          "due_at",
+          "action",
+          "reason",
+          "proposed_on",
+          "replacement",
+          "decided_by",
+          "decided_at",
+          "history"
+        ],
+        "title": "FollowUpWithHistory",
+        "type": "object"
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -2583,6 +2929,120 @@
           "reviews"
         ],
         "title": "ImportResult",
+        "type": "object"
+      },
+      "Incident": {
+        "additionalProperties": false,
+        "properties": {
+          "follow_ups": {
+            "items": {
+              "$ref": "#/components/schemas/FollowUpWithHistory"
+            },
+            "title": "Follow Ups",
+            "type": "array"
+          },
+          "incident_id": {
+            "format": "uuid",
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "opened_by": {
+            "format": "uuid",
+            "title": "Opened By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "incident_id",
+          "task_id",
+          "reason",
+          "opened_at",
+          "opened_by",
+          "follow_ups"
+        ],
+        "title": "Incident",
+        "type": "object"
+      },
+      "IncidentRequest": {
+        "additionalProperties": false,
+        "description": "`task_id` names the handover task that it came from.",
+        "properties": {
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/AffectedSession"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Sessions",
+            "type": "array"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "opened_at",
+          "reason",
+          "sessions"
+        ],
+        "title": "IncidentRequest",
+        "type": "object"
+      },
+      "IncidentResult": {
+        "additionalProperties": false,
+        "properties": {
+          "incident": {
+            "$ref": "#/components/schemas/Incident"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "incident"
+        ],
+        "title": "IncidentResult",
         "type": "object"
       },
       "InvoiceImport": {
@@ -3588,6 +4048,57 @@
         "title": "PastComparison",
         "type": "object"
       },
+      "PlanRequest": {
+        "additionalProperties": false,
+        "description": "The next step. It replaces the last one, which stays in the history.",
+        "properties": {
+          "action": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Action",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "planned_at": {
+            "format": "date-time",
+            "title": "Planned At",
+            "type": "string"
+          },
+          "previous_revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "Previous Revision",
+            "type": "integer"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Proposal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "planned_at",
+          "previous_revision",
+          "owner_id",
+          "due_at",
+          "action"
+        ],
+        "title": "PlanRequest",
+        "type": "object"
+      },
       "PlannedComponent": {
         "additionalProperties": false,
         "properties": {
@@ -3622,6 +4133,34 @@
           "quantity"
         ],
         "title": "PlannedComponent",
+        "type": "object"
+      },
+      "Proposal": {
+        "additionalProperties": false,
+        "description": "A new date. Its session is only known once that roster is imported.",
+        "properties": {
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "required": [
+          "service_date"
+        ],
+        "title": "Proposal",
         "type": "object"
       },
       "Quarantine": {
@@ -3956,6 +4495,57 @@
           "expires_at"
         ],
         "title": "ReserveRequest",
+        "type": "object"
+      },
+      "ResolveRequest": {
+        "additionalProperties": false,
+        "description": "Only the care team. `rebooked` needs the session that replaces the original.",
+        "properties": {
+          "previous_revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "Previous Revision",
+            "type": "integer"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "replacement_session_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Session Id"
+          },
+          "resolution": {
+            "enum": [
+              "rebooked",
+              "done",
+              "not_needed"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "resolved_at": {
+            "format": "date-time",
+            "title": "Resolved At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolved_at",
+          "previous_revision",
+          "resolution",
+          "reason"
+        ],
+        "title": "ResolveRequest",
         "type": "object"
       },
       "Resource": {
@@ -5001,6 +5591,86 @@
           "readiness"
         ],
         "title": "StationView",
+        "type": "object"
+      },
+      "Step": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "proposed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed On"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "proposed",
+              "rebooked",
+              "done",
+              "not_needed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "state",
+          "owner_id",
+          "due_at",
+          "action",
+          "reason",
+          "proposed_on",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "Step",
         "type": "object"
       },
       "StockHoldRequest": {
@@ -7221,6 +7891,229 @@
         ]
       }
     },
+    "/api/v1/follow-ups": {
+      "get": {
+        "operationId": "listFollowUps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Follow Ups",
+        "tags": [
+          "follow-ups"
+        ]
+      }
+    },
+    "/api/v1/follow-ups/{follow_up_id}/plan": {
+      "post": {
+        "operationId": "planFollowUp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "follow_up_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Follow Up Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Plan",
+        "tags": [
+          "follow-ups"
+        ]
+      }
+    },
+    "/api/v1/follow-ups/{follow_up_id}/resolve": {
+      "post": {
+        "operationId": "resolveFollowUp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "follow_up_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Follow Up Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Resolve",
+        "tags": [
+          "follow-ups"
+        ]
+      }
+    },
     "/api/v1/handover-tasks/{task_id}/close": {
       "post": {
         "operationId": "closeHandoverTask",
@@ -7307,6 +8200,142 @@
         "summary": "Close",
         "tags": [
           "handover"
+        ]
+      }
+    },
+    "/api/v1/incidents": {
+      "post": {
+        "operationId": "openIncident",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Opened",
+        "tags": [
+          "follow-ups"
+        ]
+      }
+    },
+    "/api/v1/incidents/{incident_id}": {
+      "get": {
+        "operationId": "readIncident",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incident"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Incident",
+        "tags": [
+          "follow-ups"
         ]
       }
     },
@@ -10459,6 +11488,7 @@
     "counts": "1.0.0",
     "decisions": "1.0.0",
     "expenses": "1.0.0",
+    "followup": "1.0.0",
     "handover": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",

@@ -64,6 +64,8 @@ RUNTIME_GRANTS = """
     GRANT SELECT ON expense_decision, export_line TO {role};
     GRANT EXECUTE ON FUNCTION
         public.decide_expense(uuid, uuid, text, uuid, text) TO {role};
+    GRANT SELECT, INSERT ON incident, incident_booking, follow_up TO {role};
+    GRANT EXECUTE ON FUNCTION public.holds_relation(text) TO {role};
 """
 # The store keeper's login. It cannot touch sessions or billing.
 STORE_GRANTS = """

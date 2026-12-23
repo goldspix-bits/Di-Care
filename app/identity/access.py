@@ -49,6 +49,9 @@ _ROLES = {
             "fault.read",
             "fault.return",
             "device.sync",
+            "followup.read",
+            "followup.record",
+            "followup.resolve",
             "handover.close",
             "handover.close_clinical",
             "job.run",
@@ -142,6 +145,8 @@ _ROLES = {
             "sync.read",
             "job.run",
             # A clinical follow-up stays with the care team.
+            "followup.read",
+            "followup.record",
             "handover.close",
             "handover.read",
             "handover.record",

@@ -24,6 +24,12 @@ export type AdjustmentResult = {
   receipt: CommandReceipt;
   adjustment: Adjustment;
 };
+export type AffectedSession = {
+  session_id: string;
+  owner_id: string;
+  due_at: string;
+  action: string;
+};
 export type ApiError = {
   code: string;
   correlation_id: string;
@@ -75,6 +81,13 @@ export type BillingItem = {
   expected_currency: string | null;
   invoiced_amount_minor: number | null;
   invoiced_currency: string | null;
+};
+export type BookedSession = {
+  session_id: string;
+  source_booking_id: string;
+  service_date: string;
+  shift_code: string;
+  state: State;
 };
 export type ByoCheck = {
   serial_matches: true;
@@ -320,6 +333,44 @@ export type FinishRequest = {
   outcome: "completed" | "shortened";
   reason?: string | null;
 };
+export type FollowUp = {
+  follow_up_id: string;
+  incident_id: string;
+  session: BookedSession;
+  revision: number;
+  state: "open" | "proposed" | "rebooked" | "done" | "not_needed";
+  owner_id: string;
+  due_at: string;
+  action: string;
+  reason: string | null;
+  proposed_on: string | null;
+  replacement: BookedSession | null;
+  decided_by: string;
+  decided_at: string;
+};
+export type FollowUpList = {
+  as_of: string;
+  follow_ups: Array<FollowUp>;
+  unassigned: Array<BookedSession>;
+  more: boolean;
+};
+export type FollowUpResult = { receipt: CommandReceipt; follow_up: FollowUp };
+export type FollowUpWithHistory = {
+  follow_up_id: string;
+  incident_id: string;
+  session: BookedSession;
+  revision: number;
+  state: "open" | "proposed" | "rebooked" | "done" | "not_needed";
+  owner_id: string;
+  due_at: string;
+  action: string;
+  reason: string | null;
+  proposed_on: string | null;
+  replacement: BookedSession | null;
+  decided_by: string;
+  decided_at: string;
+  history: Array<Step>;
+};
 export type HealthResponse = { status: "ok" };
 export type HoldEvent = { kind: "hold"; loop_id: string; request: HoldRequest };
 export type HoldRequest = {
@@ -349,6 +400,21 @@ export type ImportResult = {
   unchanged: number;
   reviews: Array<Review>;
 };
+export type Incident = {
+  incident_id: string;
+  task_id: string | null;
+  reason: string;
+  opened_at: string;
+  opened_by: string;
+  follow_ups: Array<FollowUpWithHistory>;
+};
+export type IncidentRequest = {
+  opened_at: string;
+  reason: string;
+  task_id?: string | null;
+  sessions: Array<AffectedSession>;
+};
+export type IncidentResult = { receipt: CommandReceipt; incident: Incident };
 export type InvoiceImport = { occurred_at: string; lines: Array<InvoiceLine> };
 export type InvoiceLine = {
   source: string;
@@ -496,6 +562,14 @@ export type PastComparison = {
   >;
   compared_at: string;
 };
+export type PlanRequest = {
+  planned_at: string;
+  previous_revision: number;
+  owner_id: string;
+  due_at: string;
+  action: string;
+  proposal?: Proposal | null;
+};
 export type PlannedComponent = {
   line: number;
   item_id: string;
@@ -503,6 +577,7 @@ export type PlannedComponent = {
   base_unit: string;
   quantity: string;
 };
+export type Proposal = { service_date: string; session_id?: string | null };
 export type Quarantine = {
   events: Array<QuarantinedEvent>;
   total: number;
@@ -556,6 +631,13 @@ export type ReserveRequest = {
   quantity: string;
   source_ref: string;
   expires_at: string;
+};
+export type ResolveRequest = {
+  resolved_at: string;
+  previous_revision: number;
+  resolution: "rebooked" | "done" | "not_needed";
+  reason: string;
+  replacement_session_id?: string | null;
 };
 export type Resource = {
   status: "ready" | "short" | "unknown";
@@ -713,6 +795,17 @@ export type StationView = {
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
   out_of_service?: boolean;
+};
+export type Step = {
+  revision: number;
+  state: "open" | "proposed" | "rebooked" | "done" | "not_needed";
+  owner_id: string;
+  due_at: string;
+  action: string;
+  reason: string | null;
+  proposed_on: string | null;
+  decided_by: string;
+  decided_at: string;
 };
 export type StockHoldRequest = { held_at: string; reason: string };
 export type StockResult = { receipt: CommandReceipt; id: string };
@@ -1069,6 +1162,43 @@ export function requestExpenseReversal(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function listFollowUps(input: {
+  signal?: AbortSignal;
+}): Promise<FollowUpList> {
+  return apiGet<FollowUpList>(`/api/v1/follow-ups`, input.signal);
+}
+export function planFollowUp(input: {
+  follow_up_id: string;
+  key: string;
+  csrf: string;
+  body: PlanRequest;
+  signal?: AbortSignal;
+}): Promise<FollowUpResult> {
+  return apiPost<FollowUpResult>(
+    `/api/v1/follow-ups/${encodeURIComponent(input.follow_up_id)}/plan`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function resolveFollowUp(input: {
+  follow_up_id: string;
+  key: string;
+  csrf: string;
+  body: ResolveRequest;
+  signal?: AbortSignal;
+}): Promise<FollowUpResult> {
+  return apiPost<FollowUpResult>(
+    `/api/v1/follow-ups/${encodeURIComponent(input.follow_up_id)}/resolve`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function closeHandoverTask(input: {
   task_id: string;
   key: string;
@@ -1083,6 +1213,30 @@ export function closeHandoverTask(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function openIncident(input: {
+  key: string;
+  csrf: string;
+  body: IncidentRequest;
+  signal?: AbortSignal;
+}): Promise<IncidentResult> {
+  return apiPost<IncidentResult>(
+    `/api/v1/incidents`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readIncident(input: {
+  incident_id: string;
+  signal?: AbortSignal;
+}): Promise<Incident> {
+  return apiGet<Incident>(
+    `/api/v1/incidents/${encodeURIComponent(input.incident_id)}`,
+    input.signal,
   );
 }
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {

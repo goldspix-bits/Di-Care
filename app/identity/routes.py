@@ -23,6 +23,7 @@ from app.centre.writer.routes import loop_router
 from app.centre.writer.service import blocks
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
+from app.followup.routes import followup_router
 from app.identity.access import (
     Access,
     Authorizer,
@@ -87,6 +88,9 @@ PROFILE_ACTIONS = (
     "handover.record",
     "handover.close",
     "handover.close_clinical",
+    "followup.read",
+    "followup.record",
+    "followup.resolve",
     "device.sync",
     "device.enrol",
     "device.revoke",
@@ -181,6 +185,7 @@ def create_identity_app(
     app.include_router(availability_router(access, reader, writer))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
+    app.include_router(followup_router(access, reader, writer))
     app.include_router(sync_router(access, reader, writer))
     app.include_router(decision_router(access, reader, writer))
     app.include_router(issue_router(access, reader, writer))

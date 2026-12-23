@@ -75,6 +75,9 @@ for table in (
     "expense_decision",
     "export_line",
     "export_ack",
+    "incident",
+    "incident_booking",
+    "follow_up",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")
