@@ -140,6 +140,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "session.close_undelivered",
                 "session.record_use",
                 "stock.read",
+                "stock.count",
+                "variance.read",
             )
         }
         stale(old)

@@ -98,4 +98,6 @@ def test_profile_flags_follow_denied_action() -> None:
             "session.close_undelivered": True,
             "session.record_use": True,
             "stock.read": True,
+            "stock.count": True,
+            "variance.read": True,
         }

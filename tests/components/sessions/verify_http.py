@@ -277,6 +277,7 @@ def main(
                     issuer=ISSUER,
                     client_id="di-care-local",
                     local_demo=True,
+                    variance={"value_threshold_minor": 200_000, "currency": "INR"},
                     bindings=bindings,
                 )
             )

@@ -10,11 +10,52 @@ export type ByoCheck = {
   model_matches: true;
   not_expired: true;
 };
+export type CasePage = {
+  open_cases: number;
+  cases: Array<VarianceCase>;
+  next_cursor: string | null;
+};
 export type CommandReceipt = { event_id: string; accepted_at: string };
 export type CommitResult = {
   receipt: CommandReceipt;
   batch: ImportBatch;
   bookings: number;
+};
+export type CountLine = {
+  line_id: string;
+  item_id: string;
+  item_code: string;
+  lot_id: string;
+  lot_code: string;
+  base_unit: string;
+  expected: string;
+  observed: string;
+  delta: string;
+  unit_cost_minor: number | null;
+  currency: string | null;
+  exposure_minor: string | null;
+  reported_cause: string | null;
+  movements: number;
+  late_movements: number;
+  case_id: string | null;
+};
+export type CountRequest = { counted_at: string; lines: Array<CountedLine> };
+export type CountResult = { receipt: CommandReceipt; count: CountView };
+export type CountView = {
+  count_id: string;
+  counted_at: string;
+  business_date: string;
+  recorded_at: string;
+  source_version: string;
+  value_threshold_minor: number | null;
+  lines: Array<CountLine>;
+};
+export type CountedLine = {
+  item_id: string;
+  lot_id: string;
+  observed: string;
+  unit_cost?: UnitCost | null;
+  reported_cause?: string | null;
 };
 export type Disposition = {
   revision: number;
@@ -168,6 +209,7 @@ export type UndeliveredRequest = {
   reason: string;
   opened?: Array<OpenedSupply>;
 };
+export type UnitCost = { minor: number; currency: string };
 export type UseRequest = {
   occurred_at: string;
   serial: string;
@@ -208,6 +250,32 @@ export type UsedComponent = {
   substituted_for: string | null;
   substitution_reason: string | null;
 };
+export type VarianceCase = {
+  case_id: string;
+  count_id: string;
+  line_id: string;
+  item_id: string;
+  item_code: string;
+  lot_id: string;
+  lot_code: string;
+  base_unit: string;
+  delta: string;
+  exposure_minor: string | null;
+  currency: string | null;
+  reasons: Array<
+    | "quantity"
+    | "value"
+    | "repeat_cause"
+    | "unexplained_repeat"
+    | "missing_cost"
+    | "missing_threshold"
+  >;
+  owner_id: string;
+  due_at: string;
+  state: "open";
+  counted_at: string;
+  opened_at: string;
+};
 export function recordUndelivered(input: {
   booking_id: string;
   key: string;
@@ -223,6 +291,30 @@ export function recordUndelivered(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function recordCount(input: {
+  key: string;
+  csrf: string;
+  body: CountRequest;
+  signal?: AbortSignal;
+}): Promise<CountResult> {
+  return apiPost<CountResult>(
+    `/api/v1/counts`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readCount(input: {
+  count_id: string;
+  signal?: AbortSignal;
+}): Promise<CountView> {
+  return apiGet<CountView>(
+    `/api/v1/counts/${encodeURIComponent(input.count_id)}`,
+    input.signal,
   );
 }
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
@@ -371,6 +463,17 @@ export function readStations(input: {
   signal?: AbortSignal;
 }): Promise<StationList> {
   return apiGet<StationList>(`/api/v1/stations`, input.signal);
+}
+export function readVarianceCases(input: {
+  cursor?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<CasePage> {
+  return apiGet<CasePage>(
+    `/api/v1/variance-cases` +
+      queryString({ cursor: input.cursor, limit: input.limit }),
+    input.signal,
+  );
 }
 export async function health(
   base: URL,

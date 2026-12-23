@@ -37,6 +37,10 @@ for table in (
     "serial_use",
     "actual_component",
     "stock_movement",
+    "count_line",
+    "snapshot_movement",
+    "variance_case",
+    "variance_reason",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

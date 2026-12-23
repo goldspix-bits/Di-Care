@@ -128,6 +128,41 @@
         "title": "ByoCheck",
         "type": "object"
       },
+      "CasePage": {
+        "additionalProperties": false,
+        "description": "`open_cases` counts every open case in the scope, not only this page.",
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/VarianceCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "open_cases": {
+            "title": "Open Cases",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open_cases",
+          "cases",
+          "next_cursor"
+        ],
+        "title": "CasePage",
+        "type": "object"
+      },
       "CommandReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -170,6 +205,291 @@
           "bookings"
         ],
         "title": "CommitResult",
+        "type": "object"
+      },
+      "CountLine": {
+        "additionalProperties": false,
+        "description": "`delta` is observed minus expected. `late_movements` arrived after the count\nwas recorded but happened before its cutoff. They never change `expected`.",
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "delta": {
+            "pattern": "^-?[0-9]{1,40}(\\.[0-9]{1,6})?$",
+            "title": "Delta",
+            "type": "string"
+          },
+          "expected": {
+            "pattern": "^-?[0-9]{1,40}(\\.[0-9]{1,6})?$",
+            "title": "Expected",
+            "type": "string"
+          },
+          "exposure_minor": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,40}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Minor"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "late_movements": {
+            "title": "Late Movements",
+            "type": "integer"
+          },
+          "line_id": {
+            "format": "uuid",
+            "title": "Line Id",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "movements": {
+            "title": "Movements",
+            "type": "integer"
+          },
+          "observed": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Observed",
+            "type": "string"
+          },
+          "reported_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Cause"
+          },
+          "unit_cost_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Cost Minor"
+          }
+        },
+        "required": [
+          "line_id",
+          "item_id",
+          "item_code",
+          "lot_id",
+          "lot_code",
+          "base_unit",
+          "expected",
+          "observed",
+          "delta",
+          "unit_cost_minor",
+          "currency",
+          "exposure_minor",
+          "reported_cause",
+          "movements",
+          "late_movements",
+          "case_id"
+        ],
+        "title": "CountLine",
+        "type": "object"
+      },
+      "CountRequest": {
+        "additionalProperties": false,
+        "description": "`counted_at` is the cutoff. Movements that happened later are left out.",
+        "properties": {
+          "counted_at": {
+            "format": "date-time",
+            "title": "Counted At",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/CountedLine"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counted_at",
+          "lines"
+        ],
+        "title": "CountRequest",
+        "type": "object"
+      },
+      "CountResult": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "$ref": "#/components/schemas/CountView"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "count"
+        ],
+        "title": "CountResult",
+        "type": "object"
+      },
+      "CountView": {
+        "additionalProperties": false,
+        "description": "`source_version` identifies the exact set of movements that was compared.",
+        "properties": {
+          "business_date": {
+            "format": "date",
+            "title": "Business Date",
+            "type": "string"
+          },
+          "count_id": {
+            "format": "uuid",
+            "title": "Count Id",
+            "type": "string"
+          },
+          "counted_at": {
+            "format": "date-time",
+            "title": "Counted At",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/CountLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "source_version": {
+            "title": "Source Version",
+            "type": "string"
+          },
+          "value_threshold_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Threshold Minor"
+          }
+        },
+        "required": [
+          "count_id",
+          "counted_at",
+          "business_date",
+          "recorded_at",
+          "source_version",
+          "value_threshold_minor",
+          "lines"
+        ],
+        "title": "CountView",
+        "type": "object"
+      },
+      "CountedLine": {
+        "additionalProperties": false,
+        "description": "What was physically there, in the item's base unit. Zero is a valid count.",
+        "properties": {
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "observed": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Observed",
+            "type": "string"
+          },
+          "reported_cause": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Cause"
+          },
+          "unit_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "item_id",
+          "lot_id",
+          "observed"
+        ],
+        "title": "CountedLine",
         "type": "object"
       },
       "Disposition": {
@@ -1225,6 +1545,29 @@
         "title": "UndeliveredRequest",
         "type": "object"
       },
+      "UnitCost": {
+        "additionalProperties": false,
+        "description": "Minor units, such as paise, for one base unit.",
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "minor": {
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minor",
+          "currency"
+        ],
+        "title": "UnitCost",
+        "type": "object"
+      },
       "UseRequest": {
         "additionalProperties": false,
         "description": "`serial_version` is the version last read for the scanned serial.",
@@ -1475,6 +1818,137 @@
         ],
         "title": "UsedComponent",
         "type": "object"
+      },
+      "VarianceCase": {
+        "additionalProperties": false,
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "count_id": {
+            "format": "uuid",
+            "title": "Count Id",
+            "type": "string"
+          },
+          "counted_at": {
+            "format": "date-time",
+            "title": "Counted At",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "delta": {
+            "pattern": "^-?[0-9]{1,40}(\\.[0-9]{1,6})?$",
+            "title": "Delta",
+            "type": "string"
+          },
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "exposure_minor": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,40}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Minor"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "line_id": {
+            "format": "uuid",
+            "title": "Line Id",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "enum": [
+                "quantity",
+                "value",
+                "repeat_cause",
+                "unexplained_repeat",
+                "missing_cost",
+                "missing_threshold"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "state": {
+            "const": "open",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "count_id",
+          "line_id",
+          "item_id",
+          "item_code",
+          "lot_id",
+          "lot_code",
+          "base_unit",
+          "delta",
+          "exposure_minor",
+          "currency",
+          "reasons",
+          "owner_id",
+          "due_at",
+          "state",
+          "counted_at",
+          "opened_at"
+        ],
+        "title": "VarianceCase",
+        "type": "object"
       }
     }
   },
@@ -1582,6 +2056,142 @@
         "summary": "Outcome",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/v1/counts": {
+      "post": {
+        "operationId": "recordCount",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record",
+        "tags": [
+          "counts"
+        ]
+      }
+    },
+    "/api/v1/counts/{count_id}": {
+      "get": {
+        "operationId": "readCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Count Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Count",
+        "tags": [
+          "counts"
         ]
       }
     },
@@ -2475,6 +3085,81 @@
         ]
       }
     },
+    "/api/v1/variance-cases": {
+      "get": {
+        "operationId": "readVarianceCases",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CasePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cases",
+        "tags": [
+          "counts"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health_health_get",
@@ -2495,6 +3180,7 @@
     }
   },
   "x-contract-versions": {
+    "counts": "1.0.0",
     "sessions": "1.1.0",
     "stock": "1.0.0"
   },

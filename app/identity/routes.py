@@ -33,6 +33,7 @@ from app.sessions.routes import (
     refused,
     session_router,
 )
+from app.stock.counts.routes import count_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
 
@@ -49,6 +50,8 @@ PROFILE_ACTIONS = (
     "session.close_undelivered",
     "session.record_use",
     "stock.read",
+    "stock.count",
+    "variance.read",
 )
 
 
@@ -112,6 +115,7 @@ def create_identity_app(
 
     app.include_router(session_router(access, reader, writer, LedgerStock()))
     app.include_router(issue_router(access, reader, writer))
+    app.include_router(count_router(access, reader, writer, settings.variance))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:

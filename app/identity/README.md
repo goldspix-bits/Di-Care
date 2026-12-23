@@ -27,6 +27,8 @@ Use one Uvicorn worker behind HTTPS. Disable request URL logging on the applicat
 }
 ```
 
+Stock counts need the site's approved exposure threshold. Add an optional `variance` object with `value_threshold_minor`, `currency` and, if seven days is wrong for the site, `review_days`. There is no default threshold. Without it, every counted difference opens a case marked `missing_threshold`. One process has one threshold, for all its bindings.
+
 Set `IDENTITY_DATABASE_URL` to a dedicated `postgresql+psycopg` login with SELECT on public.site and public.principal and EXECUTE on public.scope_active(). Use a non-owner without superuser, role membership in the owner, or row-security bypass. Never reuse the migration account. The separately configured readiness probe does not supply this login.
 
 Provision the principal's exact issuer and subject, site, optional entity and expiring assignment before enabling a binding. One subject can have one binding per operator, site and entity combination. A null entity selects site-only data. Grant `capture` only to an approved matching assignment. The trusted file supplies the role and the database checks current assignment validity. The role is not dynamically synchronized from a relationship service. Revoke old assignments before changing roles, provision new assignments and bindings, then restart. Restarting discards all outstanding logins and sessions. Keep `local_demo` disabled outside the isolated test harness.

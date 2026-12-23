@@ -200,6 +200,9 @@ def main() -> None:
         issue_checks = (ROOT / "tests/components/issue/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        count_checks = (ROOT / "tests/components/counts/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -226,6 +229,8 @@ sessions = {{"__name__": "sessions_check"}}
 exec(compile({session_checks!r}, "sessions_postgres.py", "exec"), sessions)
 issue = {{"__name__": "issue_check"}}
 exec(compile({issue_checks!r}, "issue_postgres.py", "exec"), issue)
+counts = {{"__name__": "counts_check"}}
+exec(compile({count_checks!r}, "counts_postgres.py", "exec"), counts)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -304,10 +309,30 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0010"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='serial_use'::regclass").scalar_one()
+def ledger():
+    with admin.connect() as conn:
+        return conn.exec_driver_sql("SELECT count(*), sum(qty_signed) FROM stock_movement").one()
+moved = ledger()
+command.upgrade(cfg, "0011")
+command.downgrade(cfg, "0010")
+command.upgrade(cfg, "0011")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+counts["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0010")
+except Exception as error:
+    assert "Counts exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased accepted counts")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0011"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='count_snapshot'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
-print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         # Restore the finished journey elsewhere and compare every business row.
@@ -341,6 +366,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
             encoding="utf-8"
         )
+        count_http = (ROOT / "tests/components/counts/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         compose(
             "exec",
             "-T",
@@ -354,7 +382,9 @@ sessions = {{"__name__": "sessions_http"}}
 exec(compile({session_http!r}, "sessions_http.py", "exec"), sessions)
 issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
-sessions["main"](identity["login"], "scope_roster", issue["exercise"])
+counts = {{"__name__": "counts_http"}}
+exec(compile({count_http!r}, "counts_http.py", "exec"), counts)
+sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"])
 """,
         )
         for _ in range(2):

@@ -12,6 +12,7 @@ import jwt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.identity.access import Binding, PolicyUnavailable
+from app.stock.counts.rules import VariancePolicy
 
 
 class InvalidLogin(Exception):
@@ -26,6 +27,7 @@ class Settings(BaseModel):
     origin: str
     bindings: tuple[Binding, ...]
     local_demo: bool = False
+    variance: VariancePolicy | None = None
 
     @model_validator(mode="after")
     def check_deployment(self) -> "Settings":

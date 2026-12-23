@@ -13,6 +13,8 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
+from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
+from app.stock.counts.routes import count_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
 
@@ -36,6 +38,7 @@ def session_document() -> dict[str, Any]:
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
     described.include_router(session_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
+    described.include_router(count_router(access, unavailable, unavailable))
     return described.openapi()
 
 
@@ -44,7 +47,11 @@ def document() -> dict[str, Any]:
     sessions = session_document()
     doc["paths"] = {**doc["paths"], **sessions["paths"]}
     doc["x-planned-operations"] = []
-    doc["x-contract-versions"] = {"sessions": SESSIONS_VERSION, "stock": STOCK_VERSION}
+    doc["x-contract-versions"] = {
+        "sessions": SESSIONS_VERSION,
+        "stock": STOCK_VERSION,
+        "counts": COUNTS_VERSION,
+    }
     schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
     schemas["TenantScope"] = schemas["EventEnvelope"]["properties"]["scope"]
