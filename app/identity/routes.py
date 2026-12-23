@@ -38,6 +38,7 @@ from app.identity.proof import Evidence, issue_proof
 from app.identity.relationships import RelationshipPolicy
 from app.identity.scope import scoped_transaction
 from app.identity.sessions import Session, Sessions, StepUpRequest
+from app.reporting.digest.routes import digest_router
 from app.reporting.metrics.routes import metric_router
 from app.reporting.summary.routes import summary_router
 from app.roster.preview import PreviewError
@@ -107,6 +108,8 @@ PROFILE_ACTIONS = (
     "metrics.run",
     "metrics.read",
     "summary.read",
+    "digest.read",
+    "digest.make",
 )
 
 
@@ -192,6 +195,7 @@ def create_identity_app(
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
     app.include_router(summary_router(access, reader))
+    app.include_router(digest_router(access, reader, writer))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
     app.include_router(expense_router(access, reader, writer, settings.expenses))
 

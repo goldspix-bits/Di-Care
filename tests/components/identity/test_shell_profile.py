@@ -75,7 +75,7 @@ def test_profile_flags_follow_denied_action() -> None:
 
     def read(subject: str, current: Binding, action: str) -> str:
         if action == "roster.preview" or action.startswith(
-            ("finance.", "metrics.", "summary.")
+            ("finance.", "metrics.", "summary.", "digest.")
         ):
             raise PermissionError
         return "site"
@@ -136,4 +136,6 @@ def test_profile_flags_follow_denied_action() -> None:
             "metrics.run": False,
             "metrics.read": False,
             "summary.read": False,
+            "digest.read": False,
+            "digest.make": False,
         }

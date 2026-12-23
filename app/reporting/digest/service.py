@@ -1,0 +1,305 @@
+"""Freeze one week with what still waits, and give it to each manager once."""
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from hashlib import sha256
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import DBAPIError
+
+from app.centre.handover.service import missing_readings
+from app.followup.service import count_unassigned
+from app.identity.access import Access, Binding
+from app.identity.scope import scoped_transaction
+from app.jobs.service import LostLease, finish_job, take_job
+from app.reporting.digest.contracts import (
+    Digest,
+    DigestContent,
+    DigestEntry,
+    DigestList,
+    DigestResult,
+    Queue,
+    RevisionRequest,
+    SourceKind,
+    Workload,
+)
+from app.reporting.digest.text import describe_digest, judge
+from app.reporting.metrics.contracts import RunRequest
+from app.reporting.metrics.service import write_run
+from app.reporting.summary.pdf import render
+from app.reporting.summary.service import load_summary
+from app.sessions.lifecycle import Refused
+from app.sessions.service import run_command, to_receipt
+
+MAKE = "digest.make"
+_CALENDAR = text("""
+    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today
+    FROM public.site
+""")
+_QUEUE = text("""
+    SELECT ARRAY(SELECT DISTINCT h.loop_id FROM public.loop_hold h
+                 WHERE h.release_event_id IS NULL ORDER BY 1) AS held,
+           (SELECT count(*) FROM public.handover_task
+            WHERE closed_event_id IS NULL) AS tasks,
+           (SELECT count(*) FROM public.handover_task
+            WHERE closed_event_id IS NULL AND due_at < :now) AS late_tasks,
+           (SELECT count(*) FROM public.adjustment WHERE state = 'open') AS adjustments,
+           (SELECT count(*) FROM public.expense WHERE state = 'open') AS expenses,
+           (SELECT max(received_at) FROM public.asset_reading) AS readings,
+           (SELECT max(created_at) FROM public.comparison_case) AS billing
+""")
+_FOLLOW_UPS = text("""
+    SELECT count(*) AS open, count(*) FILTER (WHERE f.due_at < :now) AS late
+    FROM (SELECT DISTINCT ON (link_id) state, due_at FROM public.follow_up
+          ORDER BY link_id, revision DESC) f
+    WHERE f.state IN ('open', 'proposed')
+""")
+_ADD = text("""
+    INSERT INTO public.digest_revision
+        (operator_id, site_id, entity_id, id, week_start, revision, reason, content,
+         content_hash, freshness, actor_id)
+    VALUES (:operator, :site, :entity, :digest, :week, :revision, :reason, :content,
+            :hash, :freshness, :actor)
+""")
+_ADD_SOURCE = text("""
+    INSERT INTO public.digest_source
+        (operator_id, site_id, entity_id, digest_id, kind, last_recorded_at, stale)
+    VALUES (:operator, :site, :entity, :digest, :kind, :last, :stale)
+""")
+_DELIVER = text("""
+    INSERT INTO public.digest_delivery
+        (operator_id, site_id, entity_id, digest_id, recipient_id, actor_id)
+    SELECT :operator, :site, CAST(:entity AS uuid), :digest, person, :actor
+    FROM public.digest_recipients() person
+""")
+_READ = """
+    SELECT d.id AS digest_id, d.week_start, d.revision, d.reason, d.created_at,
+           d.freshness, d.content, d.content_hash, EXISTS (
+               SELECT FROM public.digest_revision n
+               WHERE (n.operator_id, n.site_id, n.entity_key, n.week_start)
+                     = (d.operator_id, d.site_id, d.entity_key, d.week_start)
+                 AND n.revision > d.revision) AS superseded
+    FROM public.digest_revision d
+"""
+# The policy of this table shows a person only their own rows.
+_MINE = """
+    JOIN public.digest_delivery i
+      ON (i.operator_id, i.site_id, i.entity_key, i.digest_id)
+         = (d.operator_id, d.site_id, d.entity_key, d.id)
+"""
+
+
+@dataclass(frozen=True)
+class Revised:
+    """`created` is false when an identical earlier command supplied the receipt."""
+
+    result: DigestResult
+    created: bool
+
+
+def _collect(conn: Connection, run_id: UUID) -> DigestContent:
+    summary = load_summary(conn, run_id)
+    assert summary is not None
+    now: datetime = conn.execute(_CALENDAR).one().now
+    loops = conn.scalars(text("SELECT DISTINCT loop_id FROM public.centre_station"))
+    row = conn.execute(_QUEUE, {"now": now}).one()
+    follow = conn.execute(_FOLLOW_UPS, {"now": now}).one()
+    seen = summary.run.sources
+    found: list[tuple[SourceKind, datetime | None]] = [
+        ("roster", seen.roster),
+        ("sessions", seen.sessions),
+        ("uses", seen.uses),
+        ("readings", row.readings),
+        ("billing", row.billing),
+    ]
+    sources = judge(found, now)
+    return DigestContent(
+        summary=summary,
+        queue=Queue(
+            as_of=now,
+            missing_readings=missing_readings(conn, sorted(loops)),
+            held_loops=tuple(row.held),
+            handover_tasks=Workload(open=row.tasks, past_due=row.late_tasks),
+            follow_ups=Workload(open=follow.open, past_due=follow.late),
+            unassigned_sessions=count_unassigned(conn),
+            stock_decisions=row.adjustments,
+            expense_decisions=row.expenses,
+        ),
+        sources=sources,
+        freshness="stale" if any(s.stale for s in sources) else "fresh",
+    )
+
+
+def _make(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    week: date,
+    at: datetime,
+    previous: int,
+    reason: str | None,
+) -> tuple[Any, bool]:
+    """The run, the digest and its deliveries are one transaction, or nothing."""
+    access.read(subject, binding, MAKE)
+    scope = binding.scope
+
+    def write(conn: Connection) -> None:
+        if week + timedelta(days=7) > conn.execute(_CALENDAR).one().today:
+            raise Refused(422, "week_not_over", ("week_start",))
+        write_run(conn, scope, key, RunRequest(occurred_at=at, week_start=week))
+        content = _collect(conn, key)
+        body = content.model_dump_json()
+        base = dict(
+            operator=scope.operator_id,
+            site=scope.site_id,
+            entity=scope.entity_id,
+            actor=scope.principal_id,
+            digest=key,
+        )
+        try:
+            conn.execute(
+                _ADD,
+                dict(
+                    **base,
+                    week=week,
+                    revision=previous + 1,
+                    reason=reason,
+                    content=body,
+                    hash=sha256(body.encode()).hexdigest(),
+                    freshness=content.freshness,
+                ),
+            )
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "DC070":
+                raise Refused(409, "stale_revision", retry="after_refresh") from exc
+            raise
+        for source in content.sources:
+            conn.execute(
+                _ADD_SOURCE,
+                dict(
+                    **base,
+                    kind=source.kind,
+                    last=source.last_recorded_at,
+                    stale=source.stale,
+                ),
+            )
+        conn.execute(_DELIVER, base)
+
+    return run_command(
+        access,
+        subject,
+        binding,
+        key,
+        "digest.made",
+        at,
+        {
+            "week_start": week.isoformat(),
+            "previous_revision": previous,
+            "reason": reason,
+        },
+        write,
+    )
+
+
+def run_monday(
+    access: Access, subject: str, binding: Binding, seconds: int = 120
+) -> UUID | None:
+    """Make the digest of the last complete week, unless it exists.
+
+    A worker calls this as often as it likes. None means that there was nothing to
+    do, or that another worker is doing it.
+    """
+    access.read(subject, binding, MAKE)
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        clock = conn.execute(_CALENDAR).one()
+    now: datetime = clock.now
+    today: date = clock.today
+    week = today - timedelta(days=today.weekday() + 7)
+    lease = take_job(access, subject, binding, f"digest:{week}", seconds)
+    if lease is None:
+        return None
+    key: UUID | None = uuid4()
+    assert key is not None
+    try:
+        _make(access, subject, binding, key, week, now, 0, None)
+    except Refused as error:
+        if error.code != "stale_revision":
+            raise
+        # An earlier worker saved it and stopped before it could say so.
+        key = None
+    try:
+        finish_job(access, subject, binding, lease, lambda conn: None)
+    except LostLease:
+        # The digest is saved once in any case. Another worker ends the job.
+        pass
+    return key
+
+
+def revise_digest(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    week_start: date,
+    request: RevisionRequest,
+) -> Revised:
+    """Make a week again, with the facts of now. The old revision stays."""
+    if week_start.weekday():
+        raise Refused(422, "invalid_week", ("week_start",))
+    receipt, created = _make(
+        access,
+        subject,
+        binding,
+        key,
+        week_start,
+        request.requested_at,
+        request.previous_revision,
+        request.reason,
+    )
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        row = conn.execute(text(_READ + " WHERE d.id = :id"), {"id": key}).one()
+    result = DigestResult(receipt=to_receipt(receipt), digest=_digest(row))
+    return Revised(result, created)
+
+
+def _digest(row: Any) -> Digest:
+    facts = dict(row._mapping)
+    content = DigestContent.model_validate_json(facts.pop("content"))
+    return Digest(**facts, content=content)
+
+
+def list_digests(access: Access, subject: str, binding: Binding) -> DigestList:
+    """The caller's inbox here, the newest first."""
+    access.read(subject, binding, "digest.read")
+    query = _READ + _MINE + " ORDER BY d.week_start DESC, d.revision DESC LIMIT 100"
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        rows = conn.execute(text(query)).all()
+    names = DigestEntry.model_fields
+    return DigestList(
+        digests=tuple(
+            DigestEntry(**{n: getattr(row, n) for n in names}) for row in rows
+        )
+    )
+
+
+def read_digest(
+    access: Access, subject: str, binding: Binding, digest_id: UUID
+) -> Digest:
+    """Only for a person who got it and still has the role."""
+    access.read(subject, binding, "digest.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        row = conn.execute(
+            text(_READ + _MINE + " WHERE d.id = :id"), {"id": digest_id}
+        ).one_or_none()
+    if row is None:
+        raise Refused(404, "not_found")
+    return _digest(row)
+
+
+def to_pdf(digest: Digest) -> bytes:
+    site = digest.content.summary.site_code
+    title = f"Monday digest {site}, week of {digest.week_start}"
+    return render(title, describe_digest(digest))

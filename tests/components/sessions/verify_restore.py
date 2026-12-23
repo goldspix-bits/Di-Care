@@ -78,6 +78,9 @@ for table in (
     "incident",
     "incident_booking",
     "follow_up",
+    "digest_revision",
+    "digest_source",
+    "digest_delivery",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

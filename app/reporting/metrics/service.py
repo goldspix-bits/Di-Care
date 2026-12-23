@@ -103,7 +103,7 @@ def run_week(
     access.read(subject, binding, "metrics.run")
 
     def write(conn: Connection) -> None:
-        _write_run(conn, binding.scope, key, request)
+        write_run(conn, binding.scope, key, request)
 
     receipt, created = run_command(
         access,
@@ -121,7 +121,8 @@ def run_week(
     return Computed(RunResult(receipt=to_receipt(receipt), run=run), created)
 
 
-def _write_run(conn: Connection, scope: Scope, key: UUID, request: RunRequest) -> None:
+def write_run(conn: Connection, scope: Scope, key: UUID, request: RunRequest) -> None:
+    """Inside the command `key`. The caller authorizes."""
     first = request.week_start
     last = first + timedelta(days=6)
     facts = conn.execute(_FACTS, {"first": first, "last": last}).one()

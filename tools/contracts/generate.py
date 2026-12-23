@@ -25,6 +25,8 @@ from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
 from app.followup.routes import followup_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.reporting.digest.contracts import CONTRACT_VERSION as DIGEST_VERSION
+from app.reporting.digest.routes import digest_router
 from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
 from app.reporting.metrics.routes import metric_router
 from app.reporting.summary.contracts import CONTRACT_VERSION as SUMMARY_VERSION
@@ -73,6 +75,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(decision_router(access, unavailable, unavailable))
     described.include_router(expense_router(access, unavailable, unavailable))
     described.include_router(followup_router(access, unavailable, unavailable))
+    described.include_router(digest_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -98,6 +101,7 @@ def document() -> dict[str, Any]:
         "decisions": DECISIONS_VERSION,
         "expenses": EXPENSES_VERSION,
         "followup": FOLLOWUP_VERSION,
+        "digests": DIGEST_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,

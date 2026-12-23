@@ -150,6 +150,8 @@ _ROLES = {
             "handover.close",
             "handover.read",
             "handover.record",
+            "digest.make",
+            "digest.read",
             "metrics.read",
             "metrics.run",
             "site.read",

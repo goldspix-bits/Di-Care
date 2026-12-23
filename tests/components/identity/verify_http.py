@@ -180,6 +180,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "metrics.run",
                 "metrics.read",
                 "summary.read",
+                "digest.read",
+                "digest.make",
             )
         }
         stale(old)
