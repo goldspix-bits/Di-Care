@@ -17,11 +17,16 @@ export type ShellViews = {
       commit: Operation;
       start: Operation;
       outcome: Operation;
+      csrf?: () => string;
     },
   ) => Dispose;
   mountScan: (
     root: HTMLElement,
-    operations: { submit: Operation; receipt: Operation },
+    operations: {
+      submit: Operation;
+      receipt: Operation;
+      csrf?: () => string;
+    },
   ) => Dispose;
 };
 let views: ShellViews | undefined;
@@ -240,7 +245,11 @@ async function workspace(context: Context): Promise<void> {
         `Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
       ),
     );
-    if (views && profile.actions["roster.preview"] === true) {
+    if (
+      views &&
+      (profile.actions["roster.preview"] === true ||
+        profile.actions["roster.read"] === true)
+    ) {
       const area = element("section", "");
       main.append(
         button("Roster", () => {
@@ -278,6 +287,7 @@ async function workspace(context: Context): Promise<void> {
             commit: unavailable,
             start: unavailable,
             outcome: unavailable,
+            csrf: () => (invalid() ? "" : viewCsrf),
           });
           dispose = () => {
             active = false;
