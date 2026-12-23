@@ -8,6 +8,11 @@ import {
 } from "./contract.js";
 import type { RosterOperations, SessionView, StationView } from "./types.ts";
 
+export function localDate(at: Date): string {
+  const part = (value: number): string => String(value).padStart(2, "0");
+  return `${at.getFullYear()}-${part(at.getMonth() + 1)}-${part(at.getDate())}`;
+}
+
 export type RejectedLineGroup = {
   line: number;
   errors: RowError[];
@@ -226,6 +231,7 @@ type RosterState = {
   lastGoodImport: LastImport | null;
   preview: Preview | null;
   previewCsv: string | null;
+  previewDate: string | null;
   previewFileName: string | null;
   previewError: string | null;
   counts: Record<string, number>;
@@ -263,14 +269,14 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
 
-  const initialDate =
-    operations.initialServiceDate ?? new Date().toISOString().slice(0, 10);
+  const initialDate = operations.initialServiceDate ?? localDate(new Date());
 
   const state: RosterState = {
     serviceDate: initialDate,
     lastGoodImport: operations.initialLastImport ?? null,
     preview: null,
     previewCsv: null,
+    previewDate: null,
     previewFileName: null,
     previewError: null,
     counts: {},
@@ -329,12 +335,20 @@ export function mountRoster(
     else state.sessions.push(updated);
   }
 
-  function selectSession(sessionId: string, restoreFocus = false): void {
-    if (disposed) return;
-    actionSeq += 1;
+  // Everything the previous patient's card held must go with it.
+  function changeSelection(sessionId: string | null): void {
     state.selectedSessionId = sessionId;
     state.confirmedPatient = false;
-    state.pendingCommand = null;
+    state.finishOutcome = "completed";
+    state.finishReason = "";
+    state.undeliveredOutcome = "cancelled";
+    state.undeliveredReason = "";
+    if (state.pendingCommand?.kind !== "commit") state.pendingCommand = null;
+  }
+
+  function selectSession(sessionId: string, restoreFocus = false): void {
+    if (disposed || state.busyAction || state.busyCommit) return;
+    changeSelection(sessionId);
     state.actionError = null;
     state.actionErrorRetry = null;
     state.actionNotice = null;
@@ -387,11 +401,8 @@ export function mountRoster(
       state.busyLoad = false;
       state.counts = counts;
       state.sessions = sessions;
-      if (
-        sessions.length > 0 &&
-        !sessions.some((s) => s.session_id === state.selectedSessionId)
-      ) {
-        state.selectedSessionId = sessions[0].session_id;
+      if (!sessions.some((s) => s.session_id === state.selectedSessionId)) {
+        changeSelection(sessions[0]?.session_id ?? null);
       }
       render();
     } catch (err) {
@@ -410,6 +421,9 @@ export function mountRoster(
     state.busyPreview = true;
     state.previewFileName = fileName;
     state.previewCsv = content;
+    state.previewDate = null;
+    state.preview = null;
+    if (state.pendingCommand?.kind === "commit") state.pendingCommand = null;
     state.previewError = null;
     state.actionError = null;
     state.actionNotice = null;
@@ -421,7 +435,7 @@ export function mountRoster(
       state.preview = result.preview;
       state.lastGoodImport = result.last_good_import;
       if (result.preview.accepted.length > 0) {
-        state.serviceDate = result.preview.accepted[0].service_date;
+        state.previewDate = result.preview.accepted[0].service_date;
       }
       render();
     } catch (err) {
@@ -438,6 +452,7 @@ export function mountRoster(
       disposed ||
       !state.preview ||
       !state.previewCsv ||
+      !state.previewDate ||
       state.preview.accepted.length === 0
     ) {
       return;
@@ -456,7 +471,7 @@ export function mountRoster(
 
     try {
       const res = await operations.commit({
-        source_date: state.serviceDate,
+        source_date: state.previewDate,
         occurred_at: pending.occurredAt,
         key: pending.key,
         checksum: state.preview.checksum,
@@ -471,6 +486,7 @@ export function mountRoster(
         received_at: res.batch.received_at,
         checksum: res.batch.checksum,
       };
+      if (state.previewDate) state.serviceDate = state.previewDate;
       state.actionNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).`;
       await refreshAll();
     } catch (err) {
@@ -701,6 +717,7 @@ export function mountRoster(
     fileInput.type = "file";
     fileInput.accept = ".csv,text/csv";
     fileInput.setAttribute("data-roster-file", "true");
+    fileInput.disabled = state.busyCommit;
     fileInput.addEventListener(
       "change",
       async () => {
@@ -716,6 +733,7 @@ export function mountRoster(
     const replaceBtn = el("button", "dc-btn", "Replace CSV file");
     replaceBtn.type = "button";
     replaceBtn.setAttribute("data-roster-replace", "true");
+    replaceBtn.disabled = state.busyCommit;
     replaceBtn.addEventListener(
       "click",
       () => {
@@ -822,6 +840,7 @@ export function mountRoster(
     dateInput.type = "date";
     dateInput.value = state.serviceDate;
     dateInput.setAttribute("data-roster-date", "true");
+    dateInput.disabled = state.busyAction || state.busyCommit;
     dateInput.addEventListener(
       "change",
       () => {
@@ -840,7 +859,8 @@ export function mountRoster(
     );
     refreshBtn.type = "button";
     refreshBtn.setAttribute("data-roster-refresh", "true");
-    refreshBtn.disabled = state.busyLoad;
+    refreshBtn.disabled =
+      state.busyLoad || state.busyAction || state.busyCommit;
     refreshBtn.addEventListener("click", () => void refreshAll(), { signal });
     filterRow.appendChild(refreshBtn);
     card.appendChild(filterRow);
