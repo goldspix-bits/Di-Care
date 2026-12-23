@@ -9,6 +9,12 @@ let contexts: Context[] = [];
 let expiryTimer: number | undefined;
 type Dispose = () => void;
 type Operation = (...args: never[]) => Promise<unknown>;
+export type SelectedSession = {
+  session_id: string;
+  version: number;
+  service_date: string;
+  label: string;
+};
 export type ShellViews = {
   mountRoster: (
     root: HTMLElement,
@@ -18,6 +24,8 @@ export type ShellViews = {
       start: Operation;
       outcome: Operation;
       csrf?: () => string;
+      selected?: SelectedSession;
+      openScan?: (session: SelectedSession) => void;
     },
   ) => Dispose;
   mountScan: (
@@ -26,6 +34,8 @@ export type ShellViews = {
       submit: Operation;
       receipt: Operation;
       csrf?: () => string;
+      sessionId?: string;
+      sessionVersion?: number;
     },
   ) => Dispose;
 };
@@ -251,59 +261,90 @@ async function workspace(context: Context): Promise<void> {
         profile.actions["roster.read"] === true)
     ) {
       const area = element("section", "");
-      main.append(
-        button("Roster", () => {
-          dispose?.();
-          area.replaceChildren();
-          const viewGeneration = generation;
-          const viewController = new AbortController();
-          const viewCsrf = csrf;
-          let active = true;
-          const invalid = (): boolean =>
-            !active || viewGeneration !== generation;
-          const disposed = (): DOMException =>
-            new DOMException("View disposed", "AbortError");
-          const unavailable = async (): Promise<never> => {
-            throw new Error("Operation unavailable");
-          };
-          const unmount = views!.mountRoster(area, {
-            preview: async (csv) => {
+      const openRoster = (selected?: SelectedSession): void => {
+        dispose?.();
+        area.replaceChildren();
+        const viewGeneration = generation;
+        const viewController = new AbortController();
+        const viewCsrf = csrf;
+        let active = true;
+        const invalid = (): boolean => !active || viewGeneration !== generation;
+        const disposed = (): DOMException =>
+          new DOMException("View disposed", "AbortError");
+        const unavailable = async (): Promise<never> => {
+          throw new Error("Operation unavailable");
+        };
+        const unmount = views!.mountRoster(area, {
+          preview: async (csv) => {
+            if (invalid()) throw disposed();
+            try {
+              const result = await apiPost<unknown>(
+                "/api/v1/rosters/preview",
+                viewCsrf,
+                csv,
+                "text/csv",
+                viewController.signal,
+              );
               if (invalid()) throw disposed();
-              try {
-                const result = await apiPost<unknown>(
-                  "/api/v1/rosters/preview",
-                  viewCsrf,
-                  csv,
-                  "text/csv",
-                  viewController.signal,
-                );
-                if (invalid()) throw disposed();
-                return result;
-              } catch (error) {
-                if (invalid()) throw disposed();
-                throw error;
-              }
-            },
-            commit: unavailable,
-            start: unavailable,
-            outcome: unavailable,
-            csrf: () => (invalid() ? "" : viewCsrf),
-          });
-          dispose = () => {
-            active = false;
-            viewController.abort();
-            unmount();
-          };
-        }),
+              return result;
+            } catch (error) {
+              if (invalid()) throw disposed();
+              throw error;
+            }
+          },
+          commit: unavailable,
+          start: unavailable,
+          outcome: unavailable,
+          csrf: () => (invalid() ? "" : viewCsrf),
+          selected,
+          openScan:
+            profile.actions["session.record_use"] === true
+              ? (session) => {
+                  if (!invalid()) openScan(session);
+                }
+              : undefined,
+        });
+        dispose = () => {
+          active = false;
+          viewController.abort();
+          unmount();
+        };
+      };
+      const openScan = (session: SelectedSession): void => {
+        dispose?.();
+        const viewGeneration = generation;
+        const viewCsrf = csrf;
+        let active = true;
+        const unavailable = async (): Promise<never> => {
+          throw new Error("Operation unavailable");
+        };
+        const title = element("h2", `Scan for ${session.label}`);
+        title.tabIndex = -1;
+        const view = element("div", "");
+        area.replaceChildren(
+          button("Back to roster", () => openRoster(session)),
+          title,
+          view,
+        );
+        const unmount = views!.mountScan(view, {
+          submit: unavailable,
+          receipt: unavailable,
+          csrf: () => (active && viewGeneration === generation ? viewCsrf : ""),
+          sessionId: session.session_id,
+          sessionVersion: session.version,
+        });
+        dispose = () => {
+          active = false;
+          unmount();
+        };
+        title.focus();
+      };
+      main.append(
+        button("Roster", () => openRoster()),
         area,
       );
     }
-    main.append(
-      element(
-        "p",
-        "Your site is selected. Chairside views will appear here when available.",
-      ),
-    );
+    main.append(element("p", "Your site is selected."));
     main.append(
       button("Change site", selectScreen),
       button("Switch user", login),
