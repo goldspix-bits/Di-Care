@@ -25,6 +25,8 @@ from app.reporting.summary.contracts import CONTRACT_VERSION as SUMMARY_VERSION
 from app.reporting.summary.routes import summary_router
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
+from app.stock.availability.contracts import CONTRACT_VERSION as AVAILABILITY_VERSION
+from app.stock.availability.routes import availability_router
 from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
 from app.stock.counts.routes import count_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
@@ -52,6 +54,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(loop_router(access, unavailable))
     described.include_router(reading_router(access, unavailable, unavailable))
     described.include_router(outage_router(access, unavailable, unavailable))
+    described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -70,6 +73,7 @@ def document() -> dict[str, Any]:
         "loops": LOOPS_VERSION,
         "readings": READINGS_VERSION,
         "outages": OUTAGES_VERSION,
+        "availability": AVAILABILITY_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,

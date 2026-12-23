@@ -225,6 +225,9 @@ def main() -> None:
         reading_checks = (
             ROOT / "tests/components/readings/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        stock_checks = (
+            ROOT / "tests/components/availability/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -263,6 +266,8 @@ hold = {{"__name__": "hold_check"}}
 exec(compile({hold_checks!r}, "hold_postgres.py", "exec"), hold)
 readings = {{"__name__": "reading_check"}}
 exec(compile({reading_checks!r}, "reading_postgres.py", "exec"), readings)
+stock = {{"__name__": "stock_check"}}
+exec(compile({stock_checks!r}, "stock_postgres.py", "exec"), stock)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -453,6 +458,23 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0016"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='release_evidence'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0017")
+command.downgrade(cfg, "0016")
+command.upgrade(cfg, "0017")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+stock["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0016")
+except Exception as error:
+    assert "Stock was reserved, held or moved" in str(error), error
+else:
+    raise AssertionError("Downgrade erased reservations, holds and transfers")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0017"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='transfer_leg'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
@@ -490,6 +512,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         hold_http = (ROOT / "tests/components/hold/verify_http.py").read_text(
             encoding="utf-8"
         )
+        stock_http = (ROOT / "tests/components/availability/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
             encoding="utf-8"
         )
@@ -518,6 +543,8 @@ sessions = {{"__name__": "sessions_http"}}
 exec(compile({session_http!r}, "sessions_http.py", "exec"), sessions)
 holds = {{"__name__": "hold_http"}}
 exec(compile({hold_http!r}, "hold_http.py", "exec"), holds)
+stock = {{"__name__": "stock_http"}}
+exec(compile({stock_http!r}, "stock_http.py", "exec"), stock)
 issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
 counts = {{"__name__": "counts_http"}}
@@ -528,7 +555,7 @@ metrics = {{"__name__": "metric_http"}}
 exec(compile({metric_http!r}, "metric_http.py", "exec"), metrics)
 comparison = {{"__name__": "comparison_http"}}
 exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
-sessions["main"](identity["login"], "scope_roster", holds["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
+sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
 """,
         )
         # Work one whole shift on a database that no other proof has touched.
