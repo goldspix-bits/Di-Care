@@ -54,6 +54,14 @@ _OPEN = f"""
     SELECT f.*, b.incident_id, b.booking_id FROM ({_LAST}) f
     JOIN public.incident_booking b ON b.id = f.link_id
 """
+# Lost sessions, unless somebody follows them or settled them after the loss.
+_UNASSIGNED = f""" WHERE s.state IN ('missed', 'shortened', 'cancelled') AND NOT EXISTS (
+                    SELECT FROM ({_OPEN}) f
+                    WHERE f.booking_id = s.booking_id AND (
+                        f.state IN ('open', 'proposed') OR f.created_at >= (
+                            SELECT max(e.created_at) FROM public.session_event e
+                            WHERE e.session_id = s.id)))
+"""
 _ADD_INCIDENT = text("""
     INSERT INTO public.incident
         (operator_id, site_id, entity_id, id, task_id, reason, actor_id)
@@ -404,6 +412,12 @@ def resolve_follow_up(
     )
 
 
+def count_unassigned(conn: Connection) -> int:
+    """On the caller's scoped transaction. The caller authorizes."""
+    query = f"SELECT count(*) FROM ({_SESSION}{_UNASSIGNED}) lost"
+    return conn.execute(text(query)).scalar_one()
+
+
 def read_follow_ups(access: Access, subject: str, binding: Binding) -> FollowUpList:
     """Everything that is unresolved, and what nobody took care of yet."""
     access.read(subject, binding, "followup.read")
@@ -419,13 +433,7 @@ def read_follow_ups(access: Access, subject: str, binding: Binding) -> FollowUpL
         ).all()
         lost = _sessions(
             conn,
-            f""" WHERE s.state IN ('missed', 'shortened', 'cancelled') AND NOT EXISTS (
-                    SELECT FROM ({_OPEN}) f
-                    WHERE f.booking_id = s.booking_id AND (
-                        f.state IN ('open', 'proposed') OR f.created_at >= (
-                            SELECT max(e.created_at) FROM public.session_event e
-                            WHERE e.session_id = s.id)))
-                ORDER BY service_date DESC, s.id LIMIT :most""",
+            _UNASSIGNED + " ORDER BY service_date DESC, s.id LIMIT :most",
             most=LIMIT + 1,
         )
         return FollowUpList(

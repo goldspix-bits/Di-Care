@@ -1,0 +1,87 @@
+"""Wire contract for the weekly digest, version 1."""
+
+from datetime import date, datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field
+
+from app.centre.handover.contracts import MissingReading
+from app.reporting.summary.contracts import Summary
+from app.sessions.contracts import CommandReceipt, Model, Reason
+
+CONTRACT_VERSION = "1.0.0"
+
+SourceKind = Literal["roster", "sessions", "uses", "readings", "billing"]
+Freshness = Literal["fresh", "stale"]
+
+
+class Source(Model):
+    """`last_recorded_at` is null if the source never recorded anything here."""
+
+    kind: SourceKind
+    last_recorded_at: datetime | None
+    stale: bool
+
+
+class Workload(Model):
+    open: int
+    past_due: int
+
+
+class Queue(Model):
+    """What waited for somebody when the digest was made, from any week."""
+
+    as_of: datetime
+    missing_readings: tuple[MissingReading, ...]
+    held_loops: tuple[UUID, ...]
+    handover_tasks: Workload
+    follow_ups: Workload
+    unassigned_sessions: int
+    stock_decisions: int
+    expense_decisions: int
+
+
+class DigestContent(Model):
+    """Frozen. `freshness` is stale if any source is."""
+
+    summary: Summary
+    queue: Queue
+    sources: tuple[Source, ...]
+    freshness: Freshness
+
+
+class DigestEntry(Model):
+    """`superseded` means that a later revision of the same week exists."""
+
+    digest_id: UUID
+    week_start: date
+    revision: int
+    reason: str | None
+    created_at: datetime
+    freshness: Freshness
+    superseded: bool
+
+
+class Digest(DigestEntry):
+    """`content_hash` is the SHA-256 of the content. The PDF prints the same value."""
+
+    content_hash: str
+    content: DigestContent
+
+
+class DigestList(Model):
+    digests: tuple[DigestEntry, ...]
+
+
+class RevisionRequest(Model):
+    """`previous_revision` is the last one that the person saw, or 0."""
+
+    requested_at: AwareDatetime
+    previous_revision: Annotated[int, Field(strict=True, ge=0, lt=2**31)]
+    reason: Reason
+
+
+class DigestResult(Model):
+    receipt: CommandReceipt
+    digest: Digest

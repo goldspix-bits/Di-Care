@@ -1649,6 +1649,202 @@
         "title": "DeviceResult",
         "type": "object"
       },
+      "Digest": {
+        "additionalProperties": false,
+        "description": "`content_hash` is the SHA-256 of the content. The PDF prints the same value.",
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/DigestContent"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest_id": {
+            "format": "uuid",
+            "title": "Digest Id",
+            "type": "string"
+          },
+          "freshness": {
+            "enum": [
+              "fresh",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "superseded": {
+            "title": "Superseded",
+            "type": "boolean"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest_id",
+          "week_start",
+          "revision",
+          "reason",
+          "created_at",
+          "freshness",
+          "superseded",
+          "content_hash",
+          "content"
+        ],
+        "title": "Digest",
+        "type": "object"
+      },
+      "DigestContent": {
+        "additionalProperties": false,
+        "description": "Frozen. `freshness` is stale if any source is.",
+        "properties": {
+          "freshness": {
+            "enum": [
+              "fresh",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/Queue"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          }
+        },
+        "required": [
+          "summary",
+          "queue",
+          "sources",
+          "freshness"
+        ],
+        "title": "DigestContent",
+        "type": "object"
+      },
+      "DigestEntry": {
+        "additionalProperties": false,
+        "description": "`superseded` means that a later revision of the same week exists.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest_id": {
+            "format": "uuid",
+            "title": "Digest Id",
+            "type": "string"
+          },
+          "freshness": {
+            "enum": [
+              "fresh",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "superseded": {
+            "title": "Superseded",
+            "type": "boolean"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest_id",
+          "week_start",
+          "revision",
+          "reason",
+          "created_at",
+          "freshness",
+          "superseded"
+        ],
+        "title": "DigestEntry",
+        "type": "object"
+      },
+      "DigestList": {
+        "additionalProperties": false,
+        "properties": {
+          "digests": {
+            "items": {
+              "$ref": "#/components/schemas/DigestEntry"
+            },
+            "title": "Digests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "digests"
+        ],
+        "title": "DigestList",
+        "type": "object"
+      },
+      "DigestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "$ref": "#/components/schemas/Digest"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "digest"
+        ],
+        "title": "DigestResult",
+        "type": "object"
+      },
       "Disposition": {
         "additionalProperties": false,
         "description": "`status` is review while any reason remains.",
@@ -4258,6 +4454,62 @@
         "title": "QuarantinedEvent",
         "type": "object"
       },
+      "Queue": {
+        "additionalProperties": false,
+        "description": "What waited for somebody when the digest was made, from any week.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "expense_decisions": {
+            "title": "Expense Decisions",
+            "type": "integer"
+          },
+          "follow_ups": {
+            "$ref": "#/components/schemas/Workload"
+          },
+          "handover_tasks": {
+            "$ref": "#/components/schemas/Workload"
+          },
+          "held_loops": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Held Loops",
+            "type": "array"
+          },
+          "missing_readings": {
+            "items": {
+              "$ref": "#/components/schemas/MissingReading"
+            },
+            "title": "Missing Readings",
+            "type": "array"
+          },
+          "stock_decisions": {
+            "title": "Stock Decisions",
+            "type": "integer"
+          },
+          "unassigned_sessions": {
+            "title": "Unassigned Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of",
+          "missing_readings",
+          "held_loops",
+          "handover_tasks",
+          "follow_ups",
+          "unassigned_sessions",
+          "stock_decisions",
+          "expense_decisions"
+        ],
+        "title": "Queue",
+        "type": "object"
+      },
       "ReadingEvent": {
         "additionalProperties": false,
         "properties": {
@@ -4907,6 +5159,35 @@
         "title": "ReviewPage",
         "type": "object"
       },
+      "RevisionRequest": {
+        "additionalProperties": false,
+        "description": "`previous_revision` is the last one that the person saw, or 0.",
+        "properties": {
+          "previous_revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 0.0,
+            "title": "Previous Revision",
+            "type": "integer"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at",
+          "previous_revision",
+          "reason"
+        ],
+        "title": "RevisionRequest",
+        "type": "object"
+      },
       "RevokeRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5455,6 +5736,46 @@
           "tasks"
         ],
         "title": "ShiftReadiness",
+        "type": "object"
+      },
+      "Source": {
+        "additionalProperties": false,
+        "description": "`last_recorded_at` is null if the source never recorded anything here.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "roster",
+              "sessions",
+              "uses",
+              "readings",
+              "billing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recorded At"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "last_recorded_at",
+          "stale"
+        ],
+        "title": "Source",
         "type": "object"
       },
       "StaffCount": {
@@ -6589,6 +6910,25 @@
         ],
         "title": "Watermarks",
         "type": "object"
+      },
+      "Workload": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "past_due": {
+            "title": "Past Due",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "past_due"
+        ],
+        "title": "Workload",
+        "type": "object"
       }
     }
   },
@@ -7543,6 +7883,255 @@
         "summary": "Sync",
         "tags": [
           "sync"
+        ]
+      }
+    },
+    "/api/v1/digests": {
+      "get": {
+        "operationId": "listDigests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Digests",
+        "tags": [
+          "digests"
+        ]
+      }
+    },
+    "/api/v1/digests/weeks/{week_start}/revisions": {
+      "post": {
+        "operationId": "reviseDigest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "week_start",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Week Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Revise",
+        "tags": [
+          "digests"
+        ]
+      }
+    },
+    "/api/v1/digests/{digest_id}": {
+      "get": {
+        "operationId": "readDigest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Digest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Digest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Digest",
+        "tags": [
+          "digests"
+        ]
+      }
+    },
+    "/api/v1/digests/{digest_id}/pdf": {
+      "get": {
+        "operationId": "readDigestPdf",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Digest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The same digest as a document"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Document",
+        "tags": [
+          "digests"
         ]
       }
     },
@@ -11487,6 +12076,7 @@
     "conflicts": "1.0.0",
     "counts": "1.0.0",
     "decisions": "1.0.0",
+    "digests": "1.0.0",
     "expenses": "1.0.0",
     "followup": "1.0.0",
     "handover": "1.0.0",

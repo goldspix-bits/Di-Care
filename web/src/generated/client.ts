@@ -223,6 +223,34 @@ export type DeviceEvent = {
 };
 export type DeviceRequest = { occurred_at: string; key_ref: string };
 export type DeviceResult = { receipt: CommandReceipt; device_id: string };
+export type Digest = {
+  digest_id: string;
+  week_start: string;
+  revision: number;
+  reason: string | null;
+  created_at: string;
+  freshness: "fresh" | "stale";
+  superseded: boolean;
+  content_hash: string;
+  content: DigestContent;
+};
+export type DigestContent = {
+  summary: Summary;
+  queue: Queue;
+  sources: Array<Source>;
+  freshness: "fresh" | "stale";
+};
+export type DigestEntry = {
+  digest_id: string;
+  week_start: string;
+  revision: number;
+  reason: string | null;
+  created_at: string;
+  freshness: "fresh" | "stale";
+  superseded: boolean;
+};
+export type DigestList = { digests: Array<DigestEntry> };
+export type DigestResult = { receipt: CommandReceipt; digest: Digest };
 export type Disposition = {
   revision: number;
   status: "review" | "confirmed";
@@ -594,6 +622,16 @@ export type QuarantinedEvent = {
   received_at: string;
   reason: string;
 };
+export type Queue = {
+  as_of: string;
+  missing_readings: Array<MissingReading>;
+  held_loops: Array<string>;
+  handover_tasks: Workload;
+  follow_ups: Workload;
+  unassigned_sessions: number;
+  stock_decisions: number;
+  expense_decisions: number;
+};
 export type ReadingEvent = { kind: "reading"; request: ReadingRequest };
 export type ReadingRequest = {
   meter_id: string;
@@ -696,6 +734,11 @@ export type ReviewPage = {
   reviews: Array<Review>;
   next_cursor: string | null;
 };
+export type RevisionRequest = {
+  requested_at: string;
+  previous_revision: number;
+  reason: string;
+};
 export type RevokeRequest = { occurred_at: string; reason: string };
 export type RosterPage = {
   service_date: string;
@@ -772,6 +815,11 @@ export type ShiftReadiness = {
     | "readings_missing"
   >;
   tasks: Array<Task>;
+};
+export type Source = {
+  kind: "roster" | "sessions" | "uses" | "readings" | "billing";
+  last_recorded_at: string | null;
+  stale: boolean;
 };
 export type StaffCount = { present: number; needed: number };
 export type StartRequest = {
@@ -937,6 +985,7 @@ export type Watermarks = {
   sessions: string | null;
   uses: string | null;
 };
+export type Workload = { open: number; past_due: number };
 export function openOutage(input: {
   asset_id: string;
   key: string;
@@ -1103,6 +1152,45 @@ export function syncDevice(input: {
     "application/json",
     input.signal,
     {},
+  );
+}
+export function listDigests(input: {
+  signal?: AbortSignal;
+}): Promise<DigestList> {
+  return apiGet<DigestList>(`/api/v1/digests`, input.signal);
+}
+export function reviseDigest(input: {
+  week_start: string;
+  key: string;
+  csrf: string;
+  body: RevisionRequest;
+  signal?: AbortSignal;
+}): Promise<DigestResult> {
+  return apiPost<DigestResult>(
+    `/api/v1/digests/weeks/${encodeURIComponent(input.week_start)}/revisions`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readDigest(input: {
+  digest_id: string;
+  signal?: AbortSignal;
+}): Promise<Digest> {
+  return apiGet<Digest>(
+    `/api/v1/digests/${encodeURIComponent(input.digest_id)}`,
+    input.signal,
+  );
+}
+export function readDigestPdf(input: {
+  digest_id: string;
+  signal?: AbortSignal;
+}): Promise<Blob> {
+  return apiBlob(
+    `/api/v1/digests/${encodeURIComponent(input.digest_id)}/pdf`,
+    input.signal,
   );
 }
 export function readDisputes(input: {

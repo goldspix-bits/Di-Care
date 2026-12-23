@@ -198,19 +198,23 @@ def _describe_billing(billing: Billing) -> list[Line]:
     return lines
 
 
+def moment(value: datetime | None, timezone: str) -> str:
+    if value is None:
+        return "nothing recorded"
+    local = value.astimezone(ZoneInfo(timezone))
+    return f"{_day(local.date())}, {local:%H:%M} ({timezone})"
+
+
 def describe(summary: Summary) -> list[Line]:
     run, zone = summary.run, ZoneInfo(summary.timezone)
 
-    def moment(value: datetime | None) -> str:
-        if value is None:
-            return "nothing recorded"
-        local = value.astimezone(zone)
-        return f"{_day(local.date())}, {local:%H:%M} ({summary.timezone})"
+    def when(value: datetime | None) -> str:
+        return moment(value, summary.timezone)
 
     lines = [
         Line(f"Centre summary {summary.site_code}", "title"),
         Line(f"Week: {_day(run.week_start)} to {_day(run.week_end)}"),
-        Line(f"Facts up to: {moment(run.cutoff)}"),
+        Line(f"Facts up to: {when(run.cutoff)}"),
     ]
     if not run.week_complete:
         lines.append(Line("The week was not over at that time. Figures may change."))
@@ -256,10 +260,10 @@ def describe(summary: Summary) -> list[Line]:
         Line("Sources", "heading"),
         Line(f"Metric run {run.run_id}, definition {run.definition_version}"),
         Line(f"Cutoff in UTC: {run.cutoff.astimezone(UTC).isoformat()}"),
-        Line(f"Roster: {moment(run.sources.roster)}"),
-        Line(f"Sessions: {moment(run.sources.sessions)}"),
-        Line(f"Uses: {moment(run.sources.uses)}"),
-        Line(f"Billing comparisons: {moment(summary.billing.last_compared)}"),
+        Line(f"Roster: {when(run.sources.roster)}"),
+        Line(f"Sessions: {when(run.sources.sessions)}"),
+        Line(f"Uses: {when(run.sources.uses)}"),
+        Line(f"Billing comparisons: {when(summary.billing.last_compared)}"),
         Line(f"SHA-256 {digest(summary)}"),
     ]
     return lines

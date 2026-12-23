@@ -135,6 +135,16 @@ class Closed:
     created: bool
 
 
+def missing_readings(
+    conn: Connection, loop_ids: Sequence[UUID]
+) -> tuple[MissingReading, ...]:
+    """Checks without a current reading, on the caller's scoped transaction."""
+    return tuple(
+        MissingReading(loop_id=row.loop_id, kind=row.kind)
+        for row in conn.execute(_MISSING, {"loops": list(loop_ids)})
+    )
+
+
 def _look(
     conn: Connection,
     day: date,
@@ -169,10 +179,7 @@ def _look(
                 readiness=combine(state.readiness(now), blocked.get(loop_id)),
             )
         )
-    missing = tuple(
-        MissingReading(loop_id=row.loop_id, kind=row.kind)
-        for row in conn.execute(_MISSING, {"loops": loop_ids})
-    )
+    missing = missing_readings(conn, loop_ids)
     recipe: dict[UUID, Decimal] = {}
     if recipe_id is not None:
         rows = conn.execute(_RECIPE, {"recipe": recipe_id}).all()
