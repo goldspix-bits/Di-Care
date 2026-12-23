@@ -1,0 +1,73 @@
+import type {
+  CommandReceipt,
+  CommitResult,
+  FinishRequest,
+  RosterPage,
+  SessionResult,
+  SessionView,
+  StartRequest,
+  StationList,
+  StationView,
+  UndeliveredRequest,
+} from "../generated/client.ts";
+import type { LastImport, ScopedPreview } from "./contract.ts";
+
+export type {
+  CommandReceipt,
+  CommitResult,
+  FinishRequest,
+  LastImport,
+  RosterPage,
+  ScopedPreview,
+  SessionResult,
+  SessionView,
+  StartRequest,
+  StationList,
+  StationView,
+  UndeliveredRequest,
+};
+
+export type RosterOperations = {
+  preview: (input: {
+    fileName: string;
+    content: string;
+  }) => Promise<ScopedPreview>;
+  commit: (input: {
+    source_date: string;
+    occurred_at: string;
+    key: string;
+    checksum: string;
+    body: string;
+  }) => Promise<CommitResult>;
+  readRoster: (input: {
+    service_date: string;
+    cursor?: string | null;
+    limit?: number;
+  }) => Promise<RosterPage>;
+  readStations: () => Promise<StationList>;
+  start: (input: {
+    session_id: string;
+    key: string;
+    version: number;
+    body: StartRequest;
+  }) => Promise<SessionResult>;
+  finish: (input: {
+    session_id: string;
+    key: string;
+    version: number;
+    body: FinishRequest;
+  }) => Promise<SessionResult>;
+  closeUndelivered: (input: {
+    booking_id: string;
+    key: string;
+    version: number;
+    body: UndeliveredRequest;
+  }) => Promise<SessionResult>;
+  readReceipt: (input: { key: string }) => Promise<CommandReceipt>;
+  createIdempotencyKey?: () => string;
+  now?: () => string;
+  initialServiceDate?: string;
+  initialSessionId?: string;
+  openScan?: (session: SessionView) => void;
+  initialLastImport?: LastImport | null;
+};
