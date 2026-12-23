@@ -1,3 +1,4 @@
+import { keepFocus } from "../shell/focus.js";
 import {
   formatStockError,
   isByoComplete,
@@ -172,6 +173,7 @@ export function mountScan(
   const doc = root.ownerDocument;
   const controller = new AbortController();
   const { signal } = controller;
+  const focusKept = keepFocus(root);
   const nextKey = operations.createIdempotencyKey ?? defaultKeyGen();
   const nowIso = operations.now ?? (() => new Date().toISOString());
 
@@ -937,12 +939,12 @@ export function mountScan(
     grid.appendChild(buildCaptureCard());
     grid.appendChild(buildReceiptCard());
     shell.appendChild(grid);
-    root.replaceChildren(style, shell);
     // What is being recorded must stay as sent until the answer is known.
     if (state.busy)
       for (const tag of ["input", "select", "button"] as const)
-        for (const node of Array.from(root.querySelectorAll(tag)))
+        for (const node of Array.from(shell.querySelectorAll(tag)))
           node.disabled = true;
+    focusKept(() => root.replaceChildren(style, shell));
   }
 
   render();
