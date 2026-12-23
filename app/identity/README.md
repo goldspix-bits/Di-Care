@@ -66,7 +66,7 @@ A role then counts only if the fixed role allows the action, the service confirm
 
 ## Second factor
 
-A privileged command will need a proof that its person has just signed in with a second factor, for that action and that object. Set `"step_up": {"acr": "mfa"}` to the value your provider puts in the `acr` claim for such a login. The provider must also send `auth_time`. Do not let people enrol a second factor with their password alone.
+A privileged command will need a proof that its person has just signed in with a second factor, for that action and that object. Set `"step_up": {"acr": "mfa"}` to the value your provider puts in the `acr` claim for such a login. The provider must also send `auth_time`. Do not let people enrol a second factor with their password alone. In Keycloak, keep the cookie step at the top of the login flow. Without it, one person cannot take over a shared browser from another. The demo realm in `tools/seed` shows a complete flow.
 
 1. POST `{"action": "loop.release", "object_ref": "loop/1"}` to `/api/v1/auth/step-up` with the CSRF token. Open the returned `location` in a popup. The session and its cookie stay as they are.
 2. The callback returns `proof_id` and `expires_at`. A login without the required `acr`, by another person or from before the request gives 403 `step_up_required`. Changing the context, switching or logging out cancels the request.
