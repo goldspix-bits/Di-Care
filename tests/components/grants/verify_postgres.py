@@ -12,13 +12,13 @@ from app.identity.proof import Evidence, issue_proof, use_proof
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
 from tools.ci.services.identity import (
-    A,
     COVER,
     GRANT,
     PRIMARY,
     SECOND,
     SITE_ONLY,
     TEMP,
+    A,
     denied,
 )
 
@@ -144,7 +144,13 @@ def binding_rules(admin: Engine, runtime: Engine) -> None:
               ON (b.operator_id, b.assignment_id) = (a.operator_id, a.id)""").scalar_one()
     user = f"user:{A}/{PRIMARY.principal_id}"
     site = f"scope:{A}/{PRIMARY.site_id}/"
-    assert state(GRANT) == (user, "capture", site + str(PRIMARY.entity_id), "pending", 1)
+    assert state(GRANT) == (
+        user,
+        "capture",
+        site + str(PRIMARY.entity_id),
+        "pending",
+        1,
+    )
     assert state(SITE_ONLY.assignment_id)[2] == site + "site"
     assert not synced(runtime, PRIMARY, "capture")
     sync()
