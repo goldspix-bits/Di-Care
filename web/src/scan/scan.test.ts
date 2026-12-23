@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPage, settle, type FakeElement } from "../testing/page.ts";
+import type { ScanOperations, UseRequest } from "./types.ts";
+
+const { mountScan } = await import("./scan.ts");
+
+const serial = {
+  serial_id: "serial-id",
+  serial: "DZ-1",
+  owner: "OPERATOR",
+  state: "AVAILABLE",
+  version: 4,
+  uses: 0,
+  max_uses: 5,
+  in_use: false,
+};
+const lot = (id: string, item: string) => ({
+  lot_id: `lot-${id}`,
+  lot_code: "L-7",
+  item_id: `item-${item}`,
+  item_code: item,
+  base_unit: "each",
+  expiry: null,
+  labelled: false,
+});
+const recorded = {
+  use_id: "use-1",
+  serial: "DZ-1",
+  ownership: "OPERATOR",
+  use_no: 1,
+  max_uses: 5,
+  capture: "barcode",
+  verification: "operator_label",
+  components: [],
+  movements: [],
+};
+
+type Sent = { key: string; version: number; body: UseRequest };
+
+function setup(changes: Partial<Record<keyof ScanOperations, unknown>> = {}) {
+  const sent: Sent[] = [];
+  let keys = 0;
+  const operations = {
+    sessionId: "session-1",
+    sessionVersion: 2,
+    createIdempotencyKey: () => `key-${++keys}`,
+    now: () => "2026-12-01T08:00:00Z",
+    readKits: async () => ({
+      kits: [
+        {
+          recipe_id: "recipe-1",
+          code: "KIT",
+          revision: 1,
+          components: [
+            {
+              line: 1,
+              item_id: "item-BL",
+              item_code: "BL",
+              base_unit: "each",
+              quantity: "1",
+            },
+          ],
+        },
+      ],
+    }),
+    readSerial: async () => serial,
+    findLots: async ({ code }: { code: string }) => ({
+      lots:
+        code === "both"
+          ? [lot("1", "BL"), lot("2", "AVF")]
+          : [code === "other" ? lot("2", "AVF") : lot("1", "BL")],
+    }),
+    readUse: async () => {
+      throw { status: 404, detail: { code: "use_not_recorded" } };
+    },
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      return {
+        use: recorded,
+        session: { version: 3 },
+        receipt: { event_id: "event-1" },
+      };
+    },
+    ...changes,
+  } as unknown as ScanOperations;
+  const { root, page } = createPage();
+  mountScan(root, operations);
+  const find = (selector: string): FakeElement => {
+    const node = page.querySelector(`[${selector}]`);
+    assert.ok(node, `${selector} is missing`);
+    return node;
+  };
+  const scan = async (selector: string, value: string): Promise<void> => {
+    const input = find(selector);
+    input.value = value;
+    input.dispatchEvent({ type: "keydown", key: "Enter" });
+    await settle();
+  };
+  const choose = (selector: string, value: string): void => {
+    const node = find(selector);
+    node.value = value;
+    node.dispatchEvent({ type: "change" });
+  };
+  const type = (selector: string, value: string): void => {
+    const node = find(selector);
+    node.value = value;
+    node.dispatchEvent({ type: "input" });
+  };
+  return { page, find, scan, choose, type, sent };
+}
+
+test("a lot code shared by two items waits for a choice", async () => {
+  const { find, scan, choose } = setup();
+  await settle();
+  await scan("data-scan-lot-input", "both");
+  assert.equal(find("data-scan-add-component").disabled, true);
+  choose("data-scan-lot-match", "lot-1");
+  assert.equal(find("data-scan-add-component").disabled, false);
+});
+
+test("an item outside the kit names the planned item it replaced", async () => {
+  const { find, scan, choose, type, page, sent } = setup();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "other");
+  find("data-scan-add-component").click();
+  assert.match(page.textContent, /Choose the planned item/);
+
+  choose("data-scan-substituted-for", "item-BL");
+  type("data-scan-substitution-reason", "Out of stock");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  const [line] = sent[0].body.kit.components;
+  assert.equal(line.lot_id, "lot-2");
+  assert.equal(line.substituted_for, "item-BL");
+  assert.equal(line.substitution_reason, "out_of_stock");
+});
+
+test("a planned item is not recorded as a substitution", async () => {
+  const { page, scan } = setup();
+  await settle();
+  await scan("data-scan-lot-input", "planned");
+  assert.equal(page.querySelector("[data-scan-substituted-for]"), null);
+});
+
+test("a component scanned by mistake can be removed", async () => {
+  const { find, scan, sent } = setup();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  assert.equal(find("data-scan-submit").disabled, false);
+  find("data-scan-remove-component").click();
+  assert.equal(find("data-scan-submit").disabled, true);
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent[0].body.kit.components.length, 1);
+});
+
+test("a lost reply is retried with the same key and content", async () => {
+  const sent: Sent[] = [];
+  let fail: (error: Error) => void = () => {};
+  const { find, scan, page } = setup({
+    recordUse: (input: Sent) => {
+      sent.push(input);
+      return new Promise((_, reject) => (fail = reject));
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  for (const tag of ["input", "select", "button"])
+    for (const node of page.querySelectorAll(tag))
+      assert.equal(node.disabled, true, `${tag} stays usable while recording`);
+  fail(new Error("Connection lost"));
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("a session with a recorded use shows it and takes no second one", async () => {
+  const { find, scan } = setup({ readUse: async () => recorded });
+  await settle();
+  find("data-recorded-use-id");
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, true);
+});
+
+test("the keyboard focus survives a redraw", async () => {
+  const { find, page } = setup();
+  await settle();
+  find("data-scan-capture-mode").focus();
+  find("data-scan-capture-mode").value = "manual";
+  find("data-scan-capture-mode").dispatchEvent({ type: "change" });
+  assert.ok(
+    page.ownerDocument.activeElement === find("data-scan-capture-mode"),
+  );
+});
+
+test("a refused lot can be replaced and recorded", async () => {
+  const sent: Sent[] = [];
+  const { find, scan, page } = setup({
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      if (sent.length === 1)
+        throw {
+          status: 409,
+          detail: { code: "lot_expired", fields: ["kit.components.0"] },
+        };
+      return {
+        use: recorded,
+        session: { version: 3 },
+        receipt: { event_id: "event-1" },
+      };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(find("data-scan-submit").disabled, true);
+
+  await scan("data-scan-lot-input", "planned");
+  assert.match(page.textContent, /lot_expired/);
+  find("data-scan-remove-component").click();
+  find("data-scan-add-component").click();
+  assert.doesNotMatch(page.textContent, /lot_expired/);
+  assert.equal(find("data-scan-submit").disabled, false);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 2);
+  assert.notEqual(sent[1].key, sent[0].key);
+  find("data-recorded-use-id");
+});
+
+test("changing the kit never lifts the stop on another patient's dialyzer", async () => {
+  const { find, scan, page } = setup({
+    recordUse: async () => {
+      throw { status: 409, detail: { code: "wrong_patient" } };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  assert.match(page.textContent, /belongs to another patient/);
+  assert.equal(find("data-scan-submit").disabled, true);
+});

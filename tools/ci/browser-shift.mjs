@@ -1,0 +1,284 @@
+// Work the clinical part of one synthetic shift with the real screens.
+// The bookings and totals are described in tests/components/journey/README.md.
+import { chromium } from "./node_modules/playwright/index.mjs";
+import assert from "node:assert/strict";
+
+const control = async (path, method = "POST") => {
+  const response = await fetch(`http://127.0.0.1:8767${path}`, { method });
+  const body = await response.text();
+  assert.equal(response.status, 200, `${path}: ${body}`);
+  return body;
+};
+const { day, roster } = JSON.parse(await control("/shift", "GET"));
+
+const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+const open = async (name) => {
+  const context = await browser.newContext({
+    viewport: { width: 768, height: 1024 },
+    timezoneId: "Asia/Kolkata",
+  });
+  context.setDefaultTimeout(20000);
+  const page = await context.newPage();
+  await page.goto("http://127.0.0.1:8765/", { waitUntil: "networkidle" });
+  const [popup] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Sign in" }).click(),
+  ]);
+  await popup.locator("#username").fill(`${name}.demo`);
+  await popup.locator("#password").fill(`demo-login-${name}`);
+  await popup.locator("#kc-login").click();
+  await page.getByRole("heading", { name: "Choose a site" }).waitFor();
+  return page;
+};
+
+try {
+  const page = await open("avery");
+  await page.getByRole("button", { name: /Entity 0/ }).click();
+  await page.getByRole("button", { name: "Roster", exact: true }).click();
+  const at = (name) => page.locator(`[data-${name}]`);
+  const says = (text) => page.getByText(text).first().waitFor();
+  const refresh = async () => {
+    const loaded = page.waitForResponse((r) => r.url().includes("/api/v1/rosters?"));
+    await at("roster-refresh").click();
+    await loaded;
+    await page.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  };
+  // The server does the work, but its answer never arrives.
+  const loseNextReply = async (pattern) => {
+    let lost = 0;
+    await page.route(pattern, async (route) => {
+      if (route.request().method() !== "POST" || lost++) return route.continue();
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      return route.abort();
+    });
+    return async () => {
+      assert.ok(lost >= 1);
+      await page.unroute(pattern);
+    };
+  };
+
+  // Every usable button must be readable, whatever style it inherits.
+  const readable = async () => {
+    const faint = await page.locator("button:enabled").evaluateAll((nodes) => {
+      const light = (color) => {
+        const parts = color.match(/[\d.]+/g).map(Number);
+        const [r, g, b] = parts.slice(0, 3).map((value) => {
+          const part = value / 255;
+          return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      return nodes
+        .filter((node) => {
+          const style = getComputedStyle(node);
+          const [a, b] = [light(style.color), light(style.backgroundColor)];
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5;
+        })
+        .map((node) => node.textContent);
+    });
+    assert.deepEqual(faint, []);
+  };
+
+  // A file for another site offers nothing to save. The corrected one is saved twice.
+  const upload = (content) =>
+    at("roster-file").setInputFiles({
+      name: "roster.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(content),
+    });
+  await upload(roster.replaceAll("000000000003", "000000000004"));
+  await at("roster-rejected").waitFor();
+  assert.equal(await at("roster-commit").isDisabled(), true);
+  await upload(roster);
+  await page.locator('[data-stat-accepted="6"]').waitFor();
+  for (let i = 0; i < 2; i++) {
+    const saved = page.waitForResponse((r) => r.url().includes("/rosters/commit"));
+    await at("roster-commit").click();
+    assert.ok((await saved).ok());
+    await says("Committed 6 booking(s)");
+    await page.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  }
+  assert.equal(await at("session-id").count(), 6);
+  await readable();
+
+  const choose = async (n) => {
+    const item = page.locator(`[data-booking-id="SHIFT-${n}"]`);
+    await item.click();
+    assert.equal(await item.getAttribute("aria-selected"), "true");
+  };
+  const start = async (n) => {
+    await choose(n);
+    assert.equal(await at("roster-confirm").isChecked(), false);
+    assert.equal(await at("roster-start").isDisabled(), true);
+    await at("roster-confirm").check();
+    await at("roster-start").click();
+  };
+
+  // The hold arrives after the screen last looked. The server still refuses.
+  await control("/loop/held");
+  await start(1);
+  await at("roster-action-error").waitFor();
+  assert.equal(await page.locator('[data-session-state="started"]').count(), 0);
+  await refresh();
+  await page.locator('[data-loop-readiness="held"]').waitFor();
+  assert.equal(await at("roster-start").isDisabled(), true);
+  assert.equal(await at("roster-undelivered-submit").isEnabled(), true);
+  await control("/loop/released");
+  await refresh();
+
+  // Keyboard use, and a start whose answer is lost.
+  const sessions = at("session-id");
+  await sessions.first().click();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await sessions.nth(1).getAttribute("aria-selected"), "true");
+  assert.equal(
+    await sessions.nth(1).evaluate((node) => node === document.activeElement),
+    true,
+  );
+  const startSeen = await loseNextReply("**/sessions/*/start");
+  await start(1);
+  await page.getByRole("button", { name: "Retry start (same key)" }).click();
+  await says("Started SHIFT-1");
+  await startSeen();
+  for (const n of [2, 3, 6]) {
+    await start(n);
+    await says(`Started SHIFT-${n}`);
+  }
+
+  const scanFor = async (n) => {
+    await choose(n);
+    await at("roster-open-scan").click();
+    await page.getByRole("heading", { name: `Scan for SHIFT-${n}` }).waitFor();
+    await at("scan-recipe-select").locator("option").first().waitFor({ state: "attached" });
+  };
+  const scanSerial = async (serial) => {
+    await at("scan-serial-input").fill(serial);
+    await page.keyboard.press("Enter");
+    await page.locator(`[data-scan-serial-view="${serial}"]`).waitFor();
+  };
+  const addLot = async (code, quantity, insteadOf) => {
+    await at("scan-lot-input").fill(code);
+    await page.keyboard.press("Enter");
+    await at("scan-component-qty").fill(quantity);
+    if (insteadOf) {
+      await at("scan-substituted-for").selectOption({ label: insteadOf });
+      await at("scan-substitution-reason").fill("out_of_stock");
+    }
+    await at("scan-add-component").click();
+    await page.getByRole("button", { name: new RegExp(`lot ${code}$`) }).waitFor();
+  };
+  const kit = async () => {
+    await addLot("LOT-TUBING", "1");
+    await addLot("LOT-SALINE", "0.5");
+  };
+  const back = async () => {
+    await page.getByRole("button", { name: "Back to roster" }).click();
+    await at("roster-outcome-section").waitFor();
+  };
+  const finish = async (n, outcome, reason) => {
+    if (outcome) await at("roster-outcome-select").selectOption(outcome);
+    if (reason) await at("roster-finish-reason").fill(reason);
+    await at("roster-end-session").click();
+    await says(`Recorded ${outcome ?? "completed"} for SHIFT-${n}`);
+  };
+
+  // A lost answer is found again by its receipt.
+  await scanFor(1);
+  await scanSerial("SYN-DZ-1");
+  assert.equal(
+    await at("scan-lot-input").evaluate((node) => node === document.activeElement),
+    true,
+  );
+  await kit();
+  const useSeen = await loseNextReply("**/sessions/*/uses");
+  await at("scan-submit").click();
+  await at("scan-check-receipt").click();
+  await at("recorded-use-id").waitFor();
+  assert.equal(await at("scan-submit").isDisabled(), true);
+  await readable();
+  await useSeen();
+  await page.screenshot({ path: "/browser/shift-scan.png", fullPage: true });
+  await back();
+  await finish(1);
+
+  // Another patient's dialyzer is refused. Then saline is replaced.
+  await scanFor(2);
+  await scanSerial("SYN-DZ-1");
+  assert.equal(await at("scan-submit").isDisabled(), true);
+  await addLot("LOT-TUBING", "1");
+  await at("scan-submit").click();
+  await page.locator('[data-scan-error="hard-stop"]').waitFor();
+  await scanSerial("SYN-DZ-2");
+  await addLot("LOT-SALINE-ALT", "0.5", "SALINE");
+  await at("scan-submit").click();
+  await at("recorded-use-id").waitFor();
+  await back();
+  await finish(2, "shortened", "power_failure");
+
+  // The patient's own dialyzer needs all three checks.
+  await scanFor(3);
+  await scanSerial("SYN-OWN-3");
+  await kit();
+  await at("scan-submit").click();
+  await at("scan-error").waitFor();
+  for (const check of ["serial-matches", "model-matches", "not-expired"])
+    await at(`byo-${check}`).check();
+  await at("scan-submit").click();
+  await at("recorded-use-id").waitFor();
+  await back();
+  await finish(3);
+
+  // A damaged label is typed by hand and says so.
+  await scanFor(6);
+  await scanSerial("SYN-DZ-4");
+  await at("scan-capture-mode").selectOption("manual");
+  await at("scan-capture-reason").fill("label_damaged");
+  await kit();
+  await at("scan-submit").click();
+  await at("recorded-use-id").waitFor();
+  await back();
+  await finish(6);
+
+  await choose(4);
+  await at("roster-opened-code").fill("SYN-DZ-3");
+  await at("roster-opened-add").click();
+  await page.getByRole("button", { name: /Remove DZ · SYN-DZ-3/ }).waitFor();
+  await at("roster-undelivered-reason").fill("patient_declined");
+  await at("roster-undelivered-submit").click();
+  await says("Recorded cancelled for SHIFT-4");
+  await choose(5);
+  await at("roster-undelivered-select").selectOption("missed");
+  await at("roster-undelivered-reason").fill("patient_absent");
+  await at("roster-undelivered-submit").click();
+  await says("Recorded missed for SHIFT-5");
+
+  await refresh();
+  for (const [state, count] of Object.entries({
+    draft: 0, started: 0, completed: 3, shortened: 1, cancelled: 1, missed: 1,
+  }))
+    assert.equal(
+      await page.locator(`[data-count-${state}]`).getAttribute(`data-count-${state}`),
+      String(count),
+    );
+  await page.screenshot({ path: "/browser/shift-roster.png", fullPage: true });
+
+  // The other operator has the same identifiers and sees none of this.
+  const other = await open("blair");
+  await other.getByRole("button", { name: /Site / }).first().click();
+  await other.getByRole("button", { name: "Roster", exact: true }).click();
+  const empty = other.waitForResponse((r) => r.url().includes(`service_date=${day}`));
+  await other.locator("[data-roster-refresh]").click();
+  assert.deepEqual((await (await empty).json()).sessions, []);
+  await other.getByText("No sessions loaded for this service date.").waitFor();
+
+  console.log(await control("/verify"));
+  console.log("Worked one shift in the browser and matched the hand-worked totals.");
+} catch (error) {
+  for (const context of browser.contexts())
+    for (const page of context.pages())
+      console.error((await page.locator("body").innerText().catch(() => "")).slice(0, 3000));
+  throw error;
+} finally {
+  await browser.close();
+}
