@@ -200,11 +200,12 @@ def record_use(
                 for number, line in enumerate(components, 1)
             ],
         )
-        movements = [
-            ("use", line.lot_id, line.quantity, line.line_id) for line in components
+        movements: list[tuple[str, UUID, Decimal, UUID, UUID | None]] = [
+            ("use", line.lot_id, line.quantity, line.line_id, None)
+            for line in components
         ]
         if row.owner == "OPERATOR" and use_no == 1:
-            movements.insert(0, ("issue", row.lot_id, Decimal(1), row.id))
+            movements.insert(0, ("issue", row.lot_id, Decimal(1), use_id, row.id))
         post(conn, scope, session_id, key, movements)
         if state is not State.STARTED:
             # The session ended before its scan arrived.
