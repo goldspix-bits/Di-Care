@@ -30,6 +30,7 @@ from app.stock.issue.contracts import (
 )
 from app.stock.issue.eligibility import Component, Lot, Unit, check_kit, check_unit
 from app.stock.issue.ledger import (
+    lock_lots,
     lock_serial,
     ownership_of,
     post,
@@ -106,6 +107,7 @@ def record_use(
         require_time(request.occurred_at, facts.now, facts.started_at)
         if facts.ended_at is not None and request.occurred_at > facts.ended_at:
             raise Refused(422, "after_session_end", ("occurred_at",))
+        lock_lots(conn, scope, [line.lot_id for line in request.kit.components])
         found = lock_serial(conn, request.serial)
         if found is None:
             raise Refused(422, "unknown_serial", ("serial",))
