@@ -166,6 +166,11 @@ type ScanState = {
   busy: boolean;
 };
 
+function lotName(use: UseView, id: string): string {
+  const line = use.components.find((component) => component.lot_id === id);
+  return line ? `${line.item_code}, lot ${line.lot_code}` : "dialyzer";
+}
+
 export function mountScan(
   root: HTMLElement,
   operations: ScanOperations,
@@ -929,7 +934,7 @@ export function mountScan(
         el(
           "li",
           "dc-scan-item",
-          `Movement: ${m.kind} · lot ${m.lot_id} · qty ${m.quantity}`,
+          `Stock: ${m.kind} · ${lotName(u, m.lot_id)} · qty ${m.quantity}`,
         ),
       );
     }

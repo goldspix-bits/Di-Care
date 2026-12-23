@@ -344,12 +344,7 @@ async function workspace(context: Context): Promise<void> {
         area,
       );
     }
-    main.append(
-      element(
-        "p",
-        "Your site is selected. Chairside views will appear here when available.",
-      ),
-    );
+    main.append(element("p", "Your site is selected."));
     main.append(
       button("Change site", selectScreen),
       button("Switch user", login),
