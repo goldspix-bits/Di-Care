@@ -152,6 +152,9 @@ await run(async () => {
   for (const field of ["new", "again"]) await at(`field-code-${field}`).fill(CODE);
   await at("save-code").click();
   await at("saved", "code").waitFor();
+  await press("Lock");
+  await enter(CODE);
+  await working();
 
   // Nobody touches it for five minutes.
   await page.clock.fastForward("05:01");
