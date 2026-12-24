@@ -27,9 +27,10 @@ HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked
 class ReuseDrill:
     def __init__(
         self, admin: Engine, runtime: Engine, role: str, store: str, password: str,
-        shift: Any, day: date,
+        shift: Any, day: date, issuer: str,
     ) -> None:  # fmt: skip
         self.admin, self.runtime, self.role, self.day = admin, runtime, role, day
+        self.issuer = issuer
         self.store = admin.url.set(username=store, password=password)
         self.operator, self.site = shift["A"], shift["SITE"]
         self.people = (
@@ -63,7 +64,7 @@ class ReuseDrill:
     def _access(self, *bindings: Any) -> Any:
         from app.identity.access import Access, FixedRoles
 
-        return Access(self.runtime, "", bindings, FixedRoles())
+        return Access(self.runtime, self.issuer, bindings, FixedRoles())
 
     def prepare(self) -> dict[str, Any]:
         from app.stock.catalogue.service import Catalogue

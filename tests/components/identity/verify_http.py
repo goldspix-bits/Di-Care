@@ -142,6 +142,9 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "session.record_use",
                 "stock.read",
                 "stock.count",
+                "stock.discard",
+                "reuse.read",
+                "reuse.test",
                 "stock.hold",
                 "stock.reserve",
                 "stock.transfer",
@@ -168,6 +171,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
             action: False
             for action in (
                 "loop.release",
+                "reuse.request",
+                "reuse.decide",
                 "stock.adjustment.decide",
                 "access.read",
                 "access.request",
