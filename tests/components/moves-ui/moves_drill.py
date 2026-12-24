@@ -27,7 +27,7 @@ class MovesDrill:
         self.operator, self.site = shift["A"], shift["SITE"]
         self.people = (
             (shift["AVERY"], DEPOT, "warehouse", "warehouse", UUID(int=2_997)),
-            (shift["BLAIR"], WARD, "capture", "member", UUID(int=2_998)),
+            (shift["BLAIR"], WARD, "capture", "capture", UUID(int=2_998)),
             (shift["AVERY"], WARD, "manager", "manager", UUID(int=2_999)),
         )
 
