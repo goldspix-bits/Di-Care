@@ -171,6 +171,7 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
             action: False
             for action in (
                 "loop.release",
+                "roster.walk_in",
                 "reuse.request",
                 "reuse.decide",
                 "stock.adjustment.decide",

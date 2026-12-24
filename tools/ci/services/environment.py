@@ -249,6 +249,9 @@ def main() -> None:
         planning_checks = (
             ROOT / "tests/components/planning/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        walk_in_checks = (
+            ROOT / "tests/components/walkins/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         warehouse_checks = (
             ROOT / "tests/components/warehouse/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -355,6 +358,8 @@ shipments = {{"__name__": "shipment_check"}}
 exec(compile({shipment_checks!r}, "shipment_postgres.py", "exec"), shipments)
 planning = {{"__name__": "planning_check"}}
 exec(compile({planning_checks!r}, "planning_postgres.py", "exec"), planning)
+walk_ins = {{"__name__": "walk_in_check"}}
+exec(compile({walk_in_checks!r}, "walk_in_postgres.py", "exec"), walk_ins)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -435,6 +440,10 @@ assert raw_bookings() == original
 command.upgrade(cfg, "0009")
 assert bookings() == identities and raw_bookings() == original
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+# The application asks these since 0035. Before that, there are no walk-ins.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE FUNCTION public.match_walk_ins(text[], uuid[], text[], uuid) RETURNS SETOF text LANGUAGE sql AS 'SELECT NULL::text WHERE false'")
+    conn.exec_driver_sql("CREATE FUNCTION public.walk_in_sessions(text[]) RETURNS TABLE (source_booking_id text, id uuid) LANGUAGE sql AS 'SELECT NULL::text, NULL::uuid WHERE false'")
 sessions["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -820,6 +829,20 @@ except Exception as error:
     assert "Labelled units were sent" in str(error), error
 else:
     raise AssertionError("Downgrade erased a labelled transfer")
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.match_walk_ins(text[], uuid[], text[], uuid), public.walk_in_sessions(text[])")
+command.upgrade(cfg, "0035")
+command.downgrade(cfg, "0034")
+command.upgrade(cfg, "0035")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+walk_ins["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0034")
+except Exception as error:
+    assert "A walk-in was recorded" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a walk-in")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

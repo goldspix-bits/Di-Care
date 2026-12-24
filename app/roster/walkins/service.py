@@ -75,9 +75,9 @@ _DECIDE = text("""
 # The line that announced the booking. A later file repeats it without changes.
 _LINE = """
     SELECT r.batch_id, r.line, r.payload FROM public.import_row r
-    JOIN public.import_batch b ON (b.operator_id, b.id) = (r.operator_id, r.batch_id)
-    WHERE b.source = 'register' AND r.payload->>'source_booking_id' = {name}
-    ORDER BY b.received_at, r.batch_id, r.line LIMIT 1
+    JOIN public.import_batch n ON (n.operator_id, n.id) = (r.operator_id, r.batch_id)
+    WHERE n.source = 'register' AND r.payload->>'source_booking_id' = {name}
+    ORDER BY n.received_at, r.batch_id, r.line LIMIT 1
 """
 _MATCH = text(f"""
     SELECT m.booking_id, s.patient_ref AS patient, x.batch_id, x.line

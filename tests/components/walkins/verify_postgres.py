@@ -65,7 +65,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 (operator, held.scope.assignment_id, person, SITE, entity, held.role),
             )
         today: date = conn.exec_driver_sql(
-            "SELECT timezone(timezone, now())::date FROM site WHERE id = %s", (SITE,)
+            "SELECT timezone(timezone, now())::date FROM site"
+            " WHERE operator_id = %s AND id = %s",
+            (operator, SITE),
         ).scalar_one()
     access = Access(runtime, "demo", (nurse, manager), FixedRoles())
 
@@ -122,7 +124,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("time_in_future", lambda: arrive("SOON", recorded_at=now() + timedelta(1)))
     refused("invalid_request", lambda: arrive("A\u0007B"))
     with admin.connect() as conn:
-        stored = conn.exec_driver_sql(
+        stored: str = conn.exec_driver_sql(
             "SELECT payload::text FROM observation WHERE event_id = %s", (key,)
         ).scalar_one()
     assert f"{run}-ONE" not in stored
@@ -210,17 +212,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
         assert list(roster().values()).count(f"{run}-{name}") == 1
 
     # The database refuses a second session, whoever asks for it.
-    held = view().waiting or None
-    if held is None:
+    pending = view().waiting
+    if not pending:
         arrive("EIGHT")
         book("EIGHT")
-        held = view().waiting
+        pending = view().waiting
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(
             """INSERT INTO care_session (operator_id, site_id, entity_id, booking_id,
                    patient_ref, batch_id, line, actor_id)
                SELECT operator_id, site_id, entity_id, %s, patient_ref, batch_id, line,
                    actor_id FROM care_session WHERE id = %s""",
-            (held[0].booking_id, held[0].walk_in.session_id),
+            (pending[0].booking_id, pending[0].walk_in.session_id),
         )
     print("Verified walk-ins, bookings that arrive later and one session for each.")
