@@ -17,7 +17,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
 from app.assist.bot.routes import bot_router
+from app.assist.briefing.routes import briefing_router
 from app.assist.photos.routes import photo_router
+from app.assist.questions.routes import question_router
 from app.audit.routes import audit_router
 from app.centre.handover.routes import handover_router
 from app.centre.outages.routes import outage_router
@@ -163,6 +165,8 @@ PROFILE_ACTIONS = (
     "assist.photo.read",
     "assist.bot.receive",
     "assist.phone.manage",
+    "assist.briefing.decide",
+    "assist.ask",
     "metrics.run",
     "metrics.read",
     "summary.read",
@@ -322,6 +326,8 @@ def create_identity_app(
     app.include_router(exercise_router(access, writer))
     app.include_router(photo_router(access, reader, writer, settings.assist))
     app.include_router(bot_router(access, reader, writer, settings.assist))
+    app.include_router(briefing_router(access, reader, writer, settings.assist))
+    app.include_router(question_router(access, writer, settings.assist))
     app.include_router(scheme_router(access, reader, writer, settings.scheme))
 
     @app.exception_handler(RequestValidationError)

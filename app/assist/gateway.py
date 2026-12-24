@@ -55,6 +55,14 @@ class Reader(Protocol):
         """The raw answer. `propose` checks it before anybody sees it."""
         ...
 
+    def draft(self, facts: list[dict[str, Any]]) -> object:
+        """Sentences about these facts. `app.assist.briefing.facts` checks them."""
+        ...
+
+    def understand(self, question: str) -> object:
+        """A topic and a period. `app.assist.questions.service` checks them."""
+        ...
+
 
 def propose(reader: Reader, kind: Kind, content: bytes) -> dict[str, Proposed]:
     try:
@@ -97,6 +105,12 @@ class Off:
     def read(self, kind: Kind, content: bytes) -> object:
         raise Unavailable
 
+    def draft(self, facts: list[dict[str, Any]]) -> object:
+        raise Unavailable
+
+    def understand(self, question: str) -> object:
+        raise Unavailable
+
 
 MARK = b"di-care-synthetic"
 
@@ -117,6 +131,50 @@ class StandIn:
         if found.get("outage"):
             raise Unavailable
         return found.get("fields")
+
+    def draft(self, facts: list[dict[str, Any]]) -> object:
+        """The first facts in their own words, and one marked guess."""
+        by_source = {fact["source"]: fact for fact in reversed(facts)}
+        wanted = ("verified_coverage", "cases", "billing", "queue", "sources")
+        chosen = [by_source[name] for name in wanted if name in by_source]
+        sentences: list[dict[str, Any]] = [
+            {"text": fact["text"], "facts": [fact["id"]], "hypothesis": False}
+            for fact in chosen
+        ]
+        if "no_recorded_use" in by_source:
+            sentences.append(
+                {
+                    "text": "Sessions without a recorded dialyzer may be uses that "
+                    "nobody entered. Look at them before anything else.",
+                    "facts": [by_source["no_recorded_use"]["id"]],
+                    "hypothesis": True,
+                }
+            )
+        return sentences
+
+    def understand(self, question: str) -> object:
+        """A few words for each topic. A real service would understand more."""
+        words = question.lower()
+        found = [
+            topic
+            for topic, every, some in (
+                ("stock_difference", ("stock",), ("differen", "discrepan", "missing")),
+                ("scan_coverage", ("scan",), ("fall", "fell", "coverage", "drop")),
+                ("next_shift", ("shift",), ("risk", "next", "ready")),
+                ("billing_review", ("review",), ("service", "bill", "invoice")),
+            )
+            if all(w in words for w in every) and any(w in words for w in some)
+        ]
+        if len(found) != 1:
+            raise Unreadable
+        period = (
+            "week_before_last"
+            if "week before last" in words
+            else "last_week"
+            if "last week" in words
+            else None
+        )
+        return {"topic": found[0], "period": period}
 
 
 def hidden(content: bytes) -> dict[str, Any] | None:

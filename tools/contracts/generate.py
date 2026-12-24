@@ -11,8 +11,12 @@ from sqlalchemy import create_engine
 
 from app.assist.bot.contracts import CONTRACT_VERSION as BOT_VERSION
 from app.assist.bot.routes import bot_router
+from app.assist.briefing.contracts import CONTRACT_VERSION as BRIEFINGS_VERSION
+from app.assist.briefing.routes import briefing_router
 from app.assist.photos.contracts import CONTRACT_VERSION as PHOTOS_VERSION
 from app.assist.photos.routes import photo_router
+from app.assist.questions.contracts import CONTRACT_VERSION as QUESTIONS_VERSION
+from app.assist.questions.routes import question_router
 from app.audit.contracts import CONTRACT_VERSION as AUDIT_VERSION
 from app.audit.routes import audit_router
 from app.centre.handover.contracts import CONTRACT_VERSION as HANDOVER_VERSION
@@ -127,6 +131,8 @@ def session_document() -> dict[str, Any]:
     described.include_router(exercise_router(access, unavailable))
     described.include_router(photo_router(access, unavailable, unavailable))
     described.include_router(bot_router(access, unavailable, unavailable))
+    described.include_router(briefing_router(access, unavailable, unavailable))
+    described.include_router(question_router(access, unavailable))
     described.include_router(scheme_router(access, unavailable, unavailable))
     described.include_router(followup_router(access, unavailable, unavailable))
     described.include_router(digest_router(access, unavailable, unavailable))
@@ -172,6 +178,8 @@ def document() -> dict[str, Any]:
         "scheme": SCHEME_VERSION,
         "photos": PHOTOS_VERSION,
         "bot": BOT_VERSION,
+        "briefings": BRIEFINGS_VERSION,
+        "questions": QUESTIONS_VERSION,
         "followup": FOLLOWUP_VERSION,
         "digests": DIGEST_VERSION,
         "stock": STOCK_VERSION,

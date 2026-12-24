@@ -465,6 +465,138 @@
         "title": "AffectedSession",
         "type": "object"
       },
+      "Answer": {
+        "additionalProperties": false,
+        "description": "Figures come from the usual lists, under the rights of whoever asks.\n\n`clarify` asks for a week. `declined` says why, and gives no figure.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "lines": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AnswerLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "answered",
+              "clarify",
+              "declined"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Stock",
+                  "Weekly report",
+                  "Centre",
+                  "Billing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screen"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stock_difference",
+                  "scan_coverage",
+                  "next_shift",
+                  "billing_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic"
+          },
+          "week_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Week Start"
+          },
+          "weeks": {
+            "default": [],
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "outcome",
+          "topic",
+          "text",
+          "model"
+        ],
+        "title": "Answer",
+        "type": "object"
+      },
+      "AnswerLine": {
+        "additionalProperties": false,
+        "properties": {
+          "site_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AnswerLine",
+        "type": "object"
+      },
       "ApiError": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -1029,6 +1161,256 @@
           "photo"
         ],
         "title": "BotReply",
+        "type": "object"
+      },
+      "Briefing": {
+        "additionalProperties": false,
+        "description": "Without sentences the weekly report stands alone, as it always can.",
+        "properties": {
+          "briefing_id": {
+            "format": "uuid",
+            "title": "Briefing Id",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BriefingDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "digest_id": {
+            "format": "uuid",
+            "title": "Digest Id",
+            "type": "string"
+          },
+          "drafted_at": {
+            "format": "date-time",
+            "title": "Drafted At",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/BriefingFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "drafted",
+              "refused",
+              "unavailable"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "sentences": {
+            "items": {
+              "$ref": "#/components/schemas/BriefingSentence"
+            },
+            "title": "Sentences",
+            "type": "array"
+          }
+        },
+        "required": [
+          "briefing_id",
+          "digest_id",
+          "model",
+          "outcome",
+          "facts",
+          "sentences",
+          "drafted_at",
+          "decision"
+        ],
+        "title": "Briefing",
+        "type": "object"
+      },
+      "BriefingDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "reason",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "BriefingDecision",
+        "type": "object"
+      },
+      "BriefingDecisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decided_at",
+          "verdict",
+          "reason"
+        ],
+        "title": "BriefingDecisionRequest",
+        "type": "object"
+      },
+      "BriefingFact": {
+        "additionalProperties": false,
+        "properties": {
+          "fact_id": {
+            "title": "Fact Id",
+            "type": "string"
+          },
+          "fresh": {
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact_id",
+          "text",
+          "source",
+          "window",
+          "fresh"
+        ],
+        "title": "BriefingFact",
+        "type": "object"
+      },
+      "BriefingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at"
+        ],
+        "title": "BriefingRequest",
+        "type": "object"
+      },
+      "BriefingResult": {
+        "additionalProperties": false,
+        "properties": {
+          "briefing": {
+            "$ref": "#/components/schemas/Briefing"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "briefing"
+        ],
+        "title": "BriefingResult",
+        "type": "object"
+      },
+      "BriefingSentence": {
+        "additionalProperties": false,
+        "description": "`hypothesis` marks a guess. No reviewed case establishes it.",
+        "properties": {
+          "facts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "hypothesis": {
+            "title": "Hypothesis",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "facts",
+          "hypothesis"
+        ],
+        "title": "BriefingSentence",
+        "type": "object"
+      },
+      "BriefingView": {
+        "additionalProperties": false,
+        "description": "The newest text. Whoever may not decide only sees an approved one.",
+        "properties": {
+          "briefing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Briefing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "briefing"
+        ],
+        "title": "BriefingView",
         "type": "object"
       },
       "ByoCheck": {
@@ -8050,6 +8432,35 @@
           "reason"
         ],
         "title": "QuarantinedEvent",
+        "type": "object"
+      },
+      "Question": {
+        "additionalProperties": false,
+        "description": "`week_start` answers an earlier request to name a week.",
+        "properties": {
+          "text": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Text",
+            "type": "string"
+          },
+          "week_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Week Start"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Question",
         "type": "object"
       },
       "Queue": {
@@ -15138,6 +15549,95 @@
         ]
       }
     },
+    "/api/v1/briefings/{briefing_id}/decision": {
+      "post": {
+        "operationId": "decideBriefing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "briefing_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Briefing Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefingDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefingResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefingResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide",
+        "tags": [
+          "briefings"
+        ]
+      }
+    },
     "/api/v1/counts": {
       "post": {
         "operationId": "recordCount",
@@ -15866,6 +16366,150 @@
         "summary": "Digest",
         "tags": [
           "digests"
+        ]
+      }
+    },
+    "/api/v1/digests/{digest_id}/briefing": {
+      "get": {
+        "operationId": "readBriefing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Digest Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Read",
+        "tags": [
+          "briefings"
+        ]
+      },
+      "post": {
+        "operationId": "draftBriefing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Digest Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefingResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefingResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Draft",
+        "tags": [
+          "briefings"
         ]
       }
     },
@@ -20051,6 +20695,61 @@
         "summary": "Restore",
         "tags": [
           "places"
+        ]
+      }
+    },
+    "/api/v1/questions": {
+      "post": {
+        "operationId": "askQuestion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Question"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ask",
+        "tags": [
+          "questions"
         ]
       }
     },
@@ -24390,6 +25089,7 @@
     "availability": "1.0.0",
     "billing": "1.0.0",
     "bot": "1.0.0",
+    "briefings": "1.0.0",
     "conflicts": "1.0.0",
     "counts": "1.0.0",
     "decisions": "1.0.0",
@@ -24408,6 +25108,7 @@
     "photos": "1.0.0",
     "places": "1.0.0",
     "planning": "1.0.0",
+    "questions": "1.0.0",
     "rates": "1.0.0",
     "readings": "1.1.0",
     "receipts": "1.0.0",

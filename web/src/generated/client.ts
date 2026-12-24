@@ -66,6 +66,23 @@ export type AffectedSession = {
   due_at: string;
   action: string;
 };
+export type Answer = {
+  outcome: "answered" | "clarify" | "declined";
+  topic:
+    | "stock_difference"
+    | "scan_coverage"
+    | "next_shift"
+    | "billing_review"
+    | null;
+  text: string;
+  lines?: Array<AnswerLine>;
+  week_start?: string | null;
+  as_of?: string | null;
+  screen?: "Stock" | "Weekly report" | "Centre" | "Billing" | null;
+  weeks?: Array<string>;
+  model: string;
+};
+export type AnswerLine = { text: string; site_id?: string | null };
 export type ApiError = {
   code: string;
   correlation_id: string;
@@ -172,6 +189,42 @@ export type BotReply = {
   text: string;
   photo: PhotoReading | null;
 };
+export type Briefing = {
+  briefing_id: string;
+  digest_id: string;
+  model: string;
+  outcome: "drafted" | "refused" | "unavailable";
+  facts: Array<BriefingFact>;
+  sentences: Array<BriefingSentence>;
+  drafted_at: string;
+  decision: BriefingDecision | null;
+};
+export type BriefingDecision = {
+  verdict: "approve" | "reject";
+  reason: string;
+  decided_by: string;
+  decided_at: string;
+};
+export type BriefingDecisionRequest = {
+  decided_at: string;
+  verdict: "approve" | "reject";
+  reason: string;
+};
+export type BriefingFact = {
+  fact_id: string;
+  text: string;
+  source: string;
+  window: string;
+  fresh: boolean;
+};
+export type BriefingRequest = { requested_at: string };
+export type BriefingResult = { receipt: CommandReceipt; briefing: Briefing };
+export type BriefingSentence = {
+  text: string;
+  facts: Array<string>;
+  hypothesis: boolean;
+};
+export type BriefingView = { briefing: Briefing | null };
 export type ByoCheck = {
   serial_matches: true;
   model_matches: true;
@@ -1129,6 +1182,7 @@ export type QuarantinedEvent = {
   received_at: string;
   reason: string;
 };
+export type Question = { text: string; week_start?: string | null };
 export type Queue = {
   as_of: string;
   missing_readings: Array<MissingReading>;
@@ -2197,6 +2251,22 @@ export function endPhone(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function decideBriefing(input: {
+  briefing_id: string;
+  key: string;
+  csrf: string;
+  body: BriefingDecisionRequest;
+  signal?: AbortSignal;
+}): Promise<BriefingResult> {
+  return apiPost<BriefingResult>(
+    `/api/v1/briefings/${encodeURIComponent(input.briefing_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function recordCount(input: {
   key: string;
   csrf: string;
@@ -2319,6 +2389,31 @@ export function readDigest(input: {
   return apiGet<Digest>(
     `/api/v1/digests/${encodeURIComponent(input.digest_id)}`,
     input.signal,
+  );
+}
+export function readBriefing(input: {
+  digest_id: string;
+  signal?: AbortSignal;
+}): Promise<BriefingView> {
+  return apiGet<BriefingView>(
+    `/api/v1/digests/${encodeURIComponent(input.digest_id)}/briefing`,
+    input.signal,
+  );
+}
+export function draftBriefing(input: {
+  digest_id: string;
+  key: string;
+  csrf: string;
+  body: BriefingRequest;
+  signal?: AbortSignal;
+}): Promise<BriefingResult> {
+  return apiPost<BriefingResult>(
+    `/api/v1/digests/${encodeURIComponent(input.digest_id)}/briefing`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readDigestPdf(input: {
@@ -3032,6 +3127,20 @@ export function restorePlaceSettings(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function askQuestion(input: {
+  csrf: string;
+  body: Question;
+  signal?: AbortSignal;
+}): Promise<Answer> {
+  return apiPost<Answer>(
+    `/api/v1/questions`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
   );
 }
 export function readRates(input: { signal?: AbortSignal }): Promise<RateBoard> {

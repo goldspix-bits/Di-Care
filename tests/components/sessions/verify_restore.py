@@ -79,6 +79,8 @@ for table in (
     "extraction_review",
     "bot_phone",
     "bot_message",
+    "briefing",
+    "briefing_decision",
     "rate_change",
     "rate_decision",
     "expense",

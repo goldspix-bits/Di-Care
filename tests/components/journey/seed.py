@@ -63,7 +63,7 @@ RUNTIME_GRANTS = """
     GRANT SELECT, INSERT ON expense, export_ack, rate_change,
         evidence_file, expense_detail,
         scheme_import, scheme_row, extraction, extraction_review, bot_phone,
-        bot_message TO {role};
+        bot_message, briefing, briefing_decision TO {role};
     GRANT UPDATE (ended_at, ended_by) ON bot_phone TO {role};
     GRANT SELECT ON rate_decision TO {role};
     GRANT SELECT ON expense_decision, export_line TO {role};
