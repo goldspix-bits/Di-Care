@@ -11,7 +11,16 @@ const REASONS: Record<string, string> = {
 };
 const clock = (value: string) => new Date(value).toLocaleString();
 
+const HOUR = 3_600_000;
+export const TELL_AFTER = 24 * HOUR;
+export const PAPER_AFTER = 60 * HOUR;
+const LITTLE = 50 * 1024 * 1024;
+
 export function describe(body: EntryBody): string {
+  if (body.kind === "paper")
+    return `Treatment from sheet ${body.request.paper_ref}, session ${body.session_id}, ${clock(body.request.started_at)} to ${clock(body.request.ended_at)}`;
+  if (body.kind === "finish")
+    return `End of session ${body.session_id} (${body.request.outcome}), ${clock(body.request.occurred_at)}`;
   return body.kind === "reading"
     ? `Reading ${body.request.value} ${body.request.unit}, meter ${body.request.meter_id}, ${clock(body.request.captured_at)}`
     : `Dialyzer ${body.request.serial}, session ${body.session_id}, ${clock(body.request.occurred_at)}`;
@@ -19,6 +28,8 @@ export function describe(body: EntryBody): string {
 export function outcome({ status, reason }: Seen): string {
   if (status === "contested")
     return "Received. It contradicts another entry, so a review is open.";
+  if (status === "refused")
+    return `The server refused it (${fromCode(reason || "unknown").toLowerCase()}). Check the session, and enter it again if it is still missing.`;
   if (status === "quarantined")
     return `Received, but it does not count, because ${REASONS[reason ?? ""] ?? `it was refused (${fromCode(reason || "unknown").toLowerCase()})`}. Tell your manager.`;
   return "The server could not keep it. Write it down and enter it again.";
@@ -31,6 +42,7 @@ export type StripOptions = {
   me: string;
   // Opens the scan of one running session. Absent for people who do not scan.
   openScan?: (session: TabletView["running"][number]) => void;
+  now?: () => number;
 };
 /** Short enough to write on the back of the tablet. */
 export const tabletCode = (device_id: string): string =>
@@ -46,13 +58,20 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
     me: options.me,
   });
   const { el, mark, button, part } = work;
+  const now = options.now ?? Date.now;
   work.add("tablet", "dc-work-card");
 
   function render(): void {
     if (!work.closed()) draw(tablet.view());
   }
   function draw(view: TabletView): void {
-    part("tablet", view, (card) => {
+    // The oldest thing here tells how long the server has been silent.
+    const waited = view.since ? now() - Date.parse(view.since) : 0;
+    const silent = view.reached
+      ? waited
+      : Math.max(waited, view.copied ? now() - Date.parse(view.copied) : 0);
+    const level = silent >= PAPER_AFTER ? 2 : silent >= TELL_AFTER ? 1 : 0;
+    part("tablet", [view, level], (card) => {
       const { waiting, attention } = view;
       const say = (name: string, text: string, bad = false) => {
         const node = el("p", `dc-work-note${bad ? " dc-work-bad" : ""}`, text);
@@ -82,6 +101,24 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
           );
         return;
       }
+      if (level === 2)
+        say(
+          "very-late",
+          "This tablet has had no contact for more than 60 hours. Write everything on numbered paper sheets from now on. The lists for work without a connection disappear after 72 hours. What is saved here stays here.",
+          true,
+        );
+      else if (level === 1)
+        say(
+          "late",
+          "This tablet has had no contact for more than 24 hours. Call the regional duty lead now.",
+          true,
+        );
+      if (view.free != null && view.free < LITTLE)
+        say(
+          "full",
+          `This tablet has only ${Math.floor(view.free / 1024 / 1024)} MB left. Nothing is deleted, but new entries may not fit. Use paper, and call the regional duty lead.`,
+          true,
+        );
       if (view.unreadable)
         say(
           "unreadable",
@@ -158,7 +195,7 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
         const code = el(
           "p",
           "dc-work-small",
-          `Tablet ${tabletCode(view.device_id)}`,
+          `Tablet ${tabletCode(view.device_id)}${view.free != null ? ` · ${Math.floor(view.free / 1024 / 1024).toLocaleString()} MB free` : ""}`,
         );
         mark(code, "tablet-code", tabletCode(view.device_id));
         card.appendChild(code);

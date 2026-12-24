@@ -10965,6 +10965,14 @@
             "title": "Meters",
             "type": "array"
           },
+          "scanned": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RunningSession"
+            },
+            "title": "Scanned",
+            "type": "array"
+          },
           "serials": {
             "items": {
               "$ref": "#/components/schemas/SerialView"

@@ -1,0 +1,370 @@
+import { createWork } from "../shell/work.js";
+import type { Tablet } from "./tablet.ts";
+import type { EntryBody, TabletView } from "./types.ts";
+
+export type OutageOptions = {
+  tablet: Tablet;
+  can: (action: string) => boolean;
+  me: string;
+  now?: () => number;
+  createIdempotencyKey?: () => string;
+};
+type Choice = [string, string];
+const PICK: Choice = ["", "Choose"];
+const NUMBER = /^[0-9]{1,12}(\.[0-9]{1,6})?$/;
+const REASON = /^[a-z][a-z0-9_]{0,63}$/;
+const SHEET = /^[A-Za-z0-9][A-Za-z0-9/_.-]{0,63}$/;
+const code = (text: string): string =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+/**
+ * What the care team can record while nobody answers. There is no start here:
+ * without the server, nobody knows whether the water is released.
+ */
+export function mountOutage(root: HTMLElement, options: OutageOptions) {
+  const { tablet, can } = options;
+  const now = options.now ?? Date.now;
+  const work = createWork(root, {
+    render,
+    look: async () => render(),
+    refusals: {
+      not_set_up: "This tablet is not set up for this. Use paper.",
+      storage: "This tablet could not save it. Use paper.",
+    },
+    me: options.me,
+    createIdempotencyKey: options.createIdempotencyKey,
+  });
+  const { el, mark, button, input, choice, part } = work;
+  work.add("outage", "dc-work-card");
+  if (can("reading.record")) work.add("outage-reading", "dc-work-card");
+  if (can("session.terminate")) work.add("outage-finish", "dc-work-card");
+  if (can("session.start") && can("session.terminate"))
+    work.add("outage-paper", "dc-work-card");
+  const reading = { meter: "", value: "" };
+  const finish = { session: "", outcome: "completed", reason: "", at: "" };
+  const paper = {
+    session: "",
+    station: "",
+    sheet: "",
+    from: "",
+    to: "",
+    outcome: "completed",
+    reason: "",
+  };
+
+  const keep = (name: string, body: EntryBody, text: string): void =>
+    void work.submit(name, async (key) => {
+      let saved: boolean;
+      try {
+        saved = await tablet.save(key, body);
+      } catch {
+        throw { status: 409, detail: { code: "storage" } };
+      }
+      if (!saved) throw { status: 409, detail: { code: "not_set_up" } };
+      return `${text} It is saved on this tablet only.`;
+    });
+  const time = (value: string): string | null => {
+    const at = Date.parse(value);
+    return Number.isNaN(at) || at > now() ? null : new Date(at).toISOString();
+  };
+
+  function saveReading(view: TabletView): void {
+    const meter = view.meters?.find((one) => one.meter_id === reading.meter);
+    if (!meter || !NUMBER.test(reading.value.trim())) {
+      work.invalid("outage-reading", "Choose the meter and enter its value.");
+      return;
+    }
+    const value = reading.value.trim();
+    // The limit is only a warning here. The server judges the reading.
+    const high =
+      meter.maximum != null && Number(value) > Number(meter.maximum)
+        ? ` It is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
+        : "";
+    reading.value = "";
+    keep(
+      "outage-reading",
+      {
+        kind: "reading",
+        request: {
+          meter_id: meter.meter_id,
+          value,
+          unit: meter.unit,
+          captured_at: new Date(now()).toISOString(),
+        },
+      },
+      `Reading ${value} ${meter.unit}.${high}`,
+    );
+  }
+  function saveFinish(view: TabletView): void {
+    const session = view.open?.find((o) => o.session_id === finish.session);
+    const at = time(finish.at);
+    const reason = code(finish.reason);
+    const short = finish.outcome === "shortened";
+    if (!session || !at || (short && !REASON.test(reason))) {
+      work.invalid(
+        "outage-finish",
+        "Choose the session and enter when it ended. A shortened session needs a reason.",
+      );
+      return;
+    }
+    finish.session = finish.at = finish.reason = "";
+    keep(
+      "outage-finish",
+      {
+        kind: "finish",
+        session_id: session.session_id,
+        version: session.version,
+        request: {
+          occurred_at: at,
+          outcome: short ? "shortened" : "completed",
+          reason: short ? reason : null,
+        },
+      },
+      `End of ${session.source_booking_id}.`,
+    );
+  }
+  function savePaper(view: TabletView): void {
+    const booked = view.booked?.find((o) => o.session_id === paper.session);
+    const [from, to] = [time(paper.from), time(paper.to)];
+    const reason = code(paper.reason);
+    const short = paper.outcome === "shortened";
+    if (
+      !booked ||
+      !view.stations?.includes(paper.station) ||
+      !SHEET.test(paper.sheet.trim()) ||
+      !from ||
+      !to ||
+      from >= to ||
+      (short && !REASON.test(reason))
+    ) {
+      work.invalid(
+        "outage-paper",
+        "Enter the session, the station, the sheet number and both times. The treatment has to be over. A shortened one needs a reason.",
+      );
+      return;
+    }
+    const body: EntryBody = {
+      kind: "paper",
+      session_id: booked.session_id,
+      request: {
+        paper_ref: paper.sheet.trim().toUpperCase(),
+        station_id: paper.station,
+        started_at: from,
+        ended_at: to,
+        outcome: short ? "shortened" : "completed",
+        reason: short ? reason : null,
+      },
+    };
+    Object.assign(paper, {
+      session: "",
+      sheet: "",
+      from: "",
+      to: "",
+      reason: "",
+      outcome: "completed",
+    });
+    keep(
+      "outage-paper",
+      body,
+      `Treatment of ${booked.source_booking_id}. Keep the sheet, because a manager compares it.`,
+    );
+  }
+
+  const outcomes: Choice[] = [
+    ["completed", "Completed"],
+    ["shortened", "Shortened"],
+  ];
+  const when = { type: "datetime-local" };
+
+  function render(): void {
+    if (work.closed()) return;
+    const view = tablet.view();
+    const shown = view.enrolled === true && !view.reached;
+    part("outage", shown, (card) => {
+      if (!shown) return;
+      card.appendChild(el("h2", undefined, "Work without a connection"));
+      const note = el(
+        "p",
+        "dc-work-note dc-work-bad",
+        "Start no treatment here. Without a connection nobody can confirm that the water is released. Follow your downtime procedure, and use numbered paper sheets.",
+      );
+      note.setAttribute("role", "alert");
+      mark(note, "no-start");
+      card.appendChild(note);
+    });
+    // Another refresh must not wipe a form, so each one names what it depends on.
+    part("outage-reading", [shown, shown && view.meters], (card) => {
+      if (!shown) return;
+      card.appendChild(el("h3", undefined, "Meter reading"));
+      work.result(card, "outage-reading");
+      card.appendChild(
+        choice(
+          "Meter",
+          "outage-meter",
+          reading.meter,
+          [
+            PICK,
+            ...(view.meters ?? []).map(
+              (one): Choice => [
+                one.meter_id,
+                `${one.kind}, ${one.unit}, ${one.meter_id.slice(-8)}`,
+              ],
+            ),
+          ],
+          (value) => (reading.meter = value),
+        ),
+      );
+      card.appendChild(
+        input("Value as shown", "outage-value", reading.value, (value) => {
+          reading.value = value;
+        }),
+      );
+      card.appendChild(
+        button("Save the reading", "outage-reading", "true", () =>
+          saveReading(tablet.view()),
+        ),
+      );
+    });
+    part("outage-finish", [shown, shown && view.open], (card) => {
+      if (!shown) return;
+      card.appendChild(el("h3", undefined, "End a running session"));
+      work.result(card, "outage-finish");
+      card.appendChild(
+        choice(
+          "Session",
+          "outage-session",
+          finish.session,
+          [
+            PICK,
+            ...(view.open ?? []).map(
+              (one): Choice => [
+                one.session_id,
+                `${one.source_booking_id}, patient ${one.patient_ref}`,
+              ],
+            ),
+          ],
+          (value) => (finish.session = value),
+        ),
+      );
+      card.appendChild(
+        input(
+          "Ended at",
+          "outage-ended",
+          finish.at,
+          (v) => (finish.at = v),
+          when,
+        ),
+      );
+      card.appendChild(
+        choice(
+          "Outcome",
+          "outage-outcome",
+          finish.outcome,
+          outcomes,
+          (value) => {
+            finish.outcome = value;
+          },
+        ),
+      );
+      card.appendChild(
+        input(
+          "Reason, if shortened",
+          "outage-reason",
+          finish.reason,
+          (value) => {
+            finish.reason = value;
+          },
+        ),
+      );
+      card.appendChild(
+        button("Save the end", "outage-finish", "true", () =>
+          saveFinish(tablet.view()),
+        ),
+      );
+    });
+    part(
+      "outage-paper",
+      [shown, shown && view.booked, shown && view.stations],
+      (card) => {
+        if (!shown) return;
+        card.appendChild(el("h3", undefined, "Enter a finished paper sheet"));
+        work.result(card, "outage-paper");
+        card.appendChild(
+          choice(
+            "Booked session",
+            "paper-session",
+            paper.session,
+            [
+              PICK,
+              ...(view.booked ?? []).map(
+                (one): Choice => [
+                  one.session_id,
+                  `${one.service_date} ${one.shift_code}, ${one.source_booking_id}, patient ${one.patient_ref}`,
+                ],
+              ),
+            ],
+            (value) => (paper.session = value),
+          ),
+        );
+        card.appendChild(
+          choice(
+            "Station",
+            "paper-station",
+            paper.station,
+            [PICK, ...(view.stations ?? []).map((id): Choice => [id, id])],
+            (value) => (paper.station = value),
+          ),
+        );
+        card.appendChild(
+          input("Sheet number", "paper-sheet", paper.sheet, (value) => {
+            paper.sheet = value;
+          }),
+        );
+        card.appendChild(
+          input(
+            "Started at",
+            "paper-from",
+            paper.from,
+            (v) => (paper.from = v),
+            when,
+          ),
+        );
+        card.appendChild(
+          input("Ended at", "paper-to", paper.to, (v) => (paper.to = v), when),
+        );
+        card.appendChild(
+          choice(
+            "Outcome",
+            "paper-outcome",
+            paper.outcome,
+            outcomes,
+            (value) => {
+              paper.outcome = value;
+            },
+          ),
+        );
+        card.appendChild(
+          input(
+            "Reason, if shortened",
+            "paper-reason",
+            paper.reason,
+            (value) => {
+              paper.reason = value;
+            },
+          ),
+        );
+        card.appendChild(
+          button("Save the sheet", "outage-paper", "true", () =>
+            savePaper(tablet.view()),
+          ),
+        );
+      },
+    );
+  }
+  render();
+  return { render, close: work.close };
+}

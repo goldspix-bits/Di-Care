@@ -59,7 +59,7 @@ _RUNNING = text("""
     FROM public.care_session s
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
          = (s.operator_id, s.batch_id, s.line)
-    WHERE s.state = 'started' AND NOT EXISTS (
+    WHERE s.state = 'started' AND CAST(:scanned AS boolean) = EXISTS (
         SELECT FROM public.serial_use u
         WHERE (u.operator_id, u.session_id) = (s.operator_id, s.id))
     ORDER BY r.payload->>'source_booking_id' COLLATE "C", s.id LIMIT :limit
@@ -429,7 +429,7 @@ def read_copy(
             raise Refused(409, "device_revoked")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
-        sessions = conn.execute(_RUNNING, limit).mappings().all()
+        sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()
         serials = load_serials(
             conn,
             """WHERE s.state = 'AVAILABLE' AND h.uses < s.max_uses
@@ -443,6 +443,7 @@ def read_copy(
             limit,
         )
         kits = load_kits(conn).kits
+        scanned = conn.execute(_RUNNING, limit | {"scanned": True}).mappings().all()
         booked = conn.execute(_BOOKED, limit).mappings().all()
         stations = conn.scalars(
             text("SELECT station_id FROM public.centre_station ORDER BY station_id")
@@ -456,12 +457,15 @@ def read_copy(
         kits=kits,
         serials=serials[:MAX_COPY],
         lots=lots[:MAX_COPY],
-        complete=max(len(x) for x in (sessions, serials, lots, booked, meters))
+        complete=max(len(x) for x in (sessions, serials, lots, booked, meters, scanned))
         <= MAX_COPY,
         booked=tuple(
             CopiedBooking(**_opened(row, access)) for row in booked[:MAX_COPY]
         ),
         stations=tuple(stations),
+        scanned=tuple(
+            RunningSession(**_opened(row, access)) for row in scanned[:MAX_COPY]
+        ),
         meters=tuple(
             CopiedMeter(
                 **{k: v for k, v in row.items() if k != "maximum"},

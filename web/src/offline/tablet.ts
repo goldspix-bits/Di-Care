@@ -4,9 +4,11 @@ import type {
   Device,
   Entry,
   EntryBody,
+  OwnBody,
   Seen,
   Server,
   Shelf,
+  SyncBody,
   TabletView,
 } from "./types.ts";
 
@@ -15,8 +17,8 @@ const FIRST_WAIT = 10_000;
 const LONGEST_WAIT = 300_000;
 const COPY_EVERY = 300_000;
 const COPY_AGAIN = 15_000;
-// An older copy knows too little about what others have used.
-const COPY_LIVES = 12 * 3_600_000;
+// As long as an outage is planned for. After that, only paper is safe.
+export const COPY_LIVES = 72 * 3_600_000;
 
 export type TabletOptions = {
   shelf: Shelf;
@@ -26,6 +28,8 @@ export type TabletOptions = {
   me: string;
   changed: () => void;
   now?: () => number;
+  // Free storage in bytes, or null if nobody knows.
+  free?: () => Promise<number | null>;
   createId?: () => string;
   // Runs the work unless another tab of this tablet is sending.
   alone?: (name: string, work: () => Promise<void>) => Promise<void>;
@@ -36,6 +40,9 @@ const status = (error: unknown): number => {
   const found = (error as { status?: unknown } | null)?.status;
   return typeof found === "number" ? found : 0;
 };
+
+const synced = (entry: Seen): entry is Seen & { body: SyncBody } =>
+  entry.body.kind === "use" || entry.body.kind === "reading";
 
 export const same = (one: string, other: string): boolean =>
   one.trim().toUpperCase() === other.trim().toUpperCase();
@@ -69,6 +76,7 @@ export function createTablet(options: TabletOptions) {
   let copy: WorkingCopy | null = null;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
+  let free: number | null = null;
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
@@ -104,6 +112,7 @@ export function createTablet(options: TabletOptions) {
   async function load(): Promise<void> {
     device = await shelf.device();
     await loadCopy();
+    free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
     let lost = 0;
     for (const row of device ? await shelf.rows() : []) {
@@ -150,7 +159,9 @@ export function createTablet(options: TabletOptions) {
 
   // A first request may have arrived although no answer did.
   async function arrived(entry: Seen): Promise<boolean> {
-    return entry.body.kind === "use" && (await server.known(entry.event_id));
+    return (
+      entry.body.kind !== "reading" && (await server.known(entry.event_id))
+    );
   }
   async function settle(
     entry: Seen,
@@ -164,7 +175,26 @@ export function createTablet(options: TabletOptions) {
       await shelf.remove(entry.event_id);
     else await shelf.settle(entry.event_id, result, reason ?? "");
   }
-  async function deliver(batch: Seen[]): Promise<void> {
+  // A refusal is final here. Its author has to look at it.
+  async function deliverOwn(entry: Seen, body: OwnBody): Promise<void> {
+    if (!server.own) throw new Error("This entry has no way to the server");
+    try {
+      await server.own(entry.event_id, body);
+    } catch (error) {
+      if (![404, 409, 422].includes(status(error))) throw error;
+      const { code } = ((error as { detail?: unknown }).detail ?? {}) as {
+        code?: unknown;
+      };
+      await settle(
+        entry,
+        "refused",
+        typeof code === "string" ? code : "unknown",
+      );
+      return;
+    }
+    await shelf.remove(entry.event_id);
+  }
+  async function deliver(batch: (Seen & { body: SyncBody })[]): Promise<void> {
     const sequences = new Map(
       (await shelf.rows()).map((row) => [row.event_id, row.sequence]),
     );
@@ -183,6 +213,23 @@ export function createTablet(options: TabletOptions) {
         await settle(entry, found.status, found.reason);
     }
   }
+  async function deliverSynced(
+    some: (Seen & { body: SyncBody })[],
+  ): Promise<void> {
+    try {
+      await deliver(some);
+    } catch (error) {
+      if (status(error) !== 422) throw error;
+      // The server cannot read one of them. Find it, and send the others.
+      for (const entry of some)
+        try {
+          await deliver([entry]);
+        } catch (single) {
+          if (status(single) !== 422) throw single;
+          await shelf.settle(entry.event_id, "rejected", "");
+        }
+    }
+  }
   async function sendAll(): Promise<void> {
     await load();
     const tried = new Set<string>();
@@ -197,18 +244,18 @@ export function createTablet(options: TabletOptions) {
         if (await arrived(entry)) await shelf.remove(entry.event_id);
         else left.push(entry);
       }
-      try {
-        if (left.length) await deliver(left);
-      } catch (error) {
-        if (status(error) !== 422) throw error;
-        // The server cannot read one of them. Find it, and send the others.
-        for (const entry of left)
-          try {
-            await deliver([entry]);
-          } catch (single) {
-            if (status(single) !== 422) throw single;
-            await shelf.settle(entry.event_id, "rejected", "");
-          }
+      // In the order in which they were saved: a use may need the treatment before it.
+      while (left.length) {
+        const [first] = left;
+        if (!synced(first!)) {
+          await deliverOwn(first!, first!.body as OwnBody);
+          left.shift();
+          continue;
+        }
+        const end = left.findIndex((entry) => !synced(entry));
+        await deliverSynced(
+          left.splice(0, end < 0 ? left.length : end).filter(synced),
+        );
       }
       await load();
     }
@@ -278,6 +325,22 @@ export function createTablet(options: TabletOptions) {
         body.session_id === session_id,
     );
 
+  const unsent = (kind: OwnBody["kind"]) =>
+    entries.filter(
+      ({ body, status: settled }) => settled === null && body.kind === kind,
+    ) as (Seen & { body: OwnBody })[];
+  // Treatments from paper that still wait here can be scanned for as well.
+  function running(): WorkingCopy["sessions"] {
+    const booked = copy?.booked ?? [];
+    const entered = unsent("paper").flatMap(({ body }) => {
+      const found = booked.find((one) => one.session_id === body.session_id);
+      if (!found || body.kind !== "paper") return [];
+      const { shift_code: _, ...session } = found;
+      return [{ ...session, version: 1, station_id: body.request.station_id }];
+    });
+    return [...(copy?.sessions ?? []), ...entered];
+  }
+
   /** Makes the key and registers this tablet. A repeat sends the same request. */
   async function setUp(): Promise<void> {
     device = await shelf.begin(
@@ -337,9 +400,25 @@ export function createTablet(options: TabletOptions) {
         device_id: device?.device_id ?? null,
         copied: copy?.taken_at ?? null,
         complete: copy?.complete ?? true,
-        running:
-          copy?.sessions.filter(({ session_id }) => !waitsFor(session_id)) ??
-          [],
+        running: running().filter(({ session_id }) => !waitsFor(session_id)),
+        booked: (copy?.booked ?? []).filter(
+          ({ session_id }) =>
+            !unsent("paper").some(({ body }) => body.session_id === session_id),
+        ),
+        open: [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].filter(
+          ({ session_id }) =>
+            !unsent("finish").some(
+              ({ body }) => body.session_id === session_id,
+            ),
+        ),
+        stations: copy?.stations ?? [],
+        meters: copy?.meters ?? [],
+        since:
+          entries
+            .filter((entry) => entry.status === null)
+            .map((entry) => entry.saved_at)
+            .sort()[0] ?? null,
+        free,
       };
     },
     close: (): void => {

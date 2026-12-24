@@ -1561,6 +1561,7 @@ export type WorkingCopy = {
   booked?: Array<CopiedBooking>;
   stations?: Array<string>;
   meters?: Array<CopiedMeter>;
+  scanned?: Array<RunningSession>;
 };
 export type Workload = { open: number; past_due: number };
 export function endAccess(input: {

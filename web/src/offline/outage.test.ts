@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPage, settle, type FakeElement } from "../testing/page.ts";
+import type { Tablet } from "./tablet.ts";
+import type { Device, OwnBody, Row, Shelf, TabletView } from "./types.ts";
+
+const { createTablet } = await import("./tablet.ts");
+const { mountStrip } = await import("./strip.ts");
+const { mountOutage } = await import("./outage.ts");
+const NOW = Date.parse("2026-12-24T12:00:00Z");
+const booking = {
+  session_id: "booked-1",
+  source_booking_id: "B-9",
+  service_date: "2026-12-24",
+  shift_code: "AM",
+  patient_ref: "PAT-9",
+  patient_id: "p9",
+};
+const running = {
+  session_id: "run-1",
+  version: 2,
+  source_booking_id: "B-1",
+  service_date: "2026-12-24",
+  patient_ref: "PAT-1",
+  patient_id: "p1",
+  station_id: "station-1",
+};
+const COPY = {
+  taken_at: "2026-12-24T11:00:00Z",
+  sessions: [],
+  scanned: [running],
+  kits: [],
+  serials: [],
+  lots: [],
+  complete: true,
+  booked: [booking],
+  stations: ["station-1"],
+  meters: [
+    {
+      meter_id: "meter-1",
+      kind: "tds",
+      unit: "ppm",
+      loop_id: "l",
+      maximum: "50",
+    },
+  ],
+};
+
+async function open(own: (body: OwnBody) => Promise<unknown>) {
+  let device: Device | null = null;
+  let rows: Row[] = [];
+  let last = 0;
+  let copy: unknown = null;
+  const sent: string[] = [];
+  const shelf: Shelf = {
+    device: async () => device,
+    begin: async (first) => (device ??= first),
+    enrolled: async () => {
+      device = { ...device!, enrolled: true };
+    },
+    add: async (row) => {
+      rows.push({ ...row, sequence: ++last, status: null, reason: null });
+    },
+    rows: async () => rows.map((row) => ({ ...row })),
+    settle: async (id, status, reason) => {
+      rows = rows.map((r) =>
+        r.event_id === id ? { ...r, status, reason } : r,
+      );
+    },
+    remove: async (id) => {
+      rows = rows.filter((row) => row.event_id !== id);
+    },
+    close: () => undefined,
+  };
+  const tablet = createTablet({
+    shelf,
+    me: "avery",
+    changed: () => undefined,
+    now: () => NOW,
+    alone: (_name, work) => work(),
+    copies: {
+      copy: async () => copy as never,
+      keepCopy: async (value) => {
+        copy = value;
+      },
+      fetch: async () => COPY as never,
+    },
+    server: {
+      sync: async (_device, events) => {
+        sent.push(...events.map(({ body }) => body.kind));
+        return {
+          results: events.map(({ sequence, event_id }) => ({
+            sequence,
+            event_id,
+            status: "accepted" as const,
+            reason: null,
+          })),
+        } as never;
+      },
+      own: async (_key, body) => {
+        sent.push(body.kind);
+        return own(body);
+      },
+      known: async () => false,
+      enrol: async () => undefined,
+    },
+  });
+  await tablet.setUp();
+  await tablet.refresh();
+  return { tablet, sent, rows: () => rows };
+}
+const sheet = {
+  kind: "paper" as const,
+  session_id: "booked-1",
+  request: {
+    paper_ref: "S-1",
+    station_id: "station-1",
+    started_at: "2026-12-24T06:00:00Z",
+    ended_at: "2026-12-24T10:00:00Z",
+    outcome: "completed" as const,
+  },
+};
+const use = {
+  kind: "use" as const,
+  session_id: "booked-1",
+  request: { serial: "DZ-1" } as never,
+};
+const reading = {
+  kind: "reading" as const,
+  request: {
+    meter_id: "meter-1",
+    value: "9",
+    unit: "ppm",
+    captured_at: "2026-12-24T11:30:00Z",
+  },
+};
+
+test("entries leave in the order in which they were saved", async () => {
+  const { tablet, sent, rows } = await open(async () => ({}));
+  await tablet.save("1", reading);
+  await tablet.save("2", sheet);
+  assert.deepEqual(
+    tablet.view().running.map((one) => one.session_id),
+    ["booked-1"],
+  );
+  assert.deepEqual(tablet.view().booked, []);
+  await tablet.save("3", use);
+  assert.deepEqual(tablet.view().running, []);
+  await tablet.send(true);
+  assert.deepEqual(sent, ["reading", "paper", "use"]);
+  assert.equal(rows().length, 0);
+});
+
+test("a refused entry stays for its author, and the next one goes out", async () => {
+  const { tablet, sent } = await open(async () => {
+    throw { status: 409, detail: { code: "already_begun" } };
+  });
+  await tablet.save("1", sheet);
+  await tablet.save("2", reading);
+  await tablet.send(true);
+  assert.deepEqual(sent, ["paper", "reading"]);
+  const [kept] = tablet.view().attention;
+  assert.deepEqual([kept?.status, kept?.reason], ["refused", "already_begun"]);
+});
+
+test("without an answer everything waits, in its order", async () => {
+  const { tablet, sent, rows } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("1", sheet);
+  await tablet.save("2", use);
+  await tablet.send(true);
+  assert.deepEqual(sent, ["paper"]);
+  assert.equal(rows().length, 2);
+  assert.equal(tablet.view().reached, false);
+});
+
+function screen(tablet: Tablet, actions: string[]) {
+  const { page, root } = createPage();
+  const view = mountOutage(root, {
+    tablet,
+    can: (action) => actions.includes(action),
+    me: "avery",
+    now: () => NOW,
+  });
+  const at = (selector: string) =>
+    page.querySelector(selector) as FakeElement | null;
+  return {
+    view,
+    at,
+    text: () => page.textContent ?? "",
+    fill: (name: string, value: string) => {
+      const node = at(`[data-field-${name}]`)!;
+      node.value = value;
+      node.dispatchEvent({ type: "input" });
+      node.dispatchEvent({ type: "change" });
+    },
+    click: async (selector: string) => {
+      at(selector)!.click();
+      for (let n = 0; n < 5; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await settle();
+      }
+      view.render();
+    },
+  };
+}
+const ALL = ["reading.record", "session.start", "session.terminate"];
+
+test("the outage screen records work, and offers no start", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  const page = screen(tablet, ALL);
+  assert.equal(page.at("[data-outage-paper]"), null);
+  await tablet.save("0", reading);
+  page.view.render();
+  assert.match(page.text(), /Start no treatment here/);
+
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.match(page.text(), /above the limit of 50 ppm/);
+
+  await page.click("[data-outage-finish]");
+  assert.match(page.text(), /Choose the session and enter when it ended/);
+  page.fill("outage-session", "run-1");
+  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  await page.click("[data-outage-finish]");
+
+  page.fill("paper-session", "booked-1");
+  page.fill("paper-station", "station-1");
+  page.fill("paper-sheet", "s-7");
+  page.fill("paper-from", "2026-12-24T06:00:00Z");
+  page.fill("paper-to", "2026-12-24T13:00:00Z");
+  await page.click("[data-outage-paper]");
+  assert.match(page.text(), /The treatment has to be over/);
+  page.fill("paper-to", "2026-12-24T10:00:00Z");
+  await page.click("[data-outage-paper]");
+  assert.match(page.text(), /Treatment of B-9/);
+
+  const waiting = tablet.view().waiting.map(({ body }) => body);
+  assert.deepEqual(
+    waiting.map(({ kind }) => kind),
+    ["reading", "reading", "finish", "paper"],
+  );
+  const [, , end, paper] = waiting;
+  assert.ok(end?.kind === "finish" && end.version === 2);
+  assert.ok(paper?.kind === "paper" && paper.request.paper_ref === "S-7");
+  assert.deepEqual(tablet.view().open, []);
+});
+
+test("somebody who may not treat gets no forms for it", async () => {
+  const { tablet } = await open(async () => ({}));
+  await tablet.save("0", reading);
+  const page = screen(tablet, ["reading.record"]);
+  assert.ok(page.at("[data-outage-reading]"));
+  assert.equal(page.at("[data-outage-paper]"), null);
+  assert.equal(page.at("[data-outage-finish]"), null);
+});
+
+test("the strip warns after a day, before three days and when storage is short", () => {
+  const show = (hours: number, free: number | null): string => {
+    const { page, root } = createPage();
+    const view = {
+      enrolled: true,
+      reached: false,
+      waiting: [],
+      attention: [],
+      others: 0,
+      otherReadings: 0,
+      unreadable: 0,
+      refused: null,
+      device_id: "device-1",
+      copied: new Date(NOW - hours * 3_600_000).toISOString(),
+      complete: true,
+      running: [],
+      free,
+    } satisfies TabletView;
+    mountStrip(root, {
+      tablet: { view: () => view } as unknown as Tablet,
+      canSetUp: false,
+      me: "avery",
+      now: () => NOW,
+    });
+    return page.textContent ?? "";
+  };
+  assert.doesNotMatch(show(23, null), /duty lead/);
+  assert.match(
+    show(25, null),
+    /more than 24 hours. Call the regional duty lead/,
+  );
+  assert.match(
+    show(61, null),
+    /more than 60 hours. Write everything on numbered/,
+  );
+  assert.match(
+    show(1, 10 * 1024 * 1024),
+    /only 10 MB left. Nothing is deleted/,
+  );
+  assert.match(show(1, 900 * 1024 * 1024), /900 MB free/);
+});

@@ -153,6 +153,8 @@ class WorkingCopy(Model):
     booked: tuple[CopiedBooking, ...] = ()
     stations: tuple[UUID, ...] = ()
     meters: tuple[CopiedMeter, ...] = ()
+    # Running, with a dialyzer on record. Only their end is missing.
+    scanned: tuple[RunningSession, ...] = ()
 
 
 class DeviceView(Model):

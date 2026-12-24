@@ -1,13 +1,25 @@
 import type {
   DeviceEvent,
   EventResult,
+  FinishRequest,
+  PaperRequest,
   WorkingCopy,
 } from "../generated/client.ts";
 
-export type EntryBody = Extract<
+export type SyncBody = Extract<
   DeviceEvent["body"],
   { kind: "use" | "reading" }
 >;
+// These have a route of their own, and go out in their turn.
+export type OwnBody =
+  | { kind: "paper"; session_id: string; request: PaperRequest }
+  | {
+      kind: "finish";
+      session_id: string;
+      version: number;
+      request: FinishRequest;
+    };
+export type EntryBody = SyncBody | OwnBody;
 // What only the author may see. It is encrypted before it is stored.
 export type Entry = {
   recorded_by: string;
@@ -73,12 +85,23 @@ export type TabletView = {
   copied: string | null;
   complete: boolean;
   running: WorkingCopy["sessions"];
+  // Booked sessions that nobody entered from paper on this tablet.
+  booked?: NonNullable<WorkingCopy["booked"]>;
+  // Running sessions whose end is not saved here.
+  open?: WorkingCopy["sessions"];
+  stations?: string[];
+  meters?: NonNullable<WorkingCopy["meters"]>;
+  // Since when the oldest entry here waits, whoever made it.
+  since?: string | null;
+  // Free storage in bytes, if the browser tells.
+  free?: number | null;
 };
 export type Server = {
   sync: (
     device_id: string,
     events: DeviceEvent[],
   ) => Promise<{ results: EventResult[] }>;
+  own?: (key: string, body: OwnBody) => Promise<unknown>;
   // True if a command with this key was carried out.
   known: (key: string) => Promise<boolean>;
   enrol: (device: Device) => Promise<unknown>;
