@@ -5,7 +5,7 @@ type Gap = ShiftReadiness["gaps"][number];
 export const READINESS: Record<LoopView["readiness"], string> = {
   released: "Released",
   held: "On hold",
-  stale: "Release has ended",
+  stale: "Release has ended, or a check is not in order",
   unknown: "Unknown",
 };
 export const GAPS: Record<Gap, string> = {
@@ -16,7 +16,8 @@ export const GAPS: Record<Gap, string> = {
   staff_short: "There are fewer staff than needed.",
   staff_unknown: "Nobody entered the staff numbers.",
   release_blocked: "A water loop is on hold.",
-  release_unknown: "A water loop has no valid release.",
+  release_unknown:
+    "A water loop has no valid release, or a check is not in order.",
   readings_missing: "A reading is missing or too old.",
 };
 export const REVIEWS = {
@@ -26,6 +27,15 @@ export const REVIEWS = {
 } as const;
 
 export const REFUSALS: Record<string, string> = {
+  evidence_incomplete:
+    "A check has no acceptable reading. Read the meters again.",
+  not_independent:
+    "You took one of these readings or reported the hold, so somebody else has to decide.",
+  stale_version: "The loop has changed. Look at it again.",
+  stale_policy: "The limits have changed. Look at the readings again.",
+  policy_missing: "This site has not approved a release policy.",
+  step_up_required: "The second factor is missing or too old. Decide again.",
+  release_unknown: "The device that writes for this loop is out of contact.",
   unknown_meter: "No meter with this identifier exists here.",
   unknown_station: "No station with this identifier exists here.",
   owner_required:

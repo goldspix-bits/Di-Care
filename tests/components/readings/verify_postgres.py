@@ -271,6 +271,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # A reading over the limit holds the loop in the same transaction.
     same = uuid4()
+    # Until every check of the policy has a reading, nobody starts.
+    assert shown() == "stale"
+    refused("release_stale", begin)
+    read("0", CHLORINE)
     assert read("50", ago=0.2) and shown() == "released"
     assert read("50.000001", key=same) == same == read_again(read, same)
     assert shown() == "held" and shown(OTHER_LOOP) == "released"
@@ -364,6 +368,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
             (same,),
         ).one() == (2, 2, 2, True)
 
+    evidence_ends(admin, read, shown, begin)
+
     # An expired release blocks again, and only another decision renews it.
     owner_sql(
         "UPDATE centre_loop SET version=version+1, release_until=now()" + AT,
@@ -382,10 +388,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ),
     ).result.hold_id  # fmt: skip
     # Evidence from before the hold cannot answer it.
-    refused("evidence_incomplete", lambda: release(*evidence, revision=2))
+    refused("evidence_incomplete", lambda: release(*evidence, revision=5))
     sleep(2.5)
     contact(3)
-    refused("evidence_incomplete", lambda: release(*early, revision=2))
+    refused("evidence_incomplete", lambda: release(*early, revision=5))
     evidence = (read("10"), read("0", CHLORINE))
 
     # The runtime cannot take any of these steps by itself.
@@ -427,7 +433,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with ThreadPoolExecutor(2) as pool:
         now = version()
         both = [
-            pool.submit(release, *evidence, revision=2, expected=now) for _ in range(2)
+            pool.submit(release, *evidence, revision=5, expected=now) for _ in range(2)
         ]
         results = []
         for one in both:
@@ -441,13 +447,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Without a hold, a release still needs recent readings from somebody else.
     contact(5)
     old = (read("9", ago=40), read("0", CHLORINE, ago=40))
-    refused("evidence_incomplete", lambda: release(*old, revision=2))
+    refused("evidence_incomplete", lambda: release(*old, revision=5))
     evidence = (read("9"), read("0", CHLORINE))
-    refused("not_independent", lambda: release(*evidence, revision=2, by=cover))
+    refused("not_independent", lambda: release(*evidence, revision=5, by=cover))
     evidence = (read("9", by=helper), read("0", CHLORINE, by=helper))
     # Blair read these while covering for Avery, so neither can release on them.
     for by in (own, releaser):
-        refused("not_independent", lambda b=by: release(*evidence, revision=2, by=b))  # type: ignore[misc]
+        refused("not_independent", lambda b=by: release(*evidence, revision=5, by=b))  # type: ignore[misc]
     # Nor can the person who reported the hold, even with somebody else's readings.
     record_hold(
         access, helper.subject, helper, uuid4(), LOOP,
@@ -457,7 +463,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ),
     )  # fmt: skip
     evidence = (read("9"), read("0", CHLORINE))
-    refused("not_independent", lambda: release(*evidence, revision=2))
+    refused("not_independent", lambda: release(*evidence, revision=5))
     # Even an unclear reading waits for its loop, so a release cannot miss it.
     with ThreadPoolExecutor(1) as pool:
         with admin.begin() as conn:
@@ -484,7 +490,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
             )
             ahead = pool.submit(read, "61")
             until(admin, 1)
-            behind = pool.submit(release, *evidence, revision=2)
+            behind = pool.submit(release, *evidence, revision=5)
             until(admin, 2)
         ahead.result(10)
         refused("evidence_incomplete", lambda: behind.result(10))
@@ -601,6 +607,44 @@ def outages(
 CALL = text(
     "SELECT public.release_loop(:event, :loop, 3, 2, ARRAY[]::uuid[], :proof, 'x')"
 )
+
+
+def evidence_ends(
+    admin: Engine,
+    read: Callable[..., UUID],
+    shown: Callable[[], str],
+    begin: Callable[[], object],
+) -> None:
+    """The release still runs in all of this. Only the readings change."""
+
+    def stops() -> None:
+        assert shown() == "stale"
+        refused("release_stale", begin)
+
+    def goes() -> None:
+        assert shown() == "released"
+        begin()
+
+    # Received last, but read too long ago.
+    read("12", ago=31)
+    stops()
+    read("12", ago=29)
+    goes()
+    # Unusable, however low or high the number is.
+    for value, change in (("5000", {"unit": "mg/l"}), ("1", {"ago": -30})):
+        read(value, **change)
+        stops()
+        read("12")
+        goes()
+    # A new policy judges the next start, not only the next release.
+    policy(admin, 3, ("tds", "5", 30), ("chlorine", "0.1", 30))
+    stops()
+    read("5")
+    goes()
+    policy(admin, 4)
+    stops()
+    policy(admin, 5, ("tds", "50", 30), ("chlorine", "0.1", 30))
+    goes()
 
 
 def read_again(read: Callable[..., UUID], key: UUID) -> UUID:

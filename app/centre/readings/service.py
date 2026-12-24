@@ -16,6 +16,7 @@ from app.centre.guard.service import LoopState, combine
 from app.centre.readings.contracts import (
     Check,
     LoopView,
+    OnLoop,
     OpenHold,
     ReadingRequest,
     ReadingResult,
@@ -77,6 +78,19 @@ _CHECKS = text("""
         ORDER BY r.received_at DESC LIMIT 1
     ) last ON true
     WHERE c.loop_id = :loop AND c.revision = :revision ORDER BY c.kind
+""")
+
+_RUNNING = text("""
+    SELECT s.id AS session_id, s.station_id,
+           r.payload->>'source_booking_id' AS source_booking_id,
+           r.payload->>'patient_ref' AS patient_ref
+    FROM public.care_session s
+    JOIN public.centre_station p ON (p.operator_id, p.site_id, p.entity_key, p.station_id)
+         = (s.operator_id, s.site_id, s.entity_key, s.station_id)
+    JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+         = (s.operator_id, s.batch_id, s.line)
+    WHERE s.state = 'started' AND p.loop_id = :loop
+    ORDER BY s.station_id, r.payload->>'source_booking_id' COLLATE "C"
 """)
 
 
@@ -156,6 +170,7 @@ def read_loop(
     access: Access, subject: str, binding: Binding, loop_id: UUID
 ) -> LoopView:
     access.read(subject, binding, "loop.read")
+    sees_patients = access.policy.allows(binding, "session.read") is True
     with scoped_transaction(access.engine, binding.scope) as conn:
         given = {"loop": loop_id}
         row = conn.execute(_LOOP, given).mappings().one_or_none()
@@ -168,6 +183,9 @@ def read_loop(
         )
         holds = conn.execute(_HOLDS, given).all()
         checks = conn.execute(_CHECKS, {**given, "revision": revision}).all()
+        running = (
+            conn.execute(_RUNNING, given).mappings().all() if sees_patients else None
+        )
         blocked = blocks(conn).get(loop_id)
         now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
     return LoopView(
@@ -198,6 +216,7 @@ def read_loop(
             )
             for check in checks
         ),
+        running=None if running is None else tuple(OnLoop(**row) for row in running),
     )
 
 
