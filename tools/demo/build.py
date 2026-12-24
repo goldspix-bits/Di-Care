@@ -187,7 +187,8 @@ def _places(admin: Engine) -> None:
         run("INSERT INTO region VALUES (%s,%s,'made-up')", (OPERATOR, region))
         for person in PEOPLE:
             run(
-                "INSERT INTO principal VALUES (%s,%s,%s,%s,%s)",
+                "INSERT INTO principal (operator_id,id,issuer,subject,display_name)"
+                " VALUES (%s,%s,%s,%s,%s)",
                 (OPERATOR, person.id, ISSUER, str(person.id), person.name),
             )
         for centre in CENTRES:
