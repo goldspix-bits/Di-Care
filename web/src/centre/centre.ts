@@ -642,7 +642,7 @@ export function mountCentre(
         const item = el(
           "li",
           undefined,
-          `${name}: ${found.have ?? "unknown"} of ${found.need ?? "unknown"}`,
+          `${name}: ${found.have ?? "unknown"}, needed: ${found.need ?? "unknown"}`,
         );
         mark(item, "resource", `${name.split(" ")[0]}/${found.status}`);
         parts.appendChild(item);
