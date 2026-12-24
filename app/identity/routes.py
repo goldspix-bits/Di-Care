@@ -86,6 +86,8 @@ from app.stock.reuse.routes import reuse_router
 from app.stock.shipments.routes import shipments_router
 from app.stock.warehouse.routes import warehouse_router
 from app.sync.routes import sync_router
+from app.usage.policy import load as load_usage
+from app.usage.routes import usage_router
 
 # Shown to the signed-in person. The authorizer decides again on every request.
 PROFILE_ACTIONS = (
@@ -312,6 +314,7 @@ def create_identity_app(
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
     app.include_router(place_router(access, reader, writer))
+    app.include_router(usage_router(access, reader, writer, load_usage()))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(followup_router(access, reader, writer))

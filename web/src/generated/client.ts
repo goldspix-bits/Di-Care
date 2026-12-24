@@ -1605,6 +1605,12 @@ export type SendRequest = {
   to_site_id: string;
   to_entity_id: string | null;
 };
+export type SentReport = {
+  report: UsageReport;
+  made_at: string;
+  sent_at: string | null;
+  cleared_at: string | null;
+};
 export type SerialView = {
   serial_id: string;
   serial: string;
@@ -1928,6 +1934,36 @@ export type UndeliveredRequest = {
 };
 export type Unit = { conversion_id: string; name: string; factor: string };
 export type UnitCost = { minor: number; currency: string };
+export type UsageChoice = {
+  choice: number;
+  reporting: boolean;
+  source: "screen" | "configuration";
+  own: boolean;
+  made_at: string;
+};
+export type UsageDecision = {
+  chosen_at: string;
+  reporting: boolean;
+  seen: number;
+};
+export type UsageReport = {
+  schema_version?: 1;
+  deployment_id: string;
+  deployment_type: "managed" | "self_hosted";
+  release: string;
+  event: "install" | "upgrade" | "week";
+  week_start?: string | null;
+  scan_used?: boolean | null;
+};
+export type UsageResult = { receipt: CommandReceipt };
+export type UsageView = {
+  destination: string | null;
+  choice: UsageChoice | null;
+  off_by_configuration: boolean;
+  preview: Array<UsageReport>;
+  choices: Array<UsageChoice>;
+  reports: Array<SentReport>;
+};
 export type UseEvent = { kind: "use"; session_id: string; request: UseRequest };
 export type UseRequest = {
   occurred_at: string;
@@ -3858,6 +3894,26 @@ export function receiveTransfer(input: {
 }): Promise<StockResult> {
   return apiPost<StockResult>(
     `/api/v1/transfers/${encodeURIComponent(input.transfer_id)}/receive`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readUsageReporting(input: {
+  signal?: AbortSignal;
+}): Promise<UsageView> {
+  return apiGet<UsageView>(`/api/v1/usage-reporting`, input.signal);
+}
+export function chooseUsageReporting(input: {
+  key: string;
+  csrf: string;
+  body: UsageDecision;
+  signal?: AbortSignal;
+}): Promise<UsageResult> {
+  return apiPost<UsageResult>(
+    `/api/v1/usage-reporting`,
     input.csrf,
     JSON.stringify(input.body),
     "application/json",

@@ -89,6 +89,9 @@ from app.stock.warehouse.contracts import CONTRACT_VERSION as WAREHOUSE_VERSION
 from app.stock.warehouse.routes import warehouse_router
 from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
 from app.sync.routes import sync_router
+from app.usage.contracts import CONTRACT_VERSION as USAGE_VERSION
+from app.usage.policy import UsagePolicy
+from app.usage.routes import usage_router
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
@@ -125,6 +128,9 @@ def session_document() -> dict[str, Any]:
     described.include_router(audit_router(access, unavailable))
     described.include_router(people_router(access, unavailable, unavailable))
     described.include_router(place_router(access, unavailable, unavailable))
+    described.include_router(
+        usage_router(access, unavailable, unavailable, UsagePolicy())
+    )
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
     described.include_router(sync_router(access, unavailable, unavailable))
@@ -164,6 +170,7 @@ def document() -> dict[str, Any]:
         "audit": AUDIT_VERSION,
         "people": PEOPLE_VERSION,
         "places": PLACES_VERSION,
+        "usage": USAGE_VERSION,
         "opening": OPENING_VERSION,
         "warehouse": WAREHOUSE_VERSION,
         "shipments": SHIPMENTS_VERSION,

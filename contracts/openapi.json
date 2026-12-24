@@ -11452,6 +11452,51 @@
         "title": "SendRequest",
         "type": "object"
       },
+      "SentReport": {
+        "additionalProperties": false,
+        "properties": {
+          "cleared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared At"
+          },
+          "made_at": {
+            "format": "date-time",
+            "title": "Made At",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/UsageReport"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          }
+        },
+        "required": [
+          "report",
+          "made_at",
+          "sent_at",
+          "cleared_at"
+        ],
+        "title": "SentReport",
+        "type": "object"
+      },
       "SerialView": {
         "additionalProperties": false,
         "description": "`patient_id` is null until the unit is associated with a patient.",
@@ -13688,6 +13733,215 @@
           "currency"
         ],
         "title": "UnitCost",
+        "type": "object"
+      },
+      "UsageChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "title": "Choice",
+            "type": "integer"
+          },
+          "made_at": {
+            "format": "date-time",
+            "title": "Made At",
+            "type": "string"
+          },
+          "own": {
+            "title": "Own",
+            "type": "boolean"
+          },
+          "reporting": {
+            "title": "Reporting",
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "screen",
+              "configuration"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "choice",
+          "reporting",
+          "source",
+          "own",
+          "made_at"
+        ],
+        "title": "UsageChoice",
+        "type": "object"
+      },
+      "UsageDecision": {
+        "additionalProperties": false,
+        "description": "`seen` is the number of the latest choice that was shown, or 0 without one.",
+        "properties": {
+          "chosen_at": {
+            "format": "date-time",
+            "title": "Chosen At",
+            "type": "string"
+          },
+          "reporting": {
+            "title": "Reporting",
+            "type": "boolean"
+          },
+          "seen": {
+            "minimum": 0.0,
+            "title": "Seen",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chosen_at",
+          "reporting",
+          "seen"
+        ],
+        "title": "UsageDecision",
+        "type": "object"
+      },
+      "UsageReport": {
+        "additionalProperties": false,
+        "description": "Everything that one report contains. Nothing else is ever sent.",
+        "properties": {
+          "deployment_id": {
+            "format": "uuid",
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "deployment_type": {
+            "enum": [
+              "managed",
+              "self_hosted"
+            ],
+            "title": "Deployment Type",
+            "type": "string"
+          },
+          "event": {
+            "enum": [
+              "install",
+              "upgrade",
+              "week"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "release": {
+            "title": "Release",
+            "type": "string"
+          },
+          "scan_used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Used"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "week_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Week Start"
+          }
+        },
+        "required": [
+          "deployment_id",
+          "deployment_type",
+          "release",
+          "event"
+        ],
+        "title": "UsageReport",
+        "type": "object"
+      },
+      "UsageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "title": "UsageResult",
+        "type": "object"
+      },
+      "UsageView": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/UsageChoice"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "off_by_configuration": {
+            "title": "Off By Configuration",
+            "type": "boolean"
+          },
+          "preview": {
+            "items": {
+              "$ref": "#/components/schemas/UsageReport"
+            },
+            "title": "Preview",
+            "type": "array"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/SentReport"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "destination",
+          "choice",
+          "off_by_configuration",
+          "preview",
+          "choices",
+          "reports"
+        ],
+        "title": "UsageView",
         "type": "object"
       },
       "UseEvent": {
@@ -25146,6 +25400,128 @@
         ]
       }
     },
+    "/api/v1/usage-reporting": {
+      "get": {
+        "operationId": "readUsageReporting",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "View",
+        "tags": [
+          "usage"
+        ]
+      },
+      "post": {
+        "operationId": "chooseUsageReporting",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Choose",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
     "/api/v1/variance-cases": {
       "get": {
         "operationId": "readVarianceCases",
@@ -25578,6 +25954,7 @@
     "stock": "1.2.0",
     "summaries": "1.1.0",
     "sync": "1.1.0",
+    "usage": "1.0.0",
     "walk-ins": "1.0.0",
     "warehouse": "1.0.0"
   },
