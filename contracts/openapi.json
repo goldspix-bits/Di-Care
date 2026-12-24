@@ -4533,6 +4533,11 @@
             "title": "Reprints",
             "type": "array"
           },
+          "sent_away": {
+            "default": false,
+            "title": "Sent Away",
+            "type": "boolean"
+          },
           "serial": {
             "title": "Serial",
             "type": "string"
@@ -4555,8 +4560,7 @@
               {
                 "enum": [
                   "UNTESTED",
-                  "RETURNED",
-                  "SENT"
+                  "RETURNED"
                 ],
                 "type": "string"
               }
@@ -8044,8 +8048,7 @@
               {
                 "enum": [
                   "UNTESTED",
-                  "RETURNED",
-                  "SENT"
+                  "RETURNED"
                 ],
                 "type": "string"
               },
@@ -8116,6 +8119,11 @@
               }
             ],
             "title": "Patient Id"
+          },
+          "sent_away": {
+            "default": false,
+            "title": "Sent Away",
+            "type": "boolean"
           },
           "serial": {
             "title": "Serial",

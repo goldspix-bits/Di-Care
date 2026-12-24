@@ -21,9 +21,9 @@ CONTRACT_VERSION = "1.2.0"
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
 SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
 # UNTESTED: used, and waiting for the test after its cleaning.
-# SENT: on its way to another place, or used there.
-SerialDetail = Literal["UNTESTED", "RETURNED", "SENT"]
+SerialDetail = Literal["UNTESTED", "RETURNED"]
 # A published state never gets new values, so an older client still stops here.
+# SENT is on its way to another place, or used there. `sent_away` says so.
 PUBLISHED: dict[str, SerialState] = {
     "UNTESTED": "HELD",
     "RETURNED": "DISCARDED",
@@ -180,6 +180,7 @@ class SerialView(Model):
     expiry: date | None
     # Why the unit is HELD or DISCARDED, where that is known.
     detail: SerialDetail | None = None
+    sent_away: bool = False
 
 
 class LotView(Model):

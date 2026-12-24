@@ -616,14 +616,14 @@ export type LabelView = {
     | "DISCARDED"
     | "HELD"
     | "UNTESTED"
-    | "RETURNED"
-    | "SENT";
+    | "RETURNED";
   source: string;
   external_ref: string;
   labelled_at: string;
   labelled_by: string;
   reprints: Array<Reprint>;
   reprint_count: number;
+  sent_away?: boolean;
 };
 export type LiftRequest = { lifted_at: string };
 export type Look = {
@@ -1136,7 +1136,8 @@ export type SerialView = {
   item_code: string | null;
   lot_code: string | null;
   expiry: string | null;
-  detail?: "UNTESTED" | "RETURNED" | "SENT" | null;
+  detail?: "UNTESTED" | "RETURNED" | null;
+  sent_away?: boolean;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };

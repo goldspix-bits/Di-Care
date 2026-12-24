@@ -44,7 +44,9 @@ _REFUSED: dict[str, tuple[int, str, Refusal]] = {
     "DC122": (422, "label_on_other_lot", "never"),
 }
 _LABEL = text("""
-    SELECT s.id, s.serial, i.code AS item_code, l.lot_code, l.expiry, s.state,
+    SELECT s.id, s.serial, i.code AS item_code, l.lot_code, l.expiry,
+           CASE s.state WHEN 'SENT' THEN 'DISCARDED' ELSE s.state END AS state,
+           s.state = 'SENT' AS sent_away,
            coalesce(g.source, 'Transfer') AS source,
            coalesce(g.external_ref, t.transfer_id::text) AS external_ref, s.created_at AS labelled_at, s.actor_id AS labelled_by
     FROM public.serial_unit s

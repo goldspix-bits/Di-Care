@@ -148,7 +148,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     moved = ship(units, serials=(three, one, two))
     assert on_hand(stores, "DZ") == "1"
-    assert read_serial(*who, one).detail == "SENT"
+    assert read_serial(*who, one).sent_away
     refused("unit_not_sendable", lambda: ship(units, serials=(one,)))
     seen = board(nurse)[moved]
     assert (seen.direction, seen.open, seen.open_serials) == (
@@ -165,7 +165,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert on_hand(nurse, "DZ") == "2"
     here = read_serial(access, nurse.subject, nurse, one)
     assert (here.state, here.uses, here.lot_code) == ("AVAILABLE", 0, f"LOT-DZ-{run}")
-    assert read_label(*who, one).state == "SENT"
+    assert read_label(*who, one).sent_away
     refused("already_received", lambda: arrive(moved, serials=(three,)))
     assert board()[moved].open_serials == (three,)
 

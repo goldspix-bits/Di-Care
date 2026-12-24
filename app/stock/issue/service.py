@@ -461,7 +461,8 @@ def load_serials(
             else {
                 **row._mapping,
                 "state": PUBLISHED[row.state],
-                "detail": row.state,
+                "detail": None if row.state == "SENT" else row.state,
+                "sent_away": row.state == "SENT",
             }
         )
         for row in rows

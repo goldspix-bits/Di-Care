@@ -50,7 +50,6 @@ const STATES: Record<LabelView["state"], string> = {
   EXHAUSTED: "Used up",
   DISCARDED: "Discarded",
   RETURNED: "Returned to the supplier",
-  SENT: "Sent to another place",
 };
 const emptyReturn = () => ({
   supplier: "",
@@ -255,7 +254,7 @@ export function mountWarehouse(
       const about = el("div", "dc-work-item");
       mark(about, "label-found", label.serial);
       for (const text of [
-        `${label.serial}: ${STATES[label.state]}`,
+        `${label.serial}: ${label.sent_away ? "Sent to another place" : STATES[label.state]}`,
         `${label.item_code}, lot ${label.lot_code}, ${label.expiry ? `expires ${label.expiry}` : "no expiry shown"}`,
         `Came with ${label.source}, ${label.external_ref}. Labelled ${new Date(label.labelled_at).toLocaleString()}.`,
         label.reprint_count
