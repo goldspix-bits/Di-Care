@@ -42,6 +42,11 @@ class Authorizer(Protocol):
 # Scans, sessions, water and machines. No clinical decision, and no stock keeping.
 _CHAIRSIDE = frozenset(
     {
+        "assist.ask",
+        "assist.bot.receive",
+        "assist.camera.read",
+        "assist.camera.send",
+        "assist.photo.read",
         "context.select",
         "device.sync",
         "downtime.read",
@@ -106,6 +111,7 @@ _ROLES = {
     | {"context.select", "events.read", "events.submit", "site.read"},
     "billing": frozenset(
         {
+            "assist.ask",
             "context.select",
             "events.read",
             "events.submit",
@@ -221,6 +227,10 @@ _ROLES = {
             "context.select",
             "events.read",
             "events.submit",
+            "assist.ask",
+            "assist.briefing.decide",
+            "assist.camera.read",
+            "assist.phone.manage",
             "device.enrol",
             "device.revoke",
             # Compares treatments from paper, and enters none.

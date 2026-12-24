@@ -19,6 +19,8 @@ export type DigestOperations = {
   linked: string | null;
   // Keeps the address on the report that is open.
   link: (digest_id: string | null) => void;
+  // Told which report is on screen, and when none is any more.
+  shown?: (digest_id: string | null) => void;
   listDigests: () => Promise<DigestList>;
   readDigest: (input: { digest_id: string }) => Promise<Digest>;
   readPdf: (input: { digest_id: string }) => Promise<Blob>;
@@ -77,6 +79,7 @@ export function mountDigests(
     evidence = null;
     waiting = null;
     saving = false;
+    operations.shown?.(null);
     problem = refusal(error, REFUSALS) ?? "No connection to the server.";
     const { status } = (error ?? {}) as { status?: unknown };
     if (status === 401 || status === 403) {
@@ -108,6 +111,7 @@ export function mountDigests(
     evidenceTurn += 1;
     const digest_id = chosen;
     report = null;
+    operations.shown?.(null);
     problem = null;
     evidence = null;
     waiting = null;
@@ -118,6 +122,7 @@ export function mountDigests(
       const found = await operations.readDigest({ digest_id });
       if (work.closed() || turn !== reportTurn) return;
       report = found;
+      operations.shown?.(digest_id);
     } catch (error) {
       if (work.closed() || turn !== reportTurn) return;
       lose(error);

@@ -1,17 +1,54 @@
 import {
+  decideBriefing,
+  draftBriefing,
   listDigests,
+  readBriefing,
   readCount,
   readDigest,
   readDigestPdf,
   readMetricSessions,
 } from "../generated/client.js";
+import { mountBriefing } from "./briefing.js";
 import { mountDigests } from "./digest.js";
 import { linkedReport, reportHash } from "./link.js";
 
-export function mountDigestsFromShell(root: HTMLElement): () => void {
+export function mountDigestsFromShell(
+  root: HTMLElement,
+  options?: {
+    csrf: () => string;
+    can: (action: string) => boolean;
+    me: string;
+  },
+): () => void {
   const controller = new AbortController();
   const { signal } = controller;
-  const unmount = mountDigests(root, {
+  const above = document.createElement("div");
+  const below = document.createElement("div");
+  root.replaceChildren(above, below);
+  let close: (() => void) | undefined;
+  const unmount = mountDigests(below, {
+    shown: (digest_id) => {
+      close?.();
+      above.replaceChildren();
+      close =
+        digest_id && options
+          ? mountBriefing(above, {
+              me: options.me,
+              digest_id,
+              canDecide: options.can("assist.briefing.decide"),
+              read: () => readBriefing({ digest_id, signal }),
+              draft: (input) =>
+                draftBriefing({
+                  ...input,
+                  digest_id,
+                  csrf: options.csrf(),
+                  signal,
+                }),
+              decide: (input) =>
+                decideBriefing({ ...input, csrf: options.csrf(), signal }),
+            })
+          : undefined;
+    },
     linked: linkedReport(location.hash),
     link: (digest_id) =>
       history.replaceState(
@@ -36,6 +73,7 @@ export function mountDigestsFromShell(root: HTMLElement): () => void {
   });
   return () => {
     controller.abort();
+    close?.();
     unmount();
   };
 }

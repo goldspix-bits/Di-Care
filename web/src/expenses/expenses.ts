@@ -5,6 +5,9 @@ import type {
   ExpenseDetail,
   ExpenseRequest,
   ExpenseReversalRequest,
+  EvidenceReadRequest,
+  PhotoResult,
+  PhotoReviewRequest,
 } from "../generated/client.ts";
 import { minor, money } from "../rates/money.js";
 import { createWork } from "../shell/work.js";
@@ -29,6 +32,11 @@ export type ExpenseOperations = {
   }) => Promise<EvidenceResult>;
   show: (evidence_id: string) => Promise<string>;
   hide: (url: string) => void;
+  // Asks the reading service for the values on the kept photo.
+  propose: (input: Command<EvidenceReadRequest>) => Promise<PhotoResult>;
+  confirmed: (
+    input: Command<PhotoReviewRequest> & { photo_id: string },
+  ) => Promise<unknown>;
   request: (input: Command<ExpenseRequest>) => Promise<unknown>;
   undo: (
     input: Command<ExpenseReversalRequest> & { expense_id: string },
@@ -73,6 +81,7 @@ export function mountExpenses(
   let undoing = "";
   let shown: { id: string; url: string } | null = null;
   let photo: { id: string; type: string; before: boolean } | null = null;
+  let proposal: string | null = null;
   const draft = {
     source: "",
     supplier: "",
@@ -165,9 +174,57 @@ export function mountExpenses(
         type: evidence.media_type,
         before: evidence.seen_before !== null,
       };
+      proposal = null;
       void show(evidence.evidence_id);
       return "The photo is saved. Now enter what stands on it.";
     });
+  }
+
+  function propose(): void {
+    const body = { requested_at: at(), evidence_id: photo!.id };
+    void work.submit("enter", async (key) => {
+      const { photo: read } = await operations.propose({ key, body });
+      if (read.outcome !== "proposed")
+        return "This bill cannot be read here. Enter it by hand.";
+      proposal = read.photo_id;
+      const value = (name: string) =>
+        read.fields.find((field) => field.name === name)?.value ?? "";
+      const inRupees = ["", "INR"].includes(value("currency"));
+      Object.assign(draft, {
+        source: value("source_ref"),
+        supplier: value("supplier"),
+        billed_on: value("billed_on"),
+        // An amount in another currency is never taken over as rupees.
+        amount: inRupees ? value("amount") : "",
+        asset: value("asset"),
+      });
+      return "Proposed only. Compare each value with the photo before you send it.";
+    });
+  }
+
+  /** Keeps what the person corrected. The bill is entered in any case. */
+  async function confirm(body: ExpenseRequest, sent: string): Promise<void> {
+    if (!proposal || !body.facts) return;
+    const photo_id = proposal;
+    proposal = null;
+    await operations
+      .confirmed({
+        key: (operations.createIdempotencyKey ?? (() => crypto.randomUUID()))(),
+        photo_id,
+        body: {
+          reviewed_at: at(),
+          decision: "confirmed",
+          fields: {
+            source_ref: body.source_ref,
+            supplier: body.facts.supplier,
+            billed_on: body.facts.billed_on,
+            amount: sent,
+            currency: body.currency,
+            asset: body.facts.asset_ref ?? null,
+          },
+        },
+      })
+      .catch(() => {});
   }
 
   function enter(): void {
@@ -194,8 +251,10 @@ export function mountExpenses(
         evidence_id: photo?.id ?? null,
       },
     };
+    const sent = draft.amount.trim();
     void work.submit("enter", async (key) => {
       await operations.request({ key, body });
+      await confirm(body, sent);
       for (const name of Object.keys(draft) as (keyof typeof draft)[])
         draft[name] = "";
       photo = null;
@@ -319,6 +378,10 @@ export function mountExpenses(
       if (!photo)
         card.appendChild(
           el("p", undefined, "Without a photo, keep the paper bill."),
+        );
+      if (photo)
+        card.appendChild(
+          button("Read the bill for me", "propose", "true", propose, entering),
         );
       for (const [label, name, type] of [
         ["Bill number", "source", "text"],

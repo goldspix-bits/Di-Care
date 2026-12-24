@@ -23,6 +23,7 @@ export type ShellScanOperations = {
   receipt: ShellOperation;
   sessionId?: string;
   sessionVersion?: number;
+  serial?: string;
   csrf?: () => string;
 };
 
@@ -36,6 +37,7 @@ export function mountScanFromShell(
   const unmount = mountScan(root, {
     sessionId: operations.sessionId ?? "",
     sessionVersion: operations.sessionVersion ?? 1,
+    ...(operations.serial ? { serial: operations.serial } : {}),
     readKits: () =>
       readOrCopy(
         (signal) => readKits({ signal }),

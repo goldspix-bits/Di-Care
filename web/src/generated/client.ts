@@ -66,6 +66,23 @@ export type AffectedSession = {
   due_at: string;
   action: string;
 };
+export type Answer = {
+  outcome: "answered" | "clarify" | "declined";
+  topic:
+    | "stock_difference"
+    | "scan_coverage"
+    | "next_shift"
+    | "billing_review"
+    | null;
+  text: string;
+  lines?: Array<AnswerLine>;
+  week_start?: string | null;
+  as_of?: string | null;
+  screen?: "Stock" | "Weekly report" | "Centre" | "Billing" | null;
+  weeks?: Array<string>;
+  model: string;
+};
+export type AnswerLine = { text: string; site_id?: string | null };
 export type ApiError = {
   code: string;
   correlation_id: string;
@@ -148,11 +165,95 @@ export type BookingHistory = {
   bookings: Array<BookedSession>;
   moves: Array<Moved>;
 };
+export type BotBoard = {
+  route: "off" | "stand_in";
+  phones: Array<Phone>;
+  counts: Array<BotCount>;
+};
+export type BotCount = {
+  outcome:
+    | "admitted"
+    | "unknown_sender"
+    | "ended_sender"
+    | "over_limit"
+    | "group_message";
+  messages: number;
+};
+export type BotReply = {
+  outcome:
+    | "admitted"
+    | "unknown_sender"
+    | "ended_sender"
+    | "over_limit"
+    | "group_message";
+  text: string;
+  photo: PhotoReading | null;
+};
+export type Briefing = {
+  briefing_id: string;
+  digest_id: string;
+  model: string;
+  outcome: "drafted" | "refused" | "unavailable";
+  facts: Array<BriefingFact>;
+  sentences: Array<BriefingSentence>;
+  drafted_at: string;
+  decision: BriefingDecision | null;
+};
+export type BriefingDecision = {
+  verdict: "approve" | "reject";
+  reason: string;
+  decided_by: string;
+  decided_at: string;
+};
+export type BriefingDecisionRequest = {
+  decided_at: string;
+  verdict: "approve" | "reject";
+  reason: string;
+};
+export type BriefingFact = {
+  fact_id: string;
+  text: string;
+  source: string;
+  window: string;
+  fresh: boolean;
+};
+export type BriefingRequest = { requested_at: string };
+export type BriefingResult = { receipt: CommandReceipt; briefing: Briefing };
+export type BriefingSentence = {
+  text: string;
+  facts: Array<string>;
+  hypothesis: boolean;
+};
+export type BriefingView = { briefing: Briefing | null };
 export type ByoCheck = {
   serial_matches: true;
   model_matches: true;
   not_expired: true;
 };
+export type CameraImage = {
+  image_id: string;
+  taken_at: string;
+  outcome: "read" | "stale" | "ambiguous" | "unreadable" | "unavailable";
+  value: string | null;
+  by_hand: string | null;
+  by_hand_at: string | null;
+  same: boolean | null;
+};
+export type CameraResult = {
+  receipt: CommandReceipt;
+  outcome: "read" | "stale" | "ambiguous" | "unreadable" | "unavailable";
+};
+export type CameraTrial = {
+  camera: string;
+  meter_id: string;
+  unit: string;
+  every_minutes: number;
+  images: Array<CameraImage>;
+  gaps: Array<string>;
+  compared: number;
+  exact: number;
+};
+export type CameraTrials = { trials: Array<CameraTrial> };
 export type CancelRequest = { cancelled_at: string };
 export type CasePage = {
   open_cases: number;
@@ -221,6 +322,11 @@ export type CompareResult = {
   receipt: CommandReceipt;
   service_date: string;
   sessions: number;
+};
+export type ConfirmedField = {
+  name: string;
+  value: string | null;
+  changed: boolean;
 };
 export type ContactRequest = {
   device_id: string;
@@ -406,6 +512,7 @@ export type EvidenceFile = {
   uploaded_at: string;
   seen_before: string | null;
 };
+export type EvidenceReadRequest = { requested_at: string; evidence_id: string };
 export type EvidenceResult = {
   receipt: CommandReceipt;
   evidence: EvidenceFile;
@@ -991,6 +1098,49 @@ export type People = {
   grants: Array<Grant>;
   more: boolean;
 };
+export type Phone = {
+  phone_id: string;
+  last_digits: string;
+  person_id: string;
+  enrolled_at: string;
+  ended_at: string | null;
+};
+export type PhoneEndRequest = { ended_at: string };
+export type PhoneRequest = {
+  enrolled_at: string;
+  number: string;
+  person_id: string;
+};
+export type PhoneResult = { receipt: CommandReceipt; phone: Phone };
+export type PhotoList = {
+  route: "off" | "stand_in";
+  photos: Array<PhotoReading>;
+};
+export type PhotoReading = {
+  photo_id: string;
+  kind: "label" | "meter" | "receipt" | "stock_count" | "supplier_document";
+  origin: "page" | "bot" | "evidence";
+  model: string;
+  schema_version: number;
+  outcome: "proposed" | "unreadable" | "unavailable";
+  fields: Array<ProposedField>;
+  read_at: string;
+  review: PhotoReview | null;
+};
+export type PhotoResult = { receipt: CommandReceipt; photo: PhotoReading };
+export type PhotoReview = {
+  decision: "accepted" | "corrected" | "rejected";
+  fields: Array<ConfirmedField>;
+  session_id: string | null;
+  reviewed_by: string;
+  reviewed_at: string;
+};
+export type PhotoReviewRequest = {
+  reviewed_at: string;
+  decision: "confirmed" | "rejected";
+  fields?: Record<string, string | null>;
+  session_id?: string | null;
+};
 export type Place = { site_id: string; entity_id: string | null; name: string };
 export type PlaceDecision = {
   decided_at: string;
@@ -1035,6 +1185,11 @@ export type PooledValue = {
   left_out: number;
 };
 export type Proposal = { service_date: string; session_id?: string | null };
+export type ProposedField = {
+  name: string;
+  value: string | null;
+  confidence: number | null;
+};
 export type Quarantine = {
   events: Array<QuarantinedEvent>;
   total: number;
@@ -1051,6 +1206,7 @@ export type QuarantinedEvent = {
   received_at: string;
   reason: string;
 };
+export type Question = { text: string; week_start?: string | null };
 export type Queue = {
   as_of: string;
   missing_readings: Array<MissingReading>;
@@ -2062,6 +2218,102 @@ export function recordUndelivered(input: {
     { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
   );
 }
+export function readBot(input: { signal?: AbortSignal }): Promise<BotBoard> {
+  return apiGet<BotBoard>(`/api/v1/bot`, input.signal);
+}
+export function sendTestMessage(input: {
+  message_id: string;
+  sent_at: string;
+  group?: boolean;
+  sender: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<BotReply> {
+  return apiPost<BotReply>(
+    `/api/v1/bot/messages` +
+      queryString({
+        message_id: input.message_id,
+        sent_at: input.sent_at,
+        group: input.group,
+      }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "X-Bot-Sender": String(input.sender) },
+  );
+}
+export function enrolPhone(input: {
+  key: string;
+  csrf: string;
+  body: PhoneRequest;
+  signal?: AbortSignal;
+}): Promise<PhoneResult> {
+  return apiPost<PhoneResult>(
+    `/api/v1/bot/phones`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function endPhone(input: {
+  phone_id: string;
+  key: string;
+  csrf: string;
+  body: PhoneEndRequest;
+  signal?: AbortSignal;
+}): Promise<PhoneResult> {
+  return apiPost<PhoneResult>(
+    `/api/v1/bot/phones/${encodeURIComponent(input.phone_id)}/end`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decideBriefing(input: {
+  briefing_id: string;
+  key: string;
+  csrf: string;
+  body: BriefingDecisionRequest;
+  signal?: AbortSignal;
+}): Promise<BriefingResult> {
+  return apiPost<BriefingResult>(
+    `/api/v1/briefings/${encodeURIComponent(input.briefing_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readCameraTrial(input: {
+  signal?: AbortSignal;
+}): Promise<CameraTrials> {
+  return apiGet<CameraTrials>(`/api/v1/camera-trial`, input.signal);
+}
+export function sendCameraImage(input: {
+  camera: string;
+  taken_at: string;
+  key: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<CameraResult> {
+  return apiPost<CameraResult>(
+    `/api/v1/camera-trial/${encodeURIComponent(input.camera)}/images` +
+      queryString({ taken_at: input.taken_at }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function recordCount(input: {
   key: string;
   csrf: string;
@@ -2184,6 +2436,31 @@ export function readDigest(input: {
   return apiGet<Digest>(
     `/api/v1/digests/${encodeURIComponent(input.digest_id)}`,
     input.signal,
+  );
+}
+export function readBriefing(input: {
+  digest_id: string;
+  signal?: AbortSignal;
+}): Promise<BriefingView> {
+  return apiGet<BriefingView>(
+    `/api/v1/digests/${encodeURIComponent(input.digest_id)}/briefing`,
+    input.signal,
+  );
+}
+export function draftBriefing(input: {
+  digest_id: string;
+  key: string;
+  csrf: string;
+  body: BriefingRequest;
+  signal?: AbortSignal;
+}): Promise<BriefingResult> {
+  return apiPost<BriefingResult>(
+    `/api/v1/digests/${encodeURIComponent(input.digest_id)}/briefing`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readDigestPdf(input: {
@@ -2781,6 +3058,60 @@ export function returnAsset(input: {
 export function readPeople(input: { signal?: AbortSignal }): Promise<People> {
   return apiGet<People>(`/api/v1/people`, input.signal);
 }
+export function listPhotos(input: {
+  signal?: AbortSignal;
+}): Promise<PhotoList> {
+  return apiGet<PhotoList>(`/api/v1/photos`, input.signal);
+}
+export function readPhoto(input: {
+  kind: "label" | "meter" | "stock_count" | "supplier_document";
+  occurred_at: string;
+  key: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<PhotoResult> {
+  return apiPost<PhotoResult>(
+    `/api/v1/photos` +
+      queryString({ kind: input.kind, occurred_at: input.occurred_at }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readBillPhoto(input: {
+  key: string;
+  csrf: string;
+  body: EvidenceReadRequest;
+  signal?: AbortSignal;
+}): Promise<PhotoResult> {
+  return apiPost<PhotoResult>(
+    `/api/v1/photos/evidence`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function reviewPhoto(input: {
+  photo_id: string;
+  key: string;
+  csrf: string;
+  body: PhotoReviewRequest;
+  signal?: AbortSignal;
+}): Promise<PhotoResult> {
+  return apiPost<PhotoResult>(
+    `/api/v1/photos/${encodeURIComponent(input.photo_id)}/review`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function readPlace(input: { signal?: AbortSignal }): Promise<PlaceView> {
   return apiGet<PlaceView>(`/api/v1/place`, input.signal);
 }
@@ -2843,6 +3174,20 @@ export function restorePlaceSettings(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function askQuestion(input: {
+  csrf: string;
+  body: Question;
+  signal?: AbortSignal;
+}): Promise<Answer> {
+  return apiPost<Answer>(
+    `/api/v1/questions`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
   );
 }
 export function readRates(input: { signal?: AbortSignal }): Promise<RateBoard> {

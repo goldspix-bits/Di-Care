@@ -168,12 +168,19 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "followup.resolve",
                 "device.sync",
                 "stock.adjustment.read",
+                "assist.ask",
+                "assist.bot.receive",
+                "assist.camera.read",
+                "assist.camera.send",
+                "assist.photo.read",
                 "stock.adjustment.request",
             )
         } | {
             action: False
             for action in (
                 "loop.release",
+                "assist.briefing.decide",
+                "assist.phone.manage",
                 "roster.walk_in",
                 "downtime.review",
                 "hardware.register",
