@@ -47,7 +47,7 @@ const BILLING_STYLES = `
 }
 @media (min-width: 1024px) {
   .dc-bil-grid {
-    grid-template-columns: minmax(380px, 1.05fr) minmax(380px, 0.95fr);
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
     align-items: start;
   }
 }
@@ -92,6 +92,7 @@ const BILLING_STYLES = `
   outline-offset: 2px;
 }
 .dc-bil-badge {
+  white-space: nowrap;
   display: inline-block;
   padding: 2px 8px;
   border-radius: 999px;

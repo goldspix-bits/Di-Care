@@ -47,7 +47,7 @@ const SCAN_STYLES = `
 }
 @media (min-width: 1024px) {
   .dc-scan-grid {
-    grid-template-columns: minmax(400px, 1.15fr) minmax(340px, 0.85fr);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
     align-items: start;
   }
 }
@@ -87,6 +87,8 @@ const SCAN_STYLES = `
   outline-offset: 2px;
 }
 .dc-scan-badge {
+  flex: none;
+  white-space: nowrap;
   display: inline-block;
   padding: 2px 8px;
   border-radius: 999px;
