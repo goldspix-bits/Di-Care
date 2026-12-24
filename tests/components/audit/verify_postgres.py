@@ -99,17 +99,32 @@ def verify(admin: Engine, runtime: Engine) -> None:
             place = (scope.operator_id, scope.site_id, scope.entity_id)
             run(READ, (*place, who, operation, name, decision, at))
         place = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
-        # Sessions of two patients. Only their identity matters here.
-        run("ALTER TABLE care_session DISABLE TRIGGER ALL")
-        for number, whose in ((session, patient), (foreign, other)):
-            batch = uuid4()
+        # Sessions of two patients, with the import that every session comes from.
+        batch = uuid4()
+        run(
+            """INSERT INTO import_batch (operator_id, id, site_id, entity_id, actor_id,
+                source, source_date, schema_version, checksum)
+               VALUES (%s,%s,%s,%s,%s,'audit-demo',current_date,1,sha256('audit'))""",
+            (place[0], batch, *place[1:], person),
+        )
+        for line, (number, whose) in enumerate(
+            ((session, patient), (foreign, other)), 1
+        ):
+            run(
+                "INSERT INTO import_row VALUES (%s,%s,%s,'{}')", (place[0], batch, line)
+            )
+            booking = run(
+                """INSERT INTO external_booking (operator_id, site_id, entity_id, source,
+                    source_booking_id, fingerprint)
+                   VALUES (%s,%s,%s,'audit-demo',%s,repeat('0',64)) RETURNING booking_id""",
+                (*place, str(number)),
+            ).scalar_one()
             run(
                 """INSERT INTO care_session (operator_id, site_id, entity_id, id,
                     booking_id, patient_ref, batch_id, line, actor_id)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,1,%s)""",
-                (*place, number, uuid4(), whose, batch, person),
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (*place, number, booking, whose, batch, line, person),
             )
-        run("ALTER TABLE care_session ENABLE TRIGGER ALL")
         # The same moment for many rows, to turn pages inside it.
         for n in range(SHOWN + 5):
             run(READ, (*place, person, "listKits", str(n), "allowed",
