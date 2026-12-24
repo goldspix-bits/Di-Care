@@ -314,3 +314,30 @@ test("a dialyzer is free again once its entry did not count", async () => {
   await tablet.send(true);
   assert.equal(tablet.copy()!.serials[0]!.in_use, false);
 });
+
+test("a reading of anybody on this tablet has to be sent before a start", async () => {
+  const { readingsWait, sendReadingsFirst } = await import("./offline.ts");
+  assert.equal(readingsWait(), false);
+  for (const [view, waits] of [
+    [{ waiting: [], otherReadings: 0 }, false],
+    [{ waiting: [], otherReadings: 1 }, true],
+    [{ waiting: [{ body: { kind: "reading" } }], otherReadings: 0 }, true],
+    [{ waiting: [{ body: { kind: "use" } }], otherReadings: 0 }, false],
+  ] as const) {
+    let sent = 0;
+    useTablet({
+      view: () => view,
+      send: async () => {
+        sent++;
+      },
+    } as never);
+    assert.equal(readingsWait(), waits);
+    if (waits)
+      await assert.rejects(sendReadingsFirst(), {
+        detail: { code: "readings_unsent" },
+      });
+    else await sendReadingsFirst();
+    assert.equal(sent, waits ? 1 : 0);
+  }
+  useTablet(undefined);
+});
