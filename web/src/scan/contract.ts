@@ -120,6 +120,15 @@ export function formatStockError(err: unknown): {
         hardStop: true,
       };
     }
+    if (code === "same_dialyzer") {
+      return {
+        message:
+          "This is the dialyzer that is being replaced. Scan the new one.",
+        retryable: "never",
+        code,
+        hardStop: false,
+      };
+    }
     if (code === "use_already_recorded") {
       return {
         message:

@@ -375,6 +375,7 @@ def main() -> None:
                     "shift-outage.png",
                     "tablets.png",
                     "opening.png",
+                    "replaced.png",
                     "unlock.png",
                     "water-hold.png",
                     "water-release.png",

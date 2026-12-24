@@ -297,3 +297,63 @@ test("a pasted code cannot count as a scan", async () => {
   assert.equal(page.querySelector("[data-scan-typed]"), null);
   assert.equal(page.querySelector("[data-scan-capture-reason]"), null);
 });
+
+test("a replaced dialyzer needs a scan and a reason, and no whole kit", async () => {
+  const swapped: unknown[] = [];
+  const next = {
+    serial: "SYN-2",
+    use_no: 1,
+    max_uses: 1,
+    ownership: "FIRST",
+    capture: "barcode",
+    reason: "clotted",
+    occurred_at: "2026-12-01T08:00:00Z",
+  };
+  const { page, find, scan, type, sent } = setup({
+    readUse: async () => recorded,
+    readSerial: async () => ({ ...serial, serial: "SYN-2" }),
+    replaceDialyzer: async (input: unknown) => {
+      swapped.push(input);
+      return {
+        use: { ...recorded, replacements: [next] },
+        session: { version: 2 },
+        receipt: { event_id: "event-2" },
+      };
+    },
+  });
+  await settle();
+  find("data-scan-replace").click();
+  await scan("data-scan-serial-input", "SYN-2");
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(swapped.length, 0);
+  assert.match(page.textContent, /Say why/);
+  type("data-scan-replace-reason", "clotted");
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(swapped, [
+    {
+      session_id: "session-1",
+      key: "key-1",
+      version: 2,
+      body: {
+        occurred_at: "2026-12-01T08:00:00Z",
+        serial: "SYN-2",
+        serial_version: serial.version,
+        capture: "barcode",
+        capture_reason: null,
+        byo_check: null,
+        reason: "clotted",
+        kit: null,
+      },
+    },
+  ]);
+  assert.equal(sent.length, 0);
+  assert.equal(
+    find("data-scan-replacement").getAttribute("data-scan-replacement"),
+    "SYN-2",
+  );
+  // The form is closed again, so nothing is recorded by accident.
+  assert.equal(page.querySelector("[data-scan-replace-reason]"), null);
+  assert.equal(find("data-scan-submit").disabled, true);
+});

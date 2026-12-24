@@ -60,6 +60,31 @@ await run(async () => {
   await care.at("discard").click();
   await care.at("saved", "discard").waitFor();
   await check("REUSE-2", "stop", "on hold or discarded");
+
+  // The tested dialyzer clots during the session, and a new one takes its place.
+  await care.at("session-id", next).click();
+  await care.at("roster-confirm").check();
+  await care.at("roster-start").click();
+  await care.page.getByText("Started REUSE-2").waitFor();
+  await care.at("roster-open-scan").click();
+  await care.at("scan-recipe-select").locator("option").first().waitFor({ state: "attached" });
+  const scan = async (serial) => {
+    await care.at("scan-serial-input").fill(serial);
+    await care.at("scan-serial-input").press("Enter");
+    await care.at("scan-serial-view", serial).waitFor();
+  };
+  await scan("REUSE-1");
+  await care.at("scan-lot-input").fill("LOT-TUBING-REUSE");
+  await care.at("scan-lot-input").press("Enter");
+  await care.at("scan-component-qty").fill("1");
+  await care.at("scan-add-component").click();
+  await care.at("scan-submit").click();
+  await care.at("scan-replace").click();
+  await scan("REUSE-3");
+  await care.at("scan-replace-reason").fill("Clotted");
+  await care.at("scan-submit").click();
+  await care.at("scan-replacement", "REUSE-3").waitFor();
+  await care.page.screenshot({ path: "/browser/replaced.png", fullPage: true });
   await control("/reuse/verify");
-  console.log("Approved reuse, stopped an untested dialyzer before the start, and discarded one.");
+  console.log("Approved reuse, stopped an untested dialyzer before the start, discarded one, and replaced one during a session.");
 });

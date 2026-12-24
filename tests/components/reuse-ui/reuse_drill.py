@@ -124,7 +124,7 @@ class ReuseDrill:
         return {"entity": str(PLACE)}
 
     def treat(self) -> dict[str, Any]:
-        """Two labels, one finished treatment, and the next one of the same patient."""
+        """Three labels, one finished treatment, and the next one of the same patient."""
         from app.sessions.contracts import FinishRequest, StartRequest
         from app.sessions.service import (
             commit_roster,
@@ -138,7 +138,7 @@ class ReuseDrill:
         from app.stock.issue.service import record_use
 
         store = create_engine(self.store)
-        for serial in ("REUSE-1", "REUSE-2"):
+        for serial in ("REUSE-1", "REUSE-2", "REUSE-3"):
             Catalogue(store).issue_label(
                 self._binding("warehouse").scope, uuid4(), serial, "OPERATOR", 1,
                 "WAREHOUSE", LOTS[ITEM], RECEIPTS[ITEM],
@@ -186,7 +186,7 @@ class ReuseDrill:
         return {"next": str(booked["REUSE-2"].session_id)}
 
     def verify(self) -> dict[str, Any]:
-        """Approved by somebody else, tested once, and one unused unit out of stock."""
+        """Approved by somebody else, tested once, and one unit out of stock and one replaced."""
         with self.admin.connect() as conn:
 
             def rows(sql: str) -> list[tuple[Any, ...]]:
@@ -201,7 +201,22 @@ class ReuseDrill:
                 """SELECT serial, state, max_uses FROM serial_unit
                    WHERE entity_id = %s ORDER BY serial"""
             )
-            assert units == [("REUSE-1", "AVAILABLE", 3), ("REUSE-2", "DISCARDED", 3)]
+            assert [(serial, most) for serial, _, most in units] == [
+                (f"REUSE-{n}", 3) for n in (1, 2, 3)
+            ]
+            assert units[1][1] == "DISCARDED"
+            # Both units of the running session, the second in place of the first.
+            assert rows(
+                """SELECT s.serial, u.use_no, p.serial, u.replaced_reason
+                   FROM serial_use u JOIN serial_unit s ON s.id = u.serial_id
+                   LEFT JOIN serial_use b ON b.id = u.replaces
+                   LEFT JOIN serial_unit p ON p.id = b.serial_id
+                   WHERE u.entity_id = %s ORDER BY u.created_at"""
+            ) == [
+                ("REUSE-1", 1, None, None),
+                ("REUSE-1", 2, None, None),
+                ("REUSE-3", 1, "REUSE-1", "clotted"),
+            ]
             assert rows(
                 """SELECT after_use, volume_pct, passed FROM reuse_release
                    WHERE entity_id = %s"""
@@ -210,5 +225,5 @@ class ReuseDrill:
                 """SELECT kind FROM stock_movement
                    WHERE entity_id = %s AND serial_id IS NOT NULL ORDER BY created_at"""
             )
-            assert moved == [("issue",), ("discard",)], moved
+            assert moved == [("issue",), ("discard",), ("issue",)], moved
         return {"units": len(units)}

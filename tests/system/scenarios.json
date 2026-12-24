@@ -81,9 +81,15 @@
         "where": "tests/components/reuse/verify_postgres.py"
       },
       {
+        "needs": "A dialyzer that clots during a session is replaced, and both are counted",
+        "suite": "integration",
+        "shows": "Verified replaced dialyzers, their order, their stock and late entries.",
+        "where": "tests/components/replacement/verify_postgres.py"
+      },
+      {
         "needs": "Staff find a wrong dialyzer before the start, and can discard one at any time",
         "suite": "browser",
-        "shows": "Approved reuse, stopped an untested dialyzer before the start, and discarded one.",
+        "shows": "Approved reuse, stopped an untested dialyzer before the start, discarded one, and replaced one during a session.",
         "where": "tools/ci/browser-reuse.mjs"
       },
       {

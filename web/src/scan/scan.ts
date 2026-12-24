@@ -13,6 +13,7 @@ import type {
   LotView,
   ScanOperations,
   SerialView,
+  UseRequest,
   UseView,
 } from "./types.ts";
 
@@ -168,6 +169,9 @@ type ScanState = {
   lotRefused: boolean;
   notice: string | null;
   recordedUse: UseView | null;
+  // The next dialyzer of this session is being recorded.
+  replacing: boolean;
+  replaceReason: string;
   busy: boolean;
 };
 
@@ -218,6 +222,8 @@ export function mountScan(
     lotRefused: false,
     notice: null,
     recordedUse: null,
+    replacing: false,
+    replaceReason: "",
     busy: false,
   };
 
@@ -235,6 +241,31 @@ export function mountScan(
   function clearPending(): void {
     state.pendingKey = null;
     state.pendingOccurredAt = null;
+  }
+
+  function setReplacing(on: boolean): void {
+    clearPending();
+    Object.assign(state, {
+      replacing: on,
+      replaceReason: "",
+      serialQuery: "",
+      serial: null,
+      capture: "barcode",
+      captureReason: "",
+      typed: false,
+      byoSerialMatches: false,
+      byoModelMatches: false,
+      byoNotExpired: false,
+      components: [],
+      lotMatches: [],
+      selectedLotId: null,
+      lastError: null,
+      lastErrorRetry: null,
+      lastErrorHardStop: false,
+      notice: null,
+    } satisfies Partial<ScanState>);
+    render();
+    if (on) focusSelector('[data-scan-serial-input="true"]');
   }
 
   // A refused lot stops only that kit. Any other stop is about the dialyzer.
@@ -427,9 +458,16 @@ export function mountScan(
   }
 
   async function submitUse(): Promise<void> {
-    if (disposed || state.busy || state.recordedUse || waitsHere()) return;
+    if (disposed || state.busy || waitsHere()) return;
+    if (state.recordedUse && !state.replacing) return;
     if (!state.serial || !state.selectedRecipeId) return;
-    if (state.components.length === 0) return;
+    if (state.components.length === 0 && !state.replacing) return;
+    const reason = normalizeCode(state.replaceReason);
+    if (state.replacing && !reason) {
+      state.lastError = "Say why the dialyzer is replaced.";
+      render();
+      return;
+    }
     const hardStop = serialHardStopReason(state.serial);
     if (hardStop) {
       state.lastError = `HARD STOP: ${hardStop}`;
@@ -469,39 +507,51 @@ export function mountScan(
     render();
 
     try {
-      const res = await operations.recordUse({
+      const target = {
         session_id: state.sessionId,
         key,
         version: state.sessionVersion,
-        body: {
-          occurred_at: occurredAt,
-          serial: state.serial.serial,
-          serial_version: state.serial.version,
-          capture: state.capture,
-          capture_reason:
-            state.capture === "manual"
-              ? normalizeCode(state.captureReason)
-              : null,
-          byo_check:
-            state.serial.owner === "BYO"
-              ? {
-                  serial_matches: true,
-                  model_matches: true,
-                  not_expired: true,
-                }
-              : null,
-          kit: {
-            recipe_id: state.selectedRecipeId,
-            components: state.components.map((c) => ({
-              line_id: c.line_id,
-              lot_id: c.lot_id,
-              quantity: c.quantity,
-              substituted_for: c.substituted_for ?? null,
-              substitution_reason: c.substitution_reason ?? null,
-            })),
-          },
+      };
+      const body: UseRequest = {
+        occurred_at: occurredAt,
+        serial: state.serial.serial,
+        serial_version: state.serial.version,
+        capture: state.capture,
+        capture_reason:
+          state.capture === "manual"
+            ? normalizeCode(state.captureReason)
+            : null,
+        byo_check:
+          state.serial.owner === "BYO"
+            ? {
+                serial_matches: true,
+                model_matches: true,
+                not_expired: true,
+              }
+            : null,
+        kit: {
+          recipe_id: state.selectedRecipeId,
+          components: state.components.map((c) => ({
+            line_id: c.line_id,
+            lot_id: c.lot_id,
+            quantity: c.quantity,
+            substituted_for: c.substituted_for ?? null,
+            substitution_reason: c.substitution_reason ?? null,
+          })),
         },
-      });
+      };
+      const res =
+        state.replacing && operations.replaceDialyzer
+          ? await operations.replaceDialyzer({
+              ...target,
+              body: {
+                ...body,
+                reason,
+                // Only what was opened in addition.
+                kit: body.kit.components.length ? body.kit : null,
+              },
+            })
+          : await operations.recordUse({ ...target, body });
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       clearPending();
@@ -509,9 +559,13 @@ export function mountScan(
         render();
         return;
       }
+      const replaced = state.replacing;
+      if (replaced) setReplacing(false);
       state.recordedUse = res.use;
       state.sessionVersion = res.session.version;
-      state.notice = `Saved use ${res.use.use_id} (receipt ${res.receipt.event_id}).`;
+      state.notice = replaced
+        ? "The new dialyzer is recorded."
+        : `Saved use ${res.use.use_id} (receipt ${res.receipt.event_id}).`;
       render();
     } catch (err) {
       if (disposed || mySeq !== seq) return;
@@ -561,7 +615,13 @@ export function mountScan(
 
   function buildCaptureCard(): HTMLElement {
     const card = el("section", "dc-scan-card");
-    card.appendChild(el("h2", undefined, "Dialyzer and kit used"));
+    card.appendChild(
+      el(
+        "h2",
+        undefined,
+        state.replacing ? "New dialyzer" : "Dialyzer and kit used",
+      ),
+    );
 
     if (state.lastError) {
       const cls = state.lastErrorHardStop
@@ -700,6 +760,24 @@ export function mountScan(
         );
         card.appendChild(byo);
       }
+    }
+
+    if (state.replacing) {
+      const why = el("input");
+      why.type = "text";
+      why.placeholder = "Why it is replaced (e.g. clotted)";
+      why.value = state.replaceReason;
+      why.setAttribute("data-scan-replace-reason", "true");
+      why.setAttribute("aria-label", "Why the dialyzer is replaced");
+      why.addEventListener(
+        "input",
+        () => {
+          state.replaceReason = why.value;
+          clearPending();
+        },
+        { signal },
+      );
+      card.appendChild(why);
     }
 
     // Capture mode (barcode vs manual with required reason code)
@@ -959,15 +1037,17 @@ export function mountScan(
         ? "Submitting…"
         : canRetry
           ? "Retry submit (same key)"
-          : "Record accepted use",
+          : state.replacing
+            ? "Record the new dialyzer"
+            : "Record accepted use",
     );
     submitBtn.type = "button";
     submitBtn.setAttribute("data-scan-submit", "true");
     submitBtn.disabled =
       state.busy ||
-      state.recordedUse !== null ||
+      (state.recordedUse !== null && !state.replacing) ||
       waitsHere() ||
-      state.components.length === 0 ||
+      (state.components.length === 0 && !state.replacing) ||
       !state.serial ||
       !state.selectedRecipeId ||
       Boolean(state.serial && serialHardStopReason(state.serial)) ||
@@ -986,6 +1066,16 @@ export function mountScan(
       submitRow.appendChild(
         el("span", undefined, "Add the kit lots you used to record this."),
       );
+    if (state.replacing) {
+      submitRow.appendChild(
+        el("span", undefined, "Add only lots that you opened in addition."),
+      );
+      const stop = el("button", "dc-scan-btn", "Do not replace it");
+      stop.type = "button";
+      stop.setAttribute("data-scan-keep", "true");
+      stop.addEventListener("click", () => setReplacing(false), { signal });
+      submitRow.appendChild(stop);
+    }
     card.appendChild(submitRow);
 
     return card;
@@ -1027,6 +1117,22 @@ export function mountScan(
       );
     }
     card.appendChild(ul);
+    for (const next of u.replacements ?? []) {
+      const row = el(
+        "div",
+        "dc-scan-banner dc-scan-banner-ok",
+        `Replaced by ${next.serial} · ${next.ownership} · Use ${next.use_no}/${next.max_uses} · Capture: ${next.capture} · Why: ${next.reason}`,
+      );
+      row.setAttribute("data-scan-replacement", next.serial);
+      card.appendChild(row);
+    }
+    if (operations.replaceDialyzer && !state.replacing) {
+      const swap = el("button", "dc-scan-btn", "Replace the dialyzer");
+      swap.type = "button";
+      swap.setAttribute("data-scan-replace", "true");
+      swap.addEventListener("click", () => setReplacing(true), { signal });
+      card.appendChild(swap);
+    }
     return card;
   }
 
