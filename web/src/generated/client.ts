@@ -992,6 +992,88 @@ export type Queue = {
   stock_decisions: number;
   expense_decisions: number;
 };
+export type RateBoard = {
+  today: string;
+  rates: Array<ServiceRate>;
+  changes: Array<RateChange>;
+  unpriced: Array<RateLine>;
+};
+export type RateChange = {
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+  change_id: string;
+  kind: "add" | "replace" | "end";
+  replaces_id: string | null;
+  present_amount_minor: number | null;
+  amount_minor: number | null;
+  currency: string | null;
+  effective_from: string;
+  effective_until: string | null;
+  source_ref: string;
+  inclusions: Array<string>;
+  extras: Array<RateExtra>;
+  state: "open" | "approved" | "rejected";
+  requested_by: string;
+  requested_at: string;
+  decision: RateDecision | null;
+};
+export type RateDecision = {
+  verdict: "approve" | "reject";
+  reason: string;
+  decided_by: string;
+  acting_for: string | null;
+  decided_at: string;
+};
+export type RateDecisionRequest = {
+  decided_at: string;
+  verdict: "approve" | "reject";
+  reason: string;
+  proof_id: string;
+};
+export type RateEndRequest = {
+  requested_at: string;
+  source_ref: string;
+  effective_from: string;
+};
+export type RateExtra = { code: string; amount_minor: number };
+export type RateLine = {
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+};
+export type RatePrice = {
+  requested_at: string;
+  amount_minor: number;
+  source_ref: string;
+  inclusions?: Array<string>;
+  extras?: Array<RateExtra>;
+  effective_from: string;
+  effective_until?: string | null;
+};
+export type RateRequest = {
+  requested_at: string;
+  amount_minor: number;
+  source_ref: string;
+  inclusions?: Array<string>;
+  extras?: Array<RateExtra>;
+  effective_from: string;
+  effective_until?: string | null;
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+  currency: string;
+};
+export type RateResult = { receipt: CommandReceipt; change: RateChange };
 export type ReadingEvent = { kind: "reading"; request: ReadingRequest };
 export type ReadingRequest = {
   meter_id: string;
@@ -1272,6 +1354,23 @@ export type SerialView = {
   sent_away?: boolean;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
+export type ServiceRate = {
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+  rate_id: string;
+  package_version: number;
+  amount_minor: number;
+  currency: string;
+  effective_from: string;
+  effective_until: string | null;
+  source_ref: string | null;
+  inclusions: Array<string>;
+  extras: Array<RateExtra>;
+};
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };
 export type SessionView = {
   session_id: string;
@@ -2522,6 +2621,72 @@ export function restorePlaceSettings(input: {
 }): Promise<PlaceResult> {
   return apiPost<PlaceResult>(
     `/api/v1/place/settings/restore`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readRates(input: { signal?: AbortSignal }): Promise<RateBoard> {
+  return apiGet<RateBoard>(`/api/v1/rates`, input.signal);
+}
+export function requestRate(input: {
+  key: string;
+  csrf: string;
+  body: RateRequest;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decideRate(input: {
+  change_id: string;
+  key: string;
+  csrf: string;
+  body: RateDecisionRequest;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates/${encodeURIComponent(input.change_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function requestRateEnd(input: {
+  rate_id: string;
+  key: string;
+  csrf: string;
+  body: RateEndRequest;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates/${encodeURIComponent(input.rate_id)}/end`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function requestNewPrice(input: {
+  rate_id: string;
+  key: string;
+  csrf: string;
+  body: RatePrice;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates/${encodeURIComponent(input.rate_id)}/price`,
     input.csrf,
     JSON.stringify(input.body),
     "application/json",

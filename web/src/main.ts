@@ -14,6 +14,7 @@ import { mountTabletFromShell } from "./offline/shell-adapter.js";
 import { mountPeopleFromShell } from "./people/shell-adapter.js";
 import { mountReuseFromShell } from "./reuse/shell-adapter.js";
 import { mountPlacesFromShell } from "./places/shell-adapter.js";
+import { mountRatesFromShell } from "./rates/shell-adapter.js";
 import { mountReceivingFromShell } from "./receiving/shell-adapter.js";
 import { mountRosterFromShell } from "./roster/shell-adapter.js";
 import { mountScanFromShell } from "./scan/shell-adapter.js";
@@ -33,6 +34,7 @@ registerShellViews({
   mountWalkIns: mountWalkInsFromShell,
   mountPaper: mountPaperFromShell,
   mountHardware: mountHardwareFromShell,
+  mountRates: mountRatesFromShell,
   mountAudit: mountAuditFromShell,
   mountPeople: mountPeopleFromShell,
   mountReuse: mountReuseFromShell,

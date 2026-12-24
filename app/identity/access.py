@@ -115,6 +115,7 @@ _ROLES = {
             "finance.expense.request",
             "finance.invoice.import",
             "finance.rate.read",
+            "finance.rate.request",
             "finance.review.read",
             "job.run",
             "site.read",
@@ -193,6 +194,8 @@ _ROLES = {
             "events.submit",
             "finance.expense.decide",
             "finance.expense.read",
+            "finance.rate.decide",
+            "finance.rate.read",
             "site.read",
         }
     ),
@@ -253,6 +256,7 @@ PRIVILEGED = frozenset(
     {
         "access.decide",
         "finance.expense.decide",
+        "finance.rate.decide",
         "loop.release",
         "reuse.decide",
         "stock.adjustment.decide",

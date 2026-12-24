@@ -60,10 +60,12 @@ RUNTIME_GRANTS = """
     GRANT SELECT ON adjustment_decision, movement_link TO {role};
     GRANT EXECUTE ON FUNCTION
         public.decide_adjustment(uuid, uuid, text, uuid, text) TO {role};
-    GRANT SELECT, INSERT ON expense, export_ack TO {role};
+    GRANT SELECT, INSERT ON expense, export_ack, rate_change TO {role};
+    GRANT SELECT ON rate_decision TO {role};
     GRANT SELECT ON expense_decision, export_line TO {role};
     GRANT EXECUTE ON FUNCTION
-        public.decide_expense(uuid, uuid, text, uuid, text) TO {role};
+        public.decide_expense(uuid, uuid, text, uuid, text),
+        public.decide_rate(uuid, uuid, text, uuid, text) TO {role};
     GRANT SELECT, INSERT ON incident, incident_booking, follow_up TO {role};
     GRANT EXECUTE ON FUNCTION public.holds_relation(text) TO {role};
     GRANT SELECT, INSERT ON walk_in, booking_match, match_decision, downtime_entry,

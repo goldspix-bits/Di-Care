@@ -98,6 +98,7 @@ export type ShellViews = {
   mountWalkIns?: WorkView;
   mountPaper?: WorkView;
   mountHardware?: WorkView;
+  mountRates?: WorkView;
   mountAudit?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
@@ -778,6 +779,7 @@ async function workspace(context: Context): Promise<void> {
           canCompare: can("finance.compare"),
         }),
       );
+    if (can("finance.rate.read")) workTab("Rates", views?.mountRates);
     if (can("hardware.read")) workTab("Devices", views?.mountHardware);
     if (can("device.revoke")) workTab("Tablets", views?.mountTablets);
     if (can("digest.read"))
