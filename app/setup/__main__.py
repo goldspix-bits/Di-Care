@@ -64,6 +64,8 @@ def prepare(engine: Engine, passwords: dict[str, str]) -> None:
 def read_centre(path: Path) -> Centre:
     try:
         return Centre.model_validate_json(path.read_bytes())
+    except OSError:
+        raise NotPossible(f"{path} cannot be read") from None
     except ValidationError as error:
         lines = [
             f"{'.'.join(map(str, one['loc'])) or 'file'}: {one['msg']}"
