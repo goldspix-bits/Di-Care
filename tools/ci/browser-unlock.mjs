@@ -69,12 +69,21 @@ await run(async () => {
   assert.equal((await listed).status(), 200);
   await at("tablet", "ready").waitFor();
   const before = JSON.parse(await control("/offline/verify"));
-  await context.setOffline(true);
+  // Playwright's switch does not reach the service worker, so cut its network as well.
+  const connected = async (on) => {
+    await context.setOffline(!on);
+    const [worker] = context.serviceWorkers();
+    await worker.evaluate((yes) => {
+      self.network ??= self.fetch;
+      self.fetch = yes ? self.network : () => Promise.reject(new TypeError("No network"));
+    }, on);
+  };
+  await connected(false);
   await press("Lock");
   await page.getByText("No connection. You can go on with your code").waitFor();
   await page.reload();
   await page.getByText("No connection. You can go on with your code").waitFor();
-  // The service worker has no connection either.
+  // This page came from the tablet. Nobody answers for anything else.
   assert.equal(
     await page.evaluate(() =>
       fetch("/assets/not-there.js").then(
@@ -112,7 +121,7 @@ await run(async () => {
   assert.equal(await page.locator("[data-unsent]").count(), 3);
   await page.screenshot({ path: "/browser/outage.png", fullPage: true });
   assert.deepEqual(JSON.parse(await control("/offline/verify")), before);
-  await context.setOffline(false);
+  await connected(true);
   await press("Unlock and send");
   await enter(CODE);
   await working();
