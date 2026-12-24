@@ -163,6 +163,7 @@ def main() -> None:
             here.up()
             say(f"Upgraded to {given.to}.")
             practise("look", state)
+            practise("weekly", state)
         # Back up, and bring it back on an empty host with new passwords.
         others = [
             s for s in here.compose("ps", "--services").split() if s != "postgres"
@@ -199,6 +200,8 @@ def main() -> None:
                       "chmod 600 /keys/patient-keys.json")  # fmt: skip
         there.up()
         practise("look", state)
+        if given.to:
+            practise("weekly", state)
         say(f"Every row and rule matches: {json.dumps(report['totals'])[:300]}")
         done = True
     finally:

@@ -24,10 +24,11 @@ from app.setup import accounts
 from app.setup.centre import Centre, NotPossible, add_first_place, equip
 
 GRANTS = Path("db/grants")
-# Each login, the file with its rights, and where its password comes from.
+# Each login, the files with its rights, and where its password comes from.
 LOGINS = {
-    "di_care_app": ("application.sql", "APP_DB_PASSWORD"),
-    "di_care_usage": ("usage.sql", "USAGE_DB_PASSWORD"),
+    "di_care_app": (("application.sql",), "APP_DB_PASSWORD"),
+    "di_care_usage": (("usage.sql",), "USAGE_DB_PASSWORD"),
+    "di_care_jobs": (("application.sql", "jobs.sql"), "JOBS_DB_PASSWORD"),
 }
 PASSWORD = re.compile(r"[0-9a-f]{32,128}")
 # The service runs as this user, and only it may read the keys.
@@ -57,8 +58,9 @@ def prepare(engine: Engine, passwords: dict[str, str]) -> None:
                 raise NotPossible(f"{name} could ignore the access rules")
             # Hexadecimal digits only, so there is nothing to escape.
             run(f"ALTER ROLE {name} PASSWORD '{passwords[name]}'")
-            script = (GRANTS / grants).read_text(encoding="utf-8")
-            run(script.replace("{role}", name))
+            for file in grants:
+                script = (GRANTS / file).read_text(encoding="utf-8")
+                run(script.replace("{role}", name))
 
 
 def read_centre(path: Path) -> Centre:
