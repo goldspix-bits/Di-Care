@@ -182,6 +182,7 @@ const parts = {
     // A good reading is not enough. Somebody has to release the loop.
     await technician.at("start", "blocked").first().waitFor();
     const water = await signIn("water");
+    await water.tab("Centre");
     await water.at("check", "tds/read").waitFor();
     await water.at("field-release-reason").fill("Practice check");
     await water.confirm(water.at("release"));

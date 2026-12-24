@@ -1,4 +1,5 @@
 import { sayCheck } from "../reuse/problems.js";
+import { byName, named } from "../shell/names.js";
 import { fromCode, refusal } from "../shell/words.js";
 import {
   formatApiFailure,
@@ -417,9 +418,9 @@ export function mountRoster(
     try {
       const stationsRes = await operations.readStations();
       if (disposed || seq !== loadSeq) return;
-      state.stations = stationsRes.stations;
-      if (!state.selectedStationId && stationsRes.stations.length > 0) {
-        state.selectedStationId = stationsRes.stations[0].station_id;
+      state.stations = byName(stationsRes.stations, (one) => one.station_id);
+      if (!state.selectedStationId && state.stations.length > 0) {
+        state.selectedStationId = state.stations[0]!.station_id;
       }
 
       const sessions: SessionView[] = [];
@@ -1230,7 +1231,7 @@ export function mountRoster(
         const opt = el(
           "option",
           undefined,
-          `${st.station_id} · loop v${st.loop_version} · ${READINESS_LABELS[st.readiness]}`,
+          `${named(st.station_id)} · ${READINESS_LABELS[st.readiness]}`,
         );
         opt.value = st.station_id;
         if (st.station_id === station?.station_id) opt.selected = true;
