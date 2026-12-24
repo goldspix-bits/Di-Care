@@ -40,3 +40,12 @@ Apply migration 0030. Units that were used before it are `UNTESTED` afterwards. 
 - EXECUTE on `decide_reuse(uuid, uuid, text, uuid, text)`
 
 Publish the relationship model again before you sync `medical` assignments. The downgrade is refused once a policy or a discard was recorded. Repair forward, or restore a snapshot.
+
+## Database rights of the service
+
+```sql
+GRANT SELECT, INSERT ON reuse_policy, reuse_release, serial_discard TO service;
+GRANT SELECT ON reuse_decision TO service;
+GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO service;
+GRANT EXECUTE ON FUNCTION public.decide_reuse(uuid, uuid, text, uuid, text) TO service;
+```

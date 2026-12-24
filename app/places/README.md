@@ -30,3 +30,13 @@ An administrator names the own place, chooses how its header looks and asks for 
 - A new place has no stations, water loop, items or rates yet.
 - The page before the sign-in shows the project's own name, because nobody has chosen a place there.
 - The screens are in English only.
+
+## Database rights of the service
+
+```sql
+GRANT SELECT ON place_request, place_decision, place_setting TO service;
+GRANT EXECUTE ON FUNCTION public.account_places(text, text),
+    public.save_place_setting(uuid, integer, text, text, text, text, integer),
+    public.request_place(uuid, text, text, text, text, text, text, text),
+    public.decide_place(uuid, uuid, text, uuid, text) TO service;
+```

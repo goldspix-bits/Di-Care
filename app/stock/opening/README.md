@@ -9,3 +9,12 @@ A centre starts with stock that no delivery explains. Its first count becomes th
 The stock then appears as a receipt from `Opening count`. The database refuses this source without a signature, and accepts each count once.
 
 A lot that already has a history is refused, because its units would count twice. Correct such a lot with a normal count.
+
+## Database rights of the service
+
+The rights for deliveries, and:
+
+```sql
+GRANT SELECT, INSERT ON opening_count, opening_signature TO service;
+GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO service;
+```
