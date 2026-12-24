@@ -16,7 +16,6 @@ from app.sync.service import list_devices
 from tools.ci.services.identity import PRIMARY, SECOND, SITE, denied
 
 GRANTS = """
-    REVOKE ALL ON public.hardware, public.hardware_case FROM scope_reader;
     GRANT SELECT, INSERT, UPDATE (seen_at) ON public.device_contact TO scope_reader;
     GRANT EXECUTE ON FUNCTION public.change_hardware(uuid, text, uuid, jsonb),
         public.list_hardware(), public.list_hardware_cases() TO scope_reader
