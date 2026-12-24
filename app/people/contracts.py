@@ -13,6 +13,8 @@ LONGEST = timedelta(days=366)
 
 Role = Literal[
     "capture",
+    "technician",
+    "stores",
     "billing",
     "release",
     "auditor",

@@ -211,5 +211,5 @@ test("a refusal says why, and what is over is shown on request", async () => {
   await page.click("[data-show-over]");
   assert.ok(page.at('[data-grant="finn/capture/ended"]'));
   assert.match(page.text(), /older access that is not shown/);
-  assert.equal(new Set(ROLES.map(([code]) => code)).size, 9);
+  assert.equal(new Set(ROLES.map(([code]) => code)).size, 11);
 });

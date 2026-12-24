@@ -37,6 +37,8 @@ Give billing staff the `billing` role. It can import invoice observations, enter
 
 Instead of `bindings`, set `"assignments": "database"`. Administrators then give and end access on a screen, without a restart, and the relation of each assignment is its role. See `app/people/README.md`. Administrators also name the places and add new ones. See `app/places/README.md`.
 
+Give each group its own role. `capture` is for nurses and also ends clinical follow-up. `technician` runs sessions, scans, water and machines, and ends no clinical work. `stores` counts, moves and corrects stock, and sees no patient.
+
 Give an auditor the `auditor` role. It searches the audit and does nothing else. See `app/audit/README.md`.
 
 Give warehouse staff, or whoever receives goods at a site, the `warehouse` role. It can add items, enter deliveries and label units, and it has no chairside, count or approval action. Its assignment needs the relation `warehouse` and no delegation, because the database refuses other labels. Publish the relationship model again before you sync these assignments. See `app/stock/receiving/README.md`.

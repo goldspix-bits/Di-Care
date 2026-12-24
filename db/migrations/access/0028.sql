@@ -10,8 +10,8 @@ CREATE TABLE public.access_request (
     subject text NOT NULL CHECK (subject ~ '^[!-~]{1,255}$'),
     person_name text NOT NULL CHECK (person_name = btrim(person_name)
         AND length(person_name) BETWEEN 1 AND 80),
-    relation text NOT NULL CHECK (relation IN ('capture', 'billing', 'release', 'auditor',
-        'warehouse', 'checker', 'approver', 'manager', 'admin')),
+    relation text NOT NULL CHECK (relation IN ('capture', 'technician', 'stores', 'billing',
+        'release', 'auditor', 'warehouse', 'checker', 'approver', 'manager', 'admin')),
     starts_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     reason text NOT NULL CHECK (reason <> ''),

@@ -38,49 +38,63 @@ class Authorizer(Protocol):
     def allows(self, binding: Binding, action: str) -> bool: ...
 
 
+# Scans, sessions, water and machines. No clinical decision, and no stock keeping.
+_CHAIRSIDE = frozenset(
+    {
+        "context.select",
+        "device.sync",
+        "events.read",
+        "events.submit",
+        "fault.open",
+        "fault.read",
+        "fault.return",
+        "followup.read",
+        "followup.record",
+        "handover.close",
+        "handover.read",
+        "handover.record",
+        "job.run",
+        "loop.contact",
+        "loop.hold",
+        "loop.read",
+        "reading.record",
+        "roster.commit",
+        "roster.preview",
+        "roster.read",
+        "session.close_undelivered",
+        "session.read",
+        "session.record_use",
+        "session.start",
+        "session.terminate",
+        "site.read",
+        "station.read",
+        # Anybody may stop a suspect lot.
+        "stock.hold",
+        "stock.read",
+    }
+)
+_STOCK_KEEPING = frozenset(
+    {
+        "stock.adjustment.read",
+        "stock.adjustment.request",
+        "stock.count",
+        "stock.hold",
+        "stock.read",
+        "stock.reserve",
+        "stock.transfer",
+        "variance.read",
+    }
+)
 # Billing staff see amounts and references, never the chairside actions.
 _ROLES = {
-    "capture": frozenset(
-        {
-            "context.select",
-            "events.read",
-            "events.submit",
-            "fault.open",
-            "fault.read",
-            "fault.return",
-            "device.sync",
-            "followup.read",
-            "followup.record",
-            "followup.resolve",
-            "handover.close",
-            "handover.close_clinical",
-            "job.run",
-            "handover.read",
-            "handover.record",
-            "loop.contact",
-            "loop.hold",
-            "loop.read",
-            "reading.record",
-            "roster.commit",
-            "roster.preview",
-            "roster.read",
-            "session.close_undelivered",
-            "session.read",
-            "session.record_use",
-            "session.start",
-            "session.terminate",
-            "site.read",
-            "station.read",
-            "stock.adjustment.read",
-            "stock.adjustment.request",
-            "stock.count",
-            "stock.hold",
-            "stock.read",
-            "stock.reserve",
-            "stock.transfer",
-            "variance.read",
-        }
-    ),
+    # Nurses. Only this role ends clinical work, and the database checks that again.
+    "capture": _CHAIRSIDE
+    | _STOCK_KEEPING
+    | {"followup.resolve", "handover.close_clinical"},
+    "technician": _CHAIRSIDE,
+    # Counts, moves and corrects stock. Sees no patient and no session.
+    "stores": _STOCK_KEEPING
+    | {"context.select", "events.read", "events.submit", "site.read"},
     "billing": frozenset(
         {
             "context.select",

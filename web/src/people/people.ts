@@ -34,7 +34,9 @@ export type PeopleOperations = {
 
 type Role = AccessRequest["role"];
 export const ROLES: [Role, string][] = [
-  ["capture", "Care team: gives care, scans and counts"],
+  ["capture", "Nurse: gives care and ends clinical follow-up"],
+  ["technician", "Technician: sessions, scans, water and machines"],
+  ["stores", "Stores: counts, moves and corrects stock"],
   ["manager", "Manager: reports, tablets and follow-up"],
   ["release", "Loop release: decides on the water loop"],
   ["warehouse", "Warehouse: receives and labels goods"],

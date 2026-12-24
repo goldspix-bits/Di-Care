@@ -12,6 +12,8 @@ export type AccessRequest = {
   person_name: string;
   role:
     | "capture"
+    | "technician"
+    | "stores"
     | "billing"
     | "release"
     | "auditor"

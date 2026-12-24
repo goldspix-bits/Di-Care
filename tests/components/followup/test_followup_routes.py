@@ -164,8 +164,17 @@ def test_resolving_asks_for_its_own_right() -> None:
 
 def test_only_the_care_team_resolves() -> None:
     roles = FixedRoles()
-    for role in ("capture", "billing", "release", "manager", "checker", "approver"):
-        works = role in ("capture", "manager")
+    for role in (
+        "capture",
+        "technician",
+        "stores",
+        "billing",
+        "release",
+        "manager",
+        "checker",
+        "approver",
+    ):
+        works = role in ("capture", "technician", "manager")
         assert roles.permits(role, "followup.read") == works
         assert roles.permits(role, "followup.record") == works
         assert roles.permits(role, "followup.resolve") == (role == "capture")

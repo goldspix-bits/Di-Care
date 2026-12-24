@@ -154,6 +154,8 @@
           "role": {
             "enum": [
               "capture",
+              "technician",
+              "stores",
               "billing",
               "release",
               "auditor",

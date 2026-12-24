@@ -33,6 +33,12 @@
         },
         "admin": {
           "this": {}
+        },
+        "technician": {
+          "this": {}
+        },
+        "stores": {
+          "this": {}
         }
       },
       "metadata": {
@@ -94,6 +100,20 @@
             ]
           },
           "admin": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "technician": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "stores": {
             "directly_related_user_types": [
               {
                 "type": "user"
