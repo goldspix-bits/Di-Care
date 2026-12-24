@@ -13,11 +13,11 @@ SCOPE = """(SELECT public.scope_active())
     AND site_id::text = current_setting('care.site_id', true)
     AND entity_id::text = current_setting('care.entity_id', true)"""
 ACTOR = "actor_id::text = current_setting('care.principal_id', true)"
-# Rows only go into an import of the same person.
+# Rows only go into an import of the same person. Single comparisons, because a
+# compared row reads back in another form, and a restore would report a difference.
 OWN = """EXISTS (SELECT FROM public.scheme_import i
-    WHERE (i.operator_id, i.site_id, i.entity_id, i.id)
-          = (scheme_row.operator_id, scheme_row.site_id, scheme_row.entity_id,
-             scheme_row.import_id)
+    WHERE i.operator_id = scheme_row.operator_id AND i.site_id = scheme_row.site_id
+      AND i.entity_id = scheme_row.entity_id AND i.id = scheme_row.import_id
       AND i.outcome = 'imported'
       AND i.actor_id::text = current_setting('care.principal_id', true))"""
 
