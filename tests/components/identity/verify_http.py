@@ -142,6 +142,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "stock.read",
                 "stock.count",
                 "variance.read",
+                "loop.hold",
+                "loop.contact",
             )
         } | {
             action: False

@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from sqlalchemy import create_engine
 
+from app.centre.writer.contracts import CONTRACT_VERSION as LOOPS_VERSION
+from app.centre.writer.routes import loop_router
 from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
 from app.finance.comparison.routes import comparison_router
 from app.identity.access import Access, Binding, FixedRoles
@@ -43,6 +45,7 @@ def session_document() -> dict[str, Any]:
     described = FastAPI()
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
     described.include_router(session_router(access, unavailable, unavailable))
+    described.include_router(loop_router(access, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
     described.include_router(count_router(access, unavailable, unavailable))
     described.include_router(metric_router(access, unavailable, unavailable))
@@ -58,6 +61,7 @@ def document() -> dict[str, Any]:
     doc["x-planned-operations"] = []
     doc["x-contract-versions"] = {
         "sessions": SESSIONS_VERSION,
+        "loops": LOOPS_VERSION,
         "stock": STOCK_VERSION,
         "counts": COUNTS_VERSION,
         "billing": BILLING_VERSION,
@@ -155,7 +159,9 @@ def ts_operation(path: str, method: str, operation: dict[str, Any]) -> list[str]
             else:
                 query.append(name)
         fields.append(f"{field}{optional}: {kind};")
-    success = operation["responses"]["201" if method == "post" else "200"]
+    success = operation["responses"][
+        "201" if "201" in operation["responses"] else "200"
+    ]
     binary = "application/json" not in success["content"]
     result = "Blob" if binary else ts_type(json_schema(success))
     url = f"`{target}`"

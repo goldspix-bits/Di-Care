@@ -1,7 +1,7 @@
 """HTTP routes for roster commits, sessions and station readiness."""
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
@@ -9,9 +9,10 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime
+from sqlalchemy import Connection
 from starlette.concurrency import run_in_threadpool
 
-from app.centre.guard.service import stations
+from app.centre.guard.service import Readiness, stations
 from app.events.service import CommandDenied, read_receipt
 from app.identity.access import Access, Binding
 from app.identity.errors import error
@@ -97,6 +98,7 @@ def session_router(
     reader: Caller,
     writer: Caller,
     stock: service.StockPort | None = None,
+    blocks: Callable[[Connection], Mapping[UUID, Readiness]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["sessions"], responses=ERRORS)
     port = service.UnscannedStock() if stock is None else stock
@@ -257,7 +259,7 @@ def session_router(
     @router.get("/stations", operation_id="readStations", response_model=StationList)
     def station_list(request: Request) -> StationList:
         subject, binding = reader(request)
-        found = stations(access, subject, binding)
+        found = stations(access, subject, binding, blocks)
         reader(request)
         return StationList(
             stations=tuple(

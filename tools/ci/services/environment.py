@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar, DefaultCookiePolicy
@@ -218,6 +219,9 @@ def main() -> None:
         grant_checks = (ROOT / "tests/components/grants/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        hold_checks = (ROOT / "tests/components/hold/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -252,6 +256,8 @@ comparison = {{"__name__": "comparison_check"}}
 exec(compile({comparison_checks!r}, "comparison_postgres.py", "exec"), comparison)
 grants = {{"__name__": "grants_check"}}
 exec(compile({grant_checks!r}, "grants_postgres.py", "exec"), grants)
+hold = {{"__name__": "hold_check"}}
+exec(compile({hold_checks!r}, "hold_postgres.py", "exec"), hold)
 summary = {{"__name__": "summary_check"}}
 exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
 metrics = {{"__name__": "metric_check"}}
@@ -408,6 +414,23 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='step_up_proof'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0015")
+command.downgrade(cfg, "0014")
+command.upgrade(cfg, "0015")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+hold["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0014")
+except Exception as error:
+    assert "Holds exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased holds")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0015"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='loop_hold'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
@@ -442,6 +465,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         session_http = (ROOT / "tests/components/sessions/verify_http.py").read_text(
             encoding="utf-8"
         )
+        hold_http = (ROOT / "tests/components/hold/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
             encoding="utf-8"
         )
@@ -468,6 +494,8 @@ identity = {{"__name__": "identity_http"}}
 exec(compile({http_checks!r}, "identity_http.py", "exec"), identity)
 sessions = {{"__name__": "sessions_http"}}
 exec(compile({session_http!r}, "sessions_http.py", "exec"), sessions)
+holds = {{"__name__": "hold_http"}}
+exec(compile({hold_http!r}, "hold_http.py", "exec"), holds)
 issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
 counts = {{"__name__": "counts_http"}}
@@ -478,7 +506,7 @@ metrics = {{"__name__": "metric_http"}}
 exec(compile({metric_http!r}, "metric_http.py", "exec"), metrics)
 comparison = {{"__name__": "comparison_http"}}
 exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
-sessions["main"](identity["login"], "scope_roster", issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
+sessions["main"](identity["login"], "scope_roster", holds["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], managed=(metrics["exercise"], summary["exercise"]))
 """,
         )
         # Work one whole shift on a database that no other proof has touched.
@@ -581,4 +609,11 @@ else:
 
 
 if __name__ == "__main__":
-    main()
+    # The device drill has its own database and mostly waits for a lease to end.
+    drill = subprocess.Popen((sys.executable, "-m", "tools.ci.services.device"))
+    try:
+        main()
+    finally:
+        failed = drill.wait() != 0
+    if failed:
+        raise SystemExit("The device drill failed")

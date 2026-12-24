@@ -45,6 +45,8 @@ _ROLES = {
             "context.select",
             "events.read",
             "events.submit",
+            "loop.contact",
+            "loop.hold",
             "roster.commit",
             "roster.preview",
             "roster.read",

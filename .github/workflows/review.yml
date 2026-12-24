@@ -59,7 +59,7 @@ jobs:
           export DI_CARE_TYPESCRIPT="$RUNNER_TEMP/review-parser/node_modules/typescript/lib/typescript.js"
           python -m tools.review.gate diff --base "$BASE" --head "$GITHUB_SHA" \
             --allow app/ --allow web/ --allow tools/ --allow tests/ --allow docs/ \
-            --allow db/ --allow alembic.ini --allow compose.yaml --allow Dockerfile --allow .dockerignore --allow .env.example --allow contracts/ --allow deploy/ --allow .github/workflows/ \
+            --allow db/ --allow alembic.ini --allow compose.yaml --allow Dockerfile --allow .dockerignore --allow .env.example --allow contracts/ --allow deploy/ --allow devices/ --allow compose.isolated.yaml --allow .github/workflows/ \
             --allow README.md --allow LICENSE --allow .gitignore --allow pyproject.toml --allow uv.lock
           python -m tools.review.dependencies
       - name: Scan secrets and generate dependency inventory

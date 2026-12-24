@@ -40,6 +40,8 @@ RUNTIME_GRANTS = """
     GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO {role};
     GRANT SELECT, UPDATE (state, version) ON serial_unit TO {role};
     GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO {role};
+    GRANT SELECT, INSERT ON loop_hold TO {role};
+    GRANT SELECT, UPDATE (sequence, pending) ON writer_contact TO {role};
 """
 # The store keeper's login. It cannot touch sessions or billing.
 STORE_GRANTS = """

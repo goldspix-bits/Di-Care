@@ -102,6 +102,8 @@ def test_profile_flags_follow_denied_action() -> None:
             "stock.read": True,
             "stock.count": True,
             "variance.read": True,
+            "loop.hold": True,
+            "loop.contact": True,
             "finance.invoice.import": False,
             "finance.compare": False,
             "finance.review.read": False,

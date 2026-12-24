@@ -5,13 +5,14 @@ operation. Perform the session write with the given connection. Never commit
 inside the operation or use its result as a permit for a later transaction.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, TypeAlias, TypeVar
 from uuid import UUID
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import DBAPIError
 
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
@@ -82,6 +83,13 @@ class LoopState:
             raise StartDenied("stale")
 
 
+def combine(loop: Readiness, blocked: Readiness | None) -> Readiness:
+    """A hold or lost contact only ever takes readiness away."""
+    if blocked is None or loop == "held":
+        return loop
+    return blocked
+
+
 @dataclass(frozen=True)
 class Station:
     station_id: UUID
@@ -100,6 +108,9 @@ _LOCK = text("""
       AND s.station_id = :station AND s.loop_id = :loop
     FOR SHARE OF s, l
 """)
+
+
+_BLOCKED: dict[str, Readiness] = {"DC001": "held", "DC002": "unknown"}
 
 
 def _verify(conn: Connection, state: LoopState, request: Start) -> None:
@@ -132,7 +143,14 @@ def start_within(
         raise StartDenied
     state = LoopState(**row)
     _verify(conn, state, request)
-    result = write(conn)
+    try:
+        result = write(conn)
+    except DBAPIError as exc:
+        # The database checks holds and writer contact itself.
+        code = getattr(exc.orig, "sqlstate", None)
+        if code in _BLOCKED:
+            raise StartDenied(_BLOCKED[code]) from exc
+        raise
     _verify(conn, state, request)
     return result
 
@@ -156,7 +174,12 @@ def start(
         )
 
 
-def stations(access: Access, subject: str, binding: Binding) -> list[Station]:
+def stations(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    blocks: Callable[[Connection], Mapping[UUID, Readiness]] | None = None,
+) -> list[Station]:
     """Describe readiness for display. Only a guarded start can rely on it."""
     access.read(subject, binding, "station.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
@@ -170,14 +193,17 @@ def stations(access: Access, subject: str, binding: Binding) -> list[Station]:
                 ORDER BY s.station_id
             """)
         ).mappings()
+        found = rows.all()
+        blocked = {} if blocks is None else blocks(conn)
         result = []
-        for row in rows:
+        for row in found:
             facts = dict(row)
             station, loop, now = (
                 facts.pop(k) for k in ("station_id", "loop_id", "now")
             )
             state = LoopState(**facts)
-            result.append(Station(station, loop, state.version, state.readiness(now)))
+            readiness = combine(state.readiness(now), blocked.get(loop))
+            result.append(Station(station, loop, state.version, readiness))
         return result
 
 

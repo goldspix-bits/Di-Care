@@ -49,6 +49,8 @@ for table in (
     "cover_grant",
     "policy_binding",
     "step_up_proof",
+    "loop_hold",
+    "writer_contact",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")
