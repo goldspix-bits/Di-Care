@@ -45,7 +45,8 @@ await run(async () => {
   // The answer to the bill is lost once. It is still entered once.
   await clerk.tab("Expenses");
   await clerk.at("field-photo").setInputFiles({
-    name: "bill.png", mimeType: "image/png", buffer: await clerk.page.screenshot(),
+    name: "bill.jpg", mimeType: "image/jpeg",
+    buffer: await clerk.page.screenshot({ type: "jpeg" }),
   });
   await clerk.at("bill").waitFor();
   for (const [field, value] of [
