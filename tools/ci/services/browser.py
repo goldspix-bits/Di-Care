@@ -381,6 +381,7 @@ def main() -> None:
                     "people.png",
                     "setup.png",
                     "follow-up.png",
+                    "moved.png",
                     "report-tablet.png",
                     "report-desktop.png",
                     "shift-offline.png",

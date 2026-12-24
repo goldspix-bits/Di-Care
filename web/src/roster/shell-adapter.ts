@@ -3,6 +3,7 @@ import {
   commitRoster,
   findLots,
   finishSession,
+  readBookingHistory,
   readReceipt,
   readRoster,
   readSerial,
@@ -70,6 +71,8 @@ export function mountRosterFromShell(
         signal: controller.signal,
       }),
     readStations: () => readStations({ signal: controller.signal }),
+    readHistory: (input) =>
+      readBookingHistory({ ...input, signal: controller.signal }),
     checkDialyzer: (input) =>
       checkDialyzer({ ...input, signal: controller.signal }),
     start: async ({ session_id, key, version, body }) => {

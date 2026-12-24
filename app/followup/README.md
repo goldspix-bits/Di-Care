@@ -6,6 +6,7 @@ Keeps an owner on every booking that did not go as planned, until the care team 
 | --- | --- |
 | `GET /api/v1/follow-ups` | Unresolved follow-ups, the earliest due first, and lost sessions that nobody follows |
 | `POST /api/v1/incidents` | Join the affected sessions to one incident, each with an owner, a due time and an action |
+| `GET /api/v1/sessions/{session_id}/bookings` | The original booking and each later one that replaced it, with the reasons. For everybody who can read the session |
 | `GET /api/v1/incidents/{incident_id}` | One incident with every step of its follow-ups |
 | `POST /api/v1/follow-ups/{follow_up_id}/plan` | Name the next step, or propose a new date |
 | `POST /api/v1/follow-ups/{follow_up_id}/resolve` | End a follow-up (care team only) |

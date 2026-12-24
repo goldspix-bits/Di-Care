@@ -10,6 +10,7 @@ from sqlalchemy import create_engine
 
 from app.followup.contracts import (
     BookedSession,
+    BookingHistory,
     FollowUp,
     FollowUpList,
     FollowUpResult,
@@ -178,3 +179,14 @@ def test_only_the_care_team_resolves() -> None:
         assert roles.permits(role, "followup.read") == works
         assert roles.permits(role, "followup.record") == works
         assert roles.permits(role, "followup.resolve") == (role == "capture")
+
+
+def test_the_way_of_a_booking_is_read_live() -> None:
+    calls: list[str] = []
+    found = BookingHistory(bookings=(BOOKED,), moves=())
+    with patch("app.followup.service.read_history", return_value=found) as run:
+        answer = client(calls).get(f"/api/v1/sessions/{SESSION}/bookings")
+    assert (answer.status_code, answer.json()["moves"]) == (200, [])
+    assert answer.headers["cache-control"] == "no-store"
+    assert run.call_args.args[1:] == ("synthetic", BINDING, SESSION)
+    assert calls == ["read"] * 2

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request, Response
 
 from app.followup import service
 from app.followup.contracts import (
+    BookingHistory,
     FollowUpList,
     FollowUpResult,
     Incident,
@@ -57,6 +58,20 @@ def followup_router(access: Access, reader: Caller, writer: Caller) -> APIRouter
     def follow_ups(request: Request, response: Response) -> FollowUpList:
         subject, binding = reader(request)
         found = service.read_follow_ups(access, subject, binding)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return found
+
+    @router.get(
+        "/sessions/{session_id}/bookings",
+        operation_id="readBookingHistory",
+        response_model=BookingHistory,
+    )
+    def history(
+        request: Request, response: Response, session_id: UUID
+    ) -> BookingHistory:
+        subject, binding = reader(request)
+        found = service.read_history(access, subject, binding, session_id)
         reader(request)
         response.headers["cache-control"] = "no-store"
         return found

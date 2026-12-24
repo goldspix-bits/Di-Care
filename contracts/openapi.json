@@ -906,6 +906,32 @@
         "title": "BookedSession",
         "type": "object"
       },
+      "BookingHistory": {
+        "additionalProperties": false,
+        "description": "Every booking that this one replaced or was replaced by, the original first.\n\nOne entry alone means that it was never rescheduled.",
+        "properties": {
+          "bookings": {
+            "items": {
+              "$ref": "#/components/schemas/BookedSession"
+            },
+            "title": "Bookings",
+            "type": "array"
+          },
+          "moves": {
+            "items": {
+              "$ref": "#/components/schemas/Moved"
+            },
+            "title": "Moves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bookings",
+          "moves"
+        ],
+        "title": "BookingHistory",
+        "type": "object"
+      },
       "ByoCheck": {
         "additionalProperties": false,
         "description": "What staff confirmed by eye on the patient's own dialyzer.",
@@ -5712,6 +5738,56 @@
           "kind"
         ],
         "title": "MissingReading",
+        "type": "object"
+      },
+      "Moved": {
+        "additionalProperties": false,
+        "description": "One agreed change to a later booking. `reason` is what the care team wrote.",
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "from_session_id": {
+            "format": "uuid",
+            "title": "From Session Id",
+            "type": "string"
+          },
+          "incident_id": {
+            "format": "uuid",
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "incident_reason": {
+            "title": "Incident Reason",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "to_session_id": {
+            "format": "uuid",
+            "title": "To Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_session_id",
+          "to_session_id",
+          "incident_id",
+          "incident_reason",
+          "reason",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "Moved",
         "type": "object"
       },
       "Movement": {
@@ -17880,6 +17956,63 @@
         "summary": "Session",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/bookings": {
+      "get": {
+        "operationId": "readBookingHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "History",
+        "tags": [
+          "follow-ups"
         ]
       }
     },

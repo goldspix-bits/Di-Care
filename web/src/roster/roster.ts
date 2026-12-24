@@ -1,5 +1,5 @@
 import { sayCheck } from "../reuse/problems.js";
-import { refusal } from "../shell/words.js";
+import { fromCode, refusal } from "../shell/words.js";
 import {
   formatApiFailure,
   isLoopReleased,
@@ -10,6 +10,7 @@ import {
 } from "./contract.js";
 import { keepFocus } from "../shell/focus.js";
 import type {
+  BookingHistory,
   LotView,
   OpenedSupply,
   RosterOperations,
@@ -1207,6 +1208,7 @@ export function mountRoster(
       dl.appendChild(el("dd", undefined, v));
     }
     card.appendChild(dl);
+    drawHistory(card, session);
 
     card.appendChild(
       el(
@@ -1434,6 +1436,53 @@ export function mountRoster(
   // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
   let checked: { session: string; ok: boolean; text: string } | null = null;
   let checking = 0;
+  let bookings: {
+    of: string;
+    found: BookingHistory | null;
+    failed: boolean;
+  } | null = null;
+
+  /** The original booking of a moved session, and every later one. */
+  function drawHistory(card: HTMLElement, session: SessionView): void {
+    if (!operations.readHistory) return;
+    const of = `${session.session_id}/${session.version}`;
+    if (bookings?.of !== of) {
+      bookings = { of, found: null, failed: false };
+      const mine = bookings;
+      const show = (found: BookingHistory | null) => {
+        if (disposed || bookings !== mine) return;
+        mine.found = found;
+        mine.failed = !found;
+        if (!found || found.moves.length) render();
+      };
+      operations
+        .readHistory({ session_id: session.session_id })
+        .then(show, () => show(null));
+    }
+    if (bookings.failed) {
+      card.appendChild(
+        el("p", undefined, "Whether this booking was moved is not known now."),
+      );
+      return;
+    }
+    if (!bookings.found?.moves.length) return;
+    const { bookings: all, moves } = bookings.found;
+    card.appendChild(el("h3", undefined, "This booking was moved"));
+    const list = el("ol", "dc-list");
+    list.setAttribute("data-roster-history", String(all.length));
+    for (const one of all) {
+      const cause = moves.find((m) => m.to_session_id === one.session_id);
+      const text = [
+        `${one.service_date}, ${one.shift_code}: ${one.source_booking_id}, ${STATE_LABELS[one.state].toLowerCase()}.`,
+        cause
+          ? `Agreed ${new Date(cause.decided_at).toLocaleString()}, because: ${fromCode(cause.incident_reason)}.`
+          : "The original booking.",
+        one.session_id === session.session_id ? "You see this one." : "",
+      ];
+      list.appendChild(el("li", undefined, text.filter(Boolean).join(" ")));
+    }
+    card.appendChild(list);
+  }
 
   async function runDialyzerCheck(
     session: SessionView,

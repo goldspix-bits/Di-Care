@@ -144,6 +144,10 @@ export type BookedSession = {
   shift_code: string;
   state: State;
 };
+export type BookingHistory = {
+  bookings: Array<BookedSession>;
+  moves: Array<Moved>;
+};
 export type ByoCheck = {
   serial_matches: true;
   model_matches: true;
@@ -780,6 +784,15 @@ export type MetricValue = {
   unknown_reason: "no_roster" | "no_eligible_sessions" | null;
 };
 export type MissingReading = { loop_id: string; kind: string };
+export type Moved = {
+  from_session_id: string;
+  to_session_id: string;
+  incident_id: string;
+  incident_reason: string;
+  reason: string;
+  decided_by: string;
+  decided_at: string;
+};
 export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
@@ -2713,6 +2726,15 @@ export function readSession(input: {
 }): Promise<SessionView> {
   return apiGet<SessionView>(
     `/api/v1/sessions/${encodeURIComponent(input.session_id)}`,
+    input.signal,
+  );
+}
+export function readBookingHistory(input: {
+  session_id: string;
+  signal?: AbortSignal;
+}): Promise<BookingHistory> {
+  return apiGet<BookingHistory>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/bookings`,
     input.signal,
   );
 }

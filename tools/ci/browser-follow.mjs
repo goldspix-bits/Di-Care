@@ -95,6 +95,13 @@ await run(async () => {
   assert.equal(await nurse.at("step").count(), 3);
   await nurse.page.screenshot({ path: "/browser/follow-up.png", fullPage: true });
 
+  // The new booking keeps its way back to the original one.
+  await nurse.tab("Roster");
+  await nurse.at("roster-date").fill(drill.next);
+  await nurse.at("booking-id", "NEXT-1").click();
+  await nurse.at("roster-history", "2").getByText("LOST-1, missed. The original booking.").waitFor();
+  await nurse.page.screenshot({ path: "/browser/moved.png", fullPage: true });
+
   await manager.at("refresh").click();
   await manager.page.getByText("No open follow-ups.").waitFor();
   await manager.at("follow-state", "rebooked").waitFor();
