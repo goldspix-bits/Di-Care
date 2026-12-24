@@ -47,7 +47,8 @@ def run(command: Sequence[str], folder: Path, **more: Any) -> str:
         sys.exit(
             f"{' '.join(command[:9])}\n{done.stdout[-2000:]}\n{done.stderr[-4000:]}"
         )
-    return done.stdout
+    told: str = done.stdout
+    return told
 
 
 def unpack(ref: str, folder: Path) -> Path:
