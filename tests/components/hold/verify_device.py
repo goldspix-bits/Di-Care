@@ -120,6 +120,11 @@ def migrate(owner: URL) -> URL:
     seed(admin)
     with admin.begin() as conn:
         conn.exec_driver_sql("GRANT SELECT ON asset_fault TO scope_reader")
+        # A roster import looks for walk-ins that a booking may stand for.
+        conn.exec_driver_sql(
+            "GRANT SELECT, INSERT ON walk_in, booking_match, match_decision"
+            " TO scope_reader"
+        )
     admin.dispose()
     return owner.set(username="scope_reader", password=password)
 
