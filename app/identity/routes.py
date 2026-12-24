@@ -86,6 +86,8 @@ from app.stock.reuse.routes import reuse_router
 from app.stock.shipments.routes import shipments_router
 from app.stock.warehouse.routes import warehouse_router
 from app.sync.routes import sync_router
+from app.usage.policy import load as load_usage
+from app.usage.routes import usage_router
 
 # Shown to the signed-in person. The authorizer decides again on every request.
 PROFILE_ACTIONS = (
@@ -224,7 +226,9 @@ def create_identity_app(
     engine: Engine,
     policy: Authorizer | None = None,
     patients: PatientKeys | None = None,
+    synthetic: bool = False,
 ) -> FastAPI:
+    synthetic = synthetic or settings.local_demo
     app = FastAPI(
         title="Di-Care identity",
         openapi_url="/api/v1/identity/openapi.json",
@@ -312,6 +316,7 @@ def create_identity_app(
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
     app.include_router(place_router(access, reader, writer))
+    app.include_router(usage_router(access, reader, writer, load_usage()))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(followup_router(access, reader, writer))
@@ -322,8 +327,8 @@ def create_identity_app(
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
     app.include_router(name_router(access, reader))
-    app.include_router(summary_router(access, reader, settings.local_demo))
-    app.include_router(digest_router(access, reader, writer, settings.local_demo))
+    app.include_router(summary_router(access, reader, synthetic))
+    app.include_router(digest_router(access, reader, writer, synthetic))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
     app.include_router(expense_router(access, reader, writer, settings.expenses))
     app.include_router(rate_router(access, reader, writer, settings.billing))

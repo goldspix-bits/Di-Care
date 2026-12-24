@@ -1,0 +1,17 @@
+{
+  "site_code": "SYN-1",
+  "region_code": "MADE-UP",
+  "timezone": "Asia/Kolkata",
+  "entity_code": "SYN-1-CARE",
+  "loops": [
+    {
+      "name": "RO-A",
+      "release_minutes": 720,
+      "limits": [
+        { "kind": "tds", "unit": "ppm", "maximum": 50, "max_age_minutes": 720 }
+      ],
+      "stations": ["Bay 1", "Bay 2", "Bay 3", "Bay 4"]
+    }
+  ],
+  "meters": [{ "name": "Electricity meter", "kind": "power", "unit": "kWh" }]
+}

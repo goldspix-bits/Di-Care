@@ -2,6 +2,10 @@
 !pyproject.toml
 !uv.lock
 !alembic.ini
+!LICENSE
+!docs/
+!docs/legal/
+!docs/legal/**
 !app/
 !app/**
 !db/

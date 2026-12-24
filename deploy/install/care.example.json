@@ -1,0 +1,7 @@
+{
+  "origin": "https://care.example",
+  "issuer": "https://login.example/realms/di-care",
+  "client_id": "di-care",
+  "assignments": "database",
+  "step_up": { "acr": "mfa" }
+}

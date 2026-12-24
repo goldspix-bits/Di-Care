@@ -83,3 +83,7 @@ GRANT EXECUTE ON FUNCTION public.account_places(text, text),
     public.decide_place(uuid, uuid, text, uuid, text) TO {role};
 GRANT EXECUTE ON FUNCTION public.search_audit(timestamptz, timestamptz, uuid, text, uuid,
     boolean, timestamptz, text, bigint, integer) TO {role};
+
+-- The switch for reports about this installation.
+GRANT EXECUTE ON FUNCTION public.read_usage_reporting(),
+    public.choose_usage_reporting(boolean, bigint) TO {role};

@@ -19,6 +19,13 @@ export function named(text: string): string {
   return byId.size ? text.replace(ID, (id) => byId.get(id) ?? id) : text;
 }
 
+/** Things in the order of their names. Bay 2 comes before bay 10. */
+export function byName<Thing>(things: Thing[], id: (one: Thing) => string) {
+  return [...things].sort((a, b) =>
+    named(id(a)).localeCompare(named(id(b)), undefined, { numeric: true }),
+  );
+}
+
 export function people(): [string, string][] {
   return known.people.map((one) => [one.person_id, one.name]);
 }
