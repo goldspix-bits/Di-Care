@@ -1072,6 +1072,24 @@ exec(compile({setup_checks!r}, "setup_postgres.py", "exec"), checks)
 checks["verify"](create_engine(url))
 """
         compose("exec", "-T", "api", "python", "-", input_text=setup_runner)
+        # The registry of the project, in a database of its own.
+        registry_checks = (
+            ROOT / "tests/components/collector/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        registry_runner = f"""
+import os, sys
+sys.path.insert(0, "/srv/di-care")
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE usage_registry")
+checks = {{"__name__": "registry_check"}}
+exec(compile({registry_checks!r}, "registry_postgres.py", "exec"), checks)
+checks["verify"](create_engine(source.set(database="usage_registry")))
+"""
+        compose("exec", "-T", "api", "python", "-", input_text=registry_runner)
         # Restore the finished journey elsewhere and compare every business row.
         compose(
             "exec",
