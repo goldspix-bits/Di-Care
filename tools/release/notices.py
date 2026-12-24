@@ -21,8 +21,13 @@ IMAGES = {
     "node": ("Node.js, serves the pages", "MIT"),
     "ghcr.io/astral-sh/uv": ("uv, installs the Python parts", "MIT OR Apache-2.0"),
 }
-# Read by hand from the files of these packages, which name no short form.
-READ = {"sqlcipher3": "Zlib", "colorama": "BSD-3-Clause", "pathspec": "MPL-2.0"}
+# Read by hand: packages that name no short form, or are not installed on each system.
+READ = {
+    "sqlcipher3": "Zlib",
+    "colorama": "BSD-3-Clause",
+    "pathspec": "MPL-2.0",
+    "tzdata": "Apache-2.0",
+}
 FILES = ("Dockerfile", "web/Dockerfile", "compose.yaml", "deploy/install/compose.yaml")
 IMAGE = re.compile(r"(?:FROM|image:)\s+(?:&\S+\s+)?([a-z][\w./-]*):([\w.-]+)@sha256:")
 
@@ -52,9 +57,15 @@ def python_parts() -> tuple[dict[str, str], dict[str, str]]:
                 found.add(name)
                 extras = one.get("extra") or []
                 assert isinstance(extras, list)
-                waiting += packages[name].get("dependencies", [])
+                further = list(packages[name].get("dependencies", []))
                 for extra in extras:
-                    waiting += packages[name]["optional-dependencies"][extra]
+                    further += packages[name]["optional-dependencies"][extra]
+                # The container runs Linux.
+                waiting += [
+                    one
+                    for one in further
+                    if one.get("marker") != "sys_platform == 'win32'"
+                ]
         return found
 
     shipped = reach(root["dependencies"])
