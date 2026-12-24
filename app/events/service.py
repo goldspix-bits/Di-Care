@@ -91,6 +91,7 @@ class Receipt:
     accepted_at: datetime
 
 
+_ACTIVE = text("SELECT public.scope_active()")
 _RESERVE = text("""
     INSERT INTO public.command_receipt
         (operator_id, site_id, entity_id, actor_id, command_key, request_hash, event_id)
@@ -192,6 +193,9 @@ def submit(
                 raise CommandConflict
             if inserted:
                 if conn.execute(_OBSERVE, params).rowcount != 1:
+                    # The access may have ended after the reservation.
+                    if not conn.scalar(_ACTIVE):
+                        raise CommandDenied
                     raise CommandConflict
                 if write is not None:
                     write(conn, command.event_id)
