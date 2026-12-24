@@ -97,6 +97,12 @@
         "suite": "integration",
         "shows": "Verified stock races, lost replies and the ledger trace over HTTP.",
         "where": "tests/components/races/verify_http.py"
+      },
+      {
+        "needs": "Entries saved on a tablet without a connection survive a crash and count once",
+        "suite": "browser",
+        "shows": "Saved offline on two tablets, and each entry reached the server once.",
+        "where": "tools/ci/browser-offline.mjs"
       }
     ],
     "pending": []

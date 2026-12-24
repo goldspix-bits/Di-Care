@@ -1,0 +1,93 @@
+import type { Device, Row, Shelf } from "./types.ts";
+
+const done = (transaction: IDBTransaction): Promise<void> =>
+  new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error("The entry was not stored"));
+  });
+const answer = <T>(request: IDBRequest<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+/** Opens the storage of this browser for one site. */
+export async function openShelf(name: string): Promise<Shelf> {
+  const opening = indexedDB.open(name, 1);
+  opening.onupgradeneeded = () => {
+    opening.result.createObjectStore("device");
+    // The browser never gives a number twice, even after an entry was removed.
+    opening.result
+      .createObjectStore("entries", {
+        keyPath: "sequence",
+        autoIncrement: true,
+      })
+      .createIndex("event_id", "event_id", { unique: true });
+  };
+  const db = await answer(opening);
+  db.onversionchange = () => db.close();
+
+  async function write(
+    store: "device" | "entries",
+    act: (store: IDBObjectStore) => void,
+  ): Promise<void> {
+    // Strict: it counts as saved only when it has reached the disk.
+    const transaction = db.transaction(store, "readwrite", {
+      durability: "strict",
+    });
+    const ended = done(transaction);
+    act(transaction.objectStore(store));
+    await ended;
+  }
+  function find(
+    store: IDBObjectStore,
+    event_id: string,
+    act: (cursor: IDBCursorWithValue) => void,
+  ): void {
+    const request = store.index("event_id").openCursor(event_id);
+    request.onsuccess = () => {
+      if (request.result) act(request.result);
+    };
+  }
+  const device = async (): Promise<Device | null> =>
+    (await answer<Device | undefined>(
+      db.transaction("device").objectStore("device").get("this"),
+    )) ?? null;
+
+  return {
+    device,
+    begin: async (first) => {
+      await write("device", (store) => {
+        const request = store.get("this");
+        request.onsuccess = () => {
+          if (!request.result) store.put(first, "this");
+        };
+      });
+      return (await device())!;
+    },
+    enrolled: () =>
+      write("device", (store) => {
+        const request = store.get("this");
+        request.onsuccess = () =>
+          store.put({ ...(request.result as Device), enrolled: true }, "this");
+      }),
+    add: (row) =>
+      write("entries", (store) =>
+        store.add({ ...row, status: null, reason: null }),
+      ),
+    rows: () =>
+      answer<Row[]>(db.transaction("entries").objectStore("entries").getAll()),
+    settle: (event_id, status, reason) =>
+      write("entries", (store) =>
+        find(store, event_id, (cursor) =>
+          cursor.update({ ...(cursor.value as Row), status, reason }),
+        ),
+      ),
+    remove: (event_id) =>
+      write("entries", (store) =>
+        find(store, event_id, (cursor) => cursor.delete()),
+      ),
+    close: () => db.close(),
+  };
+}

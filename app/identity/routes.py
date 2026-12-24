@@ -154,7 +154,8 @@ def create_identity_app(
             httponly=True,
             samesite="lax",
         )
-        response.headers["Clear-Site-Data"] = '"cache", "storage"'
+        # Not "storage": a tablet keeps its encrypted, unsent entries there.
+        response.headers["Clear-Site-Data"] = '"cache"'
 
     def require_origin(request: Request) -> None:
         if request.headers.get("origin") != settings.origin:
@@ -412,6 +413,6 @@ def create_identity_app(
         authenticated_post(request)
         sessions.revoke(token(request))
         response.delete_cookie(cookie, secure=secure, httponly=True, samesite="lax")
-        response.headers["Clear-Site-Data"] = '"cache", "storage"'
+        response.headers["Clear-Site-Data"] = '"cache"'
 
     return app

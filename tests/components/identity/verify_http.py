@@ -51,7 +51,7 @@ def stale(cookie: str) -> None:
 def login(client: httpx.Client, name: str) -> str:
     previous = client.cookies.get(COOKIE)
     start = client.post("/api/v1/auth/login")
-    assert start.status_code == 303 and '"storage"' in start.headers["Clear-Site-Data"]
+    assert start.status_code == 303 and start.headers["Clear-Site-Data"] == '"cache"'
     if previous:
         stale(previous)
     endpoint = start.headers["location"]
@@ -245,7 +245,7 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
     old = client.cookies[COOKIE]
     logout = client.post("/api/v1/auth/logout")
     assert logout.status_code == 204 and COOKIE not in client.cookies
-    assert '"storage"' in logout.headers["clear-site-data"]
+    assert logout.headers["clear-site-data"] == '"cache"'
     stale(old)
 
 

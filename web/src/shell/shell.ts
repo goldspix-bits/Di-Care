@@ -55,9 +55,14 @@ export type ShellViews = {
   mountCounts?: WorkView;
   mountFollowUps?: WorkView;
   mountDigests?: WorkView;
+  mountTablet?: (
+    root: HTMLElement,
+    operations: Parameters<WorkView>[1] & { context: Context },
+  ) => Dispose;
 };
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
+let disposeTablet: Dispose | undefined;
 // Opens the report that the address names, while a site is selected.
 let openLinked: Dispose | undefined;
 window.addEventListener("hashchange", () => {
@@ -75,6 +80,8 @@ function clear(): number {
   generation++;
   dispose?.();
   dispose = undefined;
+  disposeTablet?.();
+  disposeTablet = undefined;
   openLinked = undefined;
   pending?.abort();
   pending = new AbortController();
@@ -290,7 +297,16 @@ async function workspace(context: Context): Promise<void> {
     const area = element("section", "");
     const tabs = element("nav", "");
     tabs.setAttribute("aria-label", "Work");
-    main.append(tabs, area);
+    const strip = element("section", "");
+    strip.setAttribute("aria-label", "This tablet");
+    main.append(strip, tabs, area);
+    const tabletCsrf = csrf;
+    disposeTablet = views?.mountTablet?.(strip, {
+      context,
+      csrf: () => tabletCsrf,
+      can: (action) => profile.actions[action] === true,
+      me: profile.person_id ?? "",
+    });
     if (
       views &&
       (profile.actions["roster.preview"] === true ||

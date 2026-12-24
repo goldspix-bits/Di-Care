@@ -9,6 +9,7 @@ import {
   recordUndelivered,
   startSession,
 } from "../generated/client.js";
+import { sendReadingsFirst } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
 import { mountRoster } from "./roster.js";
@@ -68,15 +69,17 @@ export function mountRosterFromShell(
         signal: controller.signal,
       }),
     readStations: () => readStations({ signal: controller.signal }),
-    start: ({ session_id, key, version, body }) =>
-      startSession({
+    start: async ({ session_id, key, version, body }) => {
+      await sendReadingsFirst();
+      return startSession({
         session_id,
         key,
         version,
         csrf: getCsrf(),
         body,
         signal: controller.signal,
-      }),
+      });
+    },
     finish: ({ session_id, key, version, body }) =>
       finishSession({
         session_id,

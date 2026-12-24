@@ -12,6 +12,8 @@ import type {
   UseView,
 } from "../generated/client.ts";
 
+import type { SavedHere } from "../offline/offline.ts";
+
 export type {
   ByoCheck,
   CommandReceipt,
@@ -37,7 +39,10 @@ export type ScanOperations = {
     key: string;
     version: number;
     body: UseRequest;
-  }) => Promise<UseResult>;
+  }) => Promise<UseResult | SavedHere>;
+  // True while a use of this session waits on this tablet.
+  waitsHere?: (session_id: string) => boolean;
+  watchHere?: (act: () => void) => () => void;
   readUse: (input: { session_id: string }) => Promise<UseView>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;
   createIdempotencyKey?: () => string;

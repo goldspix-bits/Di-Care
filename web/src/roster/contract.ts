@@ -186,6 +186,14 @@ export function formatApiFailure(err: unknown): {
         code,
       };
     }
+    if (code === "readings_unsent") {
+      return {
+        message:
+          "A water reading is saved on this tablet only. It has to be sent before a start.",
+        retryable: "refresh",
+        code,
+      };
+    }
     if (code === "release_stale") {
       return {
         message: "Loop release or version is stale — refresh stations first.",

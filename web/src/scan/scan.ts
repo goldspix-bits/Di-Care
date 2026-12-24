@@ -1,3 +1,4 @@
+import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import {
   formatStockError,
@@ -390,8 +391,27 @@ export function mountScan(
     focusSelector('[data-scan-lot-input="true"]');
   }
 
+  const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
+
+  // Once the tablet has an answer, show what the server recorded.
+  let waited = waitsHere();
+  const unwatch = operations.watchHere?.(() => {
+    const before = waited;
+    waited = waitsHere();
+    if (before && !waited) void showSent();
+  });
+  async function showSent(): Promise<void> {
+    try {
+      const use = await operations.readUse({ session_id: state.sessionId });
+      if (!disposed) state.recordedUse = use;
+    } catch {
+      // It did not count. The tablet's own list says why.
+    }
+    if (!disposed) render();
+  }
+
   async function submitUse(): Promise<void> {
-    if (disposed || state.busy || state.recordedUse) return;
+    if (disposed || state.busy || state.recordedUse || waitsHere()) return;
     if (!state.serial || !state.selectedRecipeId) return;
     if (state.components.length === 0) return;
     const hardStop = serialHardStopReason(state.serial);
@@ -469,6 +489,10 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       clearPending();
+      if (savedHere(res)) {
+        render();
+        return;
+      }
       state.recordedUse = res.use;
       state.sessionVersion = res.session.version;
       state.notice = `Saved use ${res.use.use_id} (receipt ${res.receipt.event_id}).`;
@@ -534,6 +558,16 @@ export function mountScan(
         state.lastErrorHardStop ? "hard-stop" : "error",
       );
       card.appendChild(box);
+    }
+    if (waitsHere()) {
+      const kept = el(
+        "div",
+        "dc-scan-banner dc-scan-banner-warn",
+        "Saved on this tablet only. Do not enter it again. Another tablet may have used the same dialyzer, so the server decides when it arrives.",
+      );
+      kept.setAttribute("role", "status");
+      kept.setAttribute("data-scan-saved-here", "true");
+      card.appendChild(kept);
     }
     if (state.notice) {
       const ok = el("div", "dc-scan-banner dc-scan-banner-ok", state.notice);
@@ -889,6 +923,7 @@ export function mountScan(
     submitBtn.disabled =
       state.busy ||
       state.recordedUse !== null ||
+      waitsHere() ||
       state.components.length === 0 ||
       !state.serial ||
       !state.selectedRecipeId ||
@@ -974,6 +1009,7 @@ export function mountScan(
 
   return () => {
     if (disposed) return;
+    unwatch?.();
     disposed = true;
     seq += 1;
     controller.abort();

@@ -1,0 +1,67 @@
+import type { Tablet } from "./tablet.ts";
+import type { EntryBody } from "./types.ts";
+
+export type SavedHere = { saved_here: true };
+export const savedHere = (value: object): value is SavedHere =>
+  "saved_here" in value;
+
+// The tablet's store while a site is selected. Entries belong to whoever opened it.
+let tablet: Tablet | undefined;
+export function useTablet(value: Tablet | undefined): void {
+  tablet = value;
+}
+const watchers = new Set<() => void>();
+export function tabletChanged(): void {
+  for (const act of watchers) act();
+}
+/** Calls `act` after each change, until the returned function is called. */
+export function watchTablet(act: () => void): () => void {
+  watchers.add(act);
+  return () => watchers.delete(act);
+}
+export const waitsFor = (session_id: string): boolean =>
+  tablet?.waitsFor(session_id) ?? false;
+
+/**
+ * Sends one entry, or saves it on this tablet if nobody answers in time.
+ * A refusal is an answer, so it is not saved. An ended session is not: the
+ * author can sign in again and send it.
+ */
+export async function sendOrSave<T extends object>(
+  key: string,
+  body: EntryBody,
+  send: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+  patience = 10_000,
+): Promise<T | SavedHere> {
+  // The person may change while this waits.
+  const store = tablet;
+  try {
+    return await send(AbortSignal.any([signal, AbortSignal.timeout(patience)]));
+  } catch (error) {
+    const { status } = (error ?? {}) as { status?: unknown };
+    if (typeof status === "number" && status < 500 && status !== 401)
+      throw error;
+    let kept = false;
+    try {
+      kept = (await store?.save(key, body)) ?? false;
+    } catch {
+      // Full or broken storage. The screen must not say that it was saved.
+    }
+    if (kept) return { saved_here: true };
+    throw error;
+  }
+}
+
+/** A start may depend on a reading that only this tablet knows. */
+export async function sendReadingsFirst(): Promise<void> {
+  const unsent = () =>
+    tablet?.view().waiting.some((entry) => entry.body.kind === "reading");
+  if (!unsent()) return;
+  await tablet?.send(true);
+  if (unsent())
+    throw Object.assign(new Error("Unsent readings"), {
+      status: 409,
+      detail: { code: "readings_unsent" },
+    });
+}
