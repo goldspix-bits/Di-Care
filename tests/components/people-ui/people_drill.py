@@ -21,7 +21,8 @@ GRANTS = """
     GRANT EXECUTE ON FUNCTION public.account_assignments(text, text),
         public.request_access(uuid, text, text, text, text, timestamptz, timestamptz, text),
         public.decide_access(uuid, uuid, text, uuid, text),
-        public.end_access(uuid, uuid, text), public.list_access() TO {role}
+        public.end_access(uuid, uuid, text), public.list_access() TO {role};
+    GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO {role}
 """
 
 
