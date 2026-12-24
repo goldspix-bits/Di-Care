@@ -20,12 +20,12 @@ APPLICATION, FORMAT = "di_care", 1
 PROVIDERS = {"identity": "keycloak", "relationships": "openfga"}
 OWNER = "demo"
 
-_ROLES = f"""SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolinherit AS inherit,
+_ROLES = """SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolinherit AS inherit,
         r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
         r.rolcreaterole AS createrole, r.rolcreatedb AS createdb,
         ARRAY(SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
               WHERE m.member = r.oid ORDER BY 1) AS member_of
-    FROM pg_roles r WHERE r.rolname !~ '^pg_' AND r.rolname <> '{OWNER}' ORDER BY 1"""
+    FROM pg_roles r WHERE r.rolname !~ '^pg_' AND r.rolname <> current_user ORDER BY 1"""
 _TABLES = """SELECT count(*) AS tables FROM pg_tables
     WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"""
 
@@ -61,8 +61,8 @@ def check_destination(
 class _Output(io.RawIOBase):
     """A command's output. A failed command must not look like a short file."""
 
-    def __init__(self, command: Sequence[str]) -> None:
-        self._process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE)
+    def __init__(self, command: Sequence[str], folder: Path) -> None:
+        self._process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE)
 
     def readable(self) -> bool:
         return True
@@ -76,10 +76,18 @@ class _Output(io.RawIOBase):
 
 
 class Stack:
-    def __init__(self, project: str, application: str = APPLICATION) -> None:
+    def __init__(
+        self,
+        project: str,
+        application: str = APPLICATION,
+        owner: str = OWNER,
+        folder: Path = ROOT,
+        env_file: str = ".env.example",
+    ) -> None:
         self.databases = {"application": application, **PROVIDERS}
+        self.owner, self._folder = owner, folder
         self._compose = (
-            "docker", "compose", "--env-file", ".env.example", "-p", project,
+            "docker", "compose", "--env-file", env_file, "-p", project,
         )  # fmt: skip
 
     def _postgres(self, *command: str) -> tuple[str, ...]:
@@ -88,9 +96,16 @@ class Stack:
     def _psql(self, database: str, script: str) -> str:
         done = subprocess.run(
             self._postgres(
-                "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", OWNER, "-d", database
+                "psql",
+                "-XqAt",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                self.owner,
+                "-d",
+                database,
             ),
-            cwd=ROOT,
+            cwd=self._folder,
             input=script.encode(),
             capture_output=True,
         )
@@ -120,7 +135,7 @@ class Stack:
     def services(self) -> list[str]:
         listed = subprocess.run(
             (*self._compose, "ps", "--services", "--status", "running"),
-            cwd=ROOT,
+            cwd=self._folder,
             check=True,
             capture_output=True,
             text=True,
@@ -148,17 +163,17 @@ class Stack:
 
     def dump(self, database: str) -> IO[bytes]:
         return _Output(  # type: ignore[return-value]
-            self._postgres("pg_dump", "-U", OWNER, "-Fc", database)
+            self._postgres("pg_dump", "-U", self.owner, "-Fc", database), self._folder
         )
 
     def load(self, database: str, dump: Path) -> None:
         with dump.open("rb") as file:
             done = subprocess.run(
                 self._postgres(
-                    "pg_restore", "-U", OWNER, "--exit-on-error",
+                    "pg_restore", "-U", self.owner, "--exit-on-error",
                     "--single-transaction", "-d", database,
                 ),
-                cwd=ROOT,
+                cwd=self._folder,
                 stdin=file,
                 capture_output=True,
             )  # fmt: skip
