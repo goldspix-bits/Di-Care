@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPage, settle, type FakeElement } from "../testing/page.ts";
+import type { ExpenseOperations } from "./expenses.ts";
+
+const { mountExpenses } = await import("./expenses.ts");
+const AT = "2026-12-24T12:00:00.000Z";
+const bill = {
+  expense_id: "e-1",
+  revision: 1,
+  source_ref: "REC-1",
+  category: "maintenance",
+  amount_minor: 90000,
+  currency: "INR",
+  reason: null,
+  evidence_ref: "REC-1",
+  reverses_id: null,
+  state: "open",
+  requested_by: "clerk",
+  requested_at: AT,
+  decision: null,
+  export: null,
+};
+const facts = {
+  expense_id: "e-1",
+  supplier: "Service Co",
+  billed_on: "2026-12-20",
+  asset_ref: "RO-2",
+  evidence_id: "f-1",
+  evidence_type: "image/jpeg",
+  similar: ["e-2"],
+};
+async function setup(
+  actions: string[],
+  found: Record<string, unknown> = {},
+  more: Record<string, unknown> = {},
+) {
+  const { page, root } = createPage();
+  const sent: [string, unknown][] = [];
+  const note = (name: string) => async (input: unknown) =>
+    void sent.push([name, input]);
+  const close = mountExpenses(root, {
+    me: "me",
+    can: (action: string) => actions.includes(action),
+    now: () => Date.parse(AT),
+    createIdempotencyKey: () => "key",
+    confirm: async (action: string, ref: string) => {
+      sent.push(["confirm", `${action} ${ref}`]);
+      return "proof";
+    },
+    read: async () => ({ expenses: [], details: [], ...found }),
+    shrink: async (file: unknown) => file,
+    keep: async (input: unknown) => {
+      sent.push(["keep", input]);
+      return {
+        evidence: {
+          evidence_id: "f-9",
+          media_type: "image/jpeg",
+          seen_before: "f-1",
+        },
+      };
+    },
+    show: async (id: string) => `blob:${id}`,
+    hide: (url: string) => sent.push(["hide", url]),
+    request: note("request"),
+    undo: note("undo"),
+    decide: note("decide"),
+    ...more,
+  } as unknown as ExpenseOperations);
+  await settle();
+  const at = (selector: string) =>
+    page.querySelector(selector) as FakeElement | null;
+  return {
+    at,
+    close,
+    sent,
+    text: () => page.textContent ?? "",
+    click: async (selector: string) => {
+      at(selector)!.click();
+      await settle();
+    },
+    fill: (name: string, value: string) => {
+      const node = at(`[data-field-${name}]`)!;
+      node.value = value;
+      node.dispatchEvent({ type: "input" });
+      node.dispatchEvent({ type: "change" });
+    },
+  };
+}
+
+test("a bill is entered with its photo, beside the photo", async () => {
+  const page = await setup(["finance.expense.request"]);
+  const file = page.at("[data-field-photo]")! as unknown as {
+    files: unknown[];
+    dispatchEvent: (event: unknown) => void;
+  };
+  file.files = ["photo"];
+  file.dispatchEvent({ type: "change" });
+  await settle();
+  assert.deepEqual(page.sent[0], [
+    "keep",
+    { key: "key", occurred_at: AT, body: "photo" },
+  ]);
+  assert.ok(page.at('[data-bill="f-9"]'));
+  assert.match(page.text(), /This file was sent before/);
+  await page.click("[data-enter]");
+  assert.match(page.text(), /Enter the bill number, the supplier/);
+  page.fill("source", "REC-9");
+  page.fill("supplier", "Service Co");
+  page.fill("billed_on", "2026-12-20");
+  page.fill("amount", "900.50");
+  await page.click("[data-enter]");
+  const request = page.sent.find(([name]) => name === "request")![1];
+  assert.deepEqual(request, {
+    key: "key",
+    body: {
+      requested_at: AT,
+      source_ref: "REC-9",
+      category: "maintenance",
+      amount_minor: 90050,
+      currency: "INR",
+      evidence_ref: "REC-9",
+      facts: {
+        supplier: "Service Co",
+        billed_on: "2026-12-20",
+        asset_ref: null,
+        evidence_id: "f-9",
+      },
+    },
+  });
+  assert.deepEqual(page.sent.at(-1), ["hide", "blob:f-9"]);
+});
+
+test("the approver sees a similar bill, and decides with a second factor", async () => {
+  const page = await setup(["finance.expense.decide"], {
+    expenses: [
+      bill,
+      { ...bill, expense_id: "e-2", source_ref: "REC-2", state: "approved" },
+    ],
+    details: [facts],
+  });
+  assert.equal(page.at("[data-enter]"), null);
+  assert.match(page.text(), /Service Co, 2026-12-20, for RO-2/);
+  assert.match(page.text(), /This looks like REC-2/);
+  await page.click("[data-show]");
+  assert.ok(page.at('[data-bill="f-1"]'));
+  await page.click("[data-return]");
+  assert.match(page.text(), /Enter the reason/);
+  page.fill("why", "Wrong category");
+  await page.click("[data-return]");
+  assert.deepEqual(page.sent.slice(0, 2), [
+    ["confirm", "finance.expense.decide expense/e-1"],
+    [
+      "decide",
+      {
+        expense_id: "e-1",
+        key: "key",
+        body: {
+          decided_at: AT,
+          verdict: "return",
+          reason: "wrong_category",
+          proof_id: "proof",
+        },
+      },
+    ],
+  ]);
+});
+
+test("nobody decides on their own bill, and only an accepted one is undone", async () => {
+  const own = await setup(["finance.expense.decide"], {
+    expenses: [{ ...bill, requested_by: "me" }],
+  });
+  assert.equal(own.at("[data-approve]"), null);
+  assert.match(own.text(), /Somebody else has to decide/);
+  const done = await setup(["finance.expense.request"], {
+    expenses: [
+      {
+        ...bill,
+        state: "approved",
+        export: { line_id: "l", status: "accepted", receiver_ref: "r" },
+      },
+    ],
+  });
+  await done.click("[data-wrong]");
+  done.fill("why", "Paid twice");
+  await done.click("[data-undo]");
+  assert.deepEqual(done.sent, [
+    [
+      "undo",
+      {
+        key: "key",
+        expense_id: "e-1",
+        body: { requested_at: AT, reason: "paid_twice", evidence_ref: "REC-1" },
+      },
+    ],
+  ]);
+});

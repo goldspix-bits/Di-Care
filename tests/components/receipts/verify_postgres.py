@@ -114,7 +114,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         "image/jpeg", len(PHOTO), None,
     )  # fmt: skip
     with admin.connect() as conn:
-        body = conn.exec_driver_sql(
+        body: Any = conn.exec_driver_sql(
             "SELECT body FROM evidence_file WHERE id = %s", (photo.evidence_id,)
         ).scalar_one()
     assert b"synthetic receipt" not in bytes(body)
