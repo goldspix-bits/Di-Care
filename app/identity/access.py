@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine, text
 
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 
 
 class Selection(BaseModel):
@@ -256,6 +257,8 @@ class Access:
     policy_model: str | None = None
     # Ask the database for the assignments each time, instead of using `bindings`.
     from_database: bool = False
+    # Open and seal the references of patients.
+    patients: PatientKeys = PatientKeys()
 
     def held(self, subject: str) -> tuple[Binding, ...]:
         """Every binding of this account. Nothing is kept, so an end counts at once."""

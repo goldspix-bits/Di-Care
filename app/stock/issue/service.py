@@ -244,7 +244,7 @@ def record_use(
     )
     with scoped_transaction(access.engine, scope) as conn:
         use = load_use(conn, session_id)
-        session = load_session(conn, session_id)
+        session = load_session(conn, session_id, access.patients)
     assert use is not None
     return Recorded(
         UseResult(receipt=to_receipt(receipt), use=use, session=session), created
@@ -318,7 +318,7 @@ def read_use(
 ) -> UseView:
     access.read(subject, binding, "session.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        load_session(conn, session_id)
+        load_session(conn, session_id, access.patients)
         use = load_use(conn, session_id)
     if use is None:
         raise Refused(404, "use_not_recorded")

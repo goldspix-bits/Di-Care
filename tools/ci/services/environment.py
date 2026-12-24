@@ -237,6 +237,9 @@ def main() -> None:
         place_checks = (ROOT / "tests/components/places/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        patient_checks = (
+            ROOT / "tests/components/patients/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         reuse_checks = (ROOT / "tests/components/reuse/verify_postgres.py").read_text(
             encoding="utf-8"
         )
@@ -320,6 +323,8 @@ places = {{"__name__": "place_check"}}
 exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
 reuse = {{"__name__": "reuse_check"}}
 exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
+patients = {{"__name__": "patient_check"}}
+exec(compile({patient_checks!r}, "patient_postgres.py", "exec"), patients)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -719,6 +724,7 @@ command.downgrade(cfg, "0029")
 command.upgrade(cfg, "0030")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 reuse["verify"](admin, runtime)
+patients["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0029")

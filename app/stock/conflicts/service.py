@@ -140,7 +140,7 @@ def submit_claim(
                 reason=claim.reason,
                 dispute_id=claim.dispute_id,
                 use=load_use(conn, session_id) if accepted else None,
-                session=load_session(conn, session_id),
+                session=load_session(conn, session_id, access.patients),
             ),
             created,
         )

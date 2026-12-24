@@ -41,6 +41,7 @@ from app.identity.relationships import RelationshipPolicy
 from app.identity.scope import Scope, scoped_transaction
 from app.identity.seats import SHIFT, Seats, too_simple
 from app.identity.sessions import Session, Sessions, StepUpRequest
+from app.patients.keys import PatientKeys
 from app.people.routes import people_router
 from app.places.contracts import NamedPlace
 from app.places.routes import place_router
@@ -175,7 +176,10 @@ class StepUpAsk(BaseModel):
 
 
 def create_identity_app(
-    settings: Settings, engine: Engine, policy: Authorizer | None = None
+    settings: Settings,
+    engine: Engine,
+    policy: Authorizer | None = None,
+    patients: PatientKeys | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="Di-Care identity",
@@ -195,6 +199,7 @@ def create_identity_app(
         policy,
         model,
         from_database=settings.assignments == "database",
+        patients=patients or PatientKeys(),
     )
     provider = Provider(settings)
     sessions = Sessions()

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy import text
@@ -79,5 +80,14 @@ def scoped_preview(
         else LastImport(batch.id, batch.source_date, batch.received_at, batch.checksum)
     )
     return ScopedPreview(
-        classify(context, actual, expected, rows, errors, existing), last
+        classify(
+            context,
+            actual,
+            expected,
+            rows,
+            errors,
+            existing,
+            partial(access.patients.mark, scope.operator_id),
+        ),
+        last,
     )

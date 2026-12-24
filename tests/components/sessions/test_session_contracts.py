@@ -6,6 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import (
     FinishRequest,
     OpenedSupply,
@@ -13,7 +14,7 @@ from app.sessions.contracts import (
     UndeliveredRequest,
 )
 from app.sessions.lifecycle import Refused
-from app.sessions.service import _decode_cursor, _encode_cursor, patient_id
+from app.sessions.service import _decode_cursor, _encode_cursor
 
 AT = "2026-01-05T10:30:00Z"
 LINE = {
@@ -89,10 +90,10 @@ def test_cursor_round_trip_and_rejection() -> None:
 
 
 def test_patient_identity_is_stable_and_separate_per_operator() -> None:
-    first = patient_id(UUID(int=1), "SYN-1")
-    assert first == patient_id(UUID(int=1), "SYN-1")
-    assert first != patient_id(UUID(int=2), "SYN-1")
-    assert first != patient_id(UUID(int=1), "SYN-2")
+    first = PatientKeys().patient_id(UUID(int=1), "SYN-1")
+    assert first == PatientKeys().patient_id(UUID(int=1), "SYN-1")
+    assert first != PatientKeys().patient_id(UUID(int=2), "SYN-1")
+    assert first != PatientKeys().patient_id(UUID(int=1), "SYN-2")
 
 
 def test_published_contract_describes_every_session_route() -> None:

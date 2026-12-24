@@ -12,8 +12,9 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import partial
 from typing import Any, Protocol
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from sqlalchemy import Connection, text
 
@@ -28,6 +29,7 @@ from app.events.service import (
 from app.finance.contracts.pricing import ServiceDisposition
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.roster.preview import COLUMNS, Booking, ImportContext, classify, parse_csv
 from app.sessions.contracts import (
     CommandReceipt,
@@ -123,11 +125,6 @@ class Committed:
 class Changed:
     result: SessionResult
     created: bool
-
-
-def patient_id(operator_id: UUID, patient_ref: str) -> UUID:
-    """One opaque identity per operator for a register's patient reference."""
-    return uuid5(operator_id, "patient:" + patient_ref)
 
 
 def _params(scope: Scope) -> dict[str, UUID | None]:
@@ -241,6 +238,8 @@ def commit_roster(
     for row in rows:
         distinct.setdefault(row.key.source_booking_id, row)
     base = _params(scope)
+    keys = access.patients
+    mark = partial(keys.mark, scope.operator_id)
 
     def write(conn: Connection) -> None:
         conn.execute(
@@ -249,6 +248,7 @@ def commit_roster(
                 "key": f"roster:{scope.operator_id}:{scope.site_id}:{scope.entity_id}:{SOURCE}"
             },
         )
+        _check_patient_keys(conn, access)
         fingerprints = {
             row.source_booking_id: row.fingerprint
             for row in conn.execute(
@@ -258,7 +258,7 @@ def commit_roster(
                 {"source": SOURCE, "ids": list(distinct)},
             )
         }
-        checked = classify(context, actual, expected, rows, [], fingerprints)
+        checked = classify(context, actual, expected, rows, [], fingerprints, mark)
         if checked.rejected:
             raise _rejected(checked.rejected)
         found = conn.scalar(
@@ -284,7 +284,14 @@ def commit_roster(
                         operator=scope.operator_id,
                         batch=batch,
                         line=row.line,
-                        payload=json.dumps(_row_payload(site_code, row)),
+                        payload=json.dumps(
+                            _row_payload(site_code, row)
+                            | {
+                                "patient_ref": keys.seal(
+                                    scope.operator_id, batch, row.line, row.patient_ref
+                                )
+                            }
+                        ),
                     )
                     for row in rows
                 ],
@@ -297,7 +304,7 @@ def commit_roster(
                         **base,
                         source=SOURCE,
                         booking=row.key.source_booking_id,
-                        fingerprint=row.fingerprint,
+                        fingerprint=mark(row.fingerprint),
                     )
                     for row in checked.accepted
                 ],
@@ -318,7 +325,7 @@ def commit_roster(
                     dict(
                         **base,
                         booking=row.booking_id,
-                        patient=patient_id(
+                        patient=keys.patient_id(
                             scope.operator_id,
                             distinct[row.source_booking_id].patient_ref,
                         ),
@@ -372,6 +379,29 @@ def commit_roster(
         CommitResult(receipt=to_receipt(receipt), batch=batch, bookings=len(distinct)),
         created,
     )
+
+
+def _check_patient_keys(conn: Connection, access: Access) -> None:
+    """Other keys would split one patient in two, or store a reference in the open."""
+    last = conn.execute(
+        text("""SELECT s.operator_id, s.patient_ref AS patient_id, s.batch_id, s.line,
+                r.payload->>'patient_ref' AS stored
+            FROM public.import_batch b
+            JOIN public.care_session s
+              ON (s.operator_id, s.batch_id) = (b.operator_id, b.id)
+            JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+                 = (s.operator_id, s.batch_id, s.line)
+            ORDER BY b.received_at DESC, s.id LIMIT 1""")
+    ).one_or_none()
+    if last is None:
+        return
+    keys = access.patients
+    reference = keys.open(last.operator_id, last.batch_id, last.line, last.stored)
+    if (
+        last.operator_id in keys.operators
+        and keys.patient_id(last.operator_id, reference) != last.patient_id
+    ):
+        raise Refused(409, "patient_key_changed")
 
 
 def _rejected(errors: Any) -> Refused:
@@ -657,6 +687,7 @@ def record_undelivered(
 
 _VIEW = """
     SELECT s.id AS session_id, s.booking_id, s.patient_ref AS patient_id, s.state,
+           s.operator_id, s.batch_id, s.line,
            s.version, s.station_id, s.loop_version, r.payload AS booking,
            b.observed_at AS started_at, e.observed_at AS ended_at, e.reason,
            coalesce(o.payload->'opened', '[]'::jsonb) AS opened,
@@ -682,7 +713,7 @@ _VIEW = """
 """
 
 
-def _view(row: Any) -> SessionView:
+def _view(row: Any, keys: PatientKeys) -> SessionView:
     booking = row.booking
     return SessionView(
         session_id=row.session_id,
@@ -690,7 +721,9 @@ def _view(row: Any) -> SessionView:
         source_booking_id=booking["source_booking_id"],
         service_date=date.fromisoformat(booking["service_date"]),
         shift_code=booking["shift_code"],
-        patient_ref=booking["patient_ref"],
+        patient_ref=keys.open(
+            row.operator_id, row.batch_id, row.line, booking["patient_ref"]
+        ),
         patient_id=row.patient_id,
         booked_service=booking["booked_service"],
         payer_code=booking["payer_code"],
@@ -714,20 +747,20 @@ def _view(row: Any) -> SessionView:
     )
 
 
-def load_session(conn: Connection, session_id: UUID) -> SessionView:
+def load_session(conn: Connection, session_id: UUID, keys: PatientKeys) -> SessionView:
     row = conn.execute(
         text(_VIEW + " WHERE s.id = :session"), {"session": session_id}
     ).one_or_none()
     if row is None:
         raise Refused(404, "not_found")
-    return _view(row)
+    return _view(row, keys)
 
 
 def _changed(
     access: Access, binding: Binding, receipt: Receipt, session_id: UUID, created: bool
 ) -> Changed:
     with scoped_transaction(access.engine, binding.scope) as conn:
-        session = load_session(conn, session_id)
+        session = load_session(conn, session_id, access.patients)
     return Changed(SessionResult(receipt=to_receipt(receipt), session=session), created)
 
 
@@ -736,7 +769,7 @@ def read_session(
 ) -> SessionView:
     access.read(subject, binding, "session.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        return load_session(conn, session_id)
+        return load_session(conn, session_id, access.patients)
 
 
 def _encode_cursor(shift_code: str, session_id: UUID) -> str:
@@ -803,7 +836,7 @@ def read_roster(
         ).all()
     rows = [row for row in found if row.session_id is not None]
     totals = found[0].totals
-    views = tuple(_view(row) for row in rows[:limit])
+    views = tuple(_view(row, access.patients) for row in rows[:limit])
     return RosterPage(
         service_date=service_date,
         counts={state: totals.get(state.value, 0) for state in State},
