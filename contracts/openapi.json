@@ -4088,6 +4088,20 @@
             ],
             "title": "Readiness",
             "type": "string"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OnLoop"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running"
           }
         },
         "required": [
@@ -4494,6 +4508,38 @@
           "quantity"
         ],
         "title": "Movement",
+        "type": "object"
+      },
+      "OnLoop": {
+        "additionalProperties": false,
+        "description": "A session that runs on this loop now.",
+        "properties": {
+          "patient_ref": {
+            "title": "Patient Ref",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          },
+          "station_id": {
+            "format": "uuid",
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "station_id",
+          "source_booking_id",
+          "patient_ref"
+        ],
+        "title": "OnLoop",
         "type": "object"
       },
       "OpenHold": {
@@ -13597,7 +13643,7 @@
     "loops": "1.0.0",
     "metrics": "1.0.0",
     "outages": "1.0.0",
-    "readings": "1.0.0",
+    "readings": "1.1.0",
     "receiving": "1.0.0",
     "sessions": "1.2.0",
     "stock": "1.0.0",

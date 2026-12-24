@@ -660,12 +660,16 @@ test("a release sends the readings that were on the screen, with a proof", async
   const asked: string[] = [];
   const { at, click, page } = setup({
     readLoop: async () =>
-      loop({ ...HELD, policy_revision: 2, checks: [CHECKED] } as Partial<LoopView>),
-    confirm: async (action, object) => {
+      loop({
+        ...HELD,
+        policy_revision: 2,
+        checks: [CHECKED],
+      } as Partial<LoopView>),
+    confirm: async (action: string, object: string) => {
       asked.push(`${action} ${object}`);
       return "proof-1";
     },
-    releaseLoop: async (input) => {
+    releaseLoop: async (input: unknown) => {
       sent.push(input);
     },
   });
@@ -698,13 +702,19 @@ test("a release sends the readings that were on the screen, with a proof", async
 test("nothing is released without a proof, a policy or every reading", async () => {
   for (const [change, words] of [
     [{ policy_revision: null }, /has not approved/],
-    [{ checks: [{ ...CHECKED, reading_id: null, value: null }] }, /no acceptable/],
+    [
+      { checks: [{ ...CHECKED, reading_id: null, value: null }] },
+      /no acceptable/,
+    ],
     [{}, /was not confirmed/],
   ] as const) {
     let sent = 0;
     const { at, click, page } = setup({
       readLoop: async () =>
-        loop({ policy_revision: 2, checks: [CHECKED], ...change } as Partial<LoopView>),
+        loop({
+          ...{ policy_revision: 2, checks: [CHECKED] },
+          ...change,
+        } as Partial<LoopView>),
       confirm: () => Promise.reject(new Error("closed")),
       releaseLoop: async () => {
         sent++;
