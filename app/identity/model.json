@@ -24,6 +24,12 @@
         },
         "release": {
           "this": {}
+        },
+        "warehouse": {
+          "this": {}
+        },
+        "auditor": {
+          "this": {}
         }
       },
       "metadata": {
@@ -64,6 +70,20 @@
             ]
           },
           "release": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "warehouse": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "auditor": {
             "directly_related_user_types": [
               {
                 "type": "user"

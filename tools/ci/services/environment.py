@@ -228,6 +228,12 @@ def main() -> None:
         stock_checks = (
             ROOT / "tests/components/availability/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        audit_checks = (ROOT / "tests/components/audit/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        receiving_checks = (
+            ROOT / "tests/components/receiving/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         claim_checks = (
             ROOT / "tests/components/conflicts/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -297,6 +303,10 @@ readings = {{"__name__": "reading_check"}}
 exec(compile({reading_checks!r}, "reading_postgres.py", "exec"), readings)
 stock = {{"__name__": "stock_check"}}
 exec(compile({stock_checks!r}, "stock_postgres.py", "exec"), stock)
+audits = {{"__name__": "audit_check"}}
+exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
+receiving = {{"__name__": "receiving_check"}}
+exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
 exec(compile({claim_checks!r}, "claim_postgres.py", "exec"), claims)
 shifts = {{"__name__": "shift_check"}}
@@ -517,6 +527,7 @@ command.upgrade(cfg, "0017")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 stock["verify"](admin, runtime)
+receiving["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0016")
@@ -658,6 +669,12 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0025"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='digest_revision'::regclass").scalar_one()
+command.upgrade(cfg, "0026")
+command.downgrade(cfg, "0025")
+command.upgrade(cfg, "0026")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+audits["verify"](admin, runtime)
+runtime.dispose()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
