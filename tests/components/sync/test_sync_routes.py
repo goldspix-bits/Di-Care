@@ -1,0 +1,139 @@
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import patch
+from uuid import UUID
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+
+from app.identity.access import Access, Binding, FixedRoles
+from app.identity.scope import Scope
+from app.sessions.contracts import CommandReceipt
+from app.sessions.lifecycle import Refused
+from app.sessions.routes import refused
+from app.sync.contracts import DeviceResult, EventResult, Quarantine, SyncResult
+from app.sync.routes import sync_router
+from app.sync.service import Changed
+
+KEY, DEVICE, EVENT, METER = (UUID(int=i) for i in (50, 60, 70, 80))
+NOW = datetime(2026, 3, 30, 12, tzinfo=UTC)
+AT = "2026-03-30T12:00:00Z"
+BINDING = Binding(
+    subject="synthetic",
+    role="capture",
+    scope=Scope(*(UUID(int=value) for value in range(1, 6))),
+)
+READING = {
+    "kind": "reading",
+    "request": {
+        "meter_id": str(METER),
+        "value": "9",
+        "unit": "ppm",
+        "captured_at": AT,
+    },
+}
+SENT: dict[str, Any] = {
+    "sequence": 1,
+    "event_id": str(EVENT),
+    "recorded_by": str(KEY),
+    "body": READING,
+}
+SERVICE = "app.sync.routes.service."
+HERE = f"/api/v1/devices/{DEVICE}"
+HEADERS = {"Idempotency-Key": str(KEY)}
+
+
+def client(calls: list[str]) -> TestClient:
+    def reader(request: Request) -> tuple[str, Binding]:
+        calls.append("read")
+        return "synthetic", BINDING
+
+    def writer(request: Request) -> tuple[str, Binding]:
+        calls.append("write")
+        return "synthetic", BINDING
+
+    app = FastAPI()
+    app.add_exception_handler(Refused, refused)
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    app.include_router(sync_router(access, reader, writer))
+    return TestClient(app)
+
+
+def test_a_batch_is_answered_event_by_event() -> None:
+    calls: list[str] = []
+    row = EventResult(
+        sequence=1, event_id=EVENT, status="quarantined", reason="no_cover"
+    )
+    with patch(SERVICE + "sync", return_value=SyncResult(results=(row,))) as run:
+        answer = client(calls).post(HERE + "/sync", json={"events": [SENT]})
+    assert answer.status_code == 200
+    assert answer.json()["results"][0]["reason"] == "no_cover"
+    assert run.call_args.args[1:4] == ("synthetic", BINDING, DEVICE)
+    assert calls == ["write"] * 2
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        [],
+        [SENT] * 2,
+        [{**SENT, "sequence": 2}, SENT],
+        [{**SENT, "sequence": n} for n in range(1, 52)],
+        [{**SENT, "sequence": 0}],
+        [{**SENT, "sequence": "1"}],
+        [{**SENT, "recorded_by": None}],
+        # A release needs the server. No device can bring one along.
+        [{**SENT, "body": {**READING, "kind": "release"}}],
+    ],
+)
+def test_a_malformed_batch_is_refused(events: list[dict[str, Any]]) -> None:
+    with patch(SERVICE + "sync") as run:
+        answer = client([]).post(HERE + "/sync", json={"events": events})
+    assert answer.status_code == 422
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("route", "name", "body"),
+    [
+        ("enrol", "enrol_device", {"occurred_at": AT, "key_ref": "safe/one"}),
+        ("revoke", "revoke_device", {"occurred_at": AT, "reason": "lost"}),
+    ],
+)
+def test_devices_are_changed_with_a_key(
+    route: str, name: str, body: dict[str, str]
+) -> None:
+    calls: list[str] = []
+    receipt = CommandReceipt(event_id=KEY, accepted_at=NOW)
+    for created, status in ((True, 201), (False, 200)):
+        done = Changed(DeviceResult(receipt=receipt, device_id=DEVICE), created)
+        with patch(SERVICE + name, return_value=done) as run:
+            answer = client(calls).post(f"{HERE}/{route}", json=body, headers=HEADERS)
+        assert (answer.status_code, answer.json()["device_id"]) == (status, str(DEVICE))
+        assert run.call_args.args[1:5] == ("synthetic", BINDING, KEY, DEVICE)
+    assert calls == ["write"] * 4
+    with patch(SERVICE + name) as run:
+        assert client([]).post(f"{HERE}/{route}", json=body).status_code >= 400
+    run.assert_not_called()
+
+
+def test_the_quarantine_is_read_live() -> None:
+    calls: list[str] = []
+    kept = Quarantine(events=(), total=0, waiting=3, oldest_received_at=NOW)
+    with patch(SERVICE + "read_quarantine", return_value=kept):
+        answer = client(calls).get("/api/v1/sync/quarantine")
+    assert (answer.status_code, answer.json()["waiting"]) == (200, 3)
+    assert answer.headers["cache-control"] == "no-store"
+    assert calls == ["read"] * 2
+
+
+def test_the_care_team_sends_and_a_manager_administers() -> None:
+    roles = FixedRoles()
+    assert roles.permits("capture", "device.sync")
+    for action in ("device.enrol", "device.revoke", "sync.read"):
+        assert roles.permits("manager", action)
+        assert not roles.permits("capture", action)
+    for role in ("manager", "billing", "release"):
+        assert not roles.permits(role, "device.sync")

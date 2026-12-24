@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.1",
+  "type_definitions": [
+    {
+      "type": "user"
+    },
+    {
+      "type": "scope",
+      "relations": {
+        "billing": {
+          "this": {}
+        },
+        "approver": {
+          "this": {}
+        },
+        "capture": {
+          "this": {}
+        },
+        "checker": {
+          "this": {}
+        },
+        "manager": {
+          "this": {}
+        },
+        "release": {
+          "this": {}
+        }
+      },
+      "metadata": {
+        "relations": {
+          "billing": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "approver": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "capture": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "checker": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "manager": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "release": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

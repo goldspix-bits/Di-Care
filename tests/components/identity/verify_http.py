@@ -126,6 +126,7 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
         client.headers["x-csrf-token"] = result.json()["csrf"]
         profile = client.get("/api/v1/me").json()
         assert profile["context"] == selected
+        assert profile["person_id"] == AVERY
         assert profile["actions"] == {
             action: True
             for action in (
@@ -140,6 +141,48 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "session.close_undelivered",
                 "session.record_use",
                 "stock.read",
+                "stock.count",
+                "stock.hold",
+                "stock.reserve",
+                "stock.transfer",
+                "variance.read",
+                "loop.hold",
+                "loop.contact",
+                "loop.read",
+                "reading.record",
+                "fault.open",
+                "fault.read",
+                "fault.return",
+                "handover.read",
+                "handover.record",
+                "handover.close",
+                "handover.close_clinical",
+                "followup.read",
+                "followup.record",
+                "followup.resolve",
+                "device.sync",
+                "stock.adjustment.read",
+                "stock.adjustment.request",
+            )
+        } | {
+            action: False
+            for action in (
+                "loop.release",
+                "stock.adjustment.decide",
+                "sync.read",
+                "device.revoke",
+                "device.enrol",
+                "finance.invoice.import",
+                "finance.compare",
+                "finance.review.read",
+                "finance.expense.read",
+                "finance.expense.request",
+                "finance.expense.decide",
+                "metrics.run",
+                "metrics.read",
+                "summary.read",
+                "digest.read",
+                "digest.make",
             )
         }
         stale(old)

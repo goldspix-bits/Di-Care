@@ -1,0 +1,380 @@
+"""Check one shift with 18 bookings, 17 stations and 16 kits, and hand it over."""
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import Engine
+
+from app.centre.handover.contracts import (
+    CheckRequest,
+    CloseTaskRequest,
+    ShiftReadiness,
+    StaffCount,
+    TaskRequest,
+)
+from app.centre.handover.service import close_task, read_shift, record_check
+from app.centre.outages.contracts import FaultRequest, ReturnRequest
+from app.centre.outages.service import open_fault, return_asset
+from app.centre.readings.contracts import ReadingRequest
+from app.centre.readings.service import record_reading
+from app.identity.access import Access, Binding, FixedRoles
+from app.identity.scope import Scope, scoped_transaction
+from app.sessions.lifecycle import Refused
+from app.sessions.service import commit_roster, read_roster
+from app.stock.availability.contracts import ReserveRequest
+from app.stock.availability.service import reserve
+from app.stock.catalogue.service import Catalogue
+from tools.ci.services.identity import (
+    AVERY,
+    BLAIR,
+    PRIMARY,
+    REGION,
+    SECOND,
+    denied,
+)
+
+# A site of its own, because the shift counts every station and session there.
+SHIFT_SITE = UUID(int=90_900)
+HERE = Scope(PRIMARY.operator_id, AVERY, SHIFT_SITE, None, UUID(int=90_901))
+OWNER = (HERE.operator_id, HERE.site_id)
+DAY, SHIFT = date(2026, 9, 7), "AM"
+HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
+LOOP, METER, RECIPE, TUBING, SALINE, SPARE_LOT = (
+    UUID(int=90_000 + n) for n in range(1, 7)
+)
+LOTS = {TUBING: UUID(int=90_021), SALINE: UUID(int=90_022)}
+STATIONS = [UUID(int=90_100 + n) for n in range(18)]
+DUE = datetime.now(UTC) + timedelta(hours=6)
+
+
+def refused(code: str, call: Callable[[], object]) -> Refused:
+    try:
+        call()
+    except Refused as error:
+        assert error.code == code, (error.code, code)
+        return error
+    raise AssertionError(f"Expected {code}")
+
+
+def seed(admin: Engine, runtime: Engine) -> None:
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run("""
+            GRANT SELECT, INSERT ON public.shift_check TO scope_reader;
+            GRANT SELECT, INSERT, UPDATE (closed_event_id, outcome)
+                ON public.handover_task TO scope_reader
+        """)
+        run(
+            "INSERT INTO site VALUES (%s,%s,%s,%s,'UTC')",
+            (*OWNER, REGION, str(SHIFT_SITE)),
+        )
+        for grant, relation in (
+            (HERE.assignment_id, "capture"),
+            (UUID(int=90_902), "warehouse"),
+        ):
+            run(
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,NULL,%s,'v1',
+                    now()-interval '1 hour',now()+interval '1 day')""",
+                (OWNER[0], grant, AVERY, SHIFT_SITE, relation),
+            )
+        run(
+            """INSERT INTO centre_loop (operator_id,site_id,loop_id,version,status,
+               policy_id,released_at,release_until,confirmed_version,confirmed_at,
+               confirmed_until) VALUES (%s,%s,%s,1,'released',%s,now(),
+               now()+interval '1 hour',1,now(),now()+interval '1 hour')""",
+            (*OWNER, LOOP, uuid4()),
+        )
+        for station in STATIONS:
+            run(
+                """INSERT INTO centre_station (operator_id,site_id,station_id,loop_id)
+                   VALUES (%s,%s,%s,%s)""",
+                (*OWNER, station, LOOP),
+            )
+        run(
+            """INSERT INTO asset_meter VALUES (%s,%s,NULL,DEFAULT,%s,%s,'loop',%s,'tds',
+                   'ppm',1,false)""",
+            (*OWNER, METER, LOOP, LOOP),
+        )
+        run(
+            "INSERT INTO loop_policy VALUES (%s,%s,NULL,DEFAULT,%s,%s,1,60)",
+            (*OWNER, uuid4(), LOOP),
+        )
+        run(
+            "INSERT INTO loop_check VALUES (%s,%s,NULL,DEFAULT,%s,1,'tds','ppm',50,30)",
+            (*OWNER, LOOP),
+        )
+    receive(runtime, TUBING, LOTS[TUBING], "16", 0)
+    # Plenty of saline, so the tubing decides. One kit needs half a bag.
+    receive(runtime, SALINE, LOTS[SALINE], "40", 1)
+    Catalogue(runtime).add_recipe(
+        HERE, RECIPE, "SHIFT-KIT", 1,
+        [(UUID(int=90_051), TUBING, "1"), (UUID(int=90_052), SALINE, "0.5")],
+    )  # fmt: skip
+
+
+def receive(runtime: Engine, item: UUID, lot: UUID, quantity: str, n: int) -> None:
+    catalogue, base = Catalogue(runtime), 90_200 + n * 10
+    if n < 2:
+        catalogue.add_item(HERE, item, f"SHIFT-{item.int}", "each")
+        catalogue.add_conversion(HERE, UUID(int=item.int + 500), item, 1, "each", "1")
+    catalogue.receive(
+        HERE, UUID(int=base + 1), "supplier", f"SHIFT-GRN-{n}", UUID(int=base + 2),
+        item, UUID(int=item.int + 500), quantity, lot, f"SHIFT-LOT-{n}",
+        date(2099, 1, 1), UUID(int=base + 3),
+    )  # fmt: skip
+
+
+def verify(admin: Engine, runtime: Engine) -> None:
+    seed(admin, runtime)
+    nurse = Binding(subject=str(AVERY), role="capture", scope=HERE)
+    manager = Binding(subject=str(AVERY), role="manager", scope=HERE)
+    billing = Binding(subject=str(AVERY), role="billing", scope=HERE)
+    abroad = Binding(subject=str(BLAIR), role="capture", scope=SECOND)
+    entity = Binding(subject=str(AVERY), role="capture", scope=PRIMARY)
+
+    def access(by: Binding) -> tuple[Access, str, Binding]:
+        return Access(runtime, "demo", (by,), FixedRoles()), by.subject, by
+
+    def now() -> datetime:
+        return datetime.now(UTC)
+
+    def look(by: Binding = manager, recipe: UUID | None = RECIPE) -> ShiftReadiness:
+        return read_shift(*access(by), DAY, SHIFT, recipe)
+
+    def gap(reason: str, owner: UUID = AVERY, **change: Any) -> TaskRequest:
+        given = dict(kind="gap", reason=reason, owner_id=owner, due_at=DUE)
+        return TaskRequest.model_validate({**given, **change})
+
+    def check(
+        previous: int,
+        *tasks: TaskRequest,
+        staff: tuple[int, int] | None = (6, 6),
+        key: UUID | None = None,
+        recipe: UUID | None = RECIPE,
+        by: Binding = manager,
+    ) -> ShiftReadiness:
+        count = None if staff is None else StaffCount(present=staff[0], needed=staff[1])
+        return record_check(
+            *access(by), key or uuid4(), DAY, SHIFT,
+            CheckRequest(
+                checked_at=now(), previous_revision=previous, recipe_id=recipe,
+                staff=count, tasks=tasks,
+            ),
+        ).result.shift  # fmt: skip
+
+    def close(task: UUID, by: Binding) -> object:
+        return close_task(
+            *access(by),
+            uuid4(),
+            task,
+            CloseTaskRequest(closed_at=now(), outcome="done"),
+        )
+
+    # No roster is not an empty shift.
+    seen = look()
+    assert seen.bookings is None and "roster_missing" in seen.gaps
+    content = (
+        HEADER
+        + "".join(
+            f"S{n:02},{SHIFT_SITE},{DAY},{SHIFT},P{n},HD,PAYER\n" for n in range(18)
+        )
+        + f"LATE,{SHIFT_SITE},{DAY},PM,P1,HD,PAYER\n"
+    ).encode()
+    commit_roster(
+        *access(nurse), uuid4(), content, sha256(content).hexdigest(), DAY, now()
+    )
+    fault = open_fault(
+        *access(nurse), uuid4(), STATIONS[0],
+        FaultRequest(
+            observed_at=now(), station_id=STATIONS[0], reason="pump_alarm",
+            owner_id=AVERY, due_at=DUE,
+        ),
+    ).result.fault_id  # fmt: skip
+
+    # 18 bookings, 17 stations and 16 kits: one and two are missing, never three.
+    seen = look()
+    assert (seen.bookings, seen.revision) == (18, 0)
+    assert (seen.stations.status, seen.stations.have, seen.stations.short) == (
+        "short", 17, 1,
+    )  # fmt: skip
+    assert (seen.kits.status, seen.kits.have, seen.kits.short) == ("short", 16, 2)
+    # Nobody counted the staff, and nobody took a reading.
+    assert (seen.staff.status, seen.staff.have) == ("unknown", None)
+    assert [(m.loop_id, m.kind) for m in seen.missing_readings] == [(LOOP, "tds")]
+    assert [loop.readiness for loop in seen.loops] == ["released"]
+    assert set(seen.gaps) == {
+        "stations_short", "kits_short", "staff_unknown", "readings_missing",
+    }  # fmt: skip
+    # Without a recipe the kits are unknown, not absent.
+    assert look(recipe=None).kits.status == "unknown"
+
+    # Every gap needs an owner and a due time.
+    first = (gap("stations_short"), gap("kits_short"), gap("readings_missing"))
+    error = refused("owner_required", lambda: check(0, *first, staff=None))
+    assert error.fields == ("staff_unknown",)
+    refused("owner_required", lambda: check(0, staff=(6, 6)))
+    assert refused("owner_required", lambda: check(0, *first, staff=(5, 6))).fields == (
+        "staff_short",
+    )
+    refused(
+        "unknown_owner", lambda: check(0, *first[1:], gap("stations_short", uuid4()))
+    )
+    past = now() - timedelta(minutes=1)
+    refused(
+        "due_in_past", lambda: check(0, *first[1:], gap("stations_short", due_at=past))
+    )
+    refused("not_a_gap", lambda: check(0, *first, gap("kits_unknown")))
+    refused("stale_check", lambda: check(1, *first))
+    refused("unknown_recipe", lambda: check(0, *first, recipe=uuid4()))
+    assert look().revision == 0 and look().tasks == ()
+
+    session = read_roster(*access(nurse), DAY).sessions[0].session_id
+    follow_up = TaskRequest(
+        kind="clinical", reason="missed_last_visit", subject_ref=session,
+        owner_id=AVERY, due_at=DUE,
+    )  # fmt: skip
+    chore = TaskRequest(
+        kind="action", reason="call_supplier", owner_id=AVERY, due_at=DUE
+    )
+    key = uuid4()
+    request = (*first, follow_up, chore)
+    saved = check(0, *request, key=key)
+    assert saved.revision == 1 and len(saved.tasks) == 5
+    assert saved.recipe_id == RECIPE == look(recipe=None).recipe_id
+    assert (saved.staff.status, saved.staff.have, saved.staff.need) == ("ready", 6, 6)
+    tasks = {t.reason: t for t in saved.tasks}
+
+    # Only a new check clears a gap. Only the care team closes clinical work.
+    refused("gap_open", lambda: close(tasks["kits_short"].task_id, manager))
+    refused("clinical_only", lambda: close(tasks["missed_last_visit"].task_id, manager))
+    refused("not_found", lambda: close(uuid4(), manager))
+    refused("not_found", lambda: close(tasks["call_supplier"].task_id, abroad))
+    refused("not_found", lambda: close(tasks["call_supplier"].task_id, entity))
+    with denied():
+        close(tasks["call_supplier"].task_id, billing)
+    with denied():
+        look(billing)
+
+    # Restore the station, receive two kits and take the reading.
+    return_asset(*access(nurse), uuid4(), fault, ReturnRequest(returned_at=now()))
+    receive(runtime, TUBING, SPARE_LOT, "2", 2)
+    # An old reading, or one that needs a review, is still a missing one.
+    for unit, minutes in (("ppm", 40), ("mg/l", 0), ("ppm", 0)):
+        assert "readings_missing" in look().gaps
+        record_reading(
+            *access(nurse), uuid4(),
+            ReadingRequest(
+                meter_id=METER, value="9", unit=unit,
+                captured_at=now() - timedelta(minutes=minutes),
+            ),
+        )  # fmt: skip
+    seen = look()
+    assert (seen.stations.status, seen.kits.status, seen.gaps) == ("ready", "ready", ())
+    assert len(seen.tasks) == 5, "a page view closes nothing"
+    after = check(1)
+    assert after.revision == 2
+    assert {t.reason for t in after.tasks} == {"missed_last_visit", "call_supplier"}
+    close(tasks["call_supplier"].task_id, manager)
+    refused("already_closed", lambda: close(tasks["call_supplier"].task_id, manager))
+    close(tasks["missed_last_visit"].task_id, nurse)
+    assert look().tasks == ()
+
+    # Kits set aside for this shift still count for it. Others do not.
+    def set_aside(source: UUID) -> None:
+        reserve(
+            *access(nurse), uuid4(),
+            ReserveRequest(
+                reserved_at=now(), lot_id=SPARE_LOT, quantity="1", source_ref=source,
+                expires_at=DUE,
+            ),
+        )  # fmt: skip
+
+    set_aside(session)
+    assert look().kits.have == 18
+    set_aside(uuid4())
+    assert (look().kits.have, look().kits.short) == (17, 1)
+    # Only people who work here can own a task.
+    refused("unknown_owner", lambda: check(2, gap("kits_short", BLAIR)))
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO assignment VALUES (%s,%s,%s,%s,NULL,'capture','v1',
+                now()-interval '1 hour',now()+interval '1 day')""",
+            (OWNER[0], UUID(int=90_990), BLAIR, OWNER[1]),
+        )
+    # A gap that stays keeps its task. A new one for the same gap replaces it.
+    third = check(2, gap("kits_short"))
+    (kept,) = third.tasks
+    assert check(3).tasks == (kept,)
+    (moved,) = check(4, gap("kits_short", BLAIR)).tasks
+    assert (moved.owner_id, moved.task_id == kept.task_id) == (BLAIR, False)
+
+    # An open hold blocks. It is not the same as unknown.
+    record_reading(
+        *access(nurse), uuid4(),
+        ReadingRequest(meter_id=METER, value="80", unit="ppm", captured_at=now()),
+    )  # fmt: skip
+    seen = look()
+    assert [loop.readiness for loop in seen.loops] == ["held"]
+    assert "release_blocked" in seen.gaps and "release_unknown" not in seen.gaps
+    refused("owner_required", lambda: check(5))
+
+    # Two managers save the same revision. One has to look again.
+    both_tasks = (gap("release_blocked"), gap("kits_short"), chore)
+    with ThreadPoolExecutor(2) as pool:
+        tries = [pool.submit(check, 5, *both_tasks) for _ in range(2)]
+    errors = [t.exception() for t in tries]
+    assert errors.count(None) == 1
+    assert [e.code for e in errors if isinstance(e, Refused)] == ["stale_check"]
+
+    # Another shift, scope and operator are separate.
+    other = read_shift(*access(manager), DAY, "PM", RECIPE)
+    assert (other.bookings, other.revision, other.tasks) == (1, 0, ())
+    for by in (abroad, entity):
+        assert read_shift(*access(by), DAY, SHIFT, None).tasks == ()
+
+    # The database keeps the rules without the service.
+    latest = """SELECT operator_id,site_id,entity_id,%s,service_date,shift_code,
+        revision+1,cutoff,recipe_id,bookings,stations,kits,staff_present,staff_needed,
+        loops,ARRAY['staff_short'],actor_id FROM shift_check ORDER BY revision DESC LIMIT 1"""
+    with admin.connect() as conn:
+        event: UUID = conn.exec_driver_sql(
+            """SELECT event_id FROM observation o WHERE event_type = 'reading.recorded'
+               AND operator_id = %s AND site_id = %s LIMIT 1""",
+            OWNER,
+        ).scalar_one()
+    with denied("23514"), scoped_transaction(runtime, HERE) as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO shift_check (operator_id,site_id,entity_id,id,service_date,
+               shift_code,revision,cutoff,recipe_id,bookings,stations,kits,staff_present,
+               staff_needed,loops,gaps,actor_id) """
+            + latest,
+            (event,),
+        )
+    for sql, code in (
+        ("UPDATE handover_task SET due_at=now()", "42501"),
+        ("DELETE FROM handover_task", "42501"),
+        ("UPDATE shift_check SET gaps='{}'", "42501"),
+    ):
+        with denied(code), scoped_transaction(runtime, HERE) as conn:
+            conn.exec_driver_sql(sql)
+    for sql, code in (
+        (
+            "UPDATE handover_task SET outcome='x' WHERE closed_event_id IS NOT NULL",
+            "23514",
+        ),
+        ("UPDATE handover_task SET due_at=now()", "23514"),
+        (
+            "UPDATE handover_task SET closed_event_id=check_id, outcome='x', due_at=now()"
+            " WHERE closed_event_id IS NULL AND kind = 'action'",
+            "23514",
+        ),
+        ("DELETE FROM handover_task", "23514"),
+        ("DELETE FROM shift_check", "55000"),
+    ):
+        with denied(code), admin.begin() as conn:
+            conn.exec_driver_sql(sql)
+    print("Verified shift readiness, owned gaps and handover on PostgreSQL.")

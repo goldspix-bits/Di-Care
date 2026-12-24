@@ -48,6 +48,7 @@ def test_profile_authentication_expiry_and_logout() -> None:
         profile = client.get("/api/v1/me").json()
         assert profile["account_id"] == "opaque-id"
         assert profile["context"] is None and profile["actions"] == {}
+        assert profile["person_id"] is None
         with patch(
             "app.identity.sessions.time.time", return_value=profile["expires_at"] + 1
         ):
@@ -74,7 +75,9 @@ def test_profile_flags_follow_denied_action() -> None:
     session = Session(Identity("opaque-id", time() + 60), binding)
 
     def read(subject: str, current: Binding, action: str) -> str:
-        if action == "roster.preview":
+        if action == "roster.preview" or action.startswith(
+            ("finance.", "metrics.", "summary.", "digest.")
+        ):
             raise PermissionError
         return "site"
 
@@ -98,4 +101,42 @@ def test_profile_flags_follow_denied_action() -> None:
             "session.close_undelivered": True,
             "session.record_use": True,
             "stock.read": True,
+            "stock.count": True,
+            "stock.hold": True,
+            "stock.reserve": True,
+            "stock.transfer": True,
+            "variance.read": True,
+            "loop.hold": True,
+            "loop.contact": True,
+            "loop.read": True,
+            "loop.release": True,
+            "reading.record": True,
+            "fault.open": True,
+            "fault.read": True,
+            "fault.return": True,
+            "handover.read": True,
+            "handover.record": True,
+            "handover.close": True,
+            "handover.close_clinical": True,
+            "followup.read": True,
+            "followup.record": True,
+            "followup.resolve": True,
+            "device.sync": True,
+            "device.enrol": True,
+            "device.revoke": True,
+            "sync.read": True,
+            "stock.adjustment.read": True,
+            "stock.adjustment.request": True,
+            "stock.adjustment.decide": True,
+            "finance.invoice.import": False,
+            "finance.compare": False,
+            "finance.review.read": False,
+            "finance.expense.read": False,
+            "finance.expense.request": False,
+            "finance.expense.decide": False,
+            "metrics.run": False,
+            "metrics.read": False,
+            "summary.read": False,
+            "digest.read": False,
+            "digest.make": False,
         }

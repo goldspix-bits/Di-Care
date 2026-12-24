@@ -1,0 +1,1465 @@
+import {
+  formatApiFailure,
+  isLoopReleased,
+  normalizeReasonCode,
+  type LastImport,
+  type Preview,
+  type RowError,
+} from "./contract.js";
+import { keepFocus } from "../shell/focus.js";
+import type {
+  LotView,
+  OpenedSupply,
+  RosterOperations,
+  SessionView,
+  StationView,
+} from "./types.ts";
+
+export function localDate(at: Date): string {
+  const part = (value: number): string => String(value).padStart(2, "0");
+  return `${at.getFullYear()}-${part(at.getMonth() + 1)}-${part(at.getDate())}`;
+}
+
+export type RejectedLineGroup = {
+  line: number;
+  errors: RowError[];
+};
+
+export function groupRejectedLines(
+  rejected: readonly RowError[],
+): RejectedLineGroup[] {
+  const byLine = new Map<number, RowError[]>();
+  for (const err of rejected) {
+    const existing = byLine.get(err.line);
+    if (existing) existing.push(err);
+    else byLine.set(err.line, [err]);
+  }
+  return Array.from(byLine.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([line, errors]) => ({ line, errors }));
+}
+
+const STATE_LABELS: Record<SessionView["state"], string> = {
+  draft: "Draft",
+  started: "Started",
+  completed: "Completed",
+  shortened: "Shortened",
+  cancelled: "Cancelled",
+  missed: "Missed",
+};
+
+const READINESS_LABELS: Record<StationView["readiness"], string> = {
+  released: "Released — ready",
+  held: "Held — start disabled",
+  stale: "Stale — start disabled",
+  unknown: "Unknown — start disabled",
+};
+
+const ROSTER_STYLES = `
+.dc-roster {
+  --dc-bg: #f4f7f9;
+  --dc-surface: #ffffff;
+  --dc-border: #d5dde5;
+  --dc-text: #14212e;
+  --dc-muted: #526375;
+  --dc-accent: #0b5cab;
+  --dc-ok-bg: #e6f4ea;
+  --dc-ok-fg: #137333;
+  --dc-warn-bg: #fef7e0;
+  --dc-warn-fg: #8c5a00;
+  --dc-err-bg: #fce8e6;
+  --dc-err-fg: #a50e0e;
+  --dc-info-bg: #e8f0fe;
+  --dc-info-fg: #174ea6;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  color: var(--dc-text);
+  background: var(--dc-bg);
+  padding: 16px;
+  box-sizing: border-box;
+}
+.dc-roster *, .dc-roster *::before, .dc-roster *::after {
+  box-sizing: border-box;
+}
+.dc-roster-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  max-width: 1360px;
+  margin: 0 auto;
+}
+@media (min-width: 1024px) {
+  .dc-roster-grid {
+    grid-template-columns: minmax(360px, 1.05fr) minmax(380px, 0.95fr);
+    align-items: start;
+  }
+}
+.dc-card {
+  background: var(--dc-surface);
+  border: 1px solid var(--dc-border);
+  border-radius: 10px;
+  padding: 16px;
+}
+.dc-card h2, .dc-card h3 {
+  margin: 0 0 12px 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+.dc-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.dc-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.dc-stat {
+  border: 1px solid var(--dc-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fafbfc;
+}
+.dc-stat-label { display: block; font-size: 0.75rem; color: var(--dc-muted); }
+.dc-stat-value { display: block; font-size: 1.15rem; font-weight: 700; }
+.dc-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.dc-badge-released, .dc-badge-started { background: var(--dc-ok-bg); color: var(--dc-ok-fg); }
+.dc-badge-unknown, .dc-badge-draft { background: #eceff1; color: #37474f; }
+.dc-badge-stale, .dc-badge-shortened { background: var(--dc-warn-bg); color: var(--dc-warn-fg); }
+.dc-badge-held, .dc-badge-cancelled, .dc-badge-missed { background: var(--dc-err-bg); color: var(--dc-err-fg); }
+.dc-badge-completed { background: var(--dc-info-bg); color: var(--dc-info-fg); }
+.dc-banner {
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 10px 0;
+  font-size: 0.9rem;
+}
+.dc-banner-error { background: var(--dc-err-bg); color: var(--dc-err-fg); border: 1px solid #f5c2c7; }
+.dc-banner-info { background: var(--dc-info-bg); color: var(--dc-info-fg); border: 1px solid #c6dafc; }
+.dc-banner-ok { background: var(--dc-ok-bg); color: var(--dc-ok-fg); border: 1px solid #b7dfbf; }
+.dc-banner-warn { background: var(--dc-warn-bg); color: var(--dc-warn-fg); border: 1px solid #f3d78a; }
+.dc-btn {
+  appearance: none;
+  border: 1px solid var(--dc-border);
+  background: var(--dc-surface);
+  color: var(--dc-text);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dc-btn-primary {
+  background: var(--dc-accent);
+  border-color: var(--dc-accent);
+  color: #ffffff;
+}
+.dc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.dc-btn:focus-visible, .dc-list-item:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 3px solid #1a73e8;
+  outline-offset: 2px;
+}
+.dc-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dc-list-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--dc-border);
+  background: var(--dc-surface);
+  color: var(--dc-text);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.dc-list-item[aria-selected="true"] {
+  border-color: var(--dc-accent);
+  background: #f0f6fc;
+}
+.dc-divider { border: 0; border-top: 1px solid var(--dc-border); margin: 16px 0; }
+.dc-kv {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 0.9rem;
+  margin: 10px 0;
+}
+.dc-kv dt { color: var(--dc-muted); }
+.dc-kv dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; word-break: break-all; }
+.dc-roster input[type="text"], .dc-roster input[type="date"], .dc-roster select {
+  border: 1px solid var(--dc-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  background: #ffffff;
+  color: var(--dc-text);
+}
+`;
+
+function defaultKeyGen(): () => string {
+  let seq = 0;
+  return () => {
+    seq += 1;
+    if (
+      typeof globalThis.crypto !== "undefined" &&
+      typeof globalThis.crypto.randomUUID === "function"
+    ) {
+      return globalThis.crypto.randomUUID();
+    }
+    return `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
+  };
+}
+
+type PendingCommand = {
+  kind: "commit" | "start" | "finish" | "undelivered";
+  key: string;
+  occurredAt: string;
+};
+
+type RosterState = {
+  serviceDate: string;
+  lastGoodImport: LastImport | null;
+  preview: Preview | null;
+  previewCsv: string | null;
+  previewDate: string | null;
+  previewFileName: string | null;
+  previewError: string | null;
+  counts: Record<string, number>;
+  sessions: SessionView[];
+  stations: StationView[];
+  selectedSessionId: string | null;
+  selectedStationId: string | null;
+  confirmedPatient: boolean;
+  finishOutcome: "completed" | "shortened";
+  finishReason: string;
+  undeliveredOutcome: "cancelled" | "missed";
+  undeliveredReason: string;
+  opened: Array<{ supply: OpenedSupply; label: string }>;
+  openedKind: "serial" | "lot";
+  openedCode: string;
+  openedQty: string;
+  openedMatches: LotView[];
+  pendingCommand: PendingCommand | null;
+  actionError: string | null;
+  actionErrorRetry: "same_key" | "refresh" | "never" | null;
+  actionNotice: string | null;
+  busyPreview: boolean;
+  busyCommit: boolean;
+  busyLoad: boolean;
+  busyAction: boolean;
+};
+
+export function mountRoster(
+  root: HTMLElement,
+  operations: RosterOperations,
+): () => void {
+  const doc = root.ownerDocument;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const focusKept = keepFocus(root);
+  const nextKey = operations.createIdempotencyKey ?? defaultKeyGen();
+  const nowIso = operations.now ?? (() => new Date().toISOString());
+
+  let disposed = false;
+  let previewSeq = 0;
+  let loadSeq = 0;
+  let actionSeq = 0;
+
+  const initialDate = operations.initialServiceDate ?? localDate(new Date());
+
+  const state: RosterState = {
+    serviceDate: initialDate,
+    lastGoodImport: operations.initialLastImport ?? null,
+    preview: null,
+    previewCsv: null,
+    previewDate: null,
+    previewFileName: null,
+    previewError: null,
+    counts: {},
+    sessions: [],
+    stations: [],
+    selectedSessionId: operations.initialSessionId ?? null,
+    selectedStationId: null,
+    confirmedPatient: false,
+    finishOutcome: "completed",
+    finishReason: "",
+    undeliveredOutcome: "cancelled",
+    undeliveredReason: "",
+    opened: [],
+    openedKind: "serial",
+    openedCode: "",
+    openedQty: "1",
+    openedMatches: [],
+    pendingCommand: null,
+    actionError: null,
+    actionErrorRetry: null,
+    actionNotice: null,
+    busyPreview: false,
+    busyCommit: false,
+    busyLoad: false,
+    busyAction: false,
+  };
+
+  function el<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    className?: string,
+    text?: string,
+  ): HTMLElementTagNameMap[K] {
+    const node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function selectedSession(): SessionView | null {
+    if (!state.selectedSessionId) return null;
+    return (
+      state.sessions.find((s) => s.session_id === state.selectedSessionId) ??
+      null
+    );
+  }
+
+  // An answer read before a command must not arrive after it and hide it.
+  function commandsLocked(): boolean {
+    return state.busyAction || state.busyLoad;
+  }
+
+  function selectedStation(): StationView | null {
+    if (!state.selectedStationId) return state.stations[0] ?? null;
+    return (
+      state.stations.find((s) => s.station_id === state.selectedStationId) ??
+      state.stations[0] ??
+      null
+    );
+  }
+
+  function replaceSession(updated: SessionView): void {
+    const idx = state.sessions.findIndex(
+      (s) => s.session_id === updated.session_id,
+    );
+    if (idx >= 0) state.sessions[idx] = updated;
+    else state.sessions.push(updated);
+  }
+
+  // Everything the previous patient's card held must go with it.
+  function changeSelection(sessionId: string | null): void {
+    state.selectedSessionId = sessionId;
+    state.confirmedPatient = false;
+    state.finishOutcome = "completed";
+    state.finishReason = "";
+    state.undeliveredOutcome = "cancelled";
+    state.undeliveredReason = "";
+    state.opened = [];
+    state.openedCode = "";
+    state.openedMatches = [];
+    if (state.pendingCommand?.kind !== "commit") state.pendingCommand = null;
+  }
+
+  // If the next load fails, no patient of the old date may stay on screen.
+  function changeDate(date: string): void {
+    if (date === state.serviceDate) return;
+    state.serviceDate = date;
+    state.sessions = [];
+    state.counts = {};
+    changeSelection(null);
+  }
+
+  function selectSession(sessionId: string, restoreFocus = false): void {
+    if (disposed || state.busyAction || state.busyCommit) return;
+    changeSelection(sessionId);
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    state.actionNotice = null;
+    render();
+    if (restoreFocus) {
+      const candidates = (
+        root as unknown as {
+          querySelectorAll?: (selector: string) => Iterable<HTMLElement>;
+        }
+      ).querySelectorAll?.("[data-session-id]");
+      if (candidates) {
+        for (const node of candidates) {
+          if (node.getAttribute("data-session-id") === sessionId) {
+            if (typeof node.focus === "function") node.focus();
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  async function refreshAll(): Promise<void> {
+    if (disposed) return;
+    const seq = ++loadSeq;
+    state.busyLoad = true;
+    render();
+    try {
+      const stationsRes = await operations.readStations();
+      if (disposed || seq !== loadSeq) return;
+      state.stations = stationsRes.stations;
+      if (!state.selectedStationId && stationsRes.stations.length > 0) {
+        state.selectedStationId = stationsRes.stations[0].station_id;
+      }
+
+      const sessions: SessionView[] = [];
+      let counts: Record<string, number> = {};
+      let cursor: string | null = null;
+      do {
+        const page = await operations.readRoster({
+          service_date: state.serviceDate,
+          cursor,
+          limit: 100,
+        });
+        if (disposed || seq !== loadSeq) return;
+        counts = page.counts;
+        sessions.push(...page.sessions);
+        cursor = page.next_cursor;
+      } while (cursor);
+
+      state.busyLoad = false;
+      state.counts = counts;
+      state.sessions = sessions;
+      if (!sessions.some((s) => s.session_id === state.selectedSessionId)) {
+        changeSelection(sessions[0]?.session_id ?? null);
+      }
+      render();
+    } catch (err) {
+      if (disposed || seq !== loadSeq) return;
+      state.busyLoad = false;
+      const formatted = formatApiFailure(err);
+      state.actionError = formatted.message;
+      state.actionErrorRetry = formatted.retryable;
+      render();
+    }
+  }
+
+  async function runPreview(fileName: string, content: string): Promise<void> {
+    if (disposed) return;
+    const seq = ++previewSeq;
+    state.busyPreview = true;
+    state.previewFileName = fileName;
+    state.previewCsv = content;
+    state.previewDate = null;
+    state.preview = null;
+    if (state.pendingCommand?.kind === "commit") state.pendingCommand = null;
+    state.previewError = null;
+    state.actionError = null;
+    state.actionNotice = null;
+    render();
+    try {
+      const result = await operations.preview({ fileName, content });
+      if (disposed || seq !== previewSeq) return;
+      state.busyPreview = false;
+      state.preview = result.preview;
+      state.lastGoodImport = result.last_good_import;
+      if (result.preview.accepted.length > 0) {
+        state.previewDate = result.preview.accepted[0].service_date;
+      }
+      render();
+    } catch (err) {
+      if (disposed || seq !== previewSeq) return;
+      state.busyPreview = false;
+      state.preview = null;
+      state.previewError = formatApiFailure(err).message;
+      render();
+    }
+  }
+
+  async function runCommit(): Promise<void> {
+    if (
+      disposed ||
+      !state.preview ||
+      !state.previewCsv ||
+      !state.previewDate ||
+      state.preview.accepted.length === 0
+    ) {
+      return;
+    }
+    const pending =
+      state.pendingCommand?.kind === "commit"
+        ? state.pendingCommand
+        : { kind: "commit" as const, key: nextKey(), occurredAt: nowIso() };
+    state.pendingCommand = pending;
+    state.busyCommit = true;
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    state.actionNotice = null;
+    const seq = ++actionSeq;
+    render();
+
+    try {
+      const res = await operations.commit({
+        source_date: state.previewDate,
+        occurred_at: pending.occurredAt,
+        key: pending.key,
+        checksum: state.preview.checksum,
+        body: state.previewCsv,
+      });
+      if (disposed || seq !== actionSeq) return;
+      state.busyCommit = false;
+      state.pendingCommand = null;
+      state.lastGoodImport = {
+        id: res.batch.id,
+        source_date: res.batch.source_date,
+        received_at: res.batch.received_at,
+        checksum: res.batch.checksum,
+      };
+      if (state.previewDate) changeDate(state.previewDate);
+      state.actionNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).`;
+      await refreshAll();
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      state.busyCommit = false;
+      const formatted = formatApiFailure(err);
+      if (formatted.retryable !== "same_key") {
+        state.pendingCommand = null;
+      }
+      state.actionError = formatted.message;
+      state.actionErrorRetry = formatted.retryable;
+      render();
+    }
+  }
+
+  async function runStart(): Promise<void> {
+    const session = selectedSession();
+    const station = selectedStation();
+    if (
+      disposed ||
+      commandsLocked() ||
+      !session ||
+      !station ||
+      session.state !== "draft" ||
+      !state.confirmedPatient ||
+      !isLoopReleased(station.readiness)
+    ) {
+      return;
+    }
+    const pending =
+      state.pendingCommand?.kind === "start"
+        ? state.pendingCommand
+        : { kind: "start" as const, key: nextKey(), occurredAt: nowIso() };
+    state.pendingCommand = pending;
+    state.busyAction = true;
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    state.actionNotice = null;
+    const seq = ++actionSeq;
+    render();
+
+    try {
+      const res = await operations.start({
+        session_id: session.session_id,
+        key: pending.key,
+        version: session.version,
+        body: {
+          occurred_at: pending.occurredAt,
+          station_id: station.station_id,
+          loop_id: station.loop_id,
+          loop_version: station.loop_version,
+          patient_confirmed: true,
+        },
+      });
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      state.pendingCommand = null;
+      replaceSession(res.session);
+      state.actionNotice = `Started ${res.session.source_booking_id} (receipt ${res.receipt.event_id}).`;
+      render();
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      const formatted = formatApiFailure(err);
+      if (formatted.retryable !== "same_key") state.pendingCommand = null;
+      state.actionError = formatted.message;
+      state.actionErrorRetry = formatted.retryable;
+      render();
+    }
+  }
+
+  async function runFinish(): Promise<void> {
+    const session = selectedSession();
+    if (disposed || commandsLocked()) return;
+    if (!session || session.state !== "started") return;
+    const reasonCode = normalizeReasonCode(state.finishReason);
+    if (state.finishOutcome === "shortened" && !reasonCode) {
+      state.actionError = "Shortened outcome requires a reason code.";
+      state.actionErrorRetry = "never";
+      render();
+      return;
+    }
+    const pending =
+      state.pendingCommand?.kind === "finish"
+        ? state.pendingCommand
+        : { kind: "finish" as const, key: nextKey(), occurredAt: nowIso() };
+    state.pendingCommand = pending;
+    state.busyAction = true;
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    state.actionNotice = null;
+    const seq = ++actionSeq;
+    render();
+
+    try {
+      const res = await operations.finish({
+        session_id: session.session_id,
+        key: pending.key,
+        version: session.version,
+        body: {
+          occurred_at: pending.occurredAt,
+          outcome: state.finishOutcome,
+          reason:
+            state.finishOutcome === "completed"
+              ? reasonCode || null
+              : reasonCode,
+        },
+      });
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      state.pendingCommand = null;
+      replaceSession(res.session);
+      state.actionNotice = `Recorded ${res.session.state} for ${res.session.source_booking_id} (receipt ${res.receipt.event_id}).`;
+      render();
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      const formatted = formatApiFailure(err);
+      if (formatted.retryable !== "same_key") state.pendingCommand = null;
+      state.actionError = formatted.message;
+      state.actionErrorRetry = formatted.retryable;
+      render();
+    }
+  }
+
+  function addOpenedLot(lot: LotView, serial?: string): void {
+    const quantity = serial ? "1" : state.openedQty.trim();
+    state.opened.push({
+      supply: {
+        line_id: nextKey(),
+        item_id: lot.item_id,
+        lot_id: lot.lot_id,
+        quantity,
+        ...(serial ? { serial } : {}),
+      },
+      label: `${lot.item_code} · ${serial ?? `lot ${lot.lot_code}`} · qty ${quantity}`,
+    });
+    state.openedCode = "";
+    state.openedMatches = [];
+    if (state.pendingCommand?.kind === "undelivered")
+      state.pendingCommand = null;
+  }
+
+  async function runAddOpened(): Promise<void> {
+    const code = state.openedCode.trim();
+    if (disposed || state.busyAction || !code) return;
+    const byLabel = state.openedKind === "serial";
+    const seq = ++actionSeq;
+    state.busyAction = true;
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    render();
+    let error: string | null = null;
+    try {
+      if (byLabel) {
+        const unit = await operations.readSerial({ serial: code });
+        const lots = unit.lot_code
+          ? (await operations.findLots({ code: unit.lot_code })).lots
+          : [];
+        if (disposed || seq !== actionSeq) return;
+        const lot = lots.find((item) => item.item_code === unit.item_code);
+        if (lot) addOpenedLot(lot, unit.serial);
+        else
+          error =
+            "Only the centre's own dialyzers can be recorded as opened here.";
+      } else {
+        const { lots } = await operations.findLots({ code });
+        if (disposed || seq !== actionSeq) return;
+        if (lots.length === 1) addOpenedLot(lots[0]);
+        else if (lots.length > 1) state.openedMatches = lots;
+        else error = `No lot has the code ${code}.`;
+      }
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      error = formatApiFailure(err).message;
+    }
+    state.busyAction = false;
+    state.actionError = error;
+    render();
+  }
+
+  function buildOpenedSection(): HTMLElement {
+    const box = el("div");
+    box.appendChild(el("h4", undefined, "Supplies already opened"));
+    const row = el("div", "dc-row");
+    const kind = el("select");
+    kind.setAttribute("data-roster-opened-kind", "true");
+    kind.setAttribute("aria-label", "How the supply is identified");
+    for (const [val, label] of [
+      ["serial", "Labelled dialyzer"],
+      ["lot", "Other supply, by lot"],
+    ] as const) {
+      const opt = el("option", undefined, label);
+      opt.value = val;
+      opt.selected = val === state.openedKind;
+      kind.appendChild(opt);
+    }
+    kind.addEventListener(
+      "change",
+      () => {
+        state.openedKind = kind.value as "serial" | "lot";
+        state.openedMatches = [];
+        render();
+      },
+      { signal },
+    );
+    row.appendChild(kind);
+    const code = el("input");
+    code.type = "text";
+    code.value = state.openedCode;
+    code.placeholder =
+      state.openedKind === "serial" ? "Scan the label" : "Scan the lot code";
+    code.setAttribute("aria-label", code.placeholder);
+    code.setAttribute("data-roster-opened-code", "true");
+    code.addEventListener(
+      "input",
+      () => {
+        state.openedCode = code.value;
+      },
+      { signal },
+    );
+    code.addEventListener(
+      "keydown",
+      (event) => {
+        if ((event as KeyboardEvent).key !== "Enter") return;
+        event.preventDefault();
+        void runAddOpened();
+      },
+      { signal },
+    );
+    row.appendChild(code);
+    if (state.openedKind === "lot") {
+      const qty = el("input");
+      qty.type = "text";
+      qty.value = state.openedQty;
+      qty.setAttribute("aria-label", "Quantity opened");
+      qty.setAttribute("data-roster-opened-qty", "true");
+      qty.addEventListener(
+        "input",
+        () => {
+          state.openedQty = qty.value;
+        },
+        { signal },
+      );
+      row.appendChild(qty);
+    }
+    const add = el("button", "dc-btn", "Add opened supply");
+    add.type = "button";
+    add.disabled = state.busyAction;
+    add.setAttribute("data-roster-opened-add", "true");
+    add.addEventListener("click", () => void runAddOpened(), { signal });
+    row.appendChild(add);
+    box.appendChild(row);
+    for (const lot of state.openedMatches) {
+      const choose = el("button", "dc-btn", `Add ${lot.item_code}`);
+      choose.type = "button";
+      choose.setAttribute("data-roster-opened-choice", lot.lot_id);
+      choose.addEventListener(
+        "click",
+        () => {
+          addOpenedLot(lot);
+          render();
+        },
+        { signal },
+      );
+      box.appendChild(choose);
+    }
+    const list = el("ul");
+    for (const entry of state.opened) {
+      const item = el("li", undefined, `${entry.label} `);
+      const remove = el("button", "dc-btn", "Remove");
+      remove.type = "button";
+      remove.disabled = state.busyAction;
+      remove.setAttribute("data-roster-opened-remove", "true");
+      remove.setAttribute("aria-label", `Remove ${entry.label}`);
+      remove.addEventListener(
+        "click",
+        () => {
+          state.opened = state.opened.filter((other) => other !== entry);
+          if (state.pendingCommand?.kind === "undelivered")
+            state.pendingCommand = null;
+          render();
+        },
+        { signal },
+      );
+      item.appendChild(remove);
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+    return box;
+  }
+
+  async function runCloseUndelivered(): Promise<void> {
+    const session = selectedSession();
+    if (disposed || commandsLocked()) return;
+    if (!session || session.state !== "draft") return;
+    const reasonCode = normalizeReasonCode(state.undeliveredReason);
+    if (!reasonCode) {
+      state.actionError =
+        "Cancelled and missed outcomes require a reason code.";
+      state.actionErrorRetry = "never";
+      render();
+      return;
+    }
+    const pending =
+      state.pendingCommand?.kind === "undelivered"
+        ? state.pendingCommand
+        : {
+            kind: "undelivered" as const,
+            key: nextKey(),
+            occurredAt: nowIso(),
+          };
+    state.pendingCommand = pending;
+    state.busyAction = true;
+    state.actionError = null;
+    state.actionErrorRetry = null;
+    state.actionNotice = null;
+    const seq = ++actionSeq;
+    render();
+
+    try {
+      const res = await operations.closeUndelivered({
+        booking_id: session.booking_id,
+        key: pending.key,
+        version: session.version,
+        body: {
+          occurred_at: pending.occurredAt,
+          outcome: state.undeliveredOutcome,
+          reason: reasonCode,
+          opened: state.opened.map((entry) => entry.supply),
+        },
+      });
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      state.pendingCommand = null;
+      replaceSession(res.session);
+      state.actionNotice = `Recorded ${res.session.state} for ${res.session.source_booking_id} (receipt ${res.receipt.event_id}).`;
+      render();
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      const formatted = formatApiFailure(err);
+      if (formatted.retryable !== "same_key") state.pendingCommand = null;
+      state.actionError = formatted.message;
+      state.actionErrorRetry = formatted.retryable;
+      render();
+    }
+  }
+
+  async function runCheckReceipt(): Promise<void> {
+    if (disposed || !state.pendingCommand) return;
+    const key = state.pendingCommand.key;
+    try {
+      const receipt = await operations.readReceipt({ key });
+      if (disposed) return;
+      state.pendingCommand = null;
+      state.actionError = null;
+      state.actionNotice = `Command already saved (receipt ${receipt.event_id}). Refreshing roster…`;
+      await refreshAll();
+    } catch (err) {
+      if (disposed) return;
+      state.actionError = `Receipt lookup for ${key}: ${formatApiFailure(err).message}`;
+      render();
+    }
+  }
+
+  function buildLastImportSection(): HTMLElement {
+    const box = el("section", "dc-card");
+    box.setAttribute("data-roster-last-import", "true");
+    box.appendChild(el("h2", undefined, "Last Successful Import"));
+    if (!state.lastGoodImport) {
+      box.appendChild(
+        el("p", undefined, "Shown here after you preview or save a file."),
+      );
+      return box;
+    }
+    const dl = el("dl", "dc-kv");
+    for (const [k, v] of [
+      ["Import ID", state.lastGoodImport.id],
+      ["Source Date", state.lastGoodImport.source_date],
+      ["Received At", state.lastGoodImport.received_at],
+      ["Checksum", state.lastGoodImport.checksum],
+    ]) {
+      dl.appendChild(el("dt", undefined, k));
+      dl.appendChild(el("dd", undefined, v));
+    }
+    box.appendChild(dl);
+    return box;
+  }
+
+  function buildImportSection(): HTMLElement {
+    const card = el("section", "dc-card");
+    card.setAttribute("data-roster-import", "true");
+    card.appendChild(el("h2", undefined, "Roster CSV Import & Preview"));
+
+    const controls = el("div", "dc-row");
+    const fileLabel = el("label", undefined, "CSV file: ");
+    const fileInput = el("input");
+    fileInput.type = "file";
+    fileInput.accept = ".csv,text/csv";
+    fileInput.setAttribute("data-roster-file", "true");
+    fileInput.disabled = state.busyCommit;
+    fileInput.addEventListener(
+      "change",
+      async () => {
+        const file = fileInput.files?.[0] ?? null;
+        if (!file) return;
+        await runPreview(file.name, await file.text());
+      },
+      { signal },
+    );
+    fileLabel.appendChild(fileInput);
+    controls.appendChild(fileLabel);
+
+    const replaceBtn = el("button", "dc-btn", "Replace CSV file");
+    replaceBtn.type = "button";
+    replaceBtn.setAttribute("data-roster-replace", "true");
+    replaceBtn.disabled = state.busyCommit;
+    replaceBtn.addEventListener(
+      "click",
+      () => {
+        fileInput.value = "";
+        fileInput.click();
+      },
+      { signal },
+    );
+    controls.appendChild(replaceBtn);
+    card.appendChild(controls);
+
+    if (state.previewFileName) {
+      card.appendChild(
+        el("p", undefined, `Selected file: ${state.previewFileName}`),
+      );
+    }
+    if (state.busyPreview) {
+      card.appendChild(
+        el("div", "dc-banner dc-banner-info", "Previewing CSV…"),
+      );
+    }
+    if (state.previewError) {
+      const errBox = el(
+        "div",
+        "dc-banner dc-banner-error",
+        `Preview failed (prior import unchanged): ${state.previewError}`,
+      );
+      errBox.setAttribute("role", "alert");
+      errBox.setAttribute("data-roster-preview-error", "true");
+      card.appendChild(errBox);
+    }
+
+    if (state.preview) {
+      const p = state.preview;
+      const stats = el("div", "dc-stats");
+      const addStat = (label: string, value: number, attr: string) => {
+        const s = el("div", "dc-stat");
+        s.setAttribute(attr, String(value));
+        s.appendChild(el("span", "dc-stat-label", label));
+        s.appendChild(el("span", "dc-stat-value", String(value)));
+        stats.appendChild(s);
+      };
+      addStat("Expected rows", p.expected, "data-stat-expected");
+      addStat("Accepted bookings", p.accepted.length, "data-stat-accepted");
+      addStat("Duplicate lines", p.duplicates.length, "data-stat-duplicates");
+      const grouped = groupRejectedLines(p.rejected);
+      addStat("Rejected lines", grouped.length, "data-stat-rejected");
+      card.appendChild(stats);
+
+      if (p.duplicates.length > 0) {
+        const dup = el(
+          "p",
+          "dc-banner dc-banner-info",
+          `Duplicate lines (ignored): ${p.duplicates.join(", ")}`,
+        );
+        dup.setAttribute("data-roster-duplicates", "true");
+        card.appendChild(dup);
+      }
+      if (grouped.length > 0) {
+        const rejWrap = el("div", "dc-banner dc-banner-error");
+        rejWrap.setAttribute("data-roster-rejected", "true");
+        rejWrap.appendChild(el("strong", undefined, "Rejected lines:"));
+        const ul = el("ul");
+        for (const group of grouped) {
+          const details = group.errors
+            .map((e) => (e.field ? `${e.code} (${e.field})` : e.code))
+            .join(", ");
+          const li = el("li", undefined, `Line ${group.line}: ${details}`);
+          li.setAttribute("data-rejected-line", String(group.line));
+          ul.appendChild(li);
+        }
+        rejWrap.appendChild(ul);
+        card.appendChild(rejWrap);
+      }
+
+      const commitBtn = el(
+        "button",
+        "dc-btn dc-btn-primary",
+        state.busyCommit
+          ? "Committing…"
+          : state.pendingCommand?.kind === "commit"
+            ? "Retry commit (same key)"
+            : "Commit accepted bookings",
+      );
+      commitBtn.type = "button";
+      commitBtn.setAttribute("data-roster-commit", "true");
+      commitBtn.disabled =
+        state.busyCommit || state.busyPreview || p.accepted.length === 0;
+      commitBtn.addEventListener("click", () => void runCommit(), { signal });
+      card.appendChild(commitBtn);
+    }
+
+    return card;
+  }
+
+  function buildRosterListSection(): HTMLElement {
+    const card = el("section", "dc-card");
+    card.setAttribute("data-roster-bookings", "true");
+    card.appendChild(el("h2", undefined, "Chairside Roster"));
+
+    const filterRow = el("div", "dc-row");
+    const dateLabel = el("label", undefined, "Service date: ");
+    const dateInput = el("input");
+    dateInput.type = "date";
+    dateInput.value = state.serviceDate;
+    dateInput.setAttribute("data-roster-date", "true");
+    dateInput.disabled = state.busyAction || state.busyCommit;
+    dateInput.addEventListener(
+      "change",
+      () => {
+        changeDate(dateInput.value);
+        void refreshAll();
+      },
+      { signal },
+    );
+    dateLabel.appendChild(dateInput);
+    filterRow.appendChild(dateLabel);
+
+    const refreshBtn = el(
+      "button",
+      "dc-btn",
+      state.busyLoad ? "Loading…" : "Refresh",
+    );
+    refreshBtn.type = "button";
+    refreshBtn.setAttribute("data-roster-refresh", "true");
+    refreshBtn.disabled =
+      state.busyLoad || state.busyAction || state.busyCommit;
+    refreshBtn.addEventListener("click", () => void refreshAll(), { signal });
+    filterRow.appendChild(refreshBtn);
+    card.appendChild(filterRow);
+
+    if (Object.keys(state.counts).length > 0) {
+      const stats = el("div", "dc-stats");
+      for (const [key, value] of Object.entries(state.counts)) {
+        const s = el("div", "dc-stat");
+        s.setAttribute(`data-count-${key}`, String(value));
+        s.appendChild(el("span", "dc-stat-label", key));
+        s.appendChild(el("span", "dc-stat-value", String(value)));
+        stats.appendChild(s);
+      }
+      card.appendChild(stats);
+    }
+
+    if (state.sessions.length === 0) {
+      card.appendChild(
+        el("p", undefined, "No sessions loaded for this service date."),
+      );
+      return card;
+    }
+
+    const list = el("ul", "dc-list");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Sessions");
+
+    state.sessions.forEach((session, idx) => {
+      const li = el("li");
+      const btn = el("button", "dc-list-item");
+      btn.type = "button";
+      btn.setAttribute("role", "option");
+      btn.setAttribute(
+        "aria-selected",
+        session.session_id === state.selectedSessionId ? "true" : "false",
+      );
+      btn.setAttribute("data-session-id", session.session_id);
+      btn.setAttribute("data-booking-id", session.source_booking_id);
+
+      const left = el(
+        "span",
+        undefined,
+        `${session.source_booking_id} · ${session.patient_ref} · Shift ${session.shift_code} · ${session.booked_service}`,
+      );
+      btn.appendChild(left);
+
+      const badge = el(
+        "span",
+        `dc-badge dc-badge-${session.state}`,
+        STATE_LABELS[session.state],
+      );
+      badge.setAttribute("data-session-state", session.state);
+      btn.appendChild(badge);
+
+      btn.addEventListener("click", () => selectSession(session.session_id), {
+        signal,
+      });
+      btn.addEventListener(
+        "keydown",
+        (event) => {
+          const ke = event as KeyboardEvent;
+          if (ke.key === "ArrowDown" && idx + 1 < state.sessions.length) {
+            ke.preventDefault();
+            selectSession(state.sessions[idx + 1].session_id, true);
+          } else if (ke.key === "ArrowUp" && idx - 1 >= 0) {
+            ke.preventDefault();
+            selectSession(state.sessions[idx - 1].session_id, true);
+          }
+        },
+        { signal },
+      );
+
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+
+    card.appendChild(list);
+    return card;
+  }
+
+  function buildChairsideSection(): HTMLElement {
+    const card = el("section", "dc-card");
+    card.setAttribute("data-roster-chairside", "true");
+    card.appendChild(el("h2", undefined, "Patient Confirmation & Session"));
+
+    if (state.actionError) {
+      const err = el("div", "dc-banner dc-banner-error", state.actionError);
+      err.setAttribute("role", "alert");
+      err.setAttribute("data-roster-action-error", "true");
+      card.appendChild(err);
+    }
+    if (state.pendingCommand) {
+      const pRow = el("div", "dc-row");
+      const checkBtn = el("button", "dc-btn", "Check saved receipt");
+      checkBtn.type = "button";
+      checkBtn.setAttribute("data-roster-check-receipt", "true");
+      checkBtn.addEventListener("click", () => void runCheckReceipt(), {
+        signal,
+      });
+      pRow.appendChild(checkBtn);
+      card.appendChild(pRow);
+    }
+    if (state.actionNotice) {
+      const ok = el("div", "dc-banner dc-banner-ok", state.actionNotice);
+      ok.setAttribute("data-roster-action-notice", "true");
+      card.appendChild(ok);
+    }
+
+    const session = selectedSession();
+    if (!session) {
+      card.appendChild(el("p", undefined, "Select a session from the roster."));
+      return card;
+    }
+
+    const dl = el("dl", "dc-kv");
+    const pairs: Array<[string, string]> = [
+      ["Booking ID", session.source_booking_id],
+      ["Patient Ref", session.patient_ref],
+      ["Service Date", session.service_date],
+      ["Shift", session.shift_code],
+      ["Service", session.booked_service],
+      ["Payer", session.payer_code],
+      ["State", `${STATE_LABELS[session.state]} (v${session.version})`],
+    ];
+    if (session.reason) pairs.push(["Reason", session.reason]);
+    if (session.disposition) {
+      const reasons = session.disposition.review_reasons.join(", ") || "none";
+      pairs.push([
+        "Disposition",
+        `${session.disposition.status} · rev ${session.disposition.revision} (${reasons})`,
+      ]);
+    }
+    for (const [k, v] of pairs) {
+      dl.appendChild(el("dt", undefined, k));
+      dl.appendChild(el("dd", undefined, v));
+    }
+    card.appendChild(dl);
+
+    card.appendChild(
+      el(
+        "div",
+        "dc-banner dc-banner-info",
+        "ABHA is optional and never blocks care delivery.",
+      ),
+    );
+
+    if (session.state === "draft") {
+      const station = selectedStation();
+      const stationField = el("div", "dc-row");
+      const sLabel = el("label", undefined, "Station / loop: ");
+      const sSelect = el("select");
+      sSelect.setAttribute("data-roster-station-select", "true");
+      for (const st of state.stations) {
+        const opt = el(
+          "option",
+          undefined,
+          `${st.station_id} · loop v${st.loop_version} · ${READINESS_LABELS[st.readiness]}`,
+        );
+        opt.value = st.station_id;
+        if (st.station_id === station?.station_id) opt.selected = true;
+        sSelect.appendChild(opt);
+      }
+      sSelect.addEventListener(
+        "change",
+        () => {
+          state.selectedStationId = sSelect.value;
+          render();
+        },
+        { signal },
+      );
+      sLabel.appendChild(sSelect);
+      stationField.appendChild(sLabel);
+      card.appendChild(stationField);
+
+      if (station) {
+        const loopBadge = el(
+          "div",
+          `dc-badge dc-badge-${station.readiness}`,
+          READINESS_LABELS[station.readiness],
+        );
+        loopBadge.style.marginTop = "8px";
+        loopBadge.setAttribute("data-loop-readiness", station.readiness);
+        card.appendChild(loopBadge);
+      }
+
+      const confirmWrap = el("div", "dc-row");
+      confirmWrap.style.marginTop = "12px";
+      const confirmLabel = el("label");
+      const confirmBox = el("input");
+      confirmBox.type = "checkbox";
+      confirmBox.checked = state.confirmedPatient;
+      confirmBox.setAttribute("data-roster-confirm", "true");
+      confirmBox.addEventListener(
+        "change",
+        () => {
+          state.confirmedPatient = confirmBox.checked;
+          render();
+        },
+        { signal },
+      );
+      confirmLabel.appendChild(confirmBox);
+      confirmLabel.appendChild(
+        doc.createTextNode(" Confirm patient identity matches chairside"),
+      );
+      confirmWrap.appendChild(confirmLabel);
+      card.appendChild(confirmWrap);
+
+      const startBtn = el(
+        "button",
+        "dc-btn dc-btn-primary",
+        state.busyAction
+          ? "Starting…"
+          : state.pendingCommand?.kind === "start"
+            ? "Retry start (same key)"
+            : "Start dialysis session",
+      );
+      startBtn.type = "button";
+      startBtn.style.marginTop = "10px";
+      startBtn.setAttribute("data-roster-start", "true");
+      startBtn.disabled =
+        !station ||
+        !isLoopReleased(station.readiness) ||
+        !state.confirmedPatient ||
+        commandsLocked();
+      startBtn.addEventListener("click", () => void runStart(), { signal });
+      card.appendChild(startBtn);
+
+      card.appendChild(el("hr", "dc-divider"));
+      const undel = el("section");
+      undel.setAttribute("data-roster-undelivered-section", "true");
+      undel.appendChild(
+        el("h3", undefined, "Close Draft (Cancelled / Missed)"),
+      );
+      const uRow = el("div", "dc-row");
+      const uSelect = el("select");
+      uSelect.setAttribute("data-roster-undelivered-select", "true");
+      for (const [val, label] of [
+        ["cancelled", "Cancelled"],
+        ["missed", "Missed"],
+      ] as const) {
+        const opt = el("option", undefined, label);
+        opt.value = val;
+        if (val === state.undeliveredOutcome) opt.selected = true;
+        uSelect.appendChild(opt);
+      }
+      uSelect.addEventListener(
+        "change",
+        () => {
+          state.undeliveredOutcome = uSelect.value as "cancelled" | "missed";
+        },
+        { signal },
+      );
+      uRow.appendChild(uSelect);
+
+      const uReason = el("input");
+      uReason.type = "text";
+      uReason.placeholder = "Reason code (e.g. patient_absent)";
+      uReason.value = state.undeliveredReason;
+      uReason.setAttribute("data-roster-undelivered-reason", "true");
+      uReason.addEventListener(
+        "input",
+        () => {
+          state.undeliveredReason = uReason.value;
+        },
+        { signal },
+      );
+      uRow.appendChild(uReason);
+
+      const uBtn = el(
+        "button",
+        "dc-btn",
+        state.pendingCommand?.kind === "undelivered"
+          ? "Retry close (same key)"
+          : "Record outcome",
+      );
+      uBtn.type = "button";
+      uBtn.setAttribute("data-roster-undelivered-submit", "true");
+      uBtn.disabled = commandsLocked();
+      uBtn.addEventListener("click", () => void runCloseUndelivered(), {
+        signal,
+      });
+      uRow.appendChild(uBtn);
+      undel.appendChild(buildOpenedSection());
+      undel.appendChild(uRow);
+      card.appendChild(undel);
+    }
+
+    const { openScan } = operations;
+    if (
+      openScan &&
+      ["started", "completed", "shortened"].includes(session.state)
+    ) {
+      const scan = el("button", "dc-btn", "Scan dialyzer and kit");
+      scan.type = "button";
+      scan.disabled = state.busyAction;
+      scan.setAttribute("data-roster-open-scan", "true");
+      scan.addEventListener("click", () => openScan(session), { signal });
+      card.appendChild(scan);
+    }
+
+    if (session.state === "started") {
+      card.appendChild(el("hr", "dc-divider"));
+      const fin = el("section");
+      fin.setAttribute("data-roster-outcome-section", "true");
+      fin.appendChild(el("h3", undefined, "Finish Started Session"));
+      const fRow = el("div", "dc-row");
+      const fSelect = el("select");
+      fSelect.setAttribute("data-roster-outcome-select", "true");
+      for (const [val, label] of [
+        ["completed", "Completed"],
+        ["shortened", "Shortened"],
+      ] as const) {
+        const opt = el("option", undefined, label);
+        opt.value = val;
+        if (val === state.finishOutcome) opt.selected = true;
+        fSelect.appendChild(opt);
+      }
+      fSelect.addEventListener(
+        "change",
+        () => {
+          state.finishOutcome = fSelect.value as "completed" | "shortened";
+        },
+        { signal },
+      );
+      fRow.appendChild(fSelect);
+
+      const fReason = el("input");
+      fReason.type = "text";
+      fReason.placeholder = "Reason (required if shortened)";
+      fReason.value = state.finishReason;
+      fReason.setAttribute("data-roster-finish-reason", "true");
+      fReason.addEventListener(
+        "input",
+        () => {
+          state.finishReason = fReason.value;
+        },
+        { signal },
+      );
+      fRow.appendChild(fReason);
+
+      const fBtn = el(
+        "button",
+        "dc-btn dc-btn-primary",
+        state.pendingCommand?.kind === "finish"
+          ? "Retry finish (same key)"
+          : "Finish session",
+      );
+      fBtn.type = "button";
+      fBtn.setAttribute("data-roster-end-session", "true");
+      fBtn.disabled = commandsLocked();
+      fBtn.addEventListener("click", () => void runFinish(), { signal });
+      fRow.appendChild(fBtn);
+      fin.appendChild(fRow);
+      card.appendChild(fin);
+    }
+
+    return card;
+  }
+
+  function render(): void {
+    if (disposed) return;
+    const style = el("style", undefined, ROSTER_STYLES);
+    const shell = el("div", "dc-roster");
+    const grid = el("div", "dc-roster-grid");
+
+    const leftCol = el("div");
+    leftCol.style.display = "flex";
+    leftCol.style.flexDirection = "column";
+    leftCol.style.gap = "16px";
+    leftCol.appendChild(buildLastImportSection());
+    leftCol.appendChild(buildImportSection());
+    leftCol.appendChild(buildRosterListSection());
+
+    const rightCol = el("div");
+    rightCol.appendChild(buildChairsideSection());
+
+    grid.appendChild(leftCol);
+    grid.appendChild(rightCol);
+    shell.appendChild(grid);
+    focusKept(() => root.replaceChildren(style, shell));
+  }
+
+  render();
+  void refreshAll();
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    previewSeq += 1;
+    loadSeq += 1;
+    actionSeq += 1;
+    controller.abort();
+    root.replaceChildren();
+  };
+}

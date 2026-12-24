@@ -1,17 +1,30 @@
 """Optional read-only identity surface, served under the application's origin."""
 
 import time
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
+from app.centre.handover.routes import handover_router
+from app.centre.outages.routes import outage_router
+from app.centre.outages.service import faulty
+from app.centre.readings.routes import reading_router
+from app.centre.writer.routes import loop_router
+from app.centre.writer.service import blocks
+from app.events import reads
+from app.finance.comparison.routes import comparison_router
+from app.finance.expenses.routes import expense_router
+from app.followup.routes import followup_router
 from app.identity.access import (
     Access,
     Authorizer,
@@ -22,7 +35,13 @@ from app.identity.access import (
 )
 from app.identity.errors import error
 from app.identity.oidc import Challenge, InvalidLogin, Provider, Settings
-from app.identity.sessions import Session, Sessions
+from app.identity.proof import Evidence, issue_proof
+from app.identity.relationships import RelationshipPolicy
+from app.identity.scope import scoped_transaction
+from app.identity.sessions import Session, Sessions, StepUpRequest
+from app.reporting.digest.routes import digest_router
+from app.reporting.metrics.routes import metric_router
+from app.reporting.summary.routes import summary_router
 from app.roster.preview import PreviewError
 from app.roster.service import ScopedPreview, scoped_preview
 from app.sessions.lifecycle import Refused
@@ -33,8 +52,13 @@ from app.sessions.routes import (
     refused,
     session_router,
 )
+from app.stock.availability.routes import availability_router
+from app.stock.conflicts.routes import conflict_router
+from app.stock.counts.routes import count_router
+from app.stock.decisions.routes import decision_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
+from app.sync.routes import sync_router
 
 # Shown to the signed-in person. The authorizer decides again on every request.
 PROFILE_ACTIONS = (
@@ -49,7 +73,53 @@ PROFILE_ACTIONS = (
     "session.close_undelivered",
     "session.record_use",
     "stock.read",
+    "stock.count",
+    "stock.hold",
+    "stock.reserve",
+    "stock.transfer",
+    "variance.read",
+    "loop.hold",
+    "loop.contact",
+    "loop.read",
+    "loop.release",
+    "reading.record",
+    "fault.open",
+    "fault.read",
+    "fault.return",
+    "handover.read",
+    "handover.record",
+    "handover.close",
+    "handover.close_clinical",
+    "followup.read",
+    "followup.record",
+    "followup.resolve",
+    "device.sync",
+    "device.enrol",
+    "device.revoke",
+    "sync.read",
+    "stock.adjustment.read",
+    "stock.adjustment.request",
+    "stock.adjustment.decide",
+    "finance.invoice.import",
+    "finance.compare",
+    "finance.review.read",
+    "finance.expense.read",
+    "finance.expense.request",
+    "finance.expense.decide",
+    "metrics.run",
+    "metrics.read",
+    "summary.read",
+    "digest.read",
+    "digest.make",
 )
+
+
+class StepUpAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Keep equal to access.PRIVILEGED.
+    action: Literal["loop.release", "stock.adjustment.decide", "finance.expense.decide"]
+    object_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,199}$")]
 
 
 def create_identity_app(
@@ -61,12 +131,12 @@ def create_identity_app(
         docs_url=None,
         redoc_url=None,
     )
-    access = Access(
-        engine,
-        settings.issuer,
-        settings.bindings,
-        FixedRoles() if policy is None else policy,
-    )
+    if policy is None and settings.relationships is not None:
+        policy = RelationshipPolicy(settings.relationships)
+    elif policy is None:
+        policy = FixedRoles()
+    model = policy.model if isinstance(policy, RelationshipPolicy) else None
+    access = Access(engine, settings.issuer, settings.bindings, policy, model)
     provider = Provider(settings)
     sessions = Sessions()
     secure = not settings.local_demo
@@ -105,22 +175,75 @@ def create_identity_app(
     app.add_exception_handler(Refused, refused)
 
     def reader(request: Request) -> tuple[str, Binding]:
-        return selected(sessions.current(token(request)))
+        found = selected(sessions.current(token(request)))
+        # Whoever reads through this is recorded below.
+        request.state.reader = found[1]
+        return found
 
     def writer(request: Request) -> tuple[str, Binding]:
         return selected(authenticated_post(request))
 
-    app.include_router(session_router(access, reader, writer, LedgerStock()))
+    app.include_router(
+        session_router(access, reader, writer, LedgerStock(), blocks, faulty)
+    )
+    app.include_router(loop_router(access, writer))
+    app.include_router(reading_router(access, reader, writer))
+    app.include_router(outage_router(access, reader, writer))
+    app.include_router(availability_router(access, reader, writer))
+    app.include_router(conflict_router(access, reader, writer))
+    app.include_router(handover_router(access, reader, writer))
+    app.include_router(followup_router(access, reader, writer))
+    app.include_router(sync_router(access, reader, writer))
+    app.include_router(decision_router(access, reader, writer))
     app.include_router(issue_router(access, reader, writer))
+    app.include_router(count_router(access, reader, writer, settings.variance))
+    app.include_router(metric_router(access, reader, writer))
+    app.include_router(summary_router(access, reader))
+    app.include_router(digest_router(access, reader, writer))
+    app.include_router(comparison_router(access, reader, writer, settings.billing))
+    app.include_router(expense_router(access, reader, writer, settings.expenses))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:
         return error(422, "invalid_request")
 
+    async def record_reads(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Save the audit row first. Without it, `protect` answers with an error.
+
+        This is no middleware of its own. A second layer drops a command whose sender
+        hangs up right after sending it.
+        """
+
+        async def save(decision: reads.Decision) -> None:
+            binding = getattr(request.state, "reader", None)
+            if binding is None:
+                return
+            route = request.scope["route"]
+            await run_in_threadpool(
+                reads.record,
+                engine,
+                binding,
+                route.operation_id or route.name,
+                "/".join(map(str, request.path_params.values())),
+                decision,
+            )
+
+        try:
+            response = await call_next(request)
+        except PermissionError:
+            await save("denied")
+            raise
+        decision = reads.judge(response.status_code)
+        if decision is not None:
+            await save(decision)
+        return response
+
     @app.middleware("http")
     async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:
         try:
-            response = await call_next(request)
+            response = await record_reads(request, call_next)
         except InvalidLogin:
             response = error(401, "login_required")
         except PermissionError:
@@ -141,12 +264,55 @@ def create_identity_app(
         set_cookie(response, challenge, pending)
         return response
 
+    @app.post("/api/v1/auth/step-up")
+    def step_up(request: Request, ask: StepUpAsk) -> dict[str, str]:
+        """Start a second-factor login for one action. The session stays as it is."""
+        session = authenticated_post(request)
+        subject, binding = selected(session)
+        if settings.step_up is None:
+            raise Refused(403, "step_up_unavailable")
+        access.read(subject, binding, ask.action)
+        challenge = Challenge()
+        location = provider.begin(challenge, settings.step_up.acr)
+        sessions.step_up(
+            token(request),
+            StepUpRequest(challenge, session, ask.action, ask.object_ref),
+        )
+        return {"location": location}
+
+    def approve(request: Request, started: StepUpRequest, code: str) -> dict[str, str]:
+        identity = provider.finish(started.challenge, code)
+        # The person may have switched or locked while the provider answered.
+        session = sessions.current(token(request))
+        if session is not started.session or settings.step_up is None:
+            raise InvalidLogin
+        subject, binding = selected(session)
+        at = identity.authenticated_at
+        if (
+            identity.subject != subject
+            or identity.acr != settings.step_up.acr
+            or at is None
+            # The provider's clock may be a little behind.
+            or at < started.challenge.started - 30
+        ):
+            raise Refused(403, "step_up_required")
+        access.read(subject, binding, started.action)
+        evidence = Evidence(identity.acr, datetime.fromtimestamp(at, UTC))
+        with scoped_transaction(engine, binding.scope) as conn:
+            proof = issue_proof(
+                conn, binding.scope, started.action, started.object_ref, evidence
+            )
+        expires = proof.expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return {"proof_id": str(proof.proof_id), "expires_at": expires}
+
     @app.get("/callback")
     def callback(
         request: Request, response: Response, code: str, state: str
     ) -> dict[str, str]:
-        challenge = sessions.consume(token(request), state)
-        identity = provider.finish(challenge, code)
+        started = sessions.consume(token(request), state)
+        if isinstance(started, StepUpRequest):
+            return approve(request, started, code)
+        identity = provider.finish(started, code)
         access.contexts(identity.subject)
         session = Session(identity)
         set_cookie(response, session, sessions.issue(session, token(request)))
@@ -177,6 +343,8 @@ def create_identity_app(
         sessions.current(token(request))
         return {
             "account_id": session.identity.subject,
+            # What an owner of a task is named by. The account is the provider's name.
+            "person_id": str(binding.scope.principal_id) if binding else None,
             "expires_at": session.expires,
             "context": binding.selection if binding else None,
             "actions": actions,

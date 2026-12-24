@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar, DefaultCookiePolicy
@@ -200,9 +201,62 @@ def main() -> None:
         issue_checks = (ROOT / "tests/components/issue/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        count_checks = (ROOT / "tests/components/counts/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        comparison_checks = (
+            ROOT / "tests/components/comparison/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        metric_checks = (
+            ROOT / "tests/components/metrics/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         issue_upgrade = (ROOT / "tests/components/issue/verify_upgrade.py").read_text(
             encoding="utf-8"
         )
+        summary_checks = (
+            ROOT / "tests/components/summary/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        grant_checks = (ROOT / "tests/components/grants/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        hold_checks = (ROOT / "tests/components/hold/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        reading_checks = (
+            ROOT / "tests/components/readings/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        stock_checks = (
+            ROOT / "tests/components/availability/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        claim_checks = (
+            ROOT / "tests/components/conflicts/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        shift_checks = (
+            ROOT / "tests/components/handover/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        replay_checks = (ROOT / "tests/components/sync/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        decision_checks = (
+            ROOT / "tests/components/decisions/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        expense_checks = (
+            ROOT / "tests/components/expenses/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        followup_checks = (
+            ROOT / "tests/components/followup/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        digest_checks = (ROOT / "tests/components/digest/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        stock_replay = (ROOT / "tools/replay/stock.py").read_text(encoding="utf-8")
+        reconcile_checks = (
+            ROOT / "tests/components/reconcile/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        recompute_checks = (
+            ROOT / "tests/components/recompute/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -231,6 +285,46 @@ unnamed_waste = {{"__name__": "issue_upgrade"}}
 exec(compile({issue_upgrade!r}, "issue_upgrade.py", "exec"), unnamed_waste)
 issue = {{"__name__": "issue_check"}}
 exec(compile({issue_checks!r}, "issue_postgres.py", "exec"), issue)
+counts = {{"__name__": "counts_check"}}
+exec(compile({count_checks!r}, "counts_postgres.py", "exec"), counts)
+comparison = {{"__name__": "comparison_check"}}
+exec(compile({comparison_checks!r}, "comparison_postgres.py", "exec"), comparison)
+grants = {{"__name__": "grants_check"}}
+exec(compile({grant_checks!r}, "grants_postgres.py", "exec"), grants)
+hold = {{"__name__": "hold_check"}}
+exec(compile({hold_checks!r}, "hold_postgres.py", "exec"), hold)
+readings = {{"__name__": "reading_check"}}
+exec(compile({reading_checks!r}, "reading_postgres.py", "exec"), readings)
+stock = {{"__name__": "stock_check"}}
+exec(compile({stock_checks!r}, "stock_postgres.py", "exec"), stock)
+claims = {{"__name__": "claim_check"}}
+exec(compile({claim_checks!r}, "claim_postgres.py", "exec"), claims)
+shifts = {{"__name__": "shift_check"}}
+exec(compile({shift_checks!r}, "shift_postgres.py", "exec"), shifts)
+replay = {{"__name__": "replay_check"}}
+exec(compile({replay_checks!r}, "replay_postgres.py", "exec"), replay)
+decisions = {{"__name__": "decision_check"}}
+exec(compile({decision_checks!r}, "decision_postgres.py", "exec"), decisions)
+double = types.ModuleType("tests.doubles.receiver")
+sys.modules[double.__name__] = double
+exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
+expenses = {{"__name__": "expense_check"}}
+exec(compile({expense_checks!r}, "expense_postgres.py", "exec"), expenses)
+followup = {{"__name__": "followup_check"}}
+exec(compile({followup_checks!r}, "followup_postgres.py", "exec"), followup)
+digests = {{"__name__": "digest_check"}}
+exec(compile({digest_checks!r}, "digest_postgres.py", "exec"), digests)
+history = types.ModuleType("tools.replay.stock")
+sys.modules[history.__name__] = history
+exec(compile({stock_replay!r}, "stock_replay.py", "exec"), history.__dict__)
+reconcile = {{"__name__": "reconcile_check"}}
+exec(compile({reconcile_checks!r}, "reconcile_postgres.py", "exec"), reconcile)
+recompute = {{"__name__": "recompute_check"}}
+exec(compile({recompute_checks!r}, "recompute_postgres.py", "exec"), recompute)
+summary = {{"__name__": "summary_check"}}
+exec(compile({summary_checks!r}, "summary_postgres.py", "exec"), summary)
+metrics = {{"__name__": "metric_check"}}
+exec(compile({metric_checks!r}, "metric_postgres.py", "exec"), metrics)
 source = make_url(os.environ["DATABASE_URL"])
 assert source.host == "postgres" and source.database == "di_care"
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
@@ -310,10 +404,264 @@ else:
 with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0010"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='serial_use'::regclass").scalar_one()
+def ledger():
+    with admin.connect() as conn:
+        return conn.exec_driver_sql("SELECT count(*), sum(qty_signed) FROM stock_movement").one()
+moved = ledger()
+command.upgrade(cfg, "0011")
+command.downgrade(cfg, "0010")
+command.upgrade(cfg, "0011")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+counts["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0010")
+except Exception as error:
+    assert "Counts exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased accepted counts")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0011"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='count_snapshot'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0012")
+command.downgrade(cfg, "0011")
+command.upgrade(cfg, "0012")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+comparison["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0011")
+except Exception as error:
+    assert "Comparisons exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased billing comparisons")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0012"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='comparison_case'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0013")
+command.downgrade(cfg, "0012")
+command.upgrade(cfg, "0013")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=4, max_overflow=0)
+metrics["verify"](admin, runtime)
+runtime.dispose()
+assert ledger() == moved
+try:
+    command.downgrade(cfg, "0012")
+except Exception as error:
+    assert "Metric runs exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased metric runs")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0013"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='metric_run'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0014")
+command.downgrade(cfg, "0013")
+command.upgrade(cfg, "0014")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+grants["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0013")
+except Exception as error:
+    assert "Cover was revoked or proofs exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased ended cover")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='step_up_proof'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0015")
+command.downgrade(cfg, "0014")
+command.upgrade(cfg, "0015")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+hold["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0014")
+except Exception as error:
+    assert "Holds exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased holds")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0015"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='loop_hold'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0016")
+command.downgrade(cfg, "0015")
+command.upgrade(cfg, "0016")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+readings["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0015")
+except Exception as error:
+    assert "Readings exist, or faults" in str(error), error
+else:
+    raise AssertionError("Downgrade erased readings and releases")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0016"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='release_evidence'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0017")
+command.downgrade(cfg, "0016")
+command.upgrade(cfg, "0017")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+stock["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0016")
+except Exception as error:
+    assert "Stock was reserved, held or moved" in str(error), error
+else:
+    raise AssertionError("Downgrade erased reservations, holds and transfers")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0017"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='transfer_leg'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0018")
+command.downgrade(cfg, "0017")
+command.upgrade(cfg, "0018")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+claims["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0017")
+except Exception as error:
+    assert "Competing claims exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased contested evidence")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0018"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='serial_claim'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0019")
+command.downgrade(cfg, "0018")
+command.upgrade(cfg, "0019")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+shifts["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0018")
+except Exception as error:
+    assert "Shift checks exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased shift checks and handover tasks")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0019"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='handover_task'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0020")
+command.downgrade(cfg, "0019")
+command.upgrade(cfg, "0020")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+replay["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0019")
+except Exception as error:
+    assert "Device records exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased device records")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0020"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='sync_result'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0021")
+command.downgrade(cfg, "0020")
+command.upgrade(cfg, "0021")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# A summary asks which differences were still open, so it needs their decisions.
+summary["verify"](admin, runtime)
+decisions["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0020")
+except Exception as error:
+    assert "Stock decisions exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased stock decisions")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0021"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='adjustment'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0022")
+command.downgrade(cfg, "0021")
+command.upgrade(cfg, "0022")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+expenses["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0021")
+except Exception as error:
+    assert "Expenses exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased expenses")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0022"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='expense'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0023")
+command.downgrade(cfg, "0022")
+command.upgrade(cfg, "0023")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+followup["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0022")
+except Exception as error:
+    assert "Incidents exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased incidents")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0023"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='incident'::regclass").scalar_one()
+moved = ledger()
+command.upgrade(cfg, "0025")
+command.downgrade(cfg, "0023")
+command.upgrade(cfg, "0025")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+digests["verify"](admin, runtime)
+reconcile["verify"](admin, runtime)
+recompute["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0023")
+except Exception as error:
+    assert "Digests exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased digests")
+with admin.begin() as conn:
+    conn.exec_driver_sql("INSERT INTO read_audit (operator_id, site_id, actor_id, operation, object_ref, decision) SELECT operator_id, site_id, principal_id, 'listDigests', '', 'allowed' FROM assignment LIMIT 1")
+try:
+    command.downgrade(cfg, "0024")
+except Exception as error:
+    assert "Read audit exists" in str(error), error
+else:
+    raise AssertionError("Downgrade erased the read audit")
+with admin.connect() as conn:
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0025"
+    assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='digest_revision'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
-print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses and migration rollback on PostgreSQL.")
+print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts, billing comparisons, weekly metrics and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
         # Restore the finished journey elsewhere and compare every business row.
@@ -344,9 +692,51 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         session_http = (ROOT / "tests/components/sessions/verify_http.py").read_text(
             encoding="utf-8"
         )
+        hold_http = (ROOT / "tests/components/hold/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        stock_http = (ROOT / "tests/components/availability/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        claim_http = (ROOT / "tests/components/conflicts/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        shift_http = (ROOT / "tests/components/handover/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        replay_http = (ROOT / "tests/components/sync/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        decision_http = (ROOT / "tests/components/decisions/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        expense_http = (ROOT / "tests/components/expenses/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        followup_http = (ROOT / "tests/components/followup/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        read_http = (ROOT / "tests/components/reads/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        digest_http = (ROOT / "tests/components/digest/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         issue_http = (ROOT / "tests/components/issue/verify_http.py").read_text(
             encoding="utf-8"
         )
+        count_http = (ROOT / "tests/components/counts/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        summary_http = (ROOT / "tests/components/summary/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        metric_http = (ROOT / "tests/components/metrics/verify_http.py").read_text(
+            encoding="utf-8"
+        )
+        comparison_http = (
+            ROOT / "tests/components/comparison/verify_http.py"
+        ).read_text(encoding="utf-8")
         compose(
             "exec",
             "-T",
@@ -358,11 +748,87 @@ identity = {{"__name__": "identity_http"}}
 exec(compile({http_checks!r}, "identity_http.py", "exec"), identity)
 sessions = {{"__name__": "sessions_http"}}
 exec(compile({session_http!r}, "sessions_http.py", "exec"), sessions)
+holds = {{"__name__": "hold_http"}}
+exec(compile({hold_http!r}, "hold_http.py", "exec"), holds)
+stock = {{"__name__": "stock_http"}}
+exec(compile({stock_http!r}, "stock_http.py", "exec"), stock)
+claims = {{"__name__": "claim_http"}}
+exec(compile({claim_http!r}, "claim_http.py", "exec"), claims)
+shifts = {{"__name__": "shift_http"}}
+exec(compile({shift_http!r}, "shift_http.py", "exec"), shifts)
+replay = {{"__name__": "replay_http"}}
+exec(compile({replay_http!r}, "replay_http.py", "exec"), replay)
+decisions = {{"__name__": "decision_http"}}
+exec(compile({decision_http!r}, "decision_http.py", "exec"), decisions)
 issue = {{"__name__": "issue_http"}}
 exec(compile({issue_http!r}, "issue_http.py", "exec"), issue)
-sessions["main"](identity["login"], "scope_roster", issue["exercise"])
+counts = {{"__name__": "counts_http"}}
+exec(compile({count_http!r}, "counts_http.py", "exec"), counts)
+summary = {{"__name__": "summary_http"}}
+exec(compile({summary_http!r}, "summary_http.py", "exec"), summary)
+metrics = {{"__name__": "metric_http"}}
+exec(compile({metric_http!r}, "metric_http.py", "exec"), metrics)
+comparison = {{"__name__": "comparison_http"}}
+exec(compile({comparison_http!r}, "comparison_http.py", "exec"), comparison)
+expenses = {{"__name__": "expense_http"}}
+exec(compile({expense_http!r}, "expense_http.py", "exec"), expenses)
+followup = {{"__name__": "followup_http"}}
+exec(compile({followup_http!r}, "followup_http.py", "exec"), followup)
+digests = {{"__name__": "digest_http"}}
+exec(compile({digest_http!r}, "digest_http.py", "exec"), digests)
+reads = {{"__name__": "read_http"}}
+exec(compile({read_http!r}, "read_http.py", "exec"), reads)
+sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], expenses["exercise"], managed=(metrics["exercise"], summary["exercise"], followup["exercise"], digests["exercise"], reads["exercise"]))
 """,
         )
+        # Work one whole shift on a database that no other proof has touched.
+        journey = (("identity", "identity/verify_http"), ("sessions", "sessions/verify_http"),
+                   ("seed", "journey/seed"), ("totals", "journey/totals"),
+                   ("journey", "journey/verify_http"))  # fmt: skip
+        script = ""
+        for name, file in journey:
+            code = (ROOT / f"tests/components/{file}.py").read_text(encoding="utf-8")
+            script += f'{name} = {{"__name__": "{name}_shift"}}\n'
+            script += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
+        script += """journey["main"](
+            identity["login"], sessions["serve"], seed, totals["verify"])"""
+        compose("exec", "-T", "api", "python", "-", input_text=script)
+        script = ""
+        for name, code in (
+            ("identity", http_checks),
+            ("seeds", identity),
+            (
+                "grants",
+                (ROOT / "tests/components/grants/verify_http.py").read_text(
+                    encoding="utf-8"
+                ),
+            ),
+            (
+                "journey",
+                (ROOT / "tests/components/journey/seed.py").read_text(encoding="utf-8"),
+            ),
+            (
+                "races",
+                (ROOT / "tests/components/races/verify_http.py").read_text(
+                    encoding="utf-8"
+                ),
+            ),
+            (
+                "expenses",
+                (
+                    ROOT / "tests/components/expense-integration/verify_http.py"
+                ).read_text(encoding="utf-8"),
+            ),
+        ):
+            script += f'{name} = {{"__name__": "{name}_grants"}}\n'
+            script += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
+        script += (
+            "def more(*services):\n"
+            '    races["main"](grants, identity, seeds, journey, *services)\n'
+            '    expenses["main"](grants, identity, seeds, *services)\n'
+            'grants["main"](identity, seeds, more)'
+        )
+        compose("exec", "-T", "api", "python", "-", input_text=script)
         for _ in range(2):
             # Seeding must not recreate the healthy API or change its published port.
             compose("run", "--no-deps", "--build", "--rm", "seed")
@@ -395,10 +861,38 @@ else:
     raise AssertionError("worker readiness did not degrade")
 """,
         )
+        compose(
+            "exec",
+            "-T",
+            "api",
+            "python",
+            "-",
+            input_text="""from uuid import UUID
+
+from app.identity.access import Binding, PolicyUnavailable
+from app.identity.relationships import RelationshipPolicy, Relationships
+from app.identity.scope import Scope
+
+policy = RelationshipPolicy(
+    Relationships(url="http://openfga:8080", store="S", model="M")
+)
+scope = Scope(*(UUID(int=i) for i in range(1, 6)))
+try:
+    policy.allows(Binding(subject="s", role="capture", scope=scope), "site.read")
+except PolicyUnavailable:
+    pass
+else:
+    raise AssertionError("A stopped relationship service allowed access")
+""",
+        )
         compose("start", "openfga")
         wait_for_readiness(api, 200)
         compose("exec", "-T", "api", "python", "-", input_text=verification)
         print("Verified dependency outage and recovery for the Compose stack.")
+        # Last, because it stops this stack. Every earlier proof left its rows here.
+        from tools.ci.services import recovery
+
+        recovery.verify(project, "scope_roster")
     finally:
         compose(
             "--profile",
@@ -412,4 +906,11 @@ else:
 
 
 if __name__ == "__main__":
-    main()
+    # The device drill has its own database and mostly waits for a lease to end.
+    drill = subprocess.Popen((sys.executable, "-m", "tools.ci.services.device"))
+    try:
+        main()
+    finally:
+        failed = drill.wait() != 0
+    if failed:
+        raise SystemExit("The device drill failed")

@@ -1,0 +1,91 @@
+"""HTTP routes for devices and what they recorded offline."""
+
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+
+from app.identity.access import Access
+from app.sessions.routes import ERRORS, Caller, IdempotencyKey
+from app.sync import service
+from app.sync.contracts import (
+    DeviceRequest,
+    DeviceResult,
+    Quarantine,
+    RevokeRequest,
+    SyncRequest,
+    SyncResult,
+)
+
+EARLIER: dict[int | str, dict[str, Any]] = {
+    200: {"model": DeviceResult, "description": "Earlier result"}
+}
+
+
+def sync_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
+    router = APIRouter(prefix="/api/v1", tags=["sync"], responses=ERRORS)
+
+    # Authenticate again after the work, as the session routes do.
+
+    @router.post(
+        "/devices/{device_id}/enrol",
+        operation_id="enrolDevice",
+        response_model=DeviceResult,
+        status_code=201,
+        responses=EARLIER,
+    )
+    def enrol(
+        request: Request,
+        response: Response,
+        device_id: UUID,
+        body: DeviceRequest,
+        key: IdempotencyKey,
+    ) -> DeviceResult:
+        subject, binding = writer(request)
+        done = service.enrol_device(access, subject, binding, key, device_id, body)
+        writer(request)
+        response.status_code = 201 if done.created else 200
+        return done.result
+
+    @router.post(
+        "/devices/{device_id}/revoke",
+        operation_id="revokeDevice",
+        response_model=DeviceResult,
+        status_code=201,
+        responses=EARLIER,
+    )
+    def revoke(
+        request: Request,
+        response: Response,
+        device_id: UUID,
+        body: RevokeRequest,
+        key: IdempotencyKey,
+    ) -> DeviceResult:
+        subject, binding = writer(request)
+        done = service.revoke_device(access, subject, binding, key, device_id, body)
+        writer(request)
+        response.status_code = 201 if done.created else 200
+        return done.result
+
+    @router.post(
+        "/devices/{device_id}/sync",
+        operation_id="syncDevice",
+        response_model=SyncResult,
+    )
+    def sync(request: Request, device_id: UUID, body: SyncRequest) -> SyncResult:
+        subject, binding = writer(request)
+        done = service.sync(access, subject, binding, device_id, body)
+        writer(request)
+        return done
+
+    @router.get(
+        "/sync/quarantine", operation_id="readQuarantine", response_model=Quarantine
+    )
+    def quarantine(request: Request, response: Response) -> Quarantine:
+        subject, binding = reader(request)
+        kept = service.read_quarantine(access, subject, binding)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return kept
+
+    return router

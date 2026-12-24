@@ -9,12 +9,42 @@ from typing import Any
 from fastapi import FastAPI, Request
 from sqlalchemy import create_engine
 
+from app.centre.handover.contracts import CONTRACT_VERSION as HANDOVER_VERSION
+from app.centre.handover.routes import handover_router
+from app.centre.outages.contracts import CONTRACT_VERSION as OUTAGES_VERSION
+from app.centre.outages.routes import outage_router
+from app.centre.readings.contracts import CONTRACT_VERSION as READINGS_VERSION
+from app.centre.readings.routes import reading_router
+from app.centre.writer.contracts import CONTRACT_VERSION as LOOPS_VERSION
+from app.centre.writer.routes import loop_router
+from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
+from app.finance.comparison.routes import comparison_router
+from app.finance.expenses.contracts import CONTRACT_VERSION as EXPENSES_VERSION
+from app.finance.expenses.routes import expense_router
+from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
+from app.followup.routes import followup_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.reporting.digest.contracts import CONTRACT_VERSION as DIGEST_VERSION
+from app.reporting.digest.routes import digest_router
+from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
+from app.reporting.metrics.routes import metric_router
+from app.reporting.summary.contracts import CONTRACT_VERSION as SUMMARY_VERSION
+from app.reporting.summary.routes import summary_router
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
+from app.stock.availability.contracts import CONTRACT_VERSION as AVAILABILITY_VERSION
+from app.stock.availability.routes import availability_router
+from app.stock.conflicts.contracts import CONTRACT_VERSION as CONFLICTS_VERSION
+from app.stock.conflicts.routes import conflict_router
+from app.stock.counts.contracts import CONTRACT_VERSION as COUNTS_VERSION
+from app.stock.counts.routes import count_router
+from app.stock.decisions.contracts import CONTRACT_VERSION as DECISIONS_VERSION
+from app.stock.decisions.routes import decision_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
+from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
+from app.sync.routes import sync_router
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
@@ -35,7 +65,22 @@ def session_document() -> dict[str, Any]:
     described = FastAPI()
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
     described.include_router(session_router(access, unavailable, unavailable))
+    described.include_router(loop_router(access, unavailable))
+    described.include_router(reading_router(access, unavailable, unavailable))
+    described.include_router(outage_router(access, unavailable, unavailable))
+    described.include_router(availability_router(access, unavailable, unavailable))
+    described.include_router(conflict_router(access, unavailable, unavailable))
+    described.include_router(handover_router(access, unavailable, unavailable))
+    described.include_router(sync_router(access, unavailable, unavailable))
+    described.include_router(decision_router(access, unavailable, unavailable))
+    described.include_router(expense_router(access, unavailable, unavailable))
+    described.include_router(followup_router(access, unavailable, unavailable))
+    described.include_router(digest_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
+    described.include_router(count_router(access, unavailable, unavailable))
+    described.include_router(metric_router(access, unavailable, unavailable))
+    described.include_router(summary_router(access, unavailable))
+    described.include_router(comparison_router(access, unavailable, unavailable))
     return described.openapi()
 
 
@@ -44,7 +89,25 @@ def document() -> dict[str, Any]:
     sessions = session_document()
     doc["paths"] = {**doc["paths"], **sessions["paths"]}
     doc["x-planned-operations"] = []
-    doc["x-contract-versions"] = {"sessions": SESSIONS_VERSION, "stock": STOCK_VERSION}
+    doc["x-contract-versions"] = {
+        "sessions": SESSIONS_VERSION,
+        "loops": LOOPS_VERSION,
+        "readings": READINGS_VERSION,
+        "outages": OUTAGES_VERSION,
+        "availability": AVAILABILITY_VERSION,
+        "conflicts": CONFLICTS_VERSION,
+        "handover": HANDOVER_VERSION,
+        "sync": SYNC_VERSION,
+        "decisions": DECISIONS_VERSION,
+        "expenses": EXPENSES_VERSION,
+        "followup": FOLLOWUP_VERSION,
+        "digests": DIGEST_VERSION,
+        "stock": STOCK_VERSION,
+        "counts": COUNTS_VERSION,
+        "billing": BILLING_VERSION,
+        "metrics": METRICS_VERSION,
+        "summaries": SUMMARY_VERSION,
+    }
     schemas = {**doc["components"]["schemas"], **sessions["components"]["schemas"]}
     schemas["EventEnvelope"] = load_schema("events")
     schemas["TenantScope"] = schemas["EventEnvelope"]["properties"]["scope"]
@@ -77,8 +140,9 @@ def document() -> dict[str, Any]:
 def ts_type(schema: dict[str, Any]) -> str:
     if "$ref" in schema:
         return str(schema["$ref"]).rsplit("/", 1)[-1]
-    if "anyOf" in schema:
-        return " | ".join(ts_type(option) for option in schema["anyOf"])
+    for choice in ("anyOf", "oneOf"):
+        if choice in schema:
+            return " | ".join(ts_type(option) for option in schema[choice])
     if "const" in schema:
         return json.dumps(schema["const"])
     if "enum" in schema:
@@ -136,15 +200,21 @@ def ts_operation(path: str, method: str, operation: dict[str, Any]) -> list[str]
             else:
                 query.append(name)
         fields.append(f"{field}{optional}: {kind};")
-    result = ts_type(
-        json_schema(operation["responses"]["201" if method == "post" else "200"])
-    )
+    success = operation["responses"][
+        "201" if "201" in operation["responses"] else "200"
+    ]
+    binary = "application/json" not in success["content"]
+    result = "Blob" if binary else ts_type(json_schema(success))
     url = f"`{target}`"
     if query:
         pairs = ", ".join(f"{name}: input.{name}" for name in query)
         url += f" + queryString({{ {pairs} }})"
     if method == "get":
-        call = f"apiGet<{result}>({url}, input.signal)"
+        call = (
+            f"apiBlob({url}, input.signal)"
+            if binary
+            else f"apiGet<{result}>({url}, input.signal)"
+        )
     else:
         fields.append("csrf: string;")
         content = operation["requestBody"]["content"]
@@ -199,7 +269,7 @@ def outputs() -> dict[Path, str]:
             '  const known = typeof detail === "object" && detail !== null && "code" in detail;',
             "  return new ApiFailure(response.status, known ? (detail as ApiError) : null);",
             "}",
-            "function queryString(values: Record<string, string | number | null | undefined>): string {",
+            "function queryString(values: Record<string, string | number | boolean | null | undefined>): string {",
             "  const query = new URLSearchParams();",
             "  for (const [name, value] of Object.entries(values)) if (value !== undefined && value !== null) query.set(name, String(value));",
             "  return `?${query}`;",
@@ -207,6 +277,10 @@ def outputs() -> dict[Path, str]:
             "export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {",
             '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.json() as Promise<T>;",
+            "}",
+            "async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {",
+            '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
+            "  if (!response.ok) throw await failure(response); return response.blob();",
             "}",
             'export async function apiPost<T>(path: string, csrf: string, body?: string, contentType = "application/json", signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {',
             '  const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { ...headers, "x-csrf-token": csrf, "content-type": contentType }, body, signal, cache: "no-store" });',

@@ -91,8 +91,21 @@ def refused(code: str, call: Callable[[], object]) -> Refused:
     raise AssertionError(f"Expected {code}")
 
 
+def site_day(admin: Engine) -> date:
+    """Today at the site. The UTC date is behind it for part of every day."""
+    with admin.connect() as conn:
+        day: date = conn.execute(
+            text(
+                "SELECT timezone(timezone, now())::date FROM site"
+                " WHERE operator_id=:o AND id=:s"
+            ),
+            {"o": PRIMARY.operator_id, "s": SITE},
+        ).scalar_one()
+    return day
+
+
 def seed(admin: Engine, runtime: Engine) -> None:
-    today = datetime.now(UTC).date()
+    today = site_day(admin)
     with admin.begin() as conn:
         conn.exec_driver_sql("""
             GRANT SELECT, INSERT ON public.serial_use, public.actual_component,
@@ -513,7 +526,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
         return lot, label, lambda: undelivered(f"N{n}", opened(lot, DIALYZER))
 
-    today = datetime.now(UTC).date()
+    today = site_day(admin)
     one, label, waste = single(1)
     waste()
     assert label() == "not_on_hand"
@@ -650,9 +663,18 @@ def contend(
 
 def database_rules(runtime: Engine, session: SessionView, used: UUID) -> None:
     """The database refuses what the service would never send."""
+    with scoped_transaction(runtime, PRIMARY) as conn:
+        # Its date is the site's, as for every command.
+        started: UUID = conn.execute(
+            text(
+                "SELECT event_id FROM session_event"
+                " WHERE session_id=:s AND kind='started'"
+            ),
+            {"s": session.session_id},
+        ).scalar_one()
     base = dict(
         operator=PRIMARY.operator_id, site=SITE, entity=X, actor=PRIMARY.principal_id,
-        session=session.session_id, event=PRIMARY.assignment_id, used=used,
+        session=session.session_id, event=started, used=used,
         patient=session.patient_id, stranger=UUID(int=1), dz=LOTS["dz"], tb=LOTS["tb"],
     )  # fmt: skip
     insert_use = """INSERT INTO serial_use (operator_id,site_id,entity_id,session_id,serial_id,

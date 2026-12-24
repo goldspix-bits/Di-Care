@@ -38,14 +38,29 @@ class Authorizer(Protocol):
     def allows(self, binding: Binding, action: str) -> bool: ...
 
 
-class FixedRoles:
-    def permits(self, role: str, action: str) -> bool:
-        return role == "capture" and action in {
+# Billing staff see amounts and references, never the chairside actions.
+_ROLES = {
+    "capture": frozenset(
+        {
             "context.select",
-            "site.read",
-            "station.read",
             "events.read",
             "events.submit",
+            "fault.open",
+            "fault.read",
+            "fault.return",
+            "device.sync",
+            "followup.read",
+            "followup.record",
+            "followup.resolve",
+            "handover.close",
+            "handover.close_clinical",
+            "job.run",
+            "handover.read",
+            "handover.record",
+            "loop.contact",
+            "loop.hold",
+            "loop.read",
+            "reading.record",
             "roster.commit",
             "roster.preview",
             "roster.read",
@@ -54,8 +69,108 @@ class FixedRoles:
             "session.record_use",
             "session.start",
             "session.terminate",
+            "site.read",
+            "station.read",
+            "stock.adjustment.read",
+            "stock.adjustment.request",
+            "stock.count",
+            "stock.hold",
             "stock.read",
+            "stock.reserve",
+            "stock.transfer",
+            "variance.read",
         }
+    ),
+    "billing": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "finance.compare",
+            "finance.expense.export",
+            "finance.expense.read",
+            "finance.expense.request",
+            "finance.invoice.import",
+            "finance.rate.read",
+            "finance.review.read",
+            "job.run",
+            "site.read",
+        }
+    ),
+    # Decides on a loop. Records nothing, so that evidence stays independent.
+    "release": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "fault.read",
+            "fault.return",
+            "loop.read",
+            "loop.release",
+            "site.read",
+            "station.read",
+        }
+    ),
+    # Decides on corrections of the stock. Neither counts nor asks for them.
+    "checker": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "site.read",
+            "stock.adjustment.decide",
+            "stock.adjustment.read",
+            "stock.read",
+            "variance.read",
+        }
+    ),
+    # Decides on expenses. Neither enters nor exports them.
+    "approver": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "finance.expense.decide",
+            "finance.expense.read",
+            "site.read",
+        }
+    ),
+    "manager": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "device.enrol",
+            "device.revoke",
+            "sync.read",
+            "job.run",
+            # A clinical follow-up stays with the care team.
+            "followup.read",
+            "followup.record",
+            "handover.close",
+            "handover.read",
+            "handover.record",
+            "digest.make",
+            "digest.read",
+            "metrics.read",
+            "metrics.run",
+            "site.read",
+            "summary.read",
+            "variance.read",
+        }
+    ),
+}
+
+
+# Actions that also need a fresh second factor.
+PRIVILEGED = frozenset(
+    {"finance.expense.decide", "loop.release", "stock.adjustment.decide"}
+)
+
+
+class FixedRoles:
+    def permits(self, role: str, action: str) -> bool:
+        return action in _ROLES.get(role, frozenset())
 
     def allows(self, binding: Binding, action: str) -> bool:
         return self.permits(binding.role, action)
@@ -67,12 +182,20 @@ class Access:
     issuer: str
     bindings: tuple[Binding, ...]
     policy: Authorizer
+    # Set with a relationship service: the model each assignment must be synced to.
+    policy_model: str | None = None
 
     def read(self, subject: str, binding: Binding, action: str) -> str:
         if binding.subject != subject or binding not in self.bindings:
             raise PermissionError
+        # Ask first, so that no database connection waits for the service.
+        if self.policy.allows(binding, action) is not True:
+            raise PermissionError
         with scoped_transaction(self.engine, binding.scope) as conn:
-            if self.policy.allows(binding, action) is not True:
+            if self.policy_model is not None and not conn.scalar(
+                text("SELECT public.policy_synced(:model, :role)"),
+                {"model": self.policy_model, "role": binding.role},
+            ):
                 raise PermissionError
             # RLS rechecks the selected assignment on this statement. Never
             # resolve identity from a subject, role or principal in a request.

@@ -17,7 +17,7 @@ from uuid import UUID, uuid5
 
 from sqlalchemy import Connection, text
 
-from app.centre.guard.service import Start, StartDenied, start_within
+from app.centre.guard.service import Start, StartDenied, StationOut, start_within
 from app.events.service import (
     Command,
     CommandConflict,
@@ -171,6 +171,8 @@ def run_command(
         receipt = submit(access, subject, binding, command, apply)
     except CommandConflict as exc:
         raise Refused(409, "command_conflict") from exc
+    except StationOut as exc:
+        raise Refused(409, "station_out_of_service") from exc
     except StartDenied as exc:
         raise Refused(
             409,
@@ -423,10 +425,11 @@ _ADD_EVENT = text("""
 """)
 _ADD_DISPOSITION = text("""
     INSERT INTO public.service_disposition
-        (operator_id, site_id, entity_id, session_id, revision, ownership, status,
-         review_reasons, actor_id)
+        (operator_id, site_id, entity_id, session_id, revision, ownership, rate_revision,
+         status, review_reasons, actor_id)
     SELECT :operator, :site, CAST(:entity AS uuid), CAST(:session AS uuid),
-           coalesce(max(revision), 0) + 1, CAST(:ownership AS text), 'review',
+           coalesce(max(revision), 0) + 1, CAST(:ownership AS text),
+           CAST(:rate AS uuid), CAST(:status AS text),
            CAST(:reasons AS text[]), CAST(:actor AS uuid)
     FROM public.service_disposition WHERE session_id = :session
 """)
@@ -473,9 +476,10 @@ def add_disposition(
     scope: Scope,
     session_id: UUID,
     ownership: ServiceDisposition | None,
+    rate_revision: UUID | None = None,
 ) -> None:
     """Append the next revision. The caller holds the session lock."""
-    reasons = ["missing_rate"]
+    reasons = [] if rate_revision else ["missing_rate"]
     if ownership is None:
         reasons.insert(0, "missing_scan")
     conn.execute(
@@ -484,6 +488,8 @@ def add_disposition(
             **_params(scope),
             session=session_id,
             ownership=ownership.value if ownership else None,
+            rate=rate_revision,
+            status="review" if reasons else "confirmed",
             reasons=reasons,
         ),
     )

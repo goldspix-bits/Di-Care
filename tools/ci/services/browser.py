@@ -1,5 +1,6 @@
 """Run the synthetic identity journey in a disposable Compose namespace."""
 
+import json
 import os
 import secrets
 import shutil
@@ -8,35 +9,112 @@ import tempfile
 import time
 from pathlib import Path
 
+from tools.ci.services.witness import checklist
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
-# The runtime login's grants, as listed in the sessions and stock issue READMEs.
-RUNTIME_GRANTS = """
-    GRANT SELECT, INSERT ON external_booking, care_session, session_event,
-        service_disposition, command_receipt TO scope_reader;
-    GRANT INSERT ON event_audit, event_outbox TO scope_reader;
-    GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO scope_reader;
-    GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO scope_reader;
-    GRANT SELECT ON stock_lot, stock_item, kit_recipe, recipe_component,
-        service_rate TO scope_reader;
-    GRANT SELECT, INSERT ON serial_use, actual_component, stock_movement TO scope_reader;
-    GRANT SELECT, UPDATE (state, version) ON serial_unit TO scope_reader;
-"""
-# One synthetic station with a current release in every active scope.
-RELEASED_STATION = """
-    INSERT INTO centre_loop (operator_id, site_id, entity_id, loop_id, version, status,
-        policy_id, released_at, release_until, confirmed_version, confirmed_at, confirmed_until)
-    SELECT DISTINCT operator_id, site_id, entity_id,
-        '00000000-0000-0000-0000-000000000386'::uuid, 1, 'released',
-        '00000000-0000-0000-0000-000000000387'::uuid, now(), now() + interval '1 hour',
-        1, now(), now() + interval '1 hour'
-    FROM assignment;
-    INSERT INTO centre_station (operator_id, site_id, entity_id, station_id, loop_id)
-    SELECT operator_id, site_id, entity_id,
-        '00000000-0000-0000-0000-000000000385'::uuid, loop_id
-    FROM centre_loop;
-"""
+# Serve the synthetic shift from a new database, which only this process prepares.
+SERVER = '''
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE browser_journey")
+url = source.set(database="browser_journey")
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+from alembic import command
+from alembic.config import Config
+command.upgrade(Config("alembic.ini"), "head")
+password = secrets.token_hex(24)
+admin = create_engine(url)
+day = shift["seed"](admin, "browser_app", "browser_store", password)
+# The meter and the approved policy of the loop. The site's owner enters both.
+METER = "00000000-0000-0000-0000-000000000990"
+with admin.begin() as conn:
+    owner = (shift["A"], shift["SITE"], shift["X"])
+    conn.exec_driver_sql(
+        """INSERT INTO asset_meter VALUES (%s,%s,%s,DEFAULT,%s,%s,'loop',%s,'tds','ppm',1,
+           false)""", (*owner, METER, shift["LOOP"], shift["LOOP"]))
+    conn.exec_driver_sql("INSERT INTO loop_policy VALUES (%s,%s,%s,DEFAULT,%s,%s,1,60)",
+                         (*owner, shift["POLICY"], shift["LOOP"]))
+    conn.exec_driver_sql(
+        "INSERT INTO loop_check VALUES (%s,%s,%s,DEFAULT,%s,1,'tds','ppm',50,30)",
+        (*owner, shift["LOOP"]))
+bindings = [
+    dict(subject=person, role="capture",
+         scope={**selection, "principal_id": person, "assignment_id": grant})
+    for selection, person, grant in (
+        (PRIMARY, AVERY, GRANT), (SITE_ONLY, AVERY, SITE_GRANT), (SECOND, BLAIR, GRANT))
+]
+bindings.append(dict(subject=BLAIR, role="billing",
+    scope={**PRIMARY, "principal_id": BLAIR, "assignment_id": str(shift["COVER"])}))
+stock = goods["StockDrill"](admin, "browser_app", "browser_store", password, shift, day)
+runtime = create_engine(url.set(username="browser_app", password=password))
+follow = missed["FollowDrill"](admin, "browser_app", shift, day)
+weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", password, shift)
+bindings += stock.bindings() + follow.bindings() + weekly.bindings()
+billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
+                setting="centre", contract="SYN-26", package="HD",
+                service="HD-" + ownership, invoice_due_days=7)
+           for ownership in ("FIRST", "REPEAT", "BYO")]
+Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
+    origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
+    bindings=bindings, billing=billing, step_up=dict(acr="mfa"))))
+os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
+os.environ["IDENTITY_DATABASE_URL"] = url.set(
+    username="browser_app", password=password).render_as_string(hide_password=False)
+release = drill["Drill"](admin, runtime, "browser_app", shift, day, METER)
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
+class Control(BaseHTTPRequestHandler):
+    """What the screens cannot do: change the loop, and read the final rows."""
+    def reply(self, status, body):
+        self.send_response(status)
+        self.end_headers()
+        self.wfile.write(body.encode())
+    def do_GET(self):
+        self.reply(200, json.dumps(dict(day=str(day), roster=shift["roster"](day).decode(), meter=METER)))
+    def do_POST(self):
+        try:
+            if self.path in ("/verify", "/verify-billing"):
+                check = "verify_care" if self.path == "/verify" else "verify_correction"
+                totals[check](admin, day)
+                self.reply(200, "Database totals match")
+                return
+            if self.path in ("/digest/prepare", "/digest/end_role"):
+                step = self.path.removeprefix("/digest/")
+                self.reply(200, json.dumps(getattr(weekly, step)()))
+                return
+            if self.path in ("/follow/prepare", "/follow/verify"):
+                step = self.path.removeprefix("/follow/")
+                self.reply(200, json.dumps(getattr(follow, step)()))
+                return
+            if self.path in ("/stock/prepare", "/stock/verify"):
+                step = self.path.removeprefix("/stock/")
+                self.reply(200, json.dumps(getattr(stock, step)()))
+                return
+            if self.path.startswith("/drill/"):
+                step = self.path.removeprefix("/drill/")
+                assert step in ("prepare", "high_reading", "release", "silence_writer",
+                                "evidence")
+                self.reply(200, json.dumps(getattr(release, step)()))
+                return
+            status = self.path.removeprefix("/loop/")
+            assert status in ("held", "released")
+            with admin.begin() as conn:
+                changed = conn.exec_driver_sql(
+                    "UPDATE centre_loop SET version=version+1, status=%s,"
+                    " confirmed_version=version+1, confirmed_at=now()", (status,))
+                assert changed.rowcount == 1
+            self.reply(200, status)
+        except Exception as error:
+            self.reply(500, repr(error))
+
+Thread(target=HTTPServer(("127.0.0.1", 8767), Control).serve_forever, daemon=True).start()
+from app.main import app
+uvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)
+'''
 
 
 def main() -> None:
@@ -62,21 +140,39 @@ def main() -> None:
         run("docker", "build", "-f", "web/Dockerfile", "-t", project, ".")
         run("npm.cmd" if os.name == "nt" else "npm", "run", "build", "--prefix", "web")
         run(*compose, "up", "--build", "--wait", "--wait-timeout", "180")
-        identity = (ROOT / "tools/ci/services/identity.py").read_text(encoding="utf-8")
-        run(*compose, "exec", "-T", "api", "python", "-", "upgrade", input=identity)
         api = run(*compose, "ps", "-q", "api", capture_output=True).stdout.strip()
         assert api
         source = (ROOT / "tests/components/identity/verify_http.py").read_text(
             encoding="utf-8"
         )
         source = source[: source.index("def main() -> None:")]
-        source += (
-            """\nsource = make_url(os.environ["DATABASE_URL"])\nurl = source.set(database="scope_upgrade")\nos.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)\nfrom alembic import command\nfrom alembic.config import Config\ncommand.upgrade(Config("alembic.ini"), "0010")\nadmin = create_engine(url)\npassword = secrets.token_hex(24)\nwith admin.begin() as conn:\n    conn.exec_driver_sql("""
-            + repr(RUNTIME_GRANTS)
-            + """)\n    conn.exec_driver_sql("""
-            + repr(RELEASED_STATION)
-            + """)\n    conn.exec_driver_sql("UPDATE principal SET issuer=%s", (ISSUER,))\n    conn.exec_driver_sql(f"CREATE ROLE scope_http LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}' IN ROLE scope_reader")\nbindings = [dict(subject=person, role="capture", scope={**selection, "principal_id": person, "assignment_id": grant}) for selection, person, grant in ((PRIMARY, AVERY, GRANT), (SITE_ONLY, AVERY, SITE_GRANT), (SECOND, BLAIR, GRANT))]\nPath("/tmp/browser-identity.json").write_text(json.dumps(dict(origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True, bindings=bindings)))\nos.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"\nos.environ["IDENTITY_DATABASE_URL"] = url.set(username="scope_http", password=password).render_as_string(hide_password=False)\nfrom app.main import app\nuvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)\n"""
+        seed = (ROOT / "tests/components/journey/seed.py").read_text(encoding="utf-8")
+        drill = (ROOT / "tests/components/release-drill/drill.py").read_text(
+            encoding="utf-8"
         )
+        missed = (ROOT / "tests/components/followup-ui/follow_drill.py").read_text(
+            encoding="utf-8"
+        )
+        report = (ROOT / "tests/components/digest-ui/digest_drill.py").read_text(
+            encoding="utf-8"
+        )
+        goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
+            encoding="utf-8"
+        )
+        totals = (ROOT / "tests/components/journey/totals.py").read_text(
+            encoding="utf-8"
+        )
+        for name, code in (
+            ("shift", seed),
+            ("totals", totals),
+            ("drill", drill),
+            ("goods", goods),
+            ("missed", missed),
+            ("report", report),
+        ):
+            source += f'{name} = {{"__name__": "{name}"}}\n'
+            source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
+        source += SERVER
         with tempfile.TemporaryDirectory(prefix="di-browser-") as folder:
             script = Path(folder) / "server.py"
             script.write_text(source, encoding="utf-8")
@@ -122,9 +218,16 @@ def main() -> None:
             else:
                 run("docker", "exec", api, "cat", "/tmp/browser-server.log")
                 raise RuntimeError("Synthetic browser server did not become ready")
-            shutil.copy(
-                ROOT / "tools/ci/browser-test.mjs", Path(folder) / "browser-test.mjs"
-            )
+            for name in (
+                "browser-test.mjs",
+                "browser-open.mjs",
+                "browser-shift.mjs",
+                "browser-release.mjs",
+                "browser-stock.mjs",
+                "browser-follow.mjs",
+                "browser-digest.mjs",
+            ):
+                shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
                 ROOT / "web/node_modules/playwright",
                 Path(folder) / "node_modules/playwright",
@@ -133,22 +236,47 @@ def main() -> None:
                 ROOT / "web/node_modules/playwright-core",
                 Path(folder) / "node_modules/playwright-core",
             )
-            run(
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "container:" + api,
-                "-v",
-                str(folder) + ":/browser",
-                "-w",
-                "/browser",
-                "mcr.microsoft.com/playwright:v1.57.0-noble",
-                "node",
-                "/browser/browser-test.mjs",
+            try:
+                run(
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--network",
+                    "container:" + api,
+                    "-v",
+                    str(folder) + ":/browser",
+                    "-w",
+                    "/browser",
+                    "mcr.microsoft.com/playwright:v1.57.0-noble",
+                    "sh",
+                    "-c",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-follow.mjs && node browser-digest.mjs",
+                )
+            except subprocess.CalledProcessError:
+                # The reason is often on the server's side.
+                run("docker", "exec", api, "tail", "-60", "/tmp/browser-server.log")
+                raise
+            revision = run("git", "rev-parse", "HEAD", capture_output=True).stdout
+            evidence = json.loads(
+                (Path(folder) / "release-evidence.json").read_text(encoding="utf-8")
             )
+            signed_later = checklist(evidence, revision.strip())
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
+                Path(screenshot).with_name("release-witness.md").write_text(
+                    signed_later, encoding="utf-8"
+                )
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
+                for name in (
+                    "shift-scan.png",
+                    "shift-roster.png",
+                    "shift-billing.png",
+                    "shift-centre.png",
+                    "stock.png",
+                    "follow-up.png",
+                    "report-tablet.png",
+                    "report-desktop.png",
+                ):
+                    shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:
         subprocess.run(
             ["docker", "rm", "-f", web_container],
