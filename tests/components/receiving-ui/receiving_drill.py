@@ -1,6 +1,6 @@
 """One new item and one labelled delivery, for the browser suite.
 
-Avery works in the warehouse of a third entity. Blair gives care there and only
+Avery works in the warehouse of an entity of its own. Blair gives care there and only
 scans. The rows are checked afterwards without the application.
 """
 
@@ -9,7 +9,7 @@ from uuid import UUID
 
 from sqlalchemy import Engine
 
-STORE_Z = UUID(int=7)
+STORE_Z = UUID(int=21)
 GRANTS = """
     GRANT SELECT, INSERT ON stock_item, unit_conversion, goods_receipt, receipt_line,
         stock_lot, lot_receipt, serial_unit TO {role}
@@ -42,7 +42,7 @@ class ReceivingDrill:
         with self.admin.begin() as conn:
             run = conn.exec_driver_sql
             run(GRANTS.format(role=self.role))
-            run("INSERT INTO billing_entity VALUES (%s,%s,'third')", (operator, entity))
+            run("INSERT INTO billing_entity VALUES (%s,%s,'arrivals')", (operator, entity))
             run("INSERT INTO site_entity VALUES (%s,%s,%s)", self.place)
             for person, _, relation, grant in self.people:
                 run(
