@@ -27,16 +27,17 @@ Reason = Literal[
     "missing_amount",
     "missing_currency",
 ]
-Note = Literal["booking_date"]
+Note = Literal["booking_date", "dialyzer_replaced"]
 
 
 @dataclass(frozen=True)
 class Delivered:
-    """`day` is the site date on which care started."""
+    """`day` is the site date on which care started. `ownership` is the first dialyzer's."""
 
     care: Care
     day: date | None
     ownership: str | None
+    replaced: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,8 @@ def compare(
     if session.care == "open" or session.day is None:
         return Outcome("unavailable", ("not_finished",), (), None)
     notes: tuple[Note, ...] = ("booking_date",) if booked != session.day else ()
+    if session.replaced:
+        notes += ("dialyzer_replaced",)
     due = session.day + timedelta(days=expected.due_days) if expected else None
     different: list[Reason] = []
     missing: list[Reason] = []

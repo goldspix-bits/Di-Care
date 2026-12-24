@@ -5,6 +5,7 @@ outbox entry commit together or not at all.
 """
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -17,12 +18,15 @@ from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused, State, require_time
 from app.sessions.service import add_disposition, load_session, run_command, to_receipt
 from app.stock.issue.contracts import (
+    Kit,
     KitList,
     KitRecipe,
     LotList,
     LotView,
     Movement,
     PlannedComponent,
+    Replacement,
+    ReplacementRequest,
     SerialView,
     UsedComponent,
     UseRequest,
@@ -70,6 +74,21 @@ _ADD_USE = text("""
             :capture, :verification, :actor, :event, :actor)
     RETURNING id
 """)
+# Only a replacement needs the newer columns.
+_ADD_REPLACEMENT = text("""
+    INSERT INTO public.serial_use
+        (operator_id, site_id, entity_id, session_id, serial_id, use_no, patient_ref,
+         capture, verification_kind, verified_by, event_id, actor_id, replaces,
+         replaced_reason)
+    VALUES (:operator, :site, :entity, :session, :serial, :use_no, :patient,
+            :capture, :verification, :actor, :event, :actor, :replaces, :reason)
+    RETURNING id
+""")
+_LAST_USE = text("""
+    SELECT u.id, u.serial_id, o.occurred_at FROM public.serial_use u
+    JOIN public.observation o ON (o.operator_id, o.event_id) = (u.operator_id, u.event_id)
+    WHERE u.session_id = :session ORDER BY u.created_at DESC LIMIT 1
+""")
 _ADD_COMPONENT = text("""
     INSERT INTO public.actual_component
         (operator_id, site_id, entity_id, id, use_id, line, lot_id, qty,
@@ -79,13 +98,46 @@ _ADD_COMPONENT = text("""
 """)
 
 
+def _checked_kit(
+    conn: Connection, kit: Kit | None, lots: dict[UUID, Any], day: date
+) -> list[Component]:
+    if kit is None:
+        return []
+    planned = set(
+        conn.scalars(
+            text("""SELECT item_id FROM public.recipe_component
+                WHERE recipe_id = :recipe"""),
+            {"recipe": kit.recipe_id},
+        )
+    )
+    if not planned:
+        raise Refused(422, "unknown_recipe", ("kit.recipe_id",))
+    components = [
+        Component(
+            line.line_id,
+            line.lot_id,
+            Decimal(line.quantity),
+            line.substituted_for,
+            line.substitution_reason,
+        )
+        for line in kit.components
+    ]
+    check_kit(
+        components,
+        {id: Lot(lot.item_id, lot.expiry, lot.labelled) for id, lot in lots.items()},
+        planned,
+        day,
+    )
+    return components
+
+
 def apply_use(
     conn: Connection,
     scope: Scope,
     key: UUID,
     session_id: UUID,
     version: int | None,
-    request: UseRequest,
+    request: UseRequest | ReplacementRequest,
 ) -> None:
     """Accept one use on the caller's transaction, or refuse before any write.
 
@@ -105,17 +157,26 @@ def apply_use(
     require_time(request.occurred_at, facts.now, facts.started_at)
     if facts.ended_at is not None and request.occurred_at > facts.ended_at:
         raise Refused(422, "after_session_end", ("occurred_at",))
-    if facts.recorded:
+    last = None
+    if isinstance(request, ReplacementRequest):
+        last = conn.execute(_LAST_USE, {"session": session_id}).one_or_none()
+        if last is None:
+            raise Refused(409, "use_not_recorded", retry="after_refresh")
+        if request.occurred_at < last.occurred_at:
+            raise Refused(422, "before_recorded_use", ("occurred_at",))
+    elif facts.recorded:
         raise Refused(409, "use_already_recorded", retry="after_refresh")
-    lock_lots(conn, scope, [line.lot_id for line in request.kit.components])
+    opened = request.kit.components if request.kit else ()
+    lock_lots(conn, scope, [line.lot_id for line in opened])
     found = lock_serial(conn, request.serial)
     if found is None:
         raise Refused(422, "unknown_serial", ("serial",))
     row, history = found
+    if last is not None and row.id == last.serial_id:
+        raise Refused(409, "same_dialyzer", ("serial",))
     lots = read_lots(
         conn,
-        [line.lot_id for line in request.kit.components]
-        + ([row.lot_id] if row.lot_id else []),
+        [line.lot_id for line in opened] + ([row.lot_id] if row.lot_id else []),
     )
     ownership = check_unit(
         Unit(
@@ -133,31 +194,7 @@ def apply_use(
         day=facts.day,
         byo_checked=request.byo_check is not None,
     )
-    planned = set(
-        conn.scalars(
-            text("""SELECT item_id FROM public.recipe_component
-                WHERE recipe_id = :recipe"""),
-            {"recipe": request.kit.recipe_id},
-        )
-    )
-    if not planned:
-        raise Refused(422, "unknown_recipe", ("kit.recipe_id",))
-    components = [
-        Component(
-            line.line_id,
-            line.lot_id,
-            Decimal(line.quantity),
-            line.substituted_for,
-            line.substitution_reason,
-        )
-        for line in request.kit.components
-    ]
-    check_kit(
-        components,
-        {id: Lot(lot.item_id, lot.expiry, lot.labelled) for id, lot in lots.items()},
-        planned,
-        facts.day,
-    )
+    components = _checked_kit(conn, request.kit, lots, facts.day)
     base = dict(
         operator=scope.operator_id,
         site=scope.site_id,
@@ -165,10 +202,15 @@ def apply_use(
         actor=scope.principal_id,
     )
     use_no = history.uses + 1
+    replaced = (
+        {"replaces": last.id, "reason": request.reason}
+        if last is not None and isinstance(request, ReplacementRequest)
+        else {}
+    )
     try:
         with conn.begin_nested():
             use_id = conn.scalar(
-                _ADD_USE,
+                _ADD_USE if last is None else _ADD_REPLACEMENT,
                 dict(
                     **base,
                     session=session_id,
@@ -178,6 +220,7 @@ def apply_use(
                     capture=request.capture,
                     verification="byo_visual" if row.owner == "BYO" else "operator_lot",
                     event=key,
+                    **replaced,
                 ),
             )
     except DBAPIError as exc:
@@ -186,29 +229,30 @@ def apply_use(
             raise Refused(409, "reuse_not_approved", ("serial",)) from exc
         raise
     set_serial_state(conn, row, "EXHAUSTED" if use_no == row.max_uses else "AVAILABLE")
-    conn.execute(
-        _ADD_COMPONENT,
-        [
-            dict(
-                **base,
-                id=line.line_id,
-                use=use_id,
-                line=number,
-                lot=line.lot_id,
-                quantity=line.quantity,
-                planned=line.substituted_for,
-                reason=line.substitution_reason,
-            )
-            for number, line in enumerate(components, 1)
-        ],
-    )
+    if components:
+        conn.execute(
+            _ADD_COMPONENT,
+            [
+                dict(
+                    **base,
+                    id=line.line_id,
+                    use=use_id,
+                    line=number,
+                    lot=line.lot_id,
+                    quantity=line.quantity,
+                    planned=line.substituted_for,
+                    reason=line.substitution_reason,
+                )
+                for number, line in enumerate(components, 1)
+            ],
+        )
     movements: list[tuple[str, UUID, Decimal, UUID, UUID | None]] = [
         ("use", line.lot_id, line.quantity, line.line_id, None) for line in components
     ]
     if row.owner == "OPERATOR" and use_no == 1:
         movements.insert(0, ("issue", row.lot_id, Decimal(1), use_id, row.id))
     post(conn, scope, session_id, key, movements)
-    if state is not State.STARTED:
+    if state is not State.STARTED and last is None:
         # The session ended before its scan arrived.
         add_disposition(conn, scope, session_id, ownership)
 
@@ -251,25 +295,57 @@ def record_use(
     )
 
 
+def replace_dialyzer(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    session_id: UUID,
+    version: int,
+    request: ReplacementRequest,
+) -> Recorded:
+    """Record the next dialyzer of a session. The one before stays on record."""
+    access.read(subject, binding, "session.record_use")
+    scope = binding.scope
+    receipt, created = run_command(
+        access, subject, binding, key, "session.dialyzer_replaced", request.occurred_at,
+        {
+            "session_id": str(session_id),
+            "version": version,
+            **request.model_dump(mode="json", exclude={"occurred_at"}),
+        },
+        lambda conn: apply_use(conn, scope, key, session_id, version, request),
+    )  # fmt: skip
+    with scoped_transaction(access.engine, scope) as conn:
+        use = load_use(conn, session_id)
+        session = load_session(conn, session_id, access.patients)
+    assert use is not None
+    return Recorded(
+        UseResult(receipt=to_receipt(receipt), use=use, session=session), created
+    )
+
+
 def _number(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
 def load_use(conn: Connection, session_id: UUID) -> UseView | None:
-    row = conn.execute(
+    rows = conn.execute(
         text("""SELECT u.id, u.session_id, u.serial_id, s.serial, s.owner, u.use_no,
-                   s.max_uses, u.capture, u.verification_kind, o.occurred_at, u.created_at
+                   s.max_uses, u.capture, u.verification_kind, o.occurred_at, u.created_at,
+                   o.payload->>'reason' AS reason
             FROM public.serial_use u
             JOIN public.serial_unit s
               ON (s.operator_id, s.site_id, s.entity_key, s.id)
                  = (u.operator_id, u.site_id, u.entity_key, u.serial_id)
             JOIN public.observation o
               ON (o.operator_id, o.event_id) = (u.operator_id, u.event_id)
-            WHERE u.session_id = :session"""),
+            WHERE u.session_id = :session ORDER BY u.created_at"""),
         {"session": session_id},
-    ).one_or_none()
-    if row is None:
+    ).all()
+    if not rows:
         return None
+    row, *later = rows
     components = conn.execute(
         text("""SELECT c.id AS line_id, c.lot_id, l.lot_code, i.id AS item_id,
                    i.code AS item_code, i.base_unit, c.qty, c.substituted_for,
@@ -279,12 +355,15 @@ def load_use(conn: Connection, session_id: UUID) -> UseView | None:
                  = (c.operator_id, c.site_id, c.entity_key, c.lot_id)
             JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
                  = (l.operator_id, l.site_id, l.entity_key, l.item_id)
-            WHERE c.use_id = :use ORDER BY c.line"""),
-        {"use": row.id},
+            JOIN public.serial_use u ON (u.operator_id, u.site_id, u.entity_key, u.id)
+                 = (c.operator_id, c.site_id, c.entity_key, c.use_id)
+            WHERE u.session_id = :session ORDER BY u.created_at, c.line"""),
+        {"session": session_id},
     )
     movements = conn.execute(
         text("""SELECT kind, lot_id, qty_signed FROM public.stock_movement
-            WHERE session_id = :session AND kind IN ('issue', 'use') ORDER BY line"""),
+            WHERE session_id = :session AND kind IN ('issue', 'use')
+            ORDER BY created_at, line"""),
         {"session": session_id},
     )
     return UseView(
@@ -309,6 +388,18 @@ def load_use(conn: Connection, session_id: UUID) -> UseView | None:
         movements=tuple(
             Movement(kind=m.kind, lot_id=m.lot_id, quantity=_number(m.qty_signed))
             for m in movements
+        ),
+        replacements=tuple(
+            Replacement(
+                serial=other.serial,
+                use_no=other.use_no,
+                max_uses=other.max_uses,
+                ownership=ownership_of(other.owner, other.use_no),
+                capture=other.capture,
+                reason=other.reason,
+                occurred_at=other.occurred_at,
+            )
+            for other in later
         ),
     )
 

@@ -391,6 +391,7 @@ def _check_patient_keys(conn: Connection, access: Access) -> None:
               ON (s.operator_id, s.batch_id) = (b.operator_id, b.id)
             JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
                  = (s.operator_id, s.batch_id, s.line)
+            WHERE r.payload->>'patient_ref' IS NOT NULL
             ORDER BY b.received_at DESC, s.id LIMIT 1""")
     ).one_or_none()
     if last is None:

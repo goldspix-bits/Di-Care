@@ -125,16 +125,18 @@ class LedgerStock:
                 JOIN public.serial_unit s
                   ON (s.operator_id, s.site_id, s.entity_key, s.id)
                      = (u.operator_id, u.site_id, u.entity_key, u.serial_id)
-                WHERE u.session_id = :session"""),
+                WHERE u.session_id = :session
+                ORDER BY u.created_at LIMIT 1"""),
             {"session": session_id},
         ).one_or_none()
+        # The first one decides. Billing is told when it was replaced.
         return None if row is None else ownership_of(row.owner, row.use_no)
 
     def used_at(
         self, conn: Connection, scope: Scope, session_id: UUID
     ) -> datetime | None:
         return conn.execute(
-            text("""SELECT o.occurred_at FROM public.serial_use u
+            text("""SELECT max(o.occurred_at) FROM public.serial_use u
                 JOIN public.observation o
                   ON (o.operator_id, o.event_id) = (u.operator_id, u.event_id)
                 WHERE u.session_id = :session"""),

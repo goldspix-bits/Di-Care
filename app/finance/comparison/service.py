@@ -246,7 +246,9 @@ def _base(scope: Scope, event: UUID) -> dict[str, object]:
 _FACTS = text("""
     SELECT s.id, s.state, r.payload AS booking, d.ownership, d.rate_revision AS disposed_rate,
            (SELECT timezone(w.timezone, b.observed_at)::date FROM public.session_event b
-            WHERE b.session_id = s.id AND b.kind = 'started') AS delivered_on
+            WHERE b.session_id = s.id AND b.kind = 'started') AS delivered_on,
+           (SELECT count(*) > 1 FROM public.serial_use u
+            WHERE u.session_id = s.id) AS replaced
     FROM public.care_session s
     JOIN public.site w ON (w.operator_id, w.id) = (s.operator_id, s.site_id)
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
@@ -337,7 +339,12 @@ def _compare_one(
         # The approved rate is for another kind of service. Do not guess.
         price = None
     outcome = compare(
-        Delivered(care, row.delivered_on if delivered else None, row.ownership),
+        Delivered(
+            care,
+            row.delivered_on if delivered else None,
+            row.ownership,
+            row.replaced,
+        ),
         date.fromisoformat(row.booking["service_date"]),
         None
         if term is None

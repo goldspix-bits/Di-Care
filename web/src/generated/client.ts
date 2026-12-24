@@ -885,6 +885,25 @@ export type ReleaseTest = {
   label_readable: boolean;
   evidence_ref: string;
 };
+export type Replacement = {
+  serial: string;
+  use_no: number;
+  max_uses: number;
+  ownership: ServiceDisposition;
+  capture: "barcode" | "manual";
+  reason: string;
+  occurred_at: string;
+};
+export type ReplacementRequest = {
+  occurred_at: string;
+  serial: string;
+  serial_version: number;
+  capture: "barcode" | "manual";
+  capture_reason?: string | null;
+  byo_check?: ByoCheck | null;
+  reason: string;
+  kit?: Kit | null;
+};
 export type ReserveRequest = {
   reserved_at: string;
   lot_id: string;
@@ -970,7 +989,7 @@ export type Review = {
     | "missing_amount"
     | "missing_currency"
   >;
-  notes: Array<"booking_date">;
+  notes: Array<"booking_date" | "dialyzer_replaced">;
   due_on: string | null;
   expected_code: string | null;
   expected_amount_minor: number | null;
@@ -1242,6 +1261,7 @@ export type UseView = {
   recorded_at: string;
   components: Array<UsedComponent>;
   movements: Array<Movement>;
+  replacements?: Array<Replacement>;
 };
 export type UsedComponent = {
   line_id: string;
@@ -2272,6 +2292,23 @@ export function finishSession(input: {
 }): Promise<SessionResult> {
   return apiPost<SessionResult>(
     `/api/v1/sessions/${encodeURIComponent(input.session_id)}/finish`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
+  );
+}
+export function replaceDialyzer(input: {
+  session_id: string;
+  key: string;
+  version: number;
+  csrf: string;
+  body: ReplacementRequest;
+  signal?: AbortSignal;
+}): Promise<UseResult> {
+  return apiPost<UseResult>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/replacements`,
     input.csrf,
     JSON.stringify(input.body),
     "application/json",
