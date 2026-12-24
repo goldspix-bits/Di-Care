@@ -1,7 +1,8 @@
 // Count the first stock, have it returned once and signed with the real second factor,
 // then put it into stock. The rows are checked in tests/components/opening-ui.
 import assert from "node:assert/strict";
-import { control, open, run, secondFactor } from "./browser-open.mjs";
+import { control, open, run } from "./browser-open.mjs";
+import { confirmAsAvery } from "./browser-factor.mjs";
 
 await run(async () => {
   const { entity } = JSON.parse(await control("/opening/prepare"));
@@ -40,7 +41,7 @@ await run(async () => {
       lead.page.waitForEvent("popup"),
       lead.at(verdict).click(),
     ]);
-    await secondFactor(popup);
+    await confirmAsAvery(popup);
     await lead.at("saved", "counts").waitFor();
   };
   await decide("return", "Labels are missing");

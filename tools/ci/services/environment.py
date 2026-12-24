@@ -228,6 +228,9 @@ def main() -> None:
         stock_checks = (
             ROOT / "tests/components/availability/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        evidence_checks = (
+            ROOT / "tests/components/readings/verify_evidence.py"
+        ).read_text(encoding="utf-8")
         audit_checks = (ROOT / "tests/components/audit/verify_postgres.py").read_text(
             encoding="utf-8"
         )
@@ -321,6 +324,8 @@ readings = {{"__name__": "reading_check"}}
 exec(compile({reading_checks!r}, "reading_postgres.py", "exec"), readings)
 stock = {{"__name__": "stock_check"}}
 exec(compile({stock_checks!r}, "stock_postgres.py", "exec"), stock)
+evidence = {{"__name__": "evidence_check"}}
+exec(compile({evidence_checks!r}, "evidence_postgres.py", "exec"), evidence)
 audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
 people = {{"__name__": "people_check"}}
@@ -517,6 +522,9 @@ with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0014"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='step_up_proof'::regclass").scalar_one()
 moved = ledger()
+# The application asks this since 0027. Before that, nothing answers.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE FUNCTION public.loop_checks_current(uuid, uuid, text, uuid) RETURNS boolean LANGUAGE sql AS 'SELECT true'")
 command.upgrade(cfg, "0015")
 command.downgrade(cfg, "0014")
 command.upgrade(cfg, "0015")
@@ -704,15 +712,21 @@ command.downgrade(cfg, "0025")
 command.upgrade(cfg, "0026")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 audits["verify"](admin, runtime)
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.loop_checks_current(uuid, uuid, text, uuid)")
+command.upgrade(cfg, "0027")
+command.downgrade(cfg, "0026")
+command.upgrade(cfg, "0027")
+evidence["verify"](admin, runtime)
 runtime.dispose()
 command.upgrade(cfg, "0028")
-command.downgrade(cfg, "0026")
+command.downgrade(cfg, "0027")
 command.upgrade(cfg, "0028")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 people["verify"](admin, runtime)
 runtime.dispose()
 try:
-    command.downgrade(cfg, "0026")
+    command.downgrade(cfg, "0027")
 except Exception as error:
     assert "Access was given or ended here" in str(error), error
 else:

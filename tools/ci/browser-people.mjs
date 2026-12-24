@@ -1,7 +1,8 @@
 // Give a newcomer access with the real second factor, then end it. The server reads
 // access from the database here. The rows are checked in tests/components/people-ui.
 import assert from "node:assert/strict";
-import { control, open, run, secondFactor } from "./browser-open.mjs";
+import { control, open, run } from "./browser-open.mjs";
+import { confirmAsAvery } from "./browser-factor.mjs";
 
 await run(async () => {
   const { entity, newcomer } = JSON.parse(await control("/people/prepare"));
@@ -38,7 +39,7 @@ await run(async () => {
     page.waitForEvent("popup"),
     at("approve", newcomer).click(),
   ]);
-  await secondFactor(popup);
+  await confirmAsAvery(popup);
   await at("saved", "requests").waitFor();
   await at("grant", `${newcomer}/capture/active`).waitFor();
   await page.screenshot({ path: "/browser/people.png", fullPage: true });

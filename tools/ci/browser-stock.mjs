@@ -1,7 +1,8 @@
 // Count a lot, ask for its correction and let somebody else approve it with the
 // real second factor. The rows are checked in tests/components/variance-ui.
 import assert from "node:assert/strict";
-import { control, open, run, secondFactor } from "./browser-open.mjs";
+import { control, open, run } from "./browser-open.mjs";
+import { confirmAsAvery } from "./browser-factor.mjs";
 
 await run(async () => {
   const { entity, lot } = JSON.parse(await control("/stock/prepare"));
@@ -60,7 +61,7 @@ await run(async () => {
   await checker.at("adjustment", "1/open").waitFor();
 
   const popup = await approve();
-  await secondFactor(popup);
+  await confirmAsAvery(popup);
   await checker.at("saved", "case").waitFor();
   await checker.at("adjustment", "1/posted").waitFor();
   await checker.at("case-count", "0/0").waitFor();

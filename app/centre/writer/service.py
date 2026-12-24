@@ -53,7 +53,11 @@ _BLOCKS = text("""
     UNION ALL
     SELECT loop_id, 'unknown' FROM public.writer_contact
     WHERE (lease_until > clock_timestamp()) IS NOT TRUE
+    UNION ALL
+    SELECT loop_id, 'stale' FROM public.centre_loop
+    WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
 """)
+_STRENGTH: dict[Readiness, int] = {"held": 3, "unknown": 2, "stale": 1, "released": 0}
 
 
 @dataclass(frozen=True)
@@ -65,10 +69,10 @@ class Held:
 
 
 def blocks(conn: Connection) -> dict[UUID, Readiness]:
-    """Loops in this scope that cannot start, with the stronger reason."""
+    """Loops in this scope that cannot start, with the strongest reason."""
     found: dict[UUID, Readiness] = {}
     for row in conn.execute(_BLOCKS):
-        if found.get(row.loop_id) != "held":
+        if _STRENGTH[row.state] > _STRENGTH[found.get(row.loop_id, "released")]:
             found[row.loop_id] = row.state
     return found
 

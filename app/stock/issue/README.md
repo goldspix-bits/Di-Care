@@ -63,3 +63,9 @@ Apply migration 0010. In addition to the grants for sessions, give the runtime l
 - From migration 0018, SELECT and INSERT on `serial_claim`, or every use fails. See `app/stock/conflicts/README.md`
 
 The upgrade posts one receipt movement for every lot receipt, and one waste movement for every supply already recorded as opened. It stops if such a supply came from a lot with serial labels, because the record cannot say which unit was opened. Later receipts post themselves. The downgrade refuses to run once a use exists or a unit was discarded. Repair forward, or restore a snapshot.
+
+## Replacing a dialyzer
+
+A dialyzer that clots or leaks during a session is replaced with `POST /sessions/{id}/replacements`. It needs a scan of the new unit, a reason, and only the supplies that were opened in addition. Every unit passes the same checks as the first one, counts one use and leaves stock once. The session keeps all of them in order.
+
+Billing compares the first dialyzer and shows a note that it was replaced. Weekly coverage counts the session only if every unit was scanned. The tablet records a replacement with a connection only.

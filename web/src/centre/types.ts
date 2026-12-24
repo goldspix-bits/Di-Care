@@ -8,6 +8,7 @@ import type {
   LoopView,
   ReadingRequest,
   ReadingResult,
+  ReleaseRequest,
   ReturnRequest,
   ShiftReadiness,
   StationView,
@@ -43,6 +44,16 @@ export type CentreOperations = {
     key: string;
     body: ReturnRequest;
   }) => Promise<unknown>;
+  releaseLoop: (input: {
+    loop_id: string;
+    version: number;
+    key: string;
+    body: ReleaseRequest;
+  }) => Promise<unknown>;
+  // Gives the proof of a fresh second factor, or fails.
+  confirm: (action: string, object_ref: string) => Promise<string>;
+  // True while this device has a reading that the server does not know.
+  readingsWait?: () => boolean;
   recordShiftCheck: (input: {
     service_date: string;
     shift_code: string;

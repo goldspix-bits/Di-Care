@@ -10,7 +10,7 @@ from app.centre.guard.service import Readiness
 from app.centre.writer.contracts import Unit
 from app.sessions.contracts import CommandReceipt, Model, Quantity, Reason
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 Review = Literal["wrong_unit", "counter_reset", "future"]
 
@@ -53,6 +53,15 @@ class Check(Model):
     review: Review | None
 
 
+class OnLoop(Model):
+    """A session that runs on this loop now."""
+
+    session_id: UUID
+    station_id: UUID
+    source_booking_id: str
+    patient_ref: str
+
+
 class LoopView(Model):
     """Everything a person needs to decide. The release checks it all again."""
 
@@ -63,6 +72,8 @@ class LoopView(Model):
     checked_at: datetime
     holds: tuple[OpenHold, ...]
     checks: tuple[Check, ...]
+    # Null for a caller who may not read sessions.
+    running: tuple[OnLoop, ...] | None = None
 
 
 class ReleaseRequest(Model):

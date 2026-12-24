@@ -5,7 +5,7 @@ Keeps readings of water loops, meters and machines, and lets an authorised perso
 | Route | Purpose |
 | --- | --- |
 | `POST /api/v1/readings` | Record a value as it was shown, with its unit and time |
-| `GET /api/v1/loops/{loop_id}` | State, open holds, and the last reading for each check of the policy |
+| `GET /api/v1/loops/{loop_id}` | State, open holds, the last reading for each check of the policy, and who runs on the loop |
 | `POST /api/v1/loops/{loop_id}/release` | Release the loop |
 | `POST /api/v1/assets/{asset_id}/outages` | Take an asset out of service, with an owner and a due time |
 | `POST /api/v1/outages/{fault_id}/return` | Return it |
@@ -21,7 +21,15 @@ A value is always kept as it was sent. `review` marks one that cannot be used:
 - `counter_reset`: a counter shows less than before.
 - `future`: more than two minutes ahead of the server.
 
-A usable reading above the maximum of the current policy holds its loop at once (`held`). A reading for review holds nothing, but it prevents a release until somebody reads again.
+A usable reading above the maximum of the current policy holds its loop at once (`held`). A reading for review holds nothing, but it stops new starts and a release until somebody reads again.
+
+## Starts
+
+A release alone is not enough for a start. If the site has a policy, the last reading received for each check of its newest revision must be usable, within the maximum and not older than `max_age_minutes`. Otherwise the start is refused with `release_stale`, and the loop shows as `stale`. The database checks this for every start. A new reading that is in order ends it without another release. A hold still needs a release.
+
+Migration 0027 adds this. It needs no new grant. Before the upgrade, take a reading for every check, because starts stop where one is missing or old.
+
+`running` lists the sessions on the loop, so that staff can go to these patients when it is held. It is null for a caller without `session.read`, such as the person who releases.
 
 ## Release
 
@@ -61,7 +69,7 @@ Grant SELECT on `asset_fault` together with the upgrade. Until then every start 
 The database owner adds the site's approved configuration:
 
 - `asset_meter`: each meter with its asset, loop, kind and unit
-- `loop_policy` and `loop_check`: a revision for each loop, with a maximum and age for every kind. Add both in one transaction. To change a policy, add the next revision. Earlier ones cannot be edited. A release that was given under the earlier revision lasts until it ends.
+- `loop_policy` and `loop_check`: a revision for each loop, with a maximum and age for every kind. Add both in one transaction. To change a policy, add the next revision. Earlier ones cannot be edited. A release that was given under the earlier revision stays, but from then on every start is judged by the new one.
 - An assignment with the relation `release` for each person who may decide
 
 With OpenFGA, create a new store with `python -m app.identity.sync --create-store`, because the model has a new relation. Put its identifiers in the settings and synchronise.

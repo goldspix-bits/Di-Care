@@ -1,7 +1,8 @@
 // Approve a new centre with the real second factor, choose it by its name, change how
 // it looks and take that back. The rows are checked in tests/components/places-ui.
 import assert from "node:assert/strict";
-import { control, open, run, secondFactor } from "./browser-open.mjs";
+import { control, open, run } from "./browser-open.mjs";
+import { confirmAsAvery } from "./browser-factor.mjs";
 
 await run(async () => {
   await control("/places/prepare");
@@ -22,7 +23,7 @@ await run(async () => {
     page.waitForEvent("popup"),
     at("place-approve", "South Centre").click(),
   ]);
-  await secondFactor(popup);
+  await confirmAsAvery(popup);
   await at("saved", "requests").waitFor();
 
   // The new centre can be chosen by its name at once.

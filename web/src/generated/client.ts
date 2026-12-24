@@ -610,6 +610,7 @@ export type LoopView = {
   checked_at: string;
   holds: Array<OpenHold>;
   checks: Array<Check>;
+  running?: Array<OnLoop> | null;
 };
 export type LotList = { lots: Array<LotView> };
 export type LotStock = {
@@ -665,6 +666,12 @@ export type Movement = {
   quantity: string;
 };
 export type NewSite = { code: string; region_code: string; timezone: string };
+export type OnLoop = {
+  session_id: string;
+  station_id: string;
+  source_booking_id: string;
+  patient_ref: string;
+};
 export type OpenHold = {
   hold_id: string;
   policy_version: string;

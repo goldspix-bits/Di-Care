@@ -1,7 +1,8 @@
 // Approve reuse with the real second factor, find a used dialyzer before the start, test
 // it and discard another one. The rows are checked in tests/components/reuse-ui.
 import assert from "node:assert/strict";
-import { control, open, run, secondFactor } from "./browser-open.mjs";
+import { control, open, run } from "./browser-open.mjs";
+import { confirmAsAvery } from "./browser-factor.mjs";
 
 await run(async () => {
   const { entity } = JSON.parse(await control("/reuse/prepare"));
@@ -26,7 +27,7 @@ await run(async () => {
     director.page.waitForEvent("popup"),
     director.at("approve").click(),
   ]);
-  await secondFactor(popup);
+  await confirmAsAvery(popup);
   await director.at("saved", "policies").waitFor();
   await director.at("policy", "DZ-REUSE/in_force").waitFor();
 

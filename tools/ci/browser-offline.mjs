@@ -117,7 +117,7 @@ try {
   assert.equal(kept.extractable, false);
   assert.equal(kept.rows.length, 1);
   assert.ok(!JSON.stringify(kept.rows).includes(drill.meter));
-  assert.equal(JSON.parse(await control("/offline/verify")).readings, 0);
+  assert.equal(JSON.parse(await control("/offline/verify")).readings, 1);
 
   // The browser dies. Another person signs in first, then the author.
   const session = await one.context.newCDPSession(one.page);
@@ -131,7 +131,7 @@ try {
   await one.signIn("blair");
   await one.says("ready");
   let server = JSON.parse(await control("/offline/verify"));
-  assert.deepEqual([server.readings, server.holds], [1, 1]);
+  assert.deepEqual([server.readings, server.holds], [2, 1]);
   assert.deepEqual(server.results, [["reading", "accepted", null]]);
   assert.equal((await stored(one.page)).rows.length, 0);
 
@@ -231,7 +231,7 @@ try {
   await desktop("kept", "reading/device_revoked").waitFor();
   await desk.screenshot({ path: "/browser/tablets.png", fullPage: true });
   server = JSON.parse(await control("/offline/verify"));
-  assert.equal(server.readings, 1);
+  assert.equal(server.readings, 2);
   assert.deepEqual(server.results.at(-1), ["reading", "quarantined", "device_revoked"]);
 } catch (error) {
   for (const context of contexts)

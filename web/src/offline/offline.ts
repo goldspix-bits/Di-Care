@@ -82,13 +82,21 @@ export async function readOrCopy<T>(
   }
 }
 
+/** True while this tablet has a reading that the server does not know, whoever took it. */
+export function readingsWait(): boolean {
+  const view = tablet?.view();
+  if (!view) return false;
+  return (
+    view.otherReadings > 0 ||
+    view.waiting.some((entry) => entry.body.kind === "reading")
+  );
+}
+
 /** A start may depend on a reading that only this tablet knows. */
 export async function sendReadingsFirst(): Promise<void> {
-  const unsent = () =>
-    tablet?.view().waiting.some((entry) => entry.body.kind === "reading");
-  if (!unsent()) return;
+  if (!readingsWait()) return;
   await tablet?.send(true);
-  if (unsent())
+  if (readingsWait())
     throw Object.assign(new Error("Unsent readings"), {
       status: 409,
       detail: { code: "readings_unsent" },

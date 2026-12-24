@@ -5,7 +5,7 @@ from pathlib import Path
 from alembic import op
 
 revision = "0028"
-down_revision = "0026"
+down_revision = "0027"
 
 FOLDER = Path(__file__).parents[1]
 NEW = ("access_request", "access_decision", "access_end")

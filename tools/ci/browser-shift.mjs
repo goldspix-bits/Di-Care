@@ -89,6 +89,22 @@ await run(async () => {
     await at("roster-start").click();
   };
 
+  // Nobody has read the meter, so the valid release is not enough.
+  const waterReading = async () => {
+    await page.getByRole("button", { name: "Centre", exact: true }).click();
+    await at("field-meter").fill(meter);
+    await at("field-value").fill("12");
+    await at("field-unit").fill("ppm");
+    await at("save-reading").click();
+    await page.locator('[data-start="allowed"]').waitFor();
+    await page.getByRole("button", { name: "Roster", exact: true }).click();
+    await page.locator('[data-booking-id="SHIFT-1"]').waitFor();
+  };
+  await page.locator('[data-loop-readiness="stale"]').waitFor();
+  assert.equal(await at("roster-start").isDisabled(), true);
+  await waterReading();
+  await page.locator('[data-loop-readiness="released"]').waitFor();
+
   // The hold arrives after the screen last looked. The server still refuses.
   await control("/loop/held");
   await start(1);
