@@ -5,6 +5,10 @@ import { mountCountsFromShell } from "./counts/shell-adapter.js";
 import { mountDigestsFromShell } from "./digest/shell-adapter.js";
 import { mountPaperFromShell } from "./downtime/shell-adapter.js";
 import { mountFollowUpsFromShell } from "./followup/shell-adapter.js";
+import { mountExpensesFromShell } from "./expenses/shell-adapter.js";
+import { mountInvoicesFromShell } from "./invoices/shell-adapter.js";
+import { mountRehearsalFromShell } from "./rehearsal/shell-adapter.js";
+import { mountSchemeFromShell } from "./scheme/shell-adapter.js";
 import { mountHardwareFromShell } from "./hardware/shell-adapter.js";
 import { mountMovesFromShell } from "./moves/shell-adapter.js";
 import { mountOpeningFromShell } from "./opening/shell-adapter.js";
@@ -14,6 +18,7 @@ import { mountTabletFromShell } from "./offline/shell-adapter.js";
 import { mountPeopleFromShell } from "./people/shell-adapter.js";
 import { mountReuseFromShell } from "./reuse/shell-adapter.js";
 import { mountPlacesFromShell } from "./places/shell-adapter.js";
+import { mountRatesFromShell } from "./rates/shell-adapter.js";
 import { mountReceivingFromShell } from "./receiving/shell-adapter.js";
 import { mountRosterFromShell } from "./roster/shell-adapter.js";
 import { mountScanFromShell } from "./scan/shell-adapter.js";
@@ -33,6 +38,11 @@ registerShellViews({
   mountWalkIns: mountWalkInsFromShell,
   mountPaper: mountPaperFromShell,
   mountHardware: mountHardwareFromShell,
+  mountRates: mountRatesFromShell,
+  mountInvoices: mountInvoicesFromShell,
+  mountExpenses: mountExpensesFromShell,
+  mountScheme: mountSchemeFromShell,
+  mountRehearsal: mountRehearsalFromShell,
   mountAudit: mountAuditFromShell,
   mountPeople: mountPeopleFromShell,
   mountReuse: mountReuseFromShell,

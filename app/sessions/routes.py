@@ -67,10 +67,10 @@ class TooLarge(Exception):
     pass
 
 
-async def read_body(request: Request) -> bytes:
+async def read_body(request: Request, most: int = MAX_BYTES) -> bytes:
     content = bytearray()
     async for chunk in request.stream():
-        if len(content) + len(chunk) > MAX_BYTES:
+        if len(content) + len(chunk) > most:
             raise TooLarge
         content.extend(chunk)
     return bytes(content)

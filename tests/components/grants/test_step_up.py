@@ -242,7 +242,7 @@ def test_the_accepted_actions_are_exactly_the_privileged_ones() -> None:
     } == {
         "release": {"loop.release"},
         "checker": {"stock.adjustment.decide"},
-        "approver": {"finance.expense.decide"},
+        "approver": {"finance.expense.decide", "finance.rate.decide"},
         # It also asks. The database refuses to let one person do both.
         "admin": {"access.decide"},
         "medical": {"reuse.decide"},

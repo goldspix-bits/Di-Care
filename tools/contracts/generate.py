@@ -23,6 +23,14 @@ from app.finance.comparison.contracts import CONTRACT_VERSION as BILLING_VERSION
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.contracts import CONTRACT_VERSION as EXPENSES_VERSION
 from app.finance.expenses.routes import expense_router
+from app.finance.rates.contracts import CONTRACT_VERSION as RATES_VERSION
+from app.finance.rates.routes import rate_router
+from app.finance.receipts.contracts import CONTRACT_VERSION as RECEIPTS_VERSION
+from app.finance.receipts.routes import receipt_router
+from app.finance.rehearsal.contracts import CONTRACT_VERSION as EXERCISES_VERSION
+from app.finance.rehearsal.routes import exercise_router
+from app.finance.scheme.contracts import CONTRACT_VERSION as SCHEME_VERSION
+from app.finance.scheme.routes import scheme_router
 from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
 from app.followup.routes import followup_router
 from app.hardware.contracts import CONTRACT_VERSION as HARDWARE_VERSION
@@ -110,6 +118,10 @@ def session_document() -> dict[str, Any]:
     described.include_router(sync_router(access, unavailable, unavailable))
     described.include_router(decision_router(access, unavailable, unavailable))
     described.include_router(expense_router(access, unavailable, unavailable))
+    described.include_router(rate_router(access, unavailable, unavailable))
+    described.include_router(receipt_router(access, unavailable, unavailable))
+    described.include_router(exercise_router(access, unavailable))
+    described.include_router(scheme_router(access, unavailable, unavailable))
     described.include_router(followup_router(access, unavailable, unavailable))
     described.include_router(digest_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
@@ -148,6 +160,10 @@ def document() -> dict[str, Any]:
         "sync": SYNC_VERSION,
         "decisions": DECISIONS_VERSION,
         "expenses": EXPENSES_VERSION,
+        "rates": RATES_VERSION,
+        "receipts": RECEIPTS_VERSION,
+        "exercises": EXERCISES_VERSION,
+        "scheme": SCHEME_VERSION,
         "followup": FOLLOWUP_VERSION,
         "digests": DIGEST_VERSION,
         "stock": STOCK_VERSION,
@@ -266,7 +282,10 @@ def ts_operation(path: str, method: str, operation: dict[str, Any]) -> list[str]
     else:
         fields.append("csrf: string;")
         content = operation["requestBody"]["content"]
-        if "text/csv" in content:
+        if "application/octet-stream" in content:
+            fields.append("body: Blob;")
+            body, media = "input.body", "application/octet-stream"
+        elif "text/csv" in content:
             fields.append("body: string;")
             body, media = "input.body", "text/csv"
         else:
@@ -336,7 +355,7 @@ def outputs() -> dict[Path, str]:
             '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.blob();",
             "}",
-            'export async function apiPost<T>(path: string, csrf: string, body?: string, contentType = "application/json", signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {',
+            'export async function apiPost<T>(path: string, csrf: string, body?: BodyInit, contentType = "application/json", signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {',
             "  connected();",
             '  const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { ...headers, "x-csrf-token": csrf, "content-type": contentType }, body, signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.status === 204 ? undefined as T : response.json() as Promise<T>;",

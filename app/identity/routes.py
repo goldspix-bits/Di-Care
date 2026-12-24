@@ -26,6 +26,10 @@ from app.centre.writer.service import blocks
 from app.events import reads
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
+from app.finance.rates.routes import rate_router
+from app.finance.receipts.routes import receipt_router
+from app.finance.rehearsal.routes import exercise_router
+from app.finance.scheme.routes import scheme_router
 from app.followup.routes import followup_router
 from app.hardware.routes import hardware_router
 from app.identity.access import (
@@ -148,6 +152,12 @@ PROFILE_ACTIONS = (
     "finance.expense.read",
     "finance.expense.request",
     "finance.expense.decide",
+    "finance.rate.read",
+    "finance.rate.request",
+    "finance.rate.decide",
+    "finance.rehearse",
+    "finance.scheme.read",
+    "finance.scheme.import",
     "metrics.run",
     "metrics.read",
     "summary.read",
@@ -188,6 +198,7 @@ class StepUpAsk(BaseModel):
         "loop.release",
         "stock.adjustment.decide",
         "finance.expense.decide",
+        "finance.rate.decide",
         "access.decide",
         "reuse.decide",
         "stock.opening.sign",
@@ -301,6 +312,10 @@ def create_identity_app(
     app.include_router(digest_router(access, reader, writer))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
     app.include_router(expense_router(access, reader, writer, settings.expenses))
+    app.include_router(rate_router(access, reader, writer, settings.billing))
+    app.include_router(receipt_router(access, reader, writer))
+    app.include_router(exercise_router(access, writer))
+    app.include_router(scheme_router(access, reader, writer, settings.scheme))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:

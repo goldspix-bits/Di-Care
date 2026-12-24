@@ -331,14 +331,28 @@ await run(async () => {
   assert.equal(await second.evaluate((node) => node === document.activeElement), true);
 
   // The corrected line is compared again at once. Both revisions stay readable.
-  await invoices([line(2, 250000, 2)]);
-  await bill("billing-refresh").click();
+  await other.getByRole("button", { name: "Invoices", exact: true }).click();
+  const columns =
+    "source,line_ref,revision,source_booking_id,service_date,code,amount,currency,ownership";
+  await bill("field-invoices").setInputFiles({
+    name: "invoices.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `${columns}\nledger,INV-2,2,SHIFT-2,${day},HD-FIRST,2500.00,INR,FIRST\n`,
+    ),
+  });
+  await bill("send-file", "true").click();
+  await bill("compared", "SHIFT-2/matched").waitFor();
+  await other.getByRole("button", { name: "Billing", exact: true }).click();
+  // Bookings that agree need no attention, so they are only shown when asked for.
+  await bill("billing-count", "mismatch/2").waitFor();
+  assert.equal(await second.count(), 0);
+  await bill("billing-filter").selectOption("matched");
+  await second.click();
   await bill("review-state", "matched").waitFor();
   await bill("invoice-line", "ledger/INV-2/1/replaced").waitFor();
   await bill("invoice-line", "ledger/INV-2/2/current").waitFor();
   assert.equal(await bill("billing-difference").count(), 0);
-  await bill("billing-count", "mismatch/2").waitFor();
-  assert.equal(await second.count(), 0);
   await readable(other);
   await other.screenshot({ path: "/browser/shift-billing.png", fullPage: true });
 

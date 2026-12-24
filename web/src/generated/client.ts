@@ -398,6 +398,18 @@ export type EventResult = {
   status: "accepted" | "contested" | "quarantined" | "conflict" | "retry";
   reason: string | null;
 };
+export type EvidenceFile = {
+  evidence_id: string;
+  media_type: "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+  size: number;
+  uploaded_by: string;
+  uploaded_at: string;
+  seen_before: string | null;
+};
+export type EvidenceResult = {
+  receipt: CommandReceipt;
+  evidence: EvidenceFile;
+};
 export type Expense = {
   expense_id: string;
   revision: number;
@@ -428,10 +440,31 @@ export type ExpenseDecisionRequest = {
   reason: string;
   proof_id: string;
 };
+export type ExpenseDetail = {
+  expense_id: string;
+  supplier: string;
+  billed_on: string;
+  asset_ref: string | null;
+  evidence_id: string | null;
+  evidence_type:
+    | "image/jpeg"
+    | "image/png"
+    | "image/webp"
+    | "application/pdf"
+    | null;
+  similar: Array<string>;
+};
+export type ExpenseDetails = { details: Array<ExpenseDetail> };
 export type ExpenseExport = {
   line_id: string;
   status: "pending" | "delayed" | "accepted" | "rejected" | "reversed";
   receiver_ref: string | null;
+};
+export type ExpenseFacts = {
+  supplier: string;
+  billed_on: string;
+  asset_ref?: string | null;
+  evidence_id?: string | null;
 };
 export type ExpenseList = { expenses: Array<Expense> };
 export type ExpenseRequest = {
@@ -441,6 +474,7 @@ export type ExpenseRequest = {
   amount_minor: number;
   currency: string;
   evidence_ref: string;
+  facts?: ExpenseFacts | null;
 };
 export type ExpenseResult = { receipt: CommandReceipt; expense: Expense };
 export type ExpenseReversalRequest = {
@@ -871,6 +905,41 @@ export type OpeningSignature = {
   proof_id: string;
 };
 export type PackUnit = { name: string; factor: string };
+export type PackageExercise = {
+  sessions: number;
+  price_minor: number;
+  sold_on: string;
+  expires_on: string;
+  as_of: string;
+  moves?: Array<PackageMove>;
+};
+export type PackageMove = {
+  ref: string;
+  kind: "payment" | "session" | "refund";
+  on: string;
+  amount_minor?: number | null;
+};
+export type PackageOutcome = {
+  synthetic?: true;
+  used: number;
+  left: number;
+  expired: number;
+  paid_minor: number;
+  refunded_minor: number;
+  used_value_minor: number;
+  deposit_minor: number;
+  owed_minor: number;
+  repeated: number;
+  problems: Array<PackageProblem>;
+};
+export type PackageProblem = {
+  ref: string;
+  problem:
+    | "before_the_sale"
+    | "after_expiry"
+    | "no_session_left"
+    | "more_than_unused";
+};
 export type PaperEntry = {
   session_id: string;
   source_booking_id: string;
@@ -992,6 +1061,88 @@ export type Queue = {
   stock_decisions: number;
   expense_decisions: number;
 };
+export type RateBoard = {
+  today: string;
+  rates: Array<ServiceRate>;
+  changes: Array<RateChange>;
+  unpriced: Array<RateLine>;
+};
+export type RateChange = {
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+  change_id: string;
+  kind: "add" | "replace" | "end";
+  replaces_id: string | null;
+  present_amount_minor: number | null;
+  amount_minor: number | null;
+  currency: string | null;
+  effective_from: string;
+  effective_until: string | null;
+  source_ref: string;
+  inclusions: Array<string>;
+  extras: Array<RateExtra>;
+  state: "open" | "approved" | "rejected";
+  requested_by: string;
+  requested_at: string;
+  decision: RateDecision | null;
+};
+export type RateDecision = {
+  verdict: "approve" | "reject";
+  reason: string;
+  decided_by: string;
+  acting_for: string | null;
+  decided_at: string;
+};
+export type RateDecisionRequest = {
+  decided_at: string;
+  verdict: "approve" | "reject";
+  reason: string;
+  proof_id: string;
+};
+export type RateEndRequest = {
+  requested_at: string;
+  source_ref: string;
+  effective_from: string;
+};
+export type RateExtra = { code: string; amount_minor: number };
+export type RateLine = {
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+};
+export type RatePrice = {
+  requested_at: string;
+  amount_minor: number;
+  source_ref: string;
+  inclusions?: Array<string>;
+  extras?: Array<RateExtra>;
+  effective_from: string;
+  effective_until?: string | null;
+};
+export type RateRequest = {
+  requested_at: string;
+  amount_minor: number;
+  source_ref: string;
+  inclusions?: Array<string>;
+  extras?: Array<RateExtra>;
+  effective_from: string;
+  effective_until?: string | null;
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+  currency: string;
+};
+export type RateResult = { receipt: CommandReceipt; change: RateChange };
 export type ReadingEvent = { kind: "reading"; request: ReadingRequest };
 export type ReadingRequest = {
   meter_id: string;
@@ -1248,6 +1399,42 @@ export type RunningSession = {
   patient_id: string;
   station_id: string | null;
 };
+export type SchemeFile = {
+  import_id: string;
+  source: string;
+  checksum: string | null;
+  outcome: "imported" | "duplicate" | "rejected";
+  reason: string | null;
+  line: number | null;
+  row_count: number | null;
+  period_from: string | null;
+  period_to: string | null;
+  dataset_id: string | null;
+  uploaded_by: string;
+  uploaded_at: string;
+};
+export type SchemeFiles = {
+  accepts: SchemeScope;
+  columns: Array<string>;
+  files: Array<SchemeFile>;
+};
+export type SchemeResult = { receipt: CommandReceipt; file: SchemeFile };
+export type SchemeRow = {
+  line: number;
+  claim_ref: string;
+  service_date: string;
+  package_code: string;
+  amount_minor: number | null;
+  official_status: string;
+  status_at: string;
+};
+export type SchemeRows = { file: SchemeFile; rows: Array<SchemeRow> };
+export type SchemeScope = {
+  source: string;
+  scheme: string;
+  state: string;
+  entity_ref: string;
+};
 export type SendRequest = {
   sent_at: string;
   lot_id: string;
@@ -1272,6 +1459,23 @@ export type SerialView = {
   sent_away?: boolean;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
+export type ServiceRate = {
+  setting: string;
+  payer: string;
+  contract: string;
+  package: string;
+  service: string;
+  disposition: ServiceDisposition;
+  rate_id: string;
+  package_version: number;
+  amount_minor: number;
+  currency: string;
+  effective_from: string;
+  effective_until: string | null;
+  source_ref: string | null;
+  inclusions: Array<string>;
+  extras: Array<RateExtra>;
+};
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };
 export type SessionView = {
   session_id: string;
@@ -1323,6 +1527,60 @@ export type SettlementRequest = {
   settled_at: string;
   outcome: "back" | "lost";
   reason: string;
+};
+export type ShareCharge = {
+  ref: string;
+  revision?: number;
+  service_date: string;
+  amount_minor: number;
+};
+export type ShareCollection = {
+  ref: string;
+  charge_ref: string;
+  amount_minor: number;
+};
+export type ShareDifference = {
+  ref: string;
+  charge_ref: string;
+  kind: "discount" | "deduction" | "written_off" | "still_due";
+  amount_minor: number;
+};
+export type ShareExercise = {
+  basis: "billed" | "collected";
+  rates: Array<ShareRate>;
+  charges: Array<ShareCharge>;
+  collections?: Array<ShareCollection>;
+  differences?: Array<ShareDifference>;
+};
+export type ShareLine = {
+  charge_ref: string;
+  revision: number;
+  billed_minor: number;
+  collected_minor: number;
+  explained_minor: number;
+  unresolved_minor: number;
+  share_bp: number | null;
+  billed_share_minor: number | null;
+  collected_share_minor: number | null;
+  problem: "no_rate" | "more_than_billed" | null;
+};
+export type ShareOutcome = {
+  synthetic?: true;
+  basis: "billed" | "collected";
+  lines: Array<ShareLine>;
+  repeated: number;
+  billed_minor: number;
+  collected_minor: number;
+  unresolved_minor: number;
+  billed_share_minor: number;
+  collected_share_minor: number;
+  share_minor: number;
+  complete: boolean;
+};
+export type ShareRate = {
+  share_bp: number;
+  valid_from: string;
+  valid_to?: string | null;
 };
 export type ShiftReadiness = {
   service_date: string;
@@ -1979,6 +2237,64 @@ export function reviewPaperEntry(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function keepEvidence(input: {
+  occurred_at: string;
+  key: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<EvidenceResult> {
+  return apiPost<EvidenceResult>(
+    `/api/v1/evidence` + queryString({ occurred_at: input.occurred_at }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readEvidence(input: {
+  evidence_id: string;
+  signal?: AbortSignal;
+}): Promise<Blob> {
+  return apiBlob(
+    `/api/v1/evidence/${encodeURIComponent(input.evidence_id)}`,
+    input.signal,
+  );
+}
+export function rehearsePackage(input: {
+  csrf: string;
+  body: PackageExercise;
+  signal?: AbortSignal;
+}): Promise<PackageOutcome> {
+  return apiPost<PackageOutcome>(
+    `/api/v1/exercises/package`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
+  );
+}
+export function rehearseShare(input: {
+  csrf: string;
+  body: ShareExercise;
+  signal?: AbortSignal;
+}): Promise<ShareOutcome> {
+  return apiPost<ShareOutcome>(
+    `/api/v1/exercises/share`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
+  );
+}
+export function listExpenseDetails(input: {
+  signal?: AbortSignal;
+}): Promise<ExpenseDetails> {
+  return apiGet<ExpenseDetails>(`/api/v1/expense-details`, input.signal);
+}
 export function listExpenses(input: {
   signal?: AbortSignal;
 }): Promise<ExpenseList> {
@@ -2529,6 +2845,72 @@ export function restorePlaceSettings(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function readRates(input: { signal?: AbortSignal }): Promise<RateBoard> {
+  return apiGet<RateBoard>(`/api/v1/rates`, input.signal);
+}
+export function requestRate(input: {
+  key: string;
+  csrf: string;
+  body: RateRequest;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decideRate(input: {
+  change_id: string;
+  key: string;
+  csrf: string;
+  body: RateDecisionRequest;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates/${encodeURIComponent(input.change_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function requestRateEnd(input: {
+  rate_id: string;
+  key: string;
+  csrf: string;
+  body: RateEndRequest;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates/${encodeURIComponent(input.rate_id)}/end`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function requestNewPrice(input: {
+  rate_id: string;
+  key: string;
+  csrf: string;
+  body: RatePrice;
+  signal?: AbortSignal;
+}): Promise<RateResult> {
+  return apiPost<RateResult>(
+    `/api/v1/rates/${encodeURIComponent(input.rate_id)}/price`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function recordReading(input: {
   key: string;
   csrf: string;
@@ -2677,6 +3059,36 @@ export function commitRoster(input: {
       "Idempotency-Key": String(input.key),
       "X-Roster-SHA256": String(input.checksum),
     },
+  );
+}
+export function listSchemeFiles(input: {
+  signal?: AbortSignal;
+}): Promise<SchemeFiles> {
+  return apiGet<SchemeFiles>(`/api/v1/scheme-files`, input.signal);
+}
+export function sendSchemeFile(input: {
+  occurred_at: string;
+  key: string;
+  csrf: string;
+  body: string;
+  signal?: AbortSignal;
+}): Promise<SchemeResult> {
+  return apiPost<SchemeResult>(
+    `/api/v1/scheme-files` + queryString({ occurred_at: input.occurred_at }),
+    input.csrf,
+    input.body,
+    "text/csv",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readSchemeFile(input: {
+  import_id: string;
+  signal?: AbortSignal;
+}): Promise<SchemeRows> {
+  return apiGet<SchemeRows>(
+    `/api/v1/scheme-files/${encodeURIComponent(input.import_id)}`,
+    input.signal,
   );
 }
 export function readSerial(input: {
@@ -3228,7 +3640,7 @@ async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
 export async function apiPost<T>(
   path: string,
   csrf: string,
-  body?: string,
+  body?: BodyInit,
   contentType = "application/json",
   signal?: AbortSignal,
   headers: Record<string, string> = {},
