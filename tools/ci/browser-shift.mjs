@@ -9,7 +9,7 @@ const control = async (path, method = "POST") => {
   assert.equal(response.status, 200, `${path}: ${body}`);
   return body;
 };
-const { day, roster } = JSON.parse(await control("/shift", "GET"));
+const { day, roster, meter } = JSON.parse(await control("/shift", "GET"));
 
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 const open = async (name) => {
@@ -365,6 +365,64 @@ try {
   assert.equal(await status(other, link), 403);
   assert.equal(await bill("billing-drawer").count(), 0);
   console.log(await control("/verify-billing"));
+
+  // The centre looks again by itself. A hold appears without a click.
+  await page.getByRole("button", { name: "Centre", exact: true }).click();
+  const starting = (state) => page.locator(`[data-start="${state}"]`).waitFor();
+  await starting("allowed");
+  await control("/loop/held");
+  await at("hold").waitFor();
+  await starting("blocked");
+  await control("/loop/released");
+  await starting("allowed");
+  assert.equal(await at("hold").count(), 0);
+
+  // Without the network, nothing on the page counts as known.
+  await page.context().setOffline(true);
+  await at("centre-unknown").waitFor();
+  await starting("blocked");
+  await page.context().setOffline(false);
+  await starting("allowed");
+  assert.equal(await at("centre-unknown").count(), 0);
+
+  // A reading above the limit loses its answer. It holds the loop once.
+  await at("field-meter").fill(meter);
+  await at("field-value").fill("60");
+  await at("field-unit").fill("ppm");
+  const readingSeen = await loseNextReply("**/api/v1/readings");
+  await at("save-reading").click();
+  await at("unanswered").waitFor();
+  assert.equal(await at("saved").count(), 0);
+  await at("retry").click();
+  await says("the loop is on hold now");
+  await readingSeen();
+  await at("hold").waitFor();
+  await starting("blocked");
+
+  // Everything that is missing needs an owner before the handover. By keyboard.
+  await at("field-present").fill("2");
+  await at("field-needed").fill("2");
+  await page.keyboard.press("Tab");
+  await page.locator('[data-gap="release_blocked/unowned"]').waitFor();
+  await at("save-shift").focus();
+  await page.keyboard.press("Enter");
+  await says("needs an owner and a due time");
+  const gaps = await at("owner-me").evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-owner-me")).filter((name) => name !== "fault"),
+  );
+  assert.ok(gaps.includes("release_blocked"));
+  assert.ok(!gaps.includes("staff_unknown"));
+  for (const gap of gaps) {
+    await page.locator(`[data-owner-me="${gap}"]`).click();
+    await at(`field-due-${gap}`).fill(`${Number(day.slice(0, 4)) + 1}-01-01T08:00`);
+  }
+  await at("save-shift").focus();
+  await page.keyboard.press("Enter");
+  await says("Handover 1 is saved.");
+  assert.equal(await page.locator('[data-gap$="/unowned"]').count(), 0);
+  assert.equal(await at("task").count(), gaps.length);
+  await readable();
+  await page.screenshot({ path: "/browser/shift-centre.png", fullPage: true });
   console.log("Worked one shift in the browser and matched the hand-worked totals.");
 } catch (error) {
   for (const context of browser.contexts())

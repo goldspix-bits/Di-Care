@@ -48,6 +48,7 @@ def test_profile_authentication_expiry_and_logout() -> None:
         profile = client.get("/api/v1/me").json()
         assert profile["account_id"] == "opaque-id"
         assert profile["context"] is None and profile["actions"] == {}
+        assert profile["person_id"] is None
         with patch(
             "app.identity.sessions.time.time", return_value=profile["expires_at"] + 1
         ):

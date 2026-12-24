@@ -1,0 +1,589 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPage, settle, type FakeElement } from "../testing/page.ts";
+import type { CentreOperations, LoopView, ShiftReadiness } from "./types.ts";
+
+const { mountCentre } = await import("./centre.ts");
+const { plain, toCode } = await import("./contract.ts");
+
+const START = Date.parse("2026-12-01T08:00:00Z");
+const DUE = "2026-12-01T18:00";
+
+function loop(changes: Partial<LoopView> = {}): LoopView {
+  return {
+    loop_id: "loop-1",
+    loop_version: 3,
+    readiness: "released",
+    policy_revision: 1,
+    checked_at: "2026-12-01T08:00:00Z",
+    holds: [],
+    checks: [],
+    ...changes,
+  };
+}
+const HELD = loop({
+  readiness: "held",
+  holds: [
+    { hold_id: "h", policy_version: "1", opened_at: "2026-12-01T07:00:00Z" },
+  ],
+});
+
+function shift(changes: Partial<ShiftReadiness> = {}): ShiftReadiness {
+  const ready = { status: "ready", need: 1, have: 1, short: 0 } as const;
+  return {
+    service_date: "2026-12-01",
+    shift_code: "AM",
+    as_of: "2026-12-01T08:00:00Z",
+    revision: 2,
+    recipe_id: null,
+    bookings: 1,
+    stations: ready,
+    kits: ready,
+    staff: { status: "unknown", need: null, have: null, short: 0 },
+    loops: [],
+    missing_readings: [],
+    gaps: ["staff_unknown", "kits_short"],
+    tasks: [],
+    ...changes,
+  };
+}
+
+type Changes = Partial<Record<keyof CentreOperations, unknown>>;
+function setup(changes: Changes = {}, denied: string[] = []) {
+  let keys = 0;
+  let time = START;
+  const timers: { every: number; action: () => void }[] = [];
+  const operations = {
+    can: (action: string) => !denied.includes(action),
+    me: "person-me",
+    initialServiceDate: "2026-12-01",
+    createIdempotencyKey: () => `key-${++keys}`,
+    now: () => time,
+    every: (every: number, action: () => void) => {
+      const timer = { every, action };
+      timers.push(timer);
+      return () => timers.splice(timers.indexOf(timer), 1);
+    },
+    readStations: async () => ({
+      stations: [
+        {
+          station_id: "station-1",
+          loop_id: "loop-1",
+          loop_version: 3,
+          readiness: "released",
+          out_of_service: false,
+        },
+      ],
+    }),
+    readLoop: async () => loop(),
+    readOutages: async () => ({ faults: [] }),
+    readKits: async () => ({ kits: [] }),
+    readShift: async () => shift(),
+    recordReading: async () => ({ review: null, held: false }),
+    openOutage: async () => ({}),
+    returnAsset: async () => ({}),
+    recordShiftCheck: async () => ({}),
+    closeHandoverTask: async () => ({}),
+    ...changes,
+  } as unknown as CentreOperations;
+  const { root, page } = createPage();
+  const dispose = mountCentre(root, operations);
+  const at = (name: string, value?: string): FakeElement | null =>
+    page.querySelector(
+      value === undefined ? `[data-${name}]` : `[data-${name}="${value}"]`,
+    );
+  const click = async (name: string, value?: string) => {
+    const node = at(name, value);
+    assert.ok(node, `${name} ${value ?? ""}`);
+    node.click();
+    await settle();
+  };
+  const type = (name: string, value: string) => {
+    const node = at(`field-${name}`);
+    assert.ok(node, name);
+    node.value = value;
+    node.dispatchEvent({ type: "input" });
+    node.dispatchEvent({ type: "change" });
+  };
+  const pass = async (seconds: number, every = 10_000) => {
+    time += seconds * 1000;
+    for (const timer of [...timers]) if (timer.every === every) timer.action();
+    await settle();
+  };
+  return { page, at, click, type, pass, dispose, timers };
+}
+
+function later<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => ((resolve = yes), (reject = no)));
+  return { promise, resolve, reject };
+}
+
+test("nothing can start before the first answer", async () => {
+  const first = later<LoopView>();
+  const { page, at } = setup({ readLoop: () => first.promise });
+  await settle();
+  assert.equal(at("start", "allowed"), null);
+  assert.match(page.textContent, /Looking at the centre/);
+  first.resolve(loop());
+  await settle();
+  assert.ok(at("start", "allowed"));
+});
+
+test("a hold shows itself and blocks its stations", async () => {
+  let now = loop();
+  const { page, at, pass } = setup({ readLoop: async () => now });
+  await settle();
+  assert.equal(at("hold"), null);
+  now = HELD;
+  await pass(10);
+  assert.ok(at("hold", "loop-1"));
+  assert.equal(at("hold")!.getAttribute("role"), "alert");
+  assert.ok(at("start", "blocked"));
+  assert.equal(at("start", "allowed"), null);
+  assert.match(page.textContent, /Running sessions can be ended/);
+});
+
+test("a hold that is open blocks even while the state still says released", async () => {
+  const { at } = setup({
+    readLoop: async () => loop({ holds: HELD.holds }),
+  });
+  await settle();
+  assert.ok(at("hold", "loop-1"));
+  assert.equal(at("start", "allowed"), null);
+});
+
+test("an ended release and a broken station block as well", async () => {
+  const released = { readiness: "released" };
+  for (const [station, state] of [
+    [{ readiness: "stale" }, "released"],
+    [{ readiness: "unknown" }, "released"],
+    [{ ...released, out_of_service: true }, "released"],
+    [released, "stale"],
+    [released, "unknown"],
+  ] as const) {
+    const { at } = setup({
+      readStations: async () => ({
+        stations: [
+          {
+            station_id: "station-1",
+            loop_id: "loop-1",
+            loop_version: 3,
+            ...station,
+          },
+        ],
+      }),
+      readLoop: async () => loop({ readiness: state }),
+    });
+    await settle();
+    assert.ok(at("start", "blocked"), JSON.stringify([station, state]));
+    assert.equal(at("start", "allowed"), null);
+  }
+});
+
+test("without a connection nothing is known until it is back", async () => {
+  let online = true;
+  const { at, pass } = setup({
+    readLoop: async () => {
+      if (!online) throw new Error("offline");
+      return loop();
+    },
+  });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  online = false;
+  await pass(10);
+  assert.ok(at("centre-unknown"));
+  assert.ok(at("start", "blocked"));
+  assert.ok(at("loop", "loop-1/unknown"));
+  online = true;
+  await pass(10);
+  assert.equal(at("centre-unknown"), null);
+  assert.ok(at("start", "allowed"));
+});
+
+test("an answer that never comes makes the last one too old", async () => {
+  let hang = false;
+  const { at, pass } = setup({
+    readLoop: () => (hang ? new Promise(() => {}) : Promise.resolve(loop())),
+  });
+  await settle();
+  hang = true;
+  await pass(30, 1000);
+  assert.ok(at("start", "allowed"));
+  await pass(1, 1000);
+  assert.ok(at("start", "blocked"));
+  assert.ok(at("centre-unknown"));
+});
+
+test("a slow answer counts from its question and never replaces a later one", async () => {
+  const slow = later<LoopView>();
+  let calls = 0;
+  const { at, pass } = setup({
+    readLoop: () => {
+      calls += 1;
+      if (calls === 1) return slow.promise;
+      return Promise.resolve(HELD);
+    },
+  });
+  await settle();
+  await pass(10);
+  assert.ok(at("hold", "loop-1"));
+  slow.resolve(loop());
+  await settle();
+  assert.ok(at("hold", "loop-1"));
+
+  const late = later<LoopView>();
+  const other = setup({ readLoop: () => late.promise });
+  await other.pass(31, 1000);
+  late.resolve(loop());
+  await settle();
+  assert.ok(other.at("start", "blocked"));
+});
+
+test("a reading is saved only when the server says so", async () => {
+  const answer = later<{ review: null; held: boolean }>();
+  const { at, click, type, pass } = setup({
+    recordReading: () => answer.promise,
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "0.4");
+  type("unit", "mg/L");
+  await click("save-reading");
+  assert.ok(at("sending", "reading"));
+  assert.equal(at("saved"), null);
+  assert.equal(at("save-reading")!.disabled, true);
+  await pass(10);
+  assert.equal(at("saved"), null);
+  answer.resolve({ review: null, held: true });
+  await settle();
+  assert.match(at("saved", "reading")!.textContent, /on hold now/);
+  assert.equal(at("field-value")!.value, "");
+});
+
+test("a lost answer repeats the same reading with its first time", async () => {
+  const tries: unknown[] = [];
+  const { at, click, type, pass } = setup({
+    recordReading: async (input: unknown) => {
+      tries.push(input);
+      if (tries.length === 1) throw new Error("lost");
+      if (tries.length === 2) throw { status: 503, detail: null };
+      return { review: "wrong_unit", held: false };
+    },
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "0.4");
+  type("unit", "ppm");
+  await click("save-reading");
+  assert.ok(at("unanswered", "reading"));
+  assert.equal(at("save-reading")!.disabled, true);
+  await pass(60);
+  await click("retry", "reading");
+  assert.ok(at("unanswered", "reading"));
+  await click("retry", "reading");
+  assert.equal(tries.length, 3);
+  assert.deepEqual(tries[1], tries[0]);
+  assert.deepEqual(tries[2], tries[0]);
+  assert.match(at("saved", "reading")!.textContent, /cannot be used/);
+});
+
+test("a refused reading can be corrected and is a new request", async () => {
+  const keys: string[] = [];
+  const { at, click, type } = setup({
+    recordReading: async ({ key }: { key: string }) => {
+      keys.push(key);
+      if (keys.length === 1)
+        throw { status: 404, detail: { code: "unknown_meter" } };
+      return { review: null, held: false };
+    },
+  });
+  await settle();
+  await click("save-reading");
+  assert.match(at("refused", "reading")!.textContent, /Enter the meter/);
+  assert.equal(keys.length, 0);
+  type("meter", "wrong");
+  type("value", "0.4");
+  type("unit", "mg/L");
+  await click("save-reading");
+  assert.match(at("refused", "reading")!.textContent, /No meter/);
+  assert.equal(at("field-value")!.value, "0.4");
+  type("meter", "right");
+  await click("save-reading");
+  assert.ok(at("saved", "reading"));
+  assert.deepEqual(keys, ["key-1", "key-2"]);
+});
+
+test("looking again keeps what is typed and where the keyboard is", async () => {
+  const { at, type, pass } = setup();
+  await settle();
+  type("meter", "meter-1");
+  const field = at("field-meter")!;
+  field.focus();
+  await pass(10);
+  assert.equal(at("field-meter"), field);
+  assert.equal(field.ownerDocument.activeElement, field);
+  assert.equal(field.value, "meter-1");
+});
+
+test("a gap without an owner stops the handover", async () => {
+  const saved: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    recordShiftCheck: async (input: { body: Record<string, unknown> }) => {
+      saved.push(input);
+      return {};
+    },
+  });
+  await settle();
+  assert.ok(at("gap", "staff_unknown/unowned"));
+  assert.ok(at("gap", "kits_short/unowned"));
+  // Enough staff closes that gap. The kits are still short.
+  type("present", "3");
+  type("needed", "3");
+  await settle();
+  assert.equal(at("gap", "staff_unknown/unowned"), null);
+  await click("save-shift");
+  assert.match(at("refused", "shift")!.textContent, /needs an owner/);
+  assert.equal(saved.length, 0);
+  await click("owner-me", "kits_short");
+  type("due-kits_short", DUE);
+  await click("save-shift");
+  assert.ok(at("saved", "shift"));
+  assert.deepEqual(saved[0]!.body, {
+    checked_at: "2026-12-01T08:00:00.000Z",
+    previous_revision: 2,
+    recipe_id: null,
+    staff: { present: 3, needed: 3 },
+    tasks: [
+      {
+        kind: "gap",
+        reason: "kits_short",
+        owner_id: "person-me",
+        due_at: new Date(DUE).toISOString(),
+      },
+    ],
+  });
+});
+
+test("too few staff is a gap of its own", async () => {
+  const { at, type } = setup();
+  await settle();
+  type("present", "1");
+  type("needed", "3");
+  await settle();
+  assert.ok(at("gap", "staff_short/unowned"));
+  assert.equal(at("gap", "staff_unknown/unowned"), null);
+});
+
+test("an owned gap needs no second owner, and a late one says so", async () => {
+  const { page, at } = setup({
+    readShift: async () =>
+      shift({
+        gaps: ["staff_unknown", "kits_short"],
+        tasks: [
+          {
+            task_id: "t",
+            kind: "gap",
+            reason: "kits_short",
+            subject_ref: null,
+            owner_id: "somebody",
+            due_at: "2026-12-01T07:00:00Z",
+            opened_at: "2026-12-01T06:00:00Z",
+          },
+        ],
+      }),
+  });
+  await settle();
+  assert.ok(at("gap", "kits_short/owned"));
+  assert.equal(at("field-owner-kits_short"), null);
+  assert.match(page.textContent, /Owner somebody, due .*\(overdue\)/);
+  assert.equal(at("close-task"), null);
+});
+
+test("nobody hands over from a page that is out of date", async () => {
+  let online = true;
+  let saved = 0;
+  const { at, click, type, pass } = setup({
+    readShift: async () => {
+      if (!online) throw new Error("offline");
+      return shift({ gaps: [] });
+    },
+    recordShiftCheck: async () => (saved += 1),
+  });
+  await settle();
+  type("present", "2");
+  type("needed", "2");
+  online = false;
+  await pass(10);
+  await click("save-shift");
+  assert.match(at("refused", "shift")!.textContent, /out of date/);
+  assert.equal(saved, 0);
+});
+
+test("only the care team closes a clinical task", async () => {
+  const task = (kind: "action" | "clinical") => ({
+    task_id: kind,
+    kind,
+    reason: "call_family",
+    subject_ref: null,
+    owner_id: "somebody",
+    due_at: "2026-12-02T07:00:00Z",
+    opened_at: "2026-12-01T06:00:00Z",
+  });
+  const closed: { task_id: string; body: { outcome: string } }[] = [];
+  const changes = {
+    readShift: async () =>
+      shift({ gaps: [], tasks: [task("action"), task("clinical")] }),
+    closeHandoverTask: async (input: (typeof closed)[number]) =>
+      closed.push(input),
+  };
+  const manager = setup(changes, ["handover.close_clinical"]);
+  await settle();
+  assert.ok(manager.at("close-task", "action"));
+  assert.equal(manager.at("close-task", "clinical"), null);
+  const nurse = setup(changes);
+  await settle();
+  await nurse.click("close-task", "clinical");
+  assert.equal(closed.length, 0);
+  nurse.type("outcome-clinical", "Family was called");
+  await nurse.click("close-task", "clinical");
+  assert.equal(closed[0]!.task_id, "clinical");
+  assert.equal(closed[0]!.body.outcome, "family_was_called");
+});
+
+test("a broken asset has an owner, a due time and a way back", async () => {
+  const opened: { asset_id: string; body: Record<string, unknown> }[] = [];
+  const returned: { fault_id: string }[] = [];
+  const { page, at, click, type } = setup({
+    readOutages: async () => ({
+      faults: [
+        {
+          fault_id: "fault-1",
+          asset_id: "pump",
+          station_id: "station-1",
+          reason: "pump_leaks",
+          owner_id: "somebody",
+          due_at: "2026-12-01T07:00:00Z",
+          opened_at: "2026-12-01T06:00:00Z",
+        },
+      ],
+    }),
+    openOutage: async (input: (typeof opened)[number]) => opened.push(input),
+    returnAsset: async (input: { fault_id: string }) => returned.push(input),
+  });
+  await settle();
+  assert.match(page.textContent, /Pump leaks.*\(overdue\)/);
+  type("asset", "chair");
+  type("reason", "Arm is broken!");
+  await click("save-fault");
+  assert.ok(at("refused", "faults"));
+  assert.equal(opened.length, 0);
+  type("station", "station-1");
+  type("due-fault", DUE);
+  await click("owner-me", "fault");
+  await click("save-fault");
+  assert.equal(opened[0]!.asset_id, "chair");
+  assert.deepEqual(opened[0]!.body, {
+    observed_at: "2026-12-01T08:00:00.000Z",
+    station_id: "station-1",
+    reason: "arm_is_broken",
+    owner_id: "person-me",
+    due_at: new Date(DUE).toISOString(),
+  });
+  await click("return", "fault-1");
+  assert.equal(returned[0]!.fault_id, "fault-1");
+});
+
+test("each part appears only with its right", async () => {
+  const { at } = setup({}, [
+    "reading.record",
+    "fault.open",
+    "fault.return",
+    "handover.record",
+    "handover.close",
+  ]);
+  await settle();
+  for (const name of ["save-reading", "save-fault", "save-shift", "return"])
+    assert.equal(at(name), null, name);
+  assert.ok(at("start", "allowed"));
+  const outside = setup({}, ["station.read", "loop.read", "fault.read"]);
+  await settle();
+  assert.equal(outside.at("start"), null);
+  assert.ok(outside.at("save-shift"));
+});
+
+test("an old, missing or unusable reading says so", async () => {
+  const check = {
+    unit: "mg/L",
+    maximum: "0.1",
+    max_age_minutes: 60,
+    reading_id: "r",
+    value: "0.05",
+    reading_unit: "mg/L",
+    review: null,
+  };
+  const { at } = setup({
+    readLoop: async () =>
+      loop({
+        checks: [
+          { ...check, kind: "good", captured_at: "2026-12-01T07:30:00Z" },
+          { ...check, kind: "aged", captured_at: "2026-12-01T06:30:00Z" },
+          {
+            ...check,
+            kind: "wrong",
+            captured_at: "2026-12-01T07:30:00Z",
+            review: "wrong_unit",
+          },
+          { ...check, kind: "none", value: null, captured_at: null },
+        ],
+      }),
+  });
+  await settle();
+  for (const state of ["good/read", "aged/old", "wrong/review", "none/missing"])
+    assert.ok(at("check", state), state);
+});
+
+test("another shift never shows the numbers of the last one", async () => {
+  const next = later<ShiftReadiness>();
+  const { at, type } = setup({
+    readShift: ({ shift_code }: { shift_code: string }) =>
+      shift_code === "AM" ? Promise.resolve(shift()) : next.promise,
+  });
+  await settle();
+  assert.ok(at("save-shift"));
+  type("shift", "PM");
+  await settle();
+  assert.equal(at("save-shift"), null);
+  assert.equal(at("resource"), null);
+  next.resolve(shift({ gaps: [] }));
+  await settle();
+  assert.ok(at("save-shift"));
+});
+
+test("a number loses only the zeros that say nothing", () => {
+  assert.deepEqual(["60.000000", "0.050000", "100", "0"].map(plain), [
+    "60",
+    "0.05",
+    "100",
+    "0",
+  ]);
+});
+
+test("a closed view stops looking and ignores late answers", async () => {
+  const answer = later<LoopView>();
+  const { page, dispose, timers } = setup({ readLoop: () => answer.promise });
+  await settle();
+  dispose();
+  answer.resolve(loop());
+  await settle();
+  assert.equal(page.textContent, "");
+  assert.equal(timers.length, 0);
+});
+
+test("a reason becomes a code that the server accepts", () => {
+  assert.equal(toCode("  Pump leaks! "), "pump_leaks");
+  assert.equal(toCode("2nd pump"), "nr_2nd_pump");
+  assert.equal(toCode("???"), "");
+});

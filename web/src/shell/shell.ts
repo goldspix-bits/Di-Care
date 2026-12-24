@@ -42,6 +42,14 @@ export type ShellViews = {
     root: HTMLElement,
     operations: { csrf: () => string; canCompare: boolean },
   ) => Dispose;
+  mountCentre?: (
+    root: HTMLElement,
+    operations: {
+      csrf: () => string;
+      can: (action: string) => boolean;
+      me: string;
+    },
+  ) => Dispose;
 };
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
@@ -230,6 +238,7 @@ async function workspace(context: Context): Promise<void> {
   try {
     const profile = await apiGet<{
       account_id: string;
+      person_id: string | null;
       expires_at: number;
       actions: Record<string, boolean>;
     }>("/api/v1/me", pending?.signal);
@@ -348,27 +357,41 @@ async function workspace(context: Context): Promise<void> {
       };
       tabs.append(button("Roster", () => openRoster()));
     }
-    const mountBilling = views?.mountBilling;
-    if (mountBilling && profile.actions["finance.review.read"] === true) {
+    // Opens one view in place of the current one. Its token ends with it.
+    const tab = (
+      label: string,
+      mount: (root: HTMLElement, token: () => string) => Dispose,
+    ): void => {
       tabs.append(
-        button("Billing", () => {
+        button(label, () => {
           dispose?.();
           area.replaceChildren();
           const viewGeneration = generation;
           const viewCsrf = csrf;
           let active = true;
-          const unmount = mountBilling(area, {
-            csrf: () =>
-              active && viewGeneration === generation ? viewCsrf : "",
-            canCompare: profile.actions["finance.compare"] === true,
-          });
+          const unmount = mount(area, () =>
+            active && viewGeneration === generation ? viewCsrf : "",
+          );
           dispose = () => {
             active = false;
             unmount();
           };
         }),
       );
-    }
+    };
+    const can = (action: string): boolean => profile.actions[action] === true;
+    const { mountCentre, mountBilling } = views ?? {};
+    if (mountCentre && (can("loop.read") || can("handover.read")))
+      tab("Centre", (view, token) =>
+        mountCentre(view, { csrf: token, can, me: profile.person_id ?? "" }),
+      );
+    if (mountBilling && can("finance.review.read"))
+      tab("Billing", (view, token) =>
+        mountBilling(view, {
+          csrf: token,
+          canCompare: can("finance.compare"),
+        }),
+      );
     main.append(element("p", "Your site is selected."));
     main.append(
       button("Change site", selectScreen),

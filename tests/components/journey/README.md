@@ -29,4 +29,6 @@ A small helper beside the test server changes the loop and runs that check. It l
 
 Then the billing person compares the day, losing one answer, and opens SHIFT-2. The invoices come in over HTTP, as from a billing system. After its corrected line arrives, the screen shows agreement and both revisions. `verify_correction` checks the rows and that stock did not move.
 
+Last, the nurse opens the centre screen. A hold appears by itself, the network goes away and returns, a high reading with a lost answer holds the loop, and the shift is handed over with an owner for each gap.
+
 The count, metrics and summary are not part of the browser shift, so only the HTTP shift covers them.
