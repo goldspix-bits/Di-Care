@@ -111,6 +111,19 @@ _ROLES = {
             "station.read",
         }
     ),
+    # Receives goods and labels them. Chairside staff only scan these labels.
+    "warehouse": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "site.read",
+            "stock.item.add",
+            "stock.read",
+            "stock.receipt.read",
+            "stock.receive",
+        }
+    ),
     # Decides on corrections of the stock. Neither counts nor asks for them.
     "checker": frozenset(
         {

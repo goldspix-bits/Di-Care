@@ -228,6 +228,9 @@ def main() -> None:
         stock_checks = (
             ROOT / "tests/components/availability/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        receiving_checks = (
+            ROOT / "tests/components/receiving/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         claim_checks = (
             ROOT / "tests/components/conflicts/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -297,6 +300,8 @@ readings = {{"__name__": "reading_check"}}
 exec(compile({reading_checks!r}, "reading_postgres.py", "exec"), readings)
 stock = {{"__name__": "stock_check"}}
 exec(compile({stock_checks!r}, "stock_postgres.py", "exec"), stock)
+receiving = {{"__name__": "receiving_check"}}
+exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
 exec(compile({claim_checks!r}, "claim_postgres.py", "exec"), claims)
 shifts = {{"__name__": "shift_check"}}
@@ -517,6 +522,7 @@ command.upgrade(cfg, "0017")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 stock["verify"](admin, runtime)
+receiving["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0016")

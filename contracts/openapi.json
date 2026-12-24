@@ -63,6 +63,45 @@
       }
     },
     "schemas": {
+      "AddItemRequest": {
+        "additionalProperties": false,
+        "description": "The base unit is always a unit to receive in. `packs` adds larger ones.",
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "base_unit": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "packs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PackUnit"
+            },
+            "maxItems": 20,
+            "title": "Packs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added_at",
+          "code",
+          "base_unit"
+        ],
+        "title": "AddItemRequest",
+        "type": "object"
+      },
       "Adjustment": {
         "additionalProperties": false,
         "description": "`movement_id` is set once it is posted. `reverses_id` names what it takes back.",
@@ -3130,6 +3169,51 @@
         "title": "FollowUpWithHistory",
         "type": "object"
       },
+      "GoodsReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "external_ref": {
+            "title": "External Ref",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "receipt_id": {
+            "format": "uuid",
+            "title": "Receipt Id",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "format": "uuid",
+            "title": "Recorded By",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt_id",
+          "source",
+          "external_ref",
+          "recorded_at",
+          "recorded_by",
+          "lines"
+        ],
+        "title": "GoodsReceipt",
+        "type": "object"
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -3614,6 +3698,23 @@
           "received_at"
         ],
         "title": "InvoiceView",
+        "type": "object"
+      },
+      "ItemList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StockItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ItemList",
         "type": "object"
       },
       "ItemStock": {
@@ -4377,6 +4478,28 @@
         "title": "OpenedSupply",
         "type": "object"
       },
+      "PackUnit": {
+        "additionalProperties": false,
+        "properties": {
+          "factor": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Factor",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "factor"
+        ],
+        "title": "PackUnit",
+        "type": "object"
+      },
       "PastComparison": {
         "additionalProperties": false,
         "properties": {
@@ -4847,6 +4970,133 @@
         "title": "ReadingResult",
         "type": "object"
       },
+      "ReceiptLine": {
+        "additionalProperties": false,
+        "properties": {
+          "base_quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Base Quantity",
+            "type": "string"
+          },
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "labels": {
+            "title": "Labels",
+            "type": "integer"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "item_code",
+          "quantity",
+          "unit",
+          "base_quantity",
+          "base_unit",
+          "lot_code",
+          "expiry",
+          "labels"
+        ],
+        "title": "ReceiptLine",
+        "type": "object"
+      },
+      "ReceiptList": {
+        "additionalProperties": false,
+        "description": "The newest first. `more` says that older ones are left out.",
+        "properties": {
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "receipts": {
+            "items": {
+              "$ref": "#/components/schemas/GoodsReceipt"
+            },
+            "title": "Receipts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "receipts",
+          "more"
+        ],
+        "title": "ReceiptList",
+        "type": "object"
+      },
+      "ReceiveGoodsRequest": {
+        "additionalProperties": false,
+        "description": "`external_ref` is the number on the delivery note of `source`.",
+        "properties": {
+          "external_ref": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "External Ref",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceivedLine"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_at",
+          "source",
+          "external_ref",
+          "lines"
+        ],
+        "title": "ReceiveGoodsRequest",
+        "type": "object"
+      },
       "ReceiveRequest": {
         "additionalProperties": false,
         "description": "The receiver's own lot, with the same item code, lot code and expiry.",
@@ -4873,6 +5123,84 @@
           "quantity"
         ],
         "title": "ReceiveRequest",
+        "type": "object"
+      },
+      "ReceivedLine": {
+        "additionalProperties": false,
+        "description": "One lot of one item. With `serials`, every base unit gets its own label.",
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "title": "Conversion Id",
+            "type": "string"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "lot_code": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "serials": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Serials",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_id",
+          "conversion_id",
+          "quantity",
+          "lot_code",
+          "expiry"
+        ],
+        "title": "ReceivedLine",
+        "type": "object"
+      },
+      "ReceivingResult": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "id"
+        ],
+        "title": "ReceivingResult",
         "type": "object"
       },
       "ReleaseRequest": {
@@ -6389,6 +6717,39 @@
         "title": "StockHoldRequest",
         "type": "object"
       },
+      "StockItem": {
+        "additionalProperties": false,
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/Unit"
+            },
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_id",
+          "code",
+          "base_unit",
+          "units"
+        ],
+        "title": "StockItem",
+        "type": "object"
+      },
       "StockResult": {
         "additionalProperties": false,
         "properties": {
@@ -6804,6 +7165,33 @@
           "reason"
         ],
         "title": "UndeliveredRequest",
+        "type": "object"
+      },
+      "Unit": {
+        "additionalProperties": false,
+        "description": "One `name` holds `factor` base units.",
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "title": "Conversion Id",
+            "type": "string"
+          },
+          "factor": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Factor",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversion_id",
+          "name",
+          "factor"
+        ],
+        "title": "Unit",
         "type": "object"
       },
       "UnitCost": {
@@ -9329,6 +9717,128 @@
         "summary": "Resolve",
         "tags": [
           "follow-ups"
+        ]
+      }
+    },
+    "/api/v1/goods-receipts": {
+      "get": {
+        "operationId": "readGoodsReceipts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Receipts",
+        "tags": [
+          "receiving"
+        ]
+      },
+      "post": {
+        "operationId": "receiveGoods",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiveGoodsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivingResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivingResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Receive",
+        "tags": [
+          "receiving"
         ]
       }
     },
@@ -12145,6 +12655,128 @@
         ]
       }
     },
+    "/api/v1/stock-items": {
+      "get": {
+        "operationId": "readStockItems",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Items",
+        "tags": [
+          "receiving"
+        ]
+      },
+      "post": {
+        "operationId": "addStockItem",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivingResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivingResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Add Item",
+        "tags": [
+          "receiving"
+        ]
+      }
+    },
     "/api/v1/summaries/{run_id}": {
       "get": {
         "operationId": "readSummary",
@@ -12713,6 +13345,7 @@
     "metrics": "1.0.0",
     "outages": "1.0.0",
     "readings": "1.0.0",
+    "receiving": "1.0.0",
     "sessions": "1.2.0",
     "stock": "1.0.0",
     "summaries": "1.1.0",

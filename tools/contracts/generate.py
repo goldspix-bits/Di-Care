@@ -43,6 +43,8 @@ from app.stock.decisions.contracts import CONTRACT_VERSION as DECISIONS_VERSION
 from app.stock.decisions.routes import decision_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
+from app.stock.receiving.contracts import CONTRACT_VERSION as RECEIVING_VERSION
+from app.stock.receiving.routes import receiving_router
 from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
 from app.sync.routes import sync_router
 
@@ -69,6 +71,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(reading_router(access, unavailable, unavailable))
     described.include_router(outage_router(access, unavailable, unavailable))
     described.include_router(availability_router(access, unavailable, unavailable))
+    described.include_router(receiving_router(access, unavailable, unavailable))
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
     described.include_router(sync_router(access, unavailable, unavailable))
@@ -95,6 +98,7 @@ def document() -> dict[str, Any]:
         "readings": READINGS_VERSION,
         "outages": OUTAGES_VERSION,
         "availability": AVAILABILITY_VERSION,
+        "receiving": RECEIVING_VERSION,
         "conflicts": CONFLICTS_VERSION,
         "handover": HANDOVER_VERSION,
         "sync": SYNC_VERSION,

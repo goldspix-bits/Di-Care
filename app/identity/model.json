@@ -24,6 +24,9 @@
         },
         "release": {
           "this": {}
+        },
+        "warehouse": {
+          "this": {}
         }
       },
       "metadata": {
@@ -64,6 +67,13 @@
             ]
           },
           "release": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "warehouse": {
             "directly_related_user_types": [
               {
                 "type": "user"

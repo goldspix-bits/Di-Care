@@ -58,6 +58,7 @@ from app.stock.counts.routes import count_router
 from app.stock.decisions.routes import decision_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
+from app.stock.receiving.routes import receiving_router
 from app.sync.routes import sync_router
 
 # Shown to the signed-in person. The authorizer decides again on every request.
@@ -77,6 +78,9 @@ PROFILE_ACTIONS = (
     "stock.hold",
     "stock.reserve",
     "stock.transfer",
+    "stock.item.add",
+    "stock.receipt.read",
+    "stock.receive",
     "variance.read",
     "loop.hold",
     "loop.contact",
@@ -191,6 +195,7 @@ def create_identity_app(
     app.include_router(reading_router(access, reader, writer))
     app.include_router(outage_router(access, reader, writer))
     app.include_router(availability_router(access, reader, writer))
+    app.include_router(receiving_router(access, reader, writer))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(followup_router(access, reader, writer))
