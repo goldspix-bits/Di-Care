@@ -96,6 +96,8 @@ def test_profile_flags_follow_denied_action() -> None:
             "roster.commit": True,
             "roster.read": True,
             "roster.walk_in": True,
+            "downtime.read": True,
+            "downtime.review": True,
             "session.read": True,
             "session.start": True,
             "session.terminate": True,

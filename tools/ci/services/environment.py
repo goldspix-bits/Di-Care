@@ -252,6 +252,9 @@ def main() -> None:
         walk_in_checks = (
             ROOT / "tests/components/walkins/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        paper_checks = (
+            ROOT / "tests/components/downtime/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         warehouse_checks = (
             ROOT / "tests/components/warehouse/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -360,6 +363,8 @@ planning = {{"__name__": "planning_check"}}
 exec(compile({planning_checks!r}, "planning_postgres.py", "exec"), planning)
 walk_ins = {{"__name__": "walk_in_check"}}
 exec(compile({walk_in_checks!r}, "walk_in_postgres.py", "exec"), walk_ins)
+paper = {{"__name__": "paper_check"}}
+exec(compile({paper_checks!r}, "paper_postgres.py", "exec"), paper)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -843,6 +848,18 @@ except Exception as error:
     assert "A walk-in was recorded" in str(error), error
 else:
     raise AssertionError("Downgrade erased a walk-in")
+command.upgrade(cfg, "0036")
+command.downgrade(cfg, "0035")
+command.upgrade(cfg, "0036")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+paper["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0035")
+except Exception as error:
+    assert "A treatment was entered from paper" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a treatment from paper")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

@@ -52,6 +52,7 @@ from app.reporting.summary.routes import summary_router
 from app.roster.preview import PreviewError
 from app.roster.service import ScopedPreview, scoped_preview
 from app.roster.walkins.routes import walk_ins_router
+from app.sessions.downtime.routes import downtime_router
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import (
     TooLarge,
@@ -82,6 +83,8 @@ PROFILE_ACTIONS = (
     "roster.commit",
     "roster.read",
     "roster.walk_in",
+    "downtime.read",
+    "downtime.review",
     "session.read",
     "session.start",
     "session.terminate",
@@ -272,6 +275,7 @@ def create_identity_app(
     app.include_router(shipments_router(access, reader, writer))
     app.include_router(planning_router(access, reader))
     app.include_router(walk_ins_router(access, reader, writer))
+    app.include_router(downtime_router(access, reader, writer))
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
     app.include_router(place_router(access, reader, writer))
