@@ -231,6 +231,21 @@ export type ContactResult = {
   lease_until: string;
   released: Array<string>;
 };
+export type CopiedBooking = {
+  session_id: string;
+  source_booking_id: string;
+  service_date: string;
+  shift_code: string;
+  patient_ref: string;
+  patient_id: string;
+};
+export type CopiedMeter = {
+  meter_id: string;
+  kind: string;
+  unit: string;
+  loop_id: string | null;
+  maximum: string | null;
+};
 export type CountLine = {
   line_id: string;
   item_id: string;
@@ -1543,6 +1558,9 @@ export type WorkingCopy = {
   serials: Array<SerialView>;
   lots: Array<LotView>;
   complete: boolean;
+  booked?: Array<CopiedBooking>;
+  stations?: Array<string>;
+  meters?: Array<CopiedMeter>;
 };
 export type Workload = { open: number; past_due: number };
 export function endAccess(input: {

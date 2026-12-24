@@ -8,7 +8,7 @@ Accepts what a device recorded without a connection. Nothing is lost, and nothin
 | `POST /api/v1/devices/{device_id}/enrol` | Register a device (manager) |
 | `POST /api/v1/devices/{device_id}/revoke` | Stop a device for good (manager) |
 | `GET /api/v1/devices` | All devices, and what waits in quarantine (manager) |
-| `GET /api/v1/devices/{device_id}/copy` | Running sessions, kits, lots and usable dialyzers, to scan without a connection |
+| `GET /api/v1/devices/{device_id}/copy` | Running and booked sessions, kits, lots, usable dialyzers, stations and meters, to work without a connection |
 | `GET /api/v1/sync/quarantine` | Events that a person has to look at (manager) |
 
 Enrol and revoke need an `Idempotency-Key`. In a batch, each event brings its own.
@@ -39,6 +39,8 @@ A hold can only stop a loop. So it counts whoever is signed in and whatever the 
 ## The working copy
 
 It holds at most 1,000 entries of each kind, and `complete` says if that was enough. Lots without an expiry date and expired lots are left out. It names patients by the reference of the site, so a device must encrypt it. A revoked device gets `device_revoked` instead, and has to delete the copy that it has. The copy decides nothing: each use is judged when it arrives.
+
+It also lists the stations, the meters with the limits of the current policy, and the booked sessions from yesterday until the day after tomorrow. A device never starts a booked session. It can only enter one [from paper](../sessions/downtime/README.md) after its end.
 
 ## Safe after a stop
 

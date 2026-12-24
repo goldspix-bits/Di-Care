@@ -1602,6 +1602,101 @@
         "title": "ContactResult",
         "type": "object"
       },
+      "CopiedBooking": {
+        "additionalProperties": false,
+        "description": "Not started. A device never starts it, and can only enter it from paper.",
+        "properties": {
+          "patient_id": {
+            "format": "uuid",
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "patient_ref": {
+            "title": "Patient Ref",
+            "type": "string"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "shift_code": {
+            "title": "Shift Code",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "source_booking_id",
+          "service_date",
+          "shift_code",
+          "patient_ref",
+          "patient_id"
+        ],
+        "title": "CopiedBooking",
+        "type": "object"
+      },
+      "CopiedMeter": {
+        "additionalProperties": false,
+        "description": "`maximum` is the limit of the loop's current policy, if it has one.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loop Id"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "meter_id": {
+            "format": "uuid",
+            "title": "Meter Id",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "meter_id",
+          "kind",
+          "unit",
+          "loop_id",
+          "maximum"
+        ],
+        "title": "CopiedMeter",
+        "type": "object"
+      },
       "CountLine": {
         "additionalProperties": false,
         "description": "`delta` is observed minus expected. `late_movements` arrived after the count\nwas recorded but happened before its cutoff. They never change `expected`.",
@@ -10836,6 +10931,14 @@
         "additionalProperties": false,
         "description": "What a device needs to scan while the server cannot be reached.\n\nThe server still decides about each use when it arrives. `complete` is false\nif there was more than one copy may hold.",
         "properties": {
+          "booked": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CopiedBooking"
+            },
+            "title": "Booked",
+            "type": "array"
+          },
           "complete": {
             "title": "Complete",
             "type": "boolean"
@@ -10854,6 +10957,14 @@
             "title": "Lots",
             "type": "array"
           },
+          "meters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CopiedMeter"
+            },
+            "title": "Meters",
+            "type": "array"
+          },
           "serials": {
             "items": {
               "$ref": "#/components/schemas/SerialView"
@@ -10866,6 +10977,15 @@
               "$ref": "#/components/schemas/RunningSession"
             },
             "title": "Sessions",
+            "type": "array"
+          },
+          "stations": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Stations",
             "type": "array"
           },
           "taken_at": {

@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from app.centre.readings.contracts import ReadingRequest
 from app.centre.writer.contracts import HoldRequest
-from app.sessions.contracts import CommandReceipt, Model, Reason
+from app.sessions.contracts import CommandReceipt, Model, Quantity, Reason
 from app.stock.issue.contracts import KitRecipe, LotView, SerialView, UseRequest
 
 CONTRACT_VERSION = "1.1.0"
@@ -115,6 +115,27 @@ class RunningSession(Model):
     station_id: UUID | None
 
 
+class CopiedBooking(Model):
+    """Not started. A device never starts it, and can only enter it from paper."""
+
+    session_id: UUID
+    source_booking_id: str
+    service_date: date
+    shift_code: str
+    patient_ref: str
+    patient_id: UUID
+
+
+class CopiedMeter(Model):
+    """`maximum` is the limit of the loop's current policy, if it has one."""
+
+    meter_id: UUID
+    kind: str
+    unit: str
+    loop_id: UUID | None
+    maximum: Quantity | None
+
+
 class WorkingCopy(Model):
     """What a device needs to scan while the server cannot be reached.
 
@@ -128,6 +149,10 @@ class WorkingCopy(Model):
     serials: tuple[SerialView, ...]
     lots: tuple[LotView, ...]
     complete: bool
+    # From yesterday until the day after tomorrow at this place.
+    booked: tuple[CopiedBooking, ...] = ()
+    stations: tuple[UUID, ...] = ()
+    meters: tuple[CopiedMeter, ...] = ()
 
 
 class DeviceView(Model):
