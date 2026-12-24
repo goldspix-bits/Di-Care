@@ -28,6 +28,8 @@ export const WORK_STYLES = `
   width: 100%; min-height: 44px; padding: 6px 10px; font-size: 1rem;
   border: 1px solid #7b8a99; border-radius: 8px; background: #fff; color: var(--dc-text);
 }
+.dc-work-check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.dc-work .dc-work-check input { width: 22px; min-height: 22px; flex: none; }
 .dc-work-btn {
   min-height: 44px; padding: 8px 16px; border: 1px solid #0b5cab; border-radius: 8px;
   background: #0b5cab; color: #fff; font-size: 0.95rem; font-weight: 600; cursor: pointer;
