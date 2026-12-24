@@ -66,7 +66,8 @@ _FACTS = text("""
     SELECT statement_timestamp() AS cutoff,
            timezone(w.timezone, statement_timestamp())::date AS today,
            jsonb_build_object(
-               'roster', (SELECT max(received_at) FROM public.import_batch),
+               'roster', (SELECT max(received_at) FROM public.import_batch
+                          WHERE source <> 'walk_in'),
                'sessions', (SELECT max(created_at) FROM public.session_event
                             WHERE kind <> 'drafted'),
                'uses', (SELECT max(created_at) FROM public.serial_use)) AS sources,

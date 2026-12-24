@@ -675,6 +675,20 @@ export type LotView = {
   expiry: string | null;
   labelled: boolean;
 };
+export type Match = {
+  booking_id: string;
+  source_booking_id: string;
+  shift_code: string;
+  booked_service: string;
+  payer_code: string;
+  walk_in: WalkIn;
+};
+export type MatchDecision = {
+  decided_at: string;
+  verdict: "same" | "other";
+  reason: string;
+};
+export type MatchResult = { receipt: CommandReceipt };
 export type MetricRun = {
   run_id: string;
   week_start: string;
@@ -1450,6 +1464,40 @@ export type Waiting = {
   unassigned_sessions: number;
   stock_decisions: number;
   expense_decisions: number;
+};
+export type WalkIn = {
+  session_id: string;
+  source_booking_id: string;
+  service_date: string;
+  shift_code: string;
+  patient_ref: string;
+  state: string;
+  reason: string;
+  recorded_at: string;
+  recorded_by: string;
+  linked_booking: string | null;
+};
+export type WalkInRequest = {
+  recorded_at: string;
+  service_date: string;
+  shift_code: string;
+  patient_ref: string;
+  booked_service: string;
+  payer_code: string;
+  reason: string;
+};
+export type WalkInResult = {
+  receipt: CommandReceipt;
+  session_id: string;
+  source_booking_id: string;
+};
+export type WalkIns = {
+  today: string;
+  walk_ins: Array<WalkIn>;
+  waiting: Array<Match>;
+  shifts: Array<string>;
+  services: Array<string>;
+  payers: Array<string>;
 };
 export type Watermarks = {
   roster: string | null;
@@ -2802,6 +2850,40 @@ export function requestAdjustment(input: {
 }): Promise<AdjustmentResult> {
   return apiPost<AdjustmentResult>(
     `/api/v1/variance-cases/${encodeURIComponent(input.case_id)}/adjustments`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readWalkIns(input: { signal?: AbortSignal }): Promise<WalkIns> {
+  return apiGet<WalkIns>(`/api/v1/walk-ins`, input.signal);
+}
+export function addWalkIn(input: {
+  key: string;
+  csrf: string;
+  body: WalkInRequest;
+  signal?: AbortSignal;
+}): Promise<WalkInResult> {
+  return apiPost<WalkInResult>(
+    `/api/v1/walk-ins`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decideMatch(input: {
+  booking_id: string;
+  key: string;
+  csrf: string;
+  body: MatchDecision;
+  signal?: AbortSignal;
+}): Promise<MatchResult> {
+  return apiPost<MatchResult>(
+    `/api/v1/walk-ins/bookings/${encodeURIComponent(input.booking_id)}`,
     input.csrf,
     JSON.stringify(input.body),
     "application/json",
