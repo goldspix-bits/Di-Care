@@ -252,6 +252,9 @@ def main() -> None:
         walk_in_checks = (
             ROOT / "tests/components/walkins/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        photo_checks = (ROOT / "tests/components/assist/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
@@ -385,6 +388,8 @@ receipts = {{"__name__": "receipt_check"}}
 exec(compile({receipt_checks!r}, "receipt_postgres.py", "exec"), receipts)
 schemes = {{"__name__": "scheme_check"}}
 exec(compile({scheme_checks!r}, "scheme_postgres.py", "exec"), schemes)
+photos = {{"__name__": "photo_check"}}
+exec(compile({photo_checks!r}, "photo_postgres.py", "exec"), photos)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -928,6 +933,18 @@ except Exception as error:
     assert "Scheme files exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased scheme files")
+command.upgrade(cfg, "0041")
+command.downgrade(cfg, "0040")
+command.upgrade(cfg, "0041")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=7, max_overflow=0)
+photos["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0040")
+except Exception as error:
+    assert "Photo readings exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased photo readings")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

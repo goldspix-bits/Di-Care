@@ -65,7 +65,7 @@ class PhotosDrill:
         with self.admin.begin() as conn:
             run = conn.exec_driver_sql
             run("SET LOCAL session_replication_role = replica")
-            session = run(
+            session: Any = run(
                 """UPDATE care_session SET state='started', station_id=%s,
                        loop_version=1 WHERE entity_id=%s RETURNING id""",
                 (self.shift["STATION"], PLACE),
