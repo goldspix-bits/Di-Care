@@ -37,6 +37,18 @@
         "suite": "integration",
         "shows": "Verified that each read leaves one audit row, and none is shown without it.",
         "where": "tests/components/reads/verify_http.py"
+      },
+      {
+        "needs": "An auditor finds who read a record or a patient's sessions, and nobody else can look",
+        "suite": "integration",
+        "shows": "Verified the audit search by time, person, record and patient on PostgreSQL.",
+        "where": "tests/components/audit/verify_postgres.py"
+      },
+      {
+        "needs": "The same search on the screen",
+        "suite": "browser",
+        "shows": "Looked up one refused read by person and record, as an auditor.",
+        "where": "tools/ci/browser-audit.mjs"
       }
     ],
     "pending": []

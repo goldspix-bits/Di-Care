@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
+from app.audit.routes import audit_router
 from app.centre.handover.routes import handover_router
 from app.centre.outages.routes import outage_router
 from app.centre.outages.service import faulty
@@ -78,6 +79,7 @@ PROFILE_ACTIONS = (
     "stock.hold",
     "stock.reserve",
     "stock.transfer",
+    "audit.search",
     "stock.item.add",
     "stock.receipt.read",
     "stock.receive",
@@ -196,6 +198,7 @@ def create_identity_app(
     app.include_router(outage_router(access, reader, writer))
     app.include_router(availability_router(access, reader, writer))
     app.include_router(receiving_router(access, reader, writer))
+    app.include_router(audit_router(access, reader))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(followup_router(access, reader, writer))

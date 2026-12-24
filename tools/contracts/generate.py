@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from sqlalchemy import create_engine
 
+from app.audit.contracts import CONTRACT_VERSION as AUDIT_VERSION
+from app.audit.routes import audit_router
 from app.centre.handover.contracts import CONTRACT_VERSION as HANDOVER_VERSION
 from app.centre.handover.routes import handover_router
 from app.centre.outages.contracts import CONTRACT_VERSION as OUTAGES_VERSION
@@ -72,6 +74,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(outage_router(access, unavailable, unavailable))
     described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(receiving_router(access, unavailable, unavailable))
+    described.include_router(audit_router(access, unavailable))
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
     described.include_router(sync_router(access, unavailable, unavailable))
@@ -98,6 +101,7 @@ def document() -> dict[str, Any]:
         "readings": READINGS_VERSION,
         "outages": OUTAGES_VERSION,
         "availability": AVAILABILITY_VERSION,
+        "audit": AUDIT_VERSION,
         "receiving": RECEIVING_VERSION,
         "conflicts": CONFLICTS_VERSION,
         "handover": HANDOVER_VERSION,

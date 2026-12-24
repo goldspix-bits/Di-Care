@@ -105,6 +105,7 @@ def test_profile_flags_follow_denied_action() -> None:
             "stock.hold": True,
             "stock.reserve": True,
             "stock.transfer": True,
+            "audit.search": True,
             "stock.item.add": True,
             "stock.receipt.read": True,
             "stock.receive": True,

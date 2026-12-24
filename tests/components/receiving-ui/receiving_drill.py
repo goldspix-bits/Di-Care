@@ -42,7 +42,10 @@ class ReceivingDrill:
         with self.admin.begin() as conn:
             run = conn.exec_driver_sql
             run(GRANTS.format(role=self.role))
-            run("INSERT INTO billing_entity VALUES (%s,%s,'arrivals')", (operator, entity))
+            run(
+                "INSERT INTO billing_entity VALUES (%s,%s,'arrivals')",
+                (operator, entity),
+            )
             run("INSERT INTO site_entity VALUES (%s,%s,%s)", self.place)
             for person, _, relation, grant in self.people:
                 run(

@@ -1,3 +1,4 @@
+import { mountAuditFromShell } from "./audit/shell-adapter.js";
 import { mountBillingFromShell } from "./billing/shell-adapter.js";
 import { mountCentreFromShell } from "./centre/shell-adapter.js";
 import { mountCountsFromShell } from "./counts/shell-adapter.js";
@@ -17,6 +18,7 @@ registerShellViews({
   mountCentre: mountCentreFromShell,
   mountCounts: mountCountsFromShell,
   mountReceiving: mountReceivingFromShell,
+  mountAudit: mountAuditFromShell,
   mountFollowUps: mountFollowUpsFromShell,
   mountDigests: mountDigestsFromShell,
   mountTablet: mountTabletFromShell,

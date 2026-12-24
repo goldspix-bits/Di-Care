@@ -42,6 +42,20 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type AuditPage = {
+  since: string;
+  until: string;
+  rows: Array<AuditRow>;
+  next: string | null;
+};
+export type AuditRow = {
+  recorded_at: string;
+  kind: "read" | "command";
+  person: string;
+  operation: string;
+  object_ref: string;
+  decision: "allowed" | "denied";
+};
 export type Availability = {
   as_of: string;
   day: string;
@@ -1112,6 +1126,30 @@ export function openOutage(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function searchAudit(input: {
+  since?: string | null;
+  until?: string | null;
+  person?: string | null;
+  object_ref?: string | null;
+  patient?: string | null;
+  refused_only?: boolean;
+  before?: string | null;
+  signal?: AbortSignal;
+}): Promise<AuditPage> {
+  return apiGet<AuditPage>(
+    `/api/v1/audit` +
+      queryString({
+        since: input.since,
+        until: input.until,
+        person: input.person,
+        object_ref: input.object_ref,
+        patient: input.patient,
+        refused_only: input.refused_only,
+        before: input.before,
+      }),
+    input.signal,
   );
 }
 export function readAvailability(input: {

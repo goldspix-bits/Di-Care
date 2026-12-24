@@ -54,7 +54,8 @@ follow = missed["FollowDrill"](admin, "browser_app", shift, day)
 weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", password, shift)
 tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day)
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
-bindings += receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+audits = lookup["AuditDrill"](admin, "browser_app", shift)
+bindings += audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -95,6 +96,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/follow/prepare", "/follow/verify"):
                 step = self.path.removeprefix("/follow/")
                 self.reply(200, json.dumps(getattr(follow, step)()))
+                return
+            if self.path in ("/audit/prepare", "/audit/verify"):
+                step = self.path.removeprefix("/audit/")
+                self.reply(200, json.dumps(getattr(audits, step)()))
                 return
             if self.path in ("/receiving/prepare", "/receiving/verify"):
                 step = self.path.removeprefix("/receiving/")
@@ -172,6 +177,9 @@ def main() -> None:
         goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
             encoding="utf-8"
         )
+        lookup = (ROOT / "tests/components/audit-ui/audit_drill.py").read_text(
+            encoding="utf-8"
+        )
         arrivals = (
             ROOT / "tests/components/receiving-ui/receiving_drill.py"
         ).read_text(encoding="utf-8")
@@ -184,6 +192,7 @@ def main() -> None:
             ("drill", drill),
             ("goods", goods),
             ("arrivals", arrivals),
+            ("lookup", lookup),
             ("missed", missed),
             ("report", report),
             ("offline", offline),
@@ -243,6 +252,7 @@ def main() -> None:
                 "browser-release.mjs",
                 "browser-stock.mjs",
                 "browser-receiving.mjs",
+                "browser-audit.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
                 "browser-offline.mjs",
@@ -270,7 +280,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -293,6 +303,7 @@ def main() -> None:
                     "shift-centre.png",
                     "stock.png",
                     "deliveries.png",
+                    "audit.png",
                     "follow-up.png",
                     "report-tablet.png",
                     "report-desktop.png",

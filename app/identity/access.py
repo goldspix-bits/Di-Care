@@ -111,6 +111,8 @@ _ROLES = {
             "station.read",
         }
     ),
+    # Looks up who read or did what. Sees no record of care, stock or money.
+    "auditor": frozenset({"audit.search", "context.select", "site.read"}),
     # Receives goods and labels them. Chairside staff only scan these labels.
     "warehouse": frozenset(
         {
