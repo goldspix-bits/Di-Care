@@ -110,6 +110,7 @@ export type ShellViews = {
   mountPhotos?: WorkView;
   mountPhones?: WorkView;
   mountQuestions?: WorkView;
+  mountCameras?: WorkView;
   mountScheme?: WorkView;
   mountRehearsal?: WorkView;
   mountAudit?: WorkView;
@@ -821,6 +822,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("device.revoke")) workTab("Tablets", views?.mountTablets);
     if (can("digest.read"))
       openLinked = workTab("Weekly report", views?.mountDigests);
+    if (can("assist.camera.read")) workTab("Camera trial", views?.mountCameras);
     if (can("assist.ask")) workTab("Questions", views?.mountQuestions);
     if (linkedReport(location.hash)) openLinked?.();
     main.append(element("p", "Your site is selected."));

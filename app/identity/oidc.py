@@ -13,6 +13,7 @@ import httpx
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.assist.camera.policy import Camera
 from app.finance.comparison.terms import BillingTerm
 from app.finance.expenses.policy import ExpensePolicy
 from app.finance.scheme.policy import SchemeIntake
@@ -49,6 +50,7 @@ class Settings(BaseModel):
     scheme: SchemeIntake | None = None
     # Reads photos. The stand-in only knows made-up pictures.
     assist: Literal["off", "stand_in"] = "off"
+    cameras: tuple[Camera, ...] = ()
     relationships: Relationships | None = None
     step_up: StepUp | None = None
 

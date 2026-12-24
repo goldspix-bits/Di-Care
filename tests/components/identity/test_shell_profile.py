@@ -170,6 +170,8 @@ def test_profile_flags_follow_denied_action() -> None:
             "assist.phone.manage": True,
             "assist.briefing.decide": True,
             "assist.ask": True,
+            "assist.camera.read": True,
+            "assist.camera.send": True,
             "metrics.run": False,
             "metrics.read": False,
             "summary.read": False,

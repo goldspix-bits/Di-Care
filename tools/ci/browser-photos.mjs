@@ -73,6 +73,20 @@ await run(async () => {
   await manager.at("look", "true").click();
   await manager.at("messages", "over_limit/1").waitFor();
   await manager.page.screenshot({ path: "/browser/phones.png", fullPage: true });
+
+  // A camera on a display is compared with the reading by hand, and never used.
+  await nurse.page.getByRole("button", { name: "Camera trial", exact: true }).click();
+  await nurse.at("camera", "ro-1/0/0/0").waitFor();
+  await nurse.at("field-camera-photo", "ro-1").setInputFiles({
+    name: "display.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(drill.display, "base64"),
+  });
+  await nurse.at("camera", "ro-1/1/1/1").waitFor();
+  await manager.tab("Camera trial");
+  await manager.at("camera", "ro-1/1/1/1").waitFor();
+  assert.equal(await manager.at("field-camera-photo").count(), 0);
+  await manager.page.screenshot({ path: "/browser/camera.png", fullPage: true });
   await control("/photos/verify");
   console.log("Read five label photos in one hour, refused the sixth, and used none without a person.");
 });

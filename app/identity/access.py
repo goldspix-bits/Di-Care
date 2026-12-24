@@ -44,6 +44,8 @@ _CHAIRSIDE = frozenset(
     {
         "assist.ask",
         "assist.bot.receive",
+        "assist.camera.read",
+        "assist.camera.send",
         "assist.photo.read",
         "context.select",
         "device.sync",
@@ -227,6 +229,7 @@ _ROLES = {
             "events.submit",
             "assist.ask",
             "assist.briefing.decide",
+            "assist.camera.read",
             "assist.phone.manage",
             "device.enrol",
             "device.revoke",

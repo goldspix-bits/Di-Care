@@ -81,6 +81,7 @@ for table in (
     "bot_message",
     "briefing",
     "briefing_decision",
+    "camera_image",
     "rate_change",
     "rate_decision",
     "expense",

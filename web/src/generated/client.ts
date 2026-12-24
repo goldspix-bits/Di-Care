@@ -230,6 +230,30 @@ export type ByoCheck = {
   model_matches: true;
   not_expired: true;
 };
+export type CameraImage = {
+  image_id: string;
+  taken_at: string;
+  outcome: "read" | "stale" | "ambiguous" | "unreadable" | "unavailable";
+  value: string | null;
+  by_hand: string | null;
+  by_hand_at: string | null;
+  same: boolean | null;
+};
+export type CameraResult = {
+  receipt: CommandReceipt;
+  outcome: "read" | "stale" | "ambiguous" | "unreadable" | "unavailable";
+};
+export type CameraTrial = {
+  camera: string;
+  meter_id: string;
+  unit: string;
+  every_minutes: number;
+  images: Array<CameraImage>;
+  gaps: Array<string>;
+  compared: number;
+  exact: number;
+};
+export type CameraTrials = { trials: Array<CameraTrial> };
 export type CancelRequest = { cancelled_at: string };
 export type CasePage = {
   open_cases: number;
@@ -2263,6 +2287,29 @@ export function decideBriefing(input: {
     input.csrf,
     JSON.stringify(input.body),
     "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readCameraTrial(input: {
+  signal?: AbortSignal;
+}): Promise<CameraTrials> {
+  return apiGet<CameraTrials>(`/api/v1/camera-trial`, input.signal);
+}
+export function sendCameraImage(input: {
+  camera: string;
+  taken_at: string;
+  key: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<CameraResult> {
+  return apiPost<CameraResult>(
+    `/api/v1/camera-trial/${encodeURIComponent(input.camera)}/images` +
+      queryString({ taken_at: input.taken_at }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
     input.signal,
     { "Idempotency-Key": String(input.key) },
   );

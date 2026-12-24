@@ -13,6 +13,8 @@ from app.assist.bot.contracts import CONTRACT_VERSION as BOT_VERSION
 from app.assist.bot.routes import bot_router
 from app.assist.briefing.contracts import CONTRACT_VERSION as BRIEFINGS_VERSION
 from app.assist.briefing.routes import briefing_router
+from app.assist.camera.contracts import CONTRACT_VERSION as CAMERA_VERSION
+from app.assist.camera.routes import camera_router
 from app.assist.photos.contracts import CONTRACT_VERSION as PHOTOS_VERSION
 from app.assist.photos.routes import photo_router
 from app.assist.questions.contracts import CONTRACT_VERSION as QUESTIONS_VERSION
@@ -133,6 +135,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(bot_router(access, unavailable, unavailable))
     described.include_router(briefing_router(access, unavailable, unavailable))
     described.include_router(question_router(access, unavailable))
+    described.include_router(camera_router(access, unavailable, unavailable))
     described.include_router(scheme_router(access, unavailable, unavailable))
     described.include_router(followup_router(access, unavailable, unavailable))
     described.include_router(digest_router(access, unavailable, unavailable))
@@ -180,6 +183,7 @@ def document() -> dict[str, Any]:
         "bot": BOT_VERSION,
         "briefings": BRIEFINGS_VERSION,
         "questions": QUESTIONS_VERSION,
+        "camera_trial": CAMERA_VERSION,
         "followup": FOLLOWUP_VERSION,
         "digests": DIGEST_VERSION,
         "stock": STOCK_VERSION,

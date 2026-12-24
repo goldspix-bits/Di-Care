@@ -170,6 +170,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "stock.adjustment.read",
                 "assist.ask",
                 "assist.bot.receive",
+                "assist.camera.read",
+                "assist.camera.send",
                 "assist.photo.read",
                 "stock.adjustment.request",
             )

@@ -72,7 +72,7 @@ Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
     origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
     bindings=bindings, billing=billing, step_up=dict(acr="mfa"),
     expenses=dict(limit_minor=500000, currency="INR"), scheme=money.scheme(),
-    assist="stand_in")))
+    assist="stand_in", cameras=pictures.cameras())))
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
@@ -422,6 +422,7 @@ def main() -> None:
                     "phones.png",
                     "briefing.png",
                     "questions.png",
+                    "camera.png",
                     "walk-ins.png",
                     "unlock.png",
                     "outage.png",
