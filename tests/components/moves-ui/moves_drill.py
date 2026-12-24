@@ -1,6 +1,6 @@
 """A depot and a ward of its own, for the browser suite.
 
-Avery works in the depot and Blair in the ward. The rows are checked afterwards
+Avery works in the depot and manages the ward, where Blair is a nurse. The rows are checked afterwards
 without the application.
 """
 
@@ -28,6 +28,7 @@ class MovesDrill:
         self.people = (
             (shift["AVERY"], DEPOT, "warehouse", "warehouse", UUID(int=2_997)),
             (shift["BLAIR"], WARD, "capture", "member", UUID(int=2_998)),
+            (shift["AVERY"], WARD, "manager", "manager", UUID(int=2_999)),
         )
 
     def bindings(self) -> list[dict[str, Any]]:
@@ -96,3 +97,26 @@ class MovesDrill:
             )
             assert holds == [("recall_notice", True)], holds
         return {"legs": len(legs)}
+
+    def devices(self) -> dict[str, Any]:
+        """One fault although it was sent twice, and one tested spare in its place."""
+        with self.admin.connect() as conn:
+            found = [
+                tuple(row)
+                for row in conn.exec_driver_sql(
+                    """SELECT h.asset_tag, h.state, h.entity_id FROM hardware h
+                       WHERE h.entity_id IN (%s, %s) ORDER BY h.asset_tag""",
+                    (DEPOT, WARD),
+                )
+            ]
+            assert found == [
+                ("SC-SPARE", "in_use", WARD),
+                ("SC-WARD", "quarantined", WARD),
+            ], found
+            (case,) = conn.exec_driver_sql(
+                """SELECT diagnosis, courier, closed_at IS NOT NULL, settled
+                   FROM hardware_case WHERE entity_id = %s""",
+                (WARD,),
+            )
+            assert tuple(case) == ("does_not_read", "Rider 7", True, "quarantined")
+        return {"cases": 1}

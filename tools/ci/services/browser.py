@@ -111,7 +111,7 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
                 return
-            if self.path in ("/moves/prepare", "/moves/verify"):
+            if self.path in ("/moves/prepare", "/moves/verify", "/moves/devices"):
                 step = self.path.removeprefix("/moves/")
                 self.reply(200, json.dumps(getattr(moves, step)()))
                 return
@@ -318,6 +318,7 @@ def main() -> None:
                 "browser-audit.mjs",
                 "browser-opening.mjs",
                 "browser-moves.mjs",
+                "browser-devices.mjs",
                 "browser-reuse.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
@@ -352,7 +353,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-outage.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-devices.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-outage.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -389,6 +390,7 @@ def main() -> None:
                     "replaced.png",
                     "label.png",
                     "moves.png",
+                    "devices.png",
                     "walk-ins.png",
                     "unlock.png",
                     "outage.png",
