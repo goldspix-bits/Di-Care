@@ -1,0 +1,304 @@
+{
+  "privacy": {
+    "title": "Two operators, two entities and one shared device",
+    "checks": [
+      {
+        "needs": "Login, isolation, expired cover, revoked access and a change of user",
+        "suite": "integration",
+        "shows": "Verified HTTP login, context isolation, expiry, revocation, outage, switch, logout and pool reuse.",
+        "where": "tests/components/identity/verify_http.py"
+      },
+      {
+        "needs": "An approval needs a second factor",
+        "suite": "integration",
+        "shows": "Verified a loop release with a real second factor over HTTP.",
+        "where": "tests/components/grants/verify_http.py"
+      },
+      {
+        "needs": "Refused commands leave an audit row",
+        "suite": "integration",
+        "shows": "Verified scoped command replay, rollback at each write, audit and capture races.",
+        "where": "tests/components/events/verify_postgres.py"
+      },
+      {
+        "needs": "No report or document without the role",
+        "suite": "integration",
+        "shows": "Verified the centre summary, its document and denied access over HTTP.",
+        "where": "tests/components/summary/verify_http.py"
+      },
+      {
+        "needs": "The address of a report gives nothing to another person or after the end of access",
+        "suite": "browser",
+        "shows": "Read one weekly report by its address, and closed it to everybody else.",
+        "where": "tools/ci/browser-digest.mjs"
+      }
+    ],
+    "pending": [
+      {
+        "needs": "An audit row for each sensitive read that is allowed",
+        "reason": "Reading a receipt is recorded. Reading sessions, reports and documents is not."
+      }
+    ]
+  },
+  "shift-lead": {
+    "title": "Six bookings from a corrected file that is sent twice",
+    "checks": [
+      {
+        "needs": "Preview, one import of two equal files, every outcome, waste and replay",
+        "suite": "integration",
+        "shows": "Verified roster commits, guarded starts, outcomes, waste, replay, races and isolation.",
+        "where": "tests/components/sessions/verify_postgres.py"
+      },
+      {
+        "needs": "One whole shift against totals worked out by hand",
+        "suite": "integration",
+        "shows": "Verified one shift from a fresh install to the centre summary over HTTP.",
+        "where": "tests/components/journey/verify_http.py"
+      },
+      {
+        "needs": "The same shift on the screen",
+        "suite": "browser",
+        "shows": "Worked one shift in the browser and matched the hand-worked totals.",
+        "where": "tools/ci/browser-shift.mjs"
+      },
+      {
+        "needs": "Missed and shortened sessions can be followed",
+        "suite": "integration",
+        "shows": "Verified follow-ups of missed and shortened sessions on PostgreSQL.",
+        "where": "tests/components/followup/verify_postgres.py"
+      }
+    ],
+    "pending": []
+  },
+  "engineering": {
+    "title": "Competing writers, crashes and devices without a network",
+    "checks": [
+      {
+        "needs": "Two observations of one serial stay, with one conflict and no second issue",
+        "suite": "integration",
+        "shows": "Verified competing claims, one dispute and no second issue on PostgreSQL.",
+        "where": "tests/components/conflicts/verify_postgres.py"
+      },
+      {
+        "needs": "Two disconnected devices in both reconnect orders",
+        "suite": "integration",
+        "shows": "Verified two encrypted devices through crashes and both reconnect orders.",
+        "where": "tests/components/sync/verify_device.py"
+      },
+      {
+        "needs": "Changed content under one key, a lost right and a worker killed after its commit",
+        "suite": "integration",
+        "shows": "Verified device replay, quarantine, revocation and leased jobs.",
+        "where": "tests/components/sync/verify_postgres.py"
+      },
+      {
+        "needs": "Many clients at once and lost replies",
+        "suite": "integration",
+        "shows": "Verified stock races, lost replies and the ledger trace over HTTP.",
+        "where": "tests/components/races/verify_http.py"
+      }
+    ],
+    "pending": []
+  },
+  "clinical-lead": {
+    "title": "A fictional limit, a hold, lost contact and a release",
+    "checks": [
+      {
+        "needs": "A hold survives a restart and a normal value, and lost contact stops a start",
+        "suite": "integration",
+        "shows": "Verified two devices through a crash, lost contact, a hold and a release.",
+        "where": "tests/components/hold/verify_device.py"
+      },
+      {
+        "needs": "Only an authorised release with evidence allows a new start",
+        "suite": "integration",
+        "shows": "Verified readings, reviews, holds and an authorised release on PostgreSQL.",
+        "where": "tests/components/readings/verify_postgres.py"
+      },
+      {
+        "needs": "The screen and the server refuse each unsafe start",
+        "suite": "browser",
+        "shows": "Refused every start without a valid release, on the screen and at the server.",
+        "where": "tools/ci/browser-release.mjs"
+      }
+    ],
+    "pending": [
+      {
+        "needs": "A clinical lead watches the drill and signs its checklist",
+        "reason": "Only a person can do this."
+      }
+    ]
+  },
+  "stores": {
+    "title": "First use, repeats, a patient's own dialyzer and the kit",
+    "checks": [
+      {
+        "needs": "Two uses of one serial make one issue, a patient's own makes none, invalid uses are refused",
+        "suite": "integration",
+        "shows": "Verified serial uses, kit deductions, waste, replay, races, rollback and isolation.",
+        "where": "tests/components/issue/verify_postgres.py"
+      },
+      {
+        "needs": "A lot may only be replaced by a planned one, with a reason",
+        "suite": "tests",
+        "shows": "tests/components/issue/test_serial_eligibility.py::test_planned_lots_and_explained_substitutes_are_accepted",
+        "where": "tests/components/issue/test_serial_eligibility.py"
+      },
+      {
+        "needs": "A typed entry stays outside the scanned share",
+        "suite": "integration",
+        "shows": "Verified weekly metric runs, unknowns, freezing, roles and isolation.",
+        "where": "tests/components/metrics/verify_postgres.py"
+      }
+    ],
+    "pending": []
+  },
+  "checker": {
+    "title": "Count differences and their independent correction",
+    "checks": [
+      {
+        "needs": "Limits, repeats on day 28 and 29, a missing cost and one case for several reasons",
+        "suite": "integration",
+        "shows": "Verified stock counts, frozen cutoffs, variance reasons, races and isolation.",
+        "where": "tests/components/counts/verify_postgres.py"
+      },
+      {
+        "needs": "No approval of one's own request, and one correction and one reversal after a retry",
+        "suite": "integration",
+        "shows": "Verified independent stock decisions and reversals on PostgreSQL.",
+        "where": "tests/components/decisions/verify_postgres.py"
+      },
+      {
+        "needs": "The balances agree with an independent count",
+        "suite": "integration",
+        "shows": "Verified stock movements, counts and history beside an independent tally.",
+        "where": "tests/components/reconcile/verify_postgres.py"
+      },
+      {
+        "needs": "The correction on the screen, with a real second factor",
+        "suite": "browser",
+        "shows": "Corrected one count with an independent decision and a real second factor.",
+        "where": "tools/ci/browser-stock.mjs"
+      }
+    ],
+    "pending": []
+  },
+  "manager": {
+    "title": "18 bookings, 17 stations and 16 kits",
+    "checks": [
+      {
+        "needs": "The missing station and kits, a missing reading, owned gaps and the handover",
+        "suite": "integration",
+        "shows": "Verified shift readiness, owned gaps and handover on PostgreSQL.",
+        "where": "tests/components/handover/verify_postgres.py"
+      },
+      {
+        "needs": "Only the care team ends a follow-up",
+        "suite": "browser",
+        "shows": "Followed one missed session to its new date, ended by the care team only.",
+        "where": "tools/ci/browser-follow.mjs"
+      }
+    ],
+    "pending": []
+  },
+  "finance": {
+    "title": "Rates, late invoices, corrections and one expense",
+    "checks": [
+      {
+        "needs": "A missing rate, an invoice that is late or not due yet, and a replayed correction",
+        "suite": "integration",
+        "shows": "Verified invoice observations, comparisons, corrections, roles and isolation.",
+        "where": "tests/components/comparison/verify_postgres.py"
+      },
+      {
+        "needs": "Overlapping rates are refused",
+        "suite": "integration",
+        "shows": "Verified exact service pricing, integer amounts, immutable revisions and concurrent overlap denial.",
+        "where": "tests/components/pricing/verify_postgres.py"
+      },
+      {
+        "needs": "No approval by oneself or one's delegate, and one export",
+        "suite": "integration",
+        "shows": "Verified independent expenses and one export for each on PostgreSQL.",
+        "where": "tests/components/expenses/verify_postgres.py"
+      },
+      {
+        "needs": "A lost and a double answer of the ledger",
+        "suite": "integration",
+        "shows": "Verified a late and a double answer against the ledger's own journal.",
+        "where": "tests/components/expense-integration/verify_http.py"
+      }
+    ],
+    "pending": []
+  },
+  "analyst": {
+    "title": "The historical replay and the special weeks",
+    "checks": [
+      {
+        "needs": "Every exported figure agrees with a query on the raw rows",
+        "suite": "tests",
+        "shows": "tests/components/validation/test_replay_driver.py::test_every_export_equals_an_independent_query",
+        "where": "tests/components/validation/test_replay_driver.py"
+      },
+      {
+        "needs": "Two dialyzers of which one was scanned, and one typed entry, do not count as scanned",
+        "suite": "tests",
+        "shows": "tests/components/metrics/test_metric_rules.py::test_a_replacement_that_was_not_scanned_is_not_verified",
+        "where": "tests/components/metrics/test_metric_rules.py"
+      },
+      {
+        "needs": "A week without delivered sessions has no share",
+        "suite": "tests",
+        "shows": "tests/components/metrics/test_metric_rules.py::test_no_delivery_and_no_roster_are_different_unknowns",
+        "where": "tests/components/metrics/test_metric_rules.py"
+      }
+    ],
+    "pending": [
+      {
+        "needs": "The results of the replay equal the expected answers",
+        "reason": "The answers stay with an independent reviewer. This run only makes the results."
+      }
+    ]
+  },
+  "release": {
+    "title": "The Monday report, an outage and a restore",
+    "checks": [
+      {
+        "needs": "One report for each manager although it is forced, with its stale sources",
+        "suite": "integration",
+        "shows": "Verified one Monday digest for each manager, its revisions and its end.",
+        "where": "tests/components/digest/verify_postgres.py"
+      },
+      {
+        "needs": "The figures agree with the raw rows",
+        "suite": "integration",
+        "shows": "Verified digests against the raw rows and one pooled week over centres.",
+        "where": "tests/components/recompute/verify_postgres.py"
+      },
+      {
+        "needs": "A provider stops and comes back",
+        "suite": "integration",
+        "shows": "Verified dependency outage and recovery for the Compose stack.",
+        "where": "tools/ci/services/environment.py"
+      },
+      {
+        "needs": "A restore into a second stack",
+        "suite": "integration",
+        "shows": "Verified backup, refusals and a working restore in a second stack.",
+        "where": "tools/ci/services/recovery.py"
+      },
+      {
+        "needs": "The restored copy shows the same and has no way out",
+        "suite": "integration",
+        "shows": "Verified the same view for both operators in a copy without a way out.",
+        "where": "tools/ci/services/recovery.py"
+      }
+    ],
+    "pending": [
+      {
+        "needs": "Another operator installs, configures, upgrades and restores without help",
+        "reason": "Only a person can do this. See the operator checklist."
+      }
+    ]
+  }
+}
