@@ -1,15 +1,7 @@
 import { localDate } from "../roster/roster.js";
-import { keepFocus } from "../shell/focus.js";
-import {
-  fromCode,
-  GAPS,
-  plain,
-  READINESS,
-  refusal,
-  REVIEWS,
-  toCode,
-} from "./contract.js";
-import { CENTRE_STYLES } from "./styles.js";
+import { createWork } from "../shell/work.js";
+import { fromCode, plain, refusal, toCode } from "../shell/words.js";
+import { GAPS, READINESS, REFUSALS, REVIEWS } from "./contract.js";
 import type {
   CentreOperations,
   Fault,
@@ -33,23 +25,20 @@ type Seen = {
   shift: ShiftReadiness | null;
   shiftName: string;
 };
-// One command. It keeps its key and its content until an answer settles it.
-type Sent = {
-  key: string;
-  run: (key: string) => Promise<string>;
-  lost: boolean;
-};
-
 export function mountCentre(
   root: HTMLElement,
   operations: CentreOperations,
 ): () => void {
-  const doc = root.ownerDocument;
   const { can } = operations;
-  const controller = new AbortController();
-  const { signal } = controller;
-  const nextKey =
-    operations.createIdempotencyKey ?? (() => globalThis.crypto.randomUUID());
+  const work = createWork(root, {
+    render: () => render(),
+    look: () => look(),
+    refusals: REFUSALS,
+    me: operations.me,
+    createIdempotencyKey: operations.createIdempotencyKey,
+  });
+  const { view, el, mark, button, input, choice, ownerFields, part } = work;
+  const { submit, invalid, result, busy: waiting } = work;
   const now = operations.now ?? (() => Date.now());
   const every =
     operations.every ??
@@ -58,14 +47,11 @@ export function mountCentre(
       return () => clearInterval(timer);
     });
 
-  let disposed = false;
   let turns = 0;
   let applied = 0;
   let seen: Seen | null = null;
   let problem: string | null = null;
   let kits: KitRecipe[] = [];
-  const sent = new Map<string, Sent>();
-  const said = new Map<string, { ok: boolean; text: string }>();
   const day = {
     date: operations.initialServiceDate ?? localDate(new Date(now())),
     shift: "AM",
@@ -83,141 +69,6 @@ export function mountCentre(
   const shiftName = (): string => `${day.date}/${day.shift}/${day.recipe}`;
   const fresh = (): boolean =>
     seen !== null && problem === null && now() - seen.at <= TRUSTED_FOR;
-
-  // The drawing helpers.
-  function el<K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    className?: string,
-    text?: string,
-  ): HTMLElementTagNameMap[K] {
-    const node = doc.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-  function mark(node: HTMLElement, name: string, value = "true"): void {
-    node.setAttribute(`data-${name}`, value);
-  }
-  function button(
-    text: string,
-    name: string,
-    value: string,
-    action: () => void,
-    disabled = false,
-  ): HTMLButtonElement {
-    const node = el("button", "dc-cen-btn", text);
-    node.type = "button";
-    node.disabled = disabled;
-    mark(node, name, value);
-    node.addEventListener("click", action, { signal });
-    return node;
-  }
-  function input(
-    text: string,
-    name: string,
-    value: string,
-    keep: (value: string) => void,
-    options: { type?: string; disabled?: boolean; changed?: () => void } = {},
-  ): HTMLElement {
-    const label = el("label", "dc-cen-field", text);
-    const node = el("input");
-    node.type = options.type ?? "text";
-    node.value = value;
-    node.disabled = options.disabled ?? false;
-    mark(node, `field-${name}`);
-    node.addEventListener("input", () => keep(node.value), { signal });
-    if (options.changed)
-      node.addEventListener("change", options.changed, { signal });
-    label.appendChild(node);
-    return label;
-  }
-  function choice(
-    text: string,
-    name: string,
-    value: string,
-    options: [string, string][],
-    keep: (value: string) => void,
-    disabled = false,
-  ): HTMLElement {
-    const label = el("label", "dc-cen-field", text);
-    const node = el("select");
-    node.disabled = disabled;
-    mark(node, `field-${name}`);
-    for (const [code, shown] of options) {
-      const option = el("option", undefined, shown);
-      option.value = code;
-      option.selected = code === value;
-      node.appendChild(option);
-    }
-    node.addEventListener("change", () => keep(node.value), { signal });
-    label.appendChild(node);
-    return label;
-  }
-  function ownerFields(
-    name: string,
-    held: { owner: string; due: string },
-    disabled: boolean,
-  ): HTMLElement {
-    const row = el("div", "dc-cen-row");
-    row.appendChild(
-      input(
-        "Owner (person ID)",
-        `owner-${name}`,
-        held.owner,
-        (value) => {
-          held.owner = value.trim();
-        },
-        { disabled },
-      ),
-    );
-    row.appendChild(
-      button(
-        "Me",
-        "owner-me",
-        name,
-        () => {
-          held.owner = operations.me;
-          drawn.clear();
-          render();
-        },
-        disabled,
-      ),
-    );
-    row.appendChild(
-      input(
-        "Due",
-        `due-${name}`,
-        held.due,
-        (value) => {
-          held.due = value;
-        },
-        { type: "datetime-local", disabled },
-      ),
-    );
-    return row;
-  }
-
-  // Each part is redrawn only when what it shows has changed. Typing survives.
-  const style = el("style", undefined, CENTRE_STYLES);
-  const view = el("div", "dc-cen");
-  const drawn = new Map<string, string>();
-  const parts = new Map<string, [HTMLElement, ReturnType<typeof keepFocus>]>();
-  function part(
-    name: string,
-    shows: unknown,
-    build: (card: HTMLElement) => void,
-  ) {
-    const found = parts.get(name);
-    if (!found) return;
-    const signature = JSON.stringify([shows, sent.get(name), said.get(name)]);
-    if (drawn.get(name) === signature) return;
-    drawn.set(name, signature);
-    const [card, focusKept] = found;
-    focusKept(() => {
-      card.replaceChildren();
-      build(card);
-    });
-  }
 
   // Looking.
   async function look(): Promise<void> {
@@ -253,83 +104,14 @@ export function mountCentre(
         );
       next = { at, stations, loops, faults, shift, shiftName: name };
     } catch (error) {
-      failed = refusal(error) ?? "No connection to the server.";
+      failed = refusal(error, REFUSALS) ?? "No connection to the server.";
     }
     // A slow answer never replaces a later one.
-    if (disposed || turn < applied) return;
+    if (work.closed() || turn < applied) return;
     applied = turn;
     if (next) seen = next;
     problem = failed;
     render();
-  }
-
-  // Doing.
-  async function submit(
-    name: string,
-    run: (key: string) => Promise<string>,
-  ): Promise<void> {
-    const known = sent.get(name);
-    if (known && !known.lost) return;
-    const job = known ?? { key: nextKey(), run, lost: false };
-    job.lost = false;
-    sent.set(name, job);
-    said.delete(name);
-    render();
-    try {
-      const text = await job.run(job.key);
-      if (disposed) return;
-      sent.delete(name);
-      said.set(name, { ok: true, text });
-      render();
-      await look();
-    } catch (error) {
-      if (disposed) return;
-      const text = refusal(error);
-      if (text === null) job.lost = true;
-      else {
-        sent.delete(name);
-        said.set(name, { ok: false, text });
-      }
-      render();
-      if (text !== null) await look();
-    }
-  }
-  function invalid(name: string, text: string): void {
-    said.set(name, { ok: false, text });
-    render();
-  }
-  function result(card: HTMLElement, name: string): void {
-    const job = sent.get(name);
-    const text = said.get(name);
-    if (job && !job.lost) {
-      const node = el("p", "dc-cen-note", "Sending. This is not saved yet.");
-      node.setAttribute("role", "status");
-      mark(node, "sending", name);
-      card.appendChild(node);
-    } else if (job) {
-      const node = el(
-        "p",
-        "dc-cen-note dc-cen-bad",
-        "No answer arrived. Nobody knows yet whether this was saved.",
-      );
-      node.setAttribute("role", "alert");
-      mark(node, "unanswered", name);
-      card.appendChild(node);
-      card.appendChild(
-        button("Try again (same request)", "retry", name, () => {
-          void submit(name, job.run);
-        }),
-      );
-    } else if (text) {
-      const node = el(
-        "p",
-        `dc-cen-note ${text.ok ? "dc-cen-good" : "dc-cen-bad"}`,
-        text.text,
-      );
-      node.setAttribute("role", text.ok ? "status" : "alert");
-      mark(node, text.ok ? "saved" : "refused", name);
-      card.appendChild(node);
-    }
   }
 
   // What stops a new session on this station, or null. The server decides again.
@@ -350,13 +132,13 @@ export function mountCentre(
     const known = fresh();
     part("banner", [known, problem, seen === null, held], (card) => {
       if (!seen && !problem) {
-        const node = el("p", "dc-cen-note", "Looking at the centre…");
+        const node = el("p", "dc-work-note", "Looking at the centre…");
         node.setAttribute("role", "status");
         card.appendChild(node);
         return;
       }
       if (!known) {
-        const node = el("div", "dc-cen-banner dc-cen-bad");
+        const node = el("div", "dc-work-banner dc-work-bad");
         node.setAttribute("role", "alert");
         mark(node, "centre-unknown");
         node.appendChild(
@@ -374,7 +156,7 @@ export function mountCentre(
         card.appendChild(node);
       }
       for (const loop of held) {
-        const node = el("div", "dc-cen-banner dc-cen-bad");
+        const node = el("div", "dc-work-banner dc-work-bad");
         node.setAttribute("role", "alert");
         mark(node, "hold", loop.loop_id);
         node.appendChild(
@@ -403,19 +185,19 @@ export function mountCentre(
       card.appendChild(el("h2", undefined, "Stations"));
       if (seen && rows.length === 0)
         card.appendChild(el("p", undefined, "This site has no stations."));
-      const list = el("ul", "dc-cen-list");
+      const list = el("ul", "dc-work-list");
       for (const [station, loop, why] of rows) {
-        const item = el("li", "dc-cen-item");
+        const item = el("li", "dc-work-item");
         mark(item, "station", station);
         const badge = el(
           "span",
-          `dc-cen-badge ${why ? "dc-cen-bad" : "dc-cen-good"}`,
+          `dc-work-badge ${why ? "dc-work-bad" : "dc-work-good"}`,
           why ? `Start blocked: ${why}` : "Can start",
         );
         mark(badge, "start", why ? "blocked" : "allowed");
         item.appendChild(badge);
         item.appendChild(el("div", undefined, `Station ${station}`));
-        item.appendChild(el("div", "dc-cen-small", `Water loop ${loop}`));
+        item.appendChild(el("div", "dc-work-small", `Water loop ${loop}`));
         list.appendChild(item);
       }
       card.appendChild(list);
@@ -432,7 +214,7 @@ export function mountCentre(
     part("loops", [loops, known], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
       for (const loop of loops) {
-        const item = el("div", "dc-cen-item");
+        const item = el("div", "dc-work-item");
         const state = known ? loop.readiness : "unknown";
         mark(item, "loop", `${loop.loop_id}/${state}`);
         item.appendChild(
@@ -475,14 +257,14 @@ export function mountCentre(
 
   function drawReading(): void {
     if (!can("reading.record")) return;
-    const busy = sent.has("reading");
+    const busy = waiting("reading");
     part("reading", null, (card) => {
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
         reading[field] = value.trim();
       };
-      const row = el("div", "dc-cen-row");
+      const row = el("div", "dc-work-row");
       for (const [text, name] of [
         ["Meter (from its label)", "meter"],
         ["Value as shown", "value"],
@@ -523,7 +305,7 @@ export function mountCentre(
     if (!can("fault.read")) return;
     const faults = seen?.faults ?? [];
     const stations = (seen?.stations ?? []).map((s) => s.station_id);
-    const busy = sent.has("faults");
+    const busy = waiting("faults");
     const late = faults.map((found) => Date.parse(found.due_at) < now());
     part("faults", [faults, stations, late], (card) => {
       card.appendChild(el("h2", undefined, "Out of service"));
@@ -531,7 +313,7 @@ export function mountCentre(
       if (seen && faults.length === 0)
         card.appendChild(el("p", undefined, "Nothing is out of service."));
       faults.forEach((found, n) => {
-        const item = el("div", "dc-cen-item");
+        const item = el("div", "dc-work-item");
         mark(item, "fault", found.fault_id);
         item.appendChild(el("strong", undefined, fromCode(found.reason)));
         item.appendChild(
@@ -565,7 +347,7 @@ export function mountCentre(
       });
       if (!can("fault.open")) return;
       card.appendChild(el("h3", undefined, "Take something out of service"));
-      const row = el("div", "dc-cen-row");
+      const row = el("div", "dc-work-row");
       row.appendChild(
         input(
           "Asset (from its label)",
@@ -645,7 +427,7 @@ export function mountCentre(
   function drawShift(): void {
     if (!can("handover.read")) return;
     const shift = seen?.shiftName === shiftName() ? seen.shift : null;
-    const busy = sent.has("shift");
+    const busy = waiting("shift");
     const editable = can("handover.record");
     const shown = shift && { ...shift, as_of: "" };
     const late = (shift?.tasks ?? []).map((t) => Date.parse(t.due_at) < now());
@@ -653,12 +435,12 @@ export function mountCentre(
     part("shift", [shown, late, gaps, kits.length, shiftName()], (card) => {
       card.appendChild(el("h2", undefined, "Shift and handover"));
       result(card, "shift");
-      const row = el("div", "dc-cen-row");
+      const row = el("div", "dc-work-row");
       const change = (field: keyof typeof day) => (value: string) => {
         day[field] = value.trim();
       };
       const again = (): void => {
-        said.delete("shift");
+        work.forget("shift");
         render();
         void look();
       };
@@ -709,7 +491,7 @@ export function mountCentre(
           `${shift.bookings ?? "Unknown"} bookings. ${shift.revision ? `Handover ${shift.revision} is saved.` : "Not handed over yet."}`,
         ),
       );
-      const parts = el("ul", "dc-cen-list");
+      const parts = el("ul", "dc-work-list");
       for (const [name, found] of [
         ["Stations", shift.stations],
         ["Kits", shift.kits],
@@ -726,7 +508,7 @@ export function mountCentre(
       card.appendChild(parts);
 
       if (editable) {
-        const count = el("div", "dc-cen-row");
+        const count = el("div", "dc-work-row");
         for (const [text, name] of [
           ["Staff present", "present"],
           ["Staff needed", "needed"],
@@ -748,7 +530,7 @@ export function mountCentre(
         card.appendChild(
           el(
             "p",
-            "dc-cen-small",
+            "dc-work-small",
             `Your person ID is ${operations.me}. Give it to a colleague who names you as an owner.`,
           ),
         );
@@ -756,12 +538,14 @@ export function mountCentre(
         shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
       );
       for (const gap of gaps) {
-        const item = el("div", "dc-cen-item");
+        const item = el("div", "dc-work-item");
         const lacking = !owned.has(gap);
         mark(item, "gap", `${gap}/${lacking ? "unowned" : "owned"}`);
         item.appendChild(el("strong", undefined, GAPS[gap]));
         if (lacking) {
-          item.appendChild(el("p", "dc-cen-bad-text", "Nobody owns this yet."));
+          item.appendChild(
+            el("p", "dc-work-bad-text", "Nobody owns this yet."),
+          );
           if (editable) {
             const held = owners.get(gap) ?? { owner: "", due: "" };
             owners.set(gap, held);
@@ -785,7 +569,7 @@ export function mountCentre(
       if (shift.tasks.length === 0)
         card.appendChild(el("p", undefined, "No open tasks."));
       shift.tasks.forEach((task, n) => {
-        const item = el("div", "dc-cen-item");
+        const item = el("div", "dc-work-item");
         mark(item, "task", task.task_id);
         item.appendChild(
           el(
@@ -894,7 +678,7 @@ export function mountCentre(
   }
 
   function render(): void {
-    if (disposed) return;
+    if (work.closed()) return;
     drawBanner();
     drawStations();
     drawLoops();
@@ -905,10 +689,7 @@ export function mountCentre(
     ageLine.textContent = age === null ? "" : `Last look ${age} s ago.`;
   }
 
-  root.replaceChildren();
-  root.appendChild(style);
-  root.appendChild(view);
-  const ageLine = el("p", "dc-cen-small");
+  const ageLine = el("p", "dc-work-small");
   mark(ageLine, "age");
   for (const [name, action] of [
     ["banner", null],
@@ -919,9 +700,7 @@ export function mountCentre(
     ["shift", "handover.read"],
   ] as const) {
     if (action && !can(action)) continue;
-    const card = el("section", action ? "dc-cen-card" : undefined);
-    parts.set(name, [card, keepFocus(card)]);
-    view.appendChild(card);
+    work.add(name, action ? "dc-work-card" : undefined);
     if (!action) view.appendChild(ageLine);
   }
   const stopLooking = every(LOOK_EVERY, () => void look());
@@ -931,7 +710,7 @@ export function mountCentre(
   if (can("handover.record") && can("session.record_use"))
     void operations.readKits().then(
       (found) => {
-        if (disposed) return;
+        if (work.closed()) return;
         kits = found.kits;
         render();
       },
@@ -939,11 +718,9 @@ export function mountCentre(
     );
 
   return () => {
-    if (disposed) return;
-    disposed = true;
+    if (work.closed()) return;
     stopLooking();
     stopTicking();
-    controller.abort();
-    root.replaceChildren();
+    work.close();
   };
 }

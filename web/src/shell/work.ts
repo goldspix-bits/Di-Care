@@ -1,0 +1,276 @@
+import { keepFocus } from "./focus.js";
+import { refusal } from "./words.js";
+import { WORK_STYLES } from "./work-styles.js";
+
+// One command. It keeps its key and its content until an answer settles it.
+type Sent = {
+  key: string;
+  run: (key: string) => Promise<string>;
+  lost: boolean;
+};
+
+export type WorkOptions = {
+  // Draws every part again. Parts that show the same as before are left alone.
+  render: () => void;
+  // Reads the data again, after an answer settled a command.
+  look: () => Promise<void>;
+  refusals: Record<string, string>;
+  // The signed-in person, offered as an owner.
+  me: string;
+  createIdempotencyKey?: () => string;
+};
+
+/**
+ * Forms, buttons and commands for one screen.
+ *
+ * A command is saved only when the server says so. After a lost answer, only the
+ * identical request can follow. Looking again keeps typed text and the focus.
+ */
+export function createWork(root: HTMLElement, options: WorkOptions) {
+  const doc = root.ownerDocument;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const nextKey =
+    options.createIdempotencyKey ?? (() => globalThis.crypto.randomUUID());
+  let disposed = false;
+  const sent = new Map<string, Sent>();
+  const said = new Map<string, { ok: boolean; text: string }>();
+
+  // The drawing helpers.
+  function el<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    className?: string,
+    text?: string,
+  ): HTMLElementTagNameMap[K] {
+    const node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function mark(node: HTMLElement, name: string, value = "true"): void {
+    node.setAttribute(`data-${name}`, value);
+  }
+  function button(
+    text: string,
+    name: string,
+    value: string,
+    action: () => void,
+    disabled = false,
+  ): HTMLButtonElement {
+    const node = el("button", "dc-work-btn", text);
+    node.type = "button";
+    node.disabled = disabled;
+    mark(node, name, value);
+    node.addEventListener("click", action, { signal });
+    return node;
+  }
+  function input(
+    text: string,
+    name: string,
+    value: string,
+    keep: (value: string) => void,
+    options: { type?: string; disabled?: boolean; changed?: () => void } = {},
+  ): HTMLElement {
+    const label = el("label", "dc-work-field", text);
+    const node = el("input");
+    node.type = options.type ?? "text";
+    node.value = value;
+    node.disabled = options.disabled ?? false;
+    mark(node, `field-${name}`);
+    node.addEventListener("input", () => keep(node.value), { signal });
+    if (options.changed)
+      node.addEventListener("change", options.changed, { signal });
+    label.appendChild(node);
+    return label;
+  }
+  function choice(
+    text: string,
+    name: string,
+    value: string,
+    options: [string, string][],
+    keep: (value: string) => void,
+    disabled = false,
+  ): HTMLElement {
+    const label = el("label", "dc-work-field", text);
+    const node = el("select");
+    node.disabled = disabled;
+    mark(node, `field-${name}`);
+    for (const [code, shown] of options) {
+      const option = el("option", undefined, shown);
+      option.value = code;
+      option.selected = code === value;
+      node.appendChild(option);
+    }
+    node.addEventListener("change", () => keep(node.value), { signal });
+    label.appendChild(node);
+    return label;
+  }
+  function ownerFields(
+    name: string,
+    held: { owner: string; due: string },
+    disabled: boolean,
+  ): HTMLElement {
+    const row = el("div", "dc-work-row");
+    row.appendChild(
+      input(
+        "Owner (person ID)",
+        `owner-${name}`,
+        held.owner,
+        (value) => {
+          held.owner = value.trim();
+        },
+        { disabled },
+      ),
+    );
+    row.appendChild(
+      button(
+        "Me",
+        "owner-me",
+        name,
+        () => {
+          held.owner = options.me;
+          drawn.clear();
+          options.render();
+        },
+        disabled,
+      ),
+    );
+    row.appendChild(
+      input(
+        "Due",
+        `due-${name}`,
+        held.due,
+        (value) => {
+          held.due = value;
+        },
+        { type: "datetime-local", disabled },
+      ),
+    );
+    return row;
+  }
+
+  // Each part is redrawn only when what it shows has changed. Typing survives.
+  const drawn = new Map<string, string>();
+  const parts = new Map<string, [HTMLElement, ReturnType<typeof keepFocus>]>();
+  function part(
+    name: string,
+    shows: unknown,
+    build: (card: HTMLElement) => void,
+  ) {
+    const found = parts.get(name);
+    if (!found) return;
+    const signature = JSON.stringify([shows, sent.get(name), said.get(name)]);
+    if (drawn.get(name) === signature) return;
+    drawn.set(name, signature);
+    const [card, focusKept] = found;
+    focusKept(() => {
+      card.replaceChildren();
+      build(card);
+    });
+  }
+
+  // Doing.
+  async function submit(
+    name: string,
+    run: (key: string) => Promise<string>,
+  ): Promise<void> {
+    const known = sent.get(name);
+    if (known && !known.lost) return;
+    const job = known ?? { key: nextKey(), run, lost: false };
+    job.lost = false;
+    sent.set(name, job);
+    said.delete(name);
+    options.render();
+    try {
+      const text = await job.run(job.key);
+      if (disposed) return;
+      sent.delete(name);
+      said.set(name, { ok: true, text });
+      options.render();
+      await options.look();
+    } catch (error) {
+      if (disposed) return;
+      const text = refusal(error, options.refusals);
+      if (text === null) job.lost = true;
+      else {
+        sent.delete(name);
+        said.set(name, { ok: false, text });
+      }
+      options.render();
+      if (text !== null) await options.look();
+    }
+  }
+  function invalid(name: string, text: string): void {
+    said.set(name, { ok: false, text });
+    options.render();
+  }
+  function result(card: HTMLElement, name: string): void {
+    const job = sent.get(name);
+    const text = said.get(name);
+    if (job && !job.lost) {
+      const node = el("p", "dc-work-note", "Sending. This is not saved yet.");
+      node.setAttribute("role", "status");
+      mark(node, "sending", name);
+      card.appendChild(node);
+    } else if (job) {
+      const node = el(
+        "p",
+        "dc-work-note dc-work-bad",
+        "No answer arrived. Nobody knows yet whether this was saved.",
+      );
+      node.setAttribute("role", "alert");
+      mark(node, "unanswered", name);
+      card.appendChild(node);
+      card.appendChild(
+        button("Try again (same request)", "retry", name, () => {
+          void submit(name, job.run);
+        }),
+      );
+    } else if (text) {
+      const node = el(
+        "p",
+        `dc-work-note ${text.ok ? "dc-work-good" : "dc-work-bad"}`,
+        text.text,
+      );
+      node.setAttribute("role", text.ok ? "status" : "alert");
+      mark(node, text.ok ? "saved" : "refused", name);
+      card.appendChild(node);
+    }
+  }
+
+  const view = el("div", "dc-work");
+  root.replaceChildren();
+  root.appendChild(el("style", undefined, WORK_STYLES));
+  root.appendChild(view);
+
+  /** Parts appear in the order in which they are added. */
+  function add(name: string, className?: string): void {
+    const card = el("section", className);
+    parts.set(name, [card, keepFocus(card)]);
+    view.appendChild(card);
+  }
+  return {
+    view,
+    el,
+    mark,
+    button,
+    input,
+    choice,
+    ownerFields,
+    part,
+    add,
+    submit,
+    invalid,
+    result,
+    busy: (name: string): boolean => sent.has(name),
+    forget: (name: string): void => {
+      said.delete(name);
+    },
+    closed: (): boolean => disposed,
+    close: (): void => {
+      disposed = true;
+      controller.abort();
+      root.replaceChildren();
+    },
+  };
+}

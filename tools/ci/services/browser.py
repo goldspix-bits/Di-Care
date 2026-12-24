@@ -48,13 +48,15 @@ bindings = [
 ]
 bindings.append(dict(subject=BLAIR, role="billing",
     scope={**PRIMARY, "principal_id": BLAIR, "assignment_id": str(shift["COVER"])}))
+stock = goods["StockDrill"](admin, "browser_app", "browser_store", password, shift, day)
+bindings += stock.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
            for ownership in ("FIRST", "REPEAT", "BYO")]
 Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
     origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
-    bindings=bindings, billing=billing)))
+    bindings=bindings, billing=billing, step_up=dict(acr="mfa"))))
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
@@ -77,6 +79,10 @@ class Control(BaseHTTPRequestHandler):
                 check = "verify_care" if self.path == "/verify" else "verify_correction"
                 totals[check](admin, day)
                 self.reply(200, "Database totals match")
+                return
+            if self.path in ("/stock/prepare", "/stock/verify"):
+                step = self.path.removeprefix("/stock/")
+                self.reply(200, json.dumps(getattr(stock, step)()))
                 return
             if self.path.startswith("/drill/"):
                 step = self.path.removeprefix("/drill/")
@@ -134,10 +140,18 @@ def main() -> None:
         drill = (ROOT / "tests/components/release-drill/drill.py").read_text(
             encoding="utf-8"
         )
+        goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
+            encoding="utf-8"
+        )
         totals = (ROOT / "tests/components/journey/totals.py").read_text(
             encoding="utf-8"
         )
-        for name, code in (("shift", seed), ("totals", totals), ("drill", drill)):
+        for name, code in (
+            ("shift", seed),
+            ("totals", totals),
+            ("drill", drill),
+            ("goods", goods),
+        ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
         source += SERVER
@@ -191,6 +205,7 @@ def main() -> None:
                 "browser-open.mjs",
                 "browser-shift.mjs",
                 "browser-release.mjs",
+                "browser-stock.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -215,7 +230,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -236,6 +251,7 @@ def main() -> None:
                     "shift-roster.png",
                     "shift-billing.png",
                     "shift-centre.png",
+                    "stock.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:

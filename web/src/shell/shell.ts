@@ -15,6 +15,14 @@ export type SelectedSession = {
   service_date: string;
   label: string;
 };
+type WorkView = (
+  root: HTMLElement,
+  operations: {
+    csrf: () => string;
+    can: (action: string) => boolean;
+    me: string;
+  },
+) => Dispose;
 export type ShellViews = {
   mountRoster: (
     root: HTMLElement,
@@ -42,14 +50,8 @@ export type ShellViews = {
     root: HTMLElement,
     operations: { csrf: () => string; canCompare: boolean },
   ) => Dispose;
-  mountCentre?: (
-    root: HTMLElement,
-    operations: {
-      csrf: () => string;
-      can: (action: string) => boolean;
-      me: string;
-    },
-  ) => Dispose;
+  mountCentre?: WorkView;
+  mountCounts?: WorkView;
 };
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
@@ -380,11 +382,15 @@ async function workspace(context: Context): Promise<void> {
       );
     };
     const can = (action: string): boolean => profile.actions[action] === true;
-    const { mountCentre, mountBilling } = views ?? {};
-    if (mountCentre && (can("loop.read") || can("handover.read")))
-      tab("Centre", (view, token) =>
-        mountCentre(view, { csrf: token, can, me: profile.person_id ?? "" }),
-      );
+    const me = profile.person_id ?? "";
+    const workTab = (label: string, mount: WorkView | undefined): void => {
+      if (mount)
+        tab(label, (view, token) => mount(view, { csrf: token, can, me }));
+    };
+    const mountBilling = views?.mountBilling;
+    if (can("loop.read") || can("handover.read"))
+      workTab("Centre", views?.mountCentre);
+    if (can("variance.read")) workTab("Stock", views?.mountCounts);
     if (mountBilling && can("finance.review.read"))
       tab("Billing", (view, token) =>
         mountBilling(view, {

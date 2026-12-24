@@ -4,7 +4,7 @@ import { createPage, settle, type FakeElement } from "../testing/page.ts";
 import type { CentreOperations, LoopView, ShiftReadiness } from "./types.ts";
 
 const { mountCentre } = await import("./centre.ts");
-const { plain, toCode } = await import("./contract.ts");
+const { plain, toCode } = await import("../shell/words.ts");
 
 const START = Date.parse("2026-12-01T08:00:00Z");
 const DUE = "2026-12-01T18:00";
