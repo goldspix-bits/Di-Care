@@ -102,7 +102,10 @@ def client() -> Iterator[TestClient]:
     sessions.consume(pending, challenge.state)
     with patch("app.identity.routes.Sessions", return_value=sessions):
         app = create_identity_app(settings, create_engine("sqlite://"))
-    with TestClient(app, base_url=ORIGIN) as test:
+    with (
+        patch("app.identity.routes.reads.record"),
+        TestClient(app, base_url=ORIGIN) as test,
+    ):
         test.cookies.set("__Host-di-care", sessions.issue(SESSION, pending))
         test.headers.update(
             {

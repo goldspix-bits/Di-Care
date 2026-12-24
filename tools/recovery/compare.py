@@ -58,6 +58,7 @@ _TOTALS = {
     "expenses": ("expense", "state", "sum(amount_minor)"),
     "digests": ("digest_revision", "freshness", "count(*)"),
     "audit": ("event_audit", "decision", "count(*)"),
+    "read_audit": ("read_audit", "decision", "count(*)"),
 }
 
 

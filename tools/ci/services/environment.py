@@ -632,9 +632,9 @@ with admin.connect() as conn:
     assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0023"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='incident'::regclass").scalar_one()
 moved = ledger()
-command.upgrade(cfg, "0024")
+command.upgrade(cfg, "0025")
 command.downgrade(cfg, "0023")
-command.upgrade(cfg, "0024")
+command.upgrade(cfg, "0025")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 digests["verify"](admin, runtime)
@@ -647,8 +647,16 @@ except Exception as error:
     assert "Digests exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased digests")
+with admin.begin() as conn:
+    conn.exec_driver_sql("INSERT INTO read_audit (operator_id, site_id, actor_id, operation, object_ref, decision) SELECT operator_id, site_id, principal_id, 'listDigests', '', 'allowed' FROM assignment LIMIT 1")
+try:
+    command.downgrade(cfg, "0024")
+except Exception as error:
+    assert "Read audit exists" in str(error), error
+else:
+    raise AssertionError("Downgrade erased the read audit")
 with admin.connect() as conn:
-    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0024"
+    assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0025"
     assert conn.exec_driver_sql("SELECT relforcerowsecurity FROM pg_class WHERE oid='digest_revision'::regclass").scalar_one()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
@@ -708,6 +716,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         followup_http = (ROOT / "tests/components/followup/verify_http.py").read_text(
             encoding="utf-8"
         )
+        read_http = (ROOT / "tests/components/reads/verify_http.py").read_text(
+            encoding="utf-8"
+        )
         digest_http = (ROOT / "tests/components/digest/verify_http.py").read_text(
             encoding="utf-8"
         )
@@ -765,7 +776,9 @@ followup = {{"__name__": "followup_http"}}
 exec(compile({followup_http!r}, "followup_http.py", "exec"), followup)
 digests = {{"__name__": "digest_http"}}
 exec(compile({digest_http!r}, "digest_http.py", "exec"), digests)
-sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], expenses["exercise"], managed=(metrics["exercise"], summary["exercise"], followup["exercise"], digests["exercise"]))
+reads = {{"__name__": "read_http"}}
+exec(compile({read_http!r}, "read_http.py", "exec"), reads)
+sessions["main"](identity["login"], "scope_roster", holds["exercise"], stock["exercise"], claims["exercise"], shifts["exercise"], replay["exercise"], decisions["exercise"], issue["exercise"], counts["exercise"], comparison["exercise"], expenses["exercise"], managed=(metrics["exercise"], summary["exercise"], followup["exercise"], digests["exercise"], reads["exercise"]))
 """,
         )
         # Work one whole shift on a database that no other proof has touched.

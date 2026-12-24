@@ -335,6 +335,8 @@ def main(
     password = secrets.token_hex(24)
     with admin.begin() as conn:
         conn.exec_driver_sql("UPDATE principal SET issuer=%s", (ISSUER,))
+        # Every read over HTTP leaves a row.
+        conn.exec_driver_sql("GRANT INSERT ON public.read_audit TO scope_reader")
         conn.exec_driver_sql(
             f"CREATE ROLE sessions_http LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}' IN ROLE scope_reader"
         )

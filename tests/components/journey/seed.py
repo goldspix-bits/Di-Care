@@ -36,7 +36,7 @@ RUNTIME_GRANTS = """
         actual_component, stock_movement, count_snapshot, snapshot_movement, count_line,
         variance_case, variance_reason, invoice_fact, comparison_case, metric_run,
         metric_member, metric_value TO {role};
-    GRANT INSERT ON event_audit, event_outbox TO {role};
+    GRANT INSERT ON event_audit, event_outbox, read_audit TO {role};
     GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO {role};
     GRANT SELECT, UPDATE (state, version) ON serial_unit TO {role};
     GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO {role};

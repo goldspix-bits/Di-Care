@@ -22,7 +22,7 @@ from sqlalchemy import Engine
 AMOUNT = 125_000
 # What one bill may touch. Everything else in the database has to stay as it was.
 TOUCHED = {
-    "command_receipt", "event_audit", "event_outbox", "expense", "expense_decision",
+    "command_receipt", "event_audit", "event_outbox", "read_audit", "expense", "expense_decision",
     "export_ack", "export_line", "job_lease", "observation", "step_up_proof",
 }  # fmt: skip
 

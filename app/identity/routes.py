@@ -21,6 +21,7 @@ from app.centre.outages.service import faulty
 from app.centre.readings.routes import reading_router
 from app.centre.writer.routes import loop_router
 from app.centre.writer.service import blocks
+from app.events import reads
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
 from app.followup.routes import followup_router
@@ -174,7 +175,10 @@ def create_identity_app(
     app.add_exception_handler(Refused, refused)
 
     def reader(request: Request) -> tuple[str, Binding]:
-        return selected(sessions.current(token(request)))
+        found = selected(sessions.current(token(request)))
+        # Whoever reads through this is recorded below.
+        request.state.reader = found[1]
+        return found
 
     def writer(request: Request) -> tuple[str, Binding]:
         return selected(authenticated_post(request))
@@ -203,10 +207,43 @@ def create_identity_app(
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:
         return error(422, "invalid_request")
 
+    async def record_reads(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Save the audit row first. Without it, `protect` answers with an error.
+
+        This is no middleware of its own. A second layer drops a command whose sender
+        hangs up right after sending it.
+        """
+
+        async def save(decision: reads.Decision) -> None:
+            binding = getattr(request.state, "reader", None)
+            if binding is None:
+                return
+            route = request.scope["route"]
+            await run_in_threadpool(
+                reads.record,
+                engine,
+                binding,
+                route.operation_id or route.name,
+                "/".join(map(str, request.path_params.values())),
+                decision,
+            )
+
+        try:
+            response = await call_next(request)
+        except PermissionError:
+            await save("denied")
+            raise
+        decision = reads.judge(response.status_code)
+        if decision is not None:
+            await save(decision)
+        return response
+
     @app.middleware("http")
     async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:
         try:
-            response = await call_next(request)
+            response = await record_reads(request, call_next)
         except InvalidLogin:
             response = error(401, "login_required")
         except PermissionError:
