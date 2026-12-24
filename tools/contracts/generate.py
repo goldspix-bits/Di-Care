@@ -27,6 +27,8 @@ from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
 from app.followup.routes import followup_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.people.contracts import CONTRACT_VERSION as PEOPLE_VERSION
+from app.people.routes import people_router
 from app.reporting.digest.contracts import CONTRACT_VERSION as DIGEST_VERSION
 from app.reporting.digest.routes import digest_router
 from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
@@ -75,6 +77,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(receiving_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
+    described.include_router(people_router(access, unavailable, unavailable))
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
     described.include_router(sync_router(access, unavailable, unavailable))
@@ -102,6 +105,7 @@ def document() -> dict[str, Any]:
         "outages": OUTAGES_VERSION,
         "availability": AVAILABILITY_VERSION,
         "audit": AUDIT_VERSION,
+        "people": PEOPLE_VERSION,
         "receiving": RECEIVING_VERSION,
         "conflicts": CONFLICTS_VERSION,
         "handover": HANDOVER_VERSION,

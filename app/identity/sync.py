@@ -1,17 +1,20 @@
 """Publish approved assignments to the relationship service.
 
 Run `python -m app.identity.sync` after every change of assignments, with the
-database login that provisions them. It never runs inside the application.
+database login that provisions them. It never runs inside the application. With
+`--every`, it goes on and also publishes what administrators change on the screen.
 """
 
 import argparse
 import json
 import os
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.identity.relationships import Relationships, Tuple, connect, plan
 
@@ -125,12 +128,30 @@ def _post(client: httpx.Client, url: str, body: object) -> Any:
         raise SyncFailed(f"The relationship service failed: {error}") from None
 
 
+def keep(
+    engine: Engine, client: httpx.Client, settings: Relationships, every: int
+) -> NoReturn:
+    """Try again after a failure. Until then, new access waits and an end still counts."""
+    while True:
+        try:
+            synchronize(engine, client, settings)
+        except (SyncFailed, SQLAlchemyError) as error:
+            # Without the statement, which may hold details of the database.
+            print(f"Not published, trying again: {type(error).__name__}", flush=True)
+        time.sleep(every)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.identity.sync")
     parser.add_argument(
         "--create-store", metavar="URL", help="create a store and print its settings"
     )
+    parser.add_argument(
+        "--every", type=int, metavar="SECONDS", help="go on, once in this many seconds"
+    )
     options = parser.parse_args()
+    if options.every is not None and options.every < 1:
+        parser.error("--every needs at least one second")
     with connect(timeout=10) as client:
         if options.create_store:
             created = create_store(client, options.create_store.rstrip("/"), "di-care")
@@ -138,9 +159,10 @@ def main() -> None:
             return
         config = json.loads(Path(os.environ["DI_CARE_IDENTITY_CONFIG"]).read_bytes())
         settings = Relationships.model_validate(config["relationships"])
-        skipped = synchronize(
-            create_engine(os.environ["DATABASE_URL"]), client, settings
-        )
+        engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+        if options.every:
+            keep(engine, client, settings, options.every)
+        skipped = synchronize(engine, client, settings)
     print("Relationships match the assignments.")
     if skipped:
         print(f"{skipped} assignments have no relation in the model and stay unusable.")

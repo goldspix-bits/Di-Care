@@ -51,7 +51,7 @@ def test_a_relationship_never_adds_an_action_to_a_role() -> None:
         raise AssertionError("The role already refuses this")
 
     assert not policy(never).allows(binding(), "finance.review.read")
-    assert not policy(never).allows(binding("admin"), "site.read")
+    assert not policy(never).allows(binding("superuser"), "site.read")
 
 
 @pytest.mark.parametrize(

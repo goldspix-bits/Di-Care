@@ -1,16 +1,7 @@
 // Count a lot, ask for its correction and let somebody else approve it with the
 // real second factor. The rows are checked in tests/components/variance-ui.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
-import { control, open, run } from "./browser-open.mjs";
-
-const oneTimeCode = (step) => {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const digest = createHmac("sha1", "synthetic-otp-avery").update(counter).digest();
-  const number = digest.readUInt32BE(digest[19] & 15) & 0x7fffffff;
-  return String(number % 1000000).padStart(6, "0");
-};
+import { control, oneTimeCode, open, run } from "./browser-open.mjs";
 
 await run(async () => {
   const { entity, lot } = JSON.parse(await control("/stock/prepare"));

@@ -1,4 +1,4 @@
-"""Server-provisioned bindings are immutable for the life of this process."""
+"""Who may do what. Bindings come from the server file, or from the database."""
 
 from dataclasses import dataclass
 from typing import Protocol
@@ -111,6 +111,19 @@ _ROLES = {
             "station.read",
         }
     ),
+    # Gives and ends access. Sees no record of care, stock or money.
+    "admin": frozenset(
+        {
+            "access.decide",
+            "access.end",
+            "access.read",
+            "access.request",
+            "context.select",
+            "events.read",
+            "events.submit",
+            "site.read",
+        }
+    ),
     # Looks up who read or did what. Sees no record of care, stock or money.
     "auditor": frozenset({"audit.search", "context.select", "site.read"}),
     # Receives goods and labels them. Chairside staff only scan these labels.
@@ -179,7 +192,12 @@ _ROLES = {
 
 # Actions that also need a fresh second factor.
 PRIVILEGED = frozenset(
-    {"finance.expense.decide", "loop.release", "stock.adjustment.decide"}
+    {
+        "access.decide",
+        "finance.expense.decide",
+        "loop.release",
+        "stock.adjustment.decide",
+    }
 )
 
 
@@ -199,9 +217,35 @@ class Access:
     policy: Authorizer
     # Set with a relationship service: the model each assignment must be synced to.
     policy_model: str | None = None
+    # Ask the database for the assignments each time, instead of using `bindings`.
+    from_database: bool = False
+
+    def held(self, subject: str) -> tuple[Binding, ...]:
+        """Every binding of this account. Nothing is kept, so an end counts at once."""
+        if not self.from_database:
+            return tuple(b for b in self.bindings if b.subject == subject)
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT * FROM public.account_assignments(:issuer, :subject)"),
+                {"issuer": self.issuer, "subject": subject},
+            ).all()
+        return tuple(
+            Binding(
+                subject=subject,
+                role=row.relation,
+                scope=Scope(
+                    operator_id=row.operator_id,
+                    principal_id=row.principal_id,
+                    site_id=row.site_id,
+                    entity_id=row.entity_id,
+                    assignment_id=row.assignment_id,
+                ),
+            )
+            for row in rows
+        )
 
     def read(self, subject: str, binding: Binding, action: str) -> str:
-        if binding.subject != subject or binding not in self.bindings:
+        if binding.subject != subject or binding not in self.held(subject):
             raise PermissionError
         # Ask first, so that no database connection waits for the service.
         if self.policy.allows(binding, action) is not True:
@@ -235,9 +279,7 @@ class Access:
 
     def contexts(self, subject: str) -> list[Selection]:
         choices = []
-        for binding in self.bindings:
-            if binding.subject != subject:
-                continue
+        for binding in self.held(subject):
             try:
                 self.read(subject, binding, "context.select")
             except PermissionError:

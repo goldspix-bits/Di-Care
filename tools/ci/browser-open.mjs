@@ -1,6 +1,7 @@
 // Shared by the browser journeys: the control server and a signed-in page.
 import { chromium } from "./node_modules/playwright/index.mjs";
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 
 export const control = async (path, method = "POST") => {
   const response = await fetch(`http://127.0.0.1:8767${path}`, { method });
@@ -11,7 +12,16 @@ export const control = async (path, method = "POST") => {
 
 export const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 
-export const open = async (name) => {
+// Avery's authenticator. The demo realm holds the same synthetic secret.
+export const oneTimeCode = (step) => {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac("sha1", "synthetic-otp-avery").update(counter).digest();
+  const number = digest.readUInt32BE(digest[19] & 15) & 0x7fffffff;
+  return String(number % 1000000).padStart(6, "0");
+};
+
+export const open = async (name, patience = 20000) => {
   const context = await browser.newContext({
     viewport: { width: 768, height: 1024 },
     timezoneId: "Asia/Kolkata",
@@ -26,7 +36,7 @@ export const open = async (name) => {
   await popup.locator("#username").fill(`${name}.demo`);
   await popup.locator("#password").fill(`demo-login-${name}`);
   await popup.locator("#kc-login").click();
-  await page.getByRole("heading", { name: "Choose a site" }).waitFor();
+  await page.getByRole("heading", { name: "Choose a site" }).waitFor({ timeout: patience });
   return page;
 };
 

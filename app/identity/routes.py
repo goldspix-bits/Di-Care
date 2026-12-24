@@ -40,6 +40,7 @@ from app.identity.proof import Evidence, issue_proof
 from app.identity.relationships import RelationshipPolicy
 from app.identity.scope import scoped_transaction
 from app.identity.sessions import Session, Sessions, StepUpRequest
+from app.people.routes import people_router
 from app.reporting.digest.routes import digest_router
 from app.reporting.metrics.routes import metric_router
 from app.reporting.summary.routes import summary_router
@@ -79,6 +80,10 @@ PROFILE_ACTIONS = (
     "stock.hold",
     "stock.reserve",
     "stock.transfer",
+    "access.read",
+    "access.request",
+    "access.decide",
+    "access.end",
     "audit.search",
     "stock.item.add",
     "stock.receipt.read",
@@ -124,7 +129,12 @@ class StepUpAsk(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # Keep equal to access.PRIVILEGED.
-    action: Literal["loop.release", "stock.adjustment.decide", "finance.expense.decide"]
+    action: Literal[
+        "loop.release",
+        "stock.adjustment.decide",
+        "finance.expense.decide",
+        "access.decide",
+    ]
     object_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,199}$")]
 
 
@@ -142,7 +152,14 @@ def create_identity_app(
     elif policy is None:
         policy = FixedRoles()
     model = policy.model if isinstance(policy, RelationshipPolicy) else None
-    access = Access(engine, settings.issuer, settings.bindings, policy, model)
+    access = Access(
+        engine,
+        settings.issuer,
+        settings.bindings,
+        policy,
+        model,
+        from_database=settings.assignments == "database",
+    )
     provider = Provider(settings)
     sessions = Sessions()
     secure = not settings.local_demo
@@ -199,6 +216,7 @@ def create_identity_app(
     app.include_router(availability_router(access, reader, writer))
     app.include_router(receiving_router(access, reader, writer))
     app.include_router(audit_router(access, reader))
+    app.include_router(people_router(access, reader, writer))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(followup_router(access, reader, writer))
@@ -365,8 +383,8 @@ def create_identity_app(
     ) -> dict[str, str]:
         session = authenticated_post(request)
         subject = session.identity.subject
-        for binding in settings.bindings:
-            if binding.subject == subject and binding.selection == selection:
+        for binding in access.held(subject):
+            if binding.selection == selection:
                 access.read(subject, binding, "context.select")
                 selected = Session(session.identity, binding)
                 set_cookie(response, selected, sessions.issue(selected, token(request)))

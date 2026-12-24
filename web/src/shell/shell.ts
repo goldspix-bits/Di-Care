@@ -55,6 +55,7 @@ export type ShellViews = {
   mountCounts?: WorkView;
   mountReceiving?: WorkView;
   mountAudit?: WorkView;
+  mountPeople?: WorkView;
   mountFollowUps?: WorkView;
   mountDigests?: WorkView;
   mountTablets?: WorkView;
@@ -451,6 +452,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("variance.read")) workTab("Stock", views?.mountCounts);
     if (can("stock.receive")) workTab("Deliveries", views?.mountReceiving);
     if (can("audit.search")) workTab("Audit", views?.mountAudit);
+    if (can("access.read")) workTab("People", views?.mountPeople);
     if (mountBilling && can("finance.review.read"))
       tab("Billing", (view, token) =>
         mountBilling(view, {

@@ -169,6 +169,10 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
             for action in (
                 "loop.release",
                 "stock.adjustment.decide",
+                "access.read",
+                "access.request",
+                "access.decide",
+                "access.end",
                 "audit.search",
                 "stock.item.add",
                 "stock.receipt.read",

@@ -49,6 +49,18 @@
         "suite": "browser",
         "shows": "Looked up one refused read by person and record, as an auditor.",
         "where": "tools/ci/browser-audit.mjs"
+      },
+      {
+        "needs": "Access needs two people and a second factor, and its end counts at once",
+        "suite": "integration",
+        "shows": "Verified access by two people, its end at once, races and isolation.",
+        "where": "tests/components/people/verify_postgres.py"
+      },
+      {
+        "needs": "A newcomer starts and stops without a restart of the server",
+        "suite": "browser",
+        "shows": "Gave a newcomer access with two people and a second factor, and ended it.",
+        "where": "tools/ci/browser-people.mjs"
       }
     ],
     "pending": []

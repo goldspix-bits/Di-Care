@@ -55,6 +55,7 @@ weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", p
 tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day)
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
+staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
 bindings += audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
@@ -101,6 +102,17 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
                 return
+            if self.path in ("/people/prepare", "/people/verify"):
+                step = self.path.removeprefix("/people/")
+                found = getattr(staff, step)()
+                if step == "prepare":
+                    # From now on, the same server reads who may work from the database.
+                    settings = Settings(origin=ORIGIN, issuer=ISSUER, client_id="di-care-local",
+                                        local_demo=True, assignments="database",
+                                        step_up=dict(acr="mfa"))
+                    app.router.routes[-1].app = create_identity_app(settings, runtime)
+                self.reply(200, json.dumps(found))
+                return
             if self.path in ("/receiving/prepare", "/receiving/verify"):
                 step = self.path.removeprefix("/receiving/")
                 self.reply(200, json.dumps(getattr(receiving, step)()))
@@ -127,6 +139,8 @@ class Control(BaseHTTPRequestHandler):
             self.reply(500, repr(error))
 
 Thread(target=HTTPServer(("127.0.0.1", 8767), Control).serve_forever, daemon=True).start()
+from app.identity.oidc import Settings
+from app.identity.routes import create_identity_app
 from app.main import app
 uvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)
 '''
@@ -183,6 +197,9 @@ def main() -> None:
         arrivals = (
             ROOT / "tests/components/receiving-ui/receiving_drill.py"
         ).read_text(encoding="utf-8")
+        joiners = (ROOT / "tests/components/people-ui/people_drill.py").read_text(
+            encoding="utf-8"
+        )
         totals = (ROOT / "tests/components/journey/totals.py").read_text(
             encoding="utf-8"
         )
@@ -193,6 +210,7 @@ def main() -> None:
             ("goods", goods),
             ("arrivals", arrivals),
             ("lookup", lookup),
+            ("joiners", joiners),
             ("missed", missed),
             ("report", report),
             ("offline", offline),
@@ -256,6 +274,7 @@ def main() -> None:
                 "browser-follow.mjs",
                 "browser-digest.mjs",
                 "browser-offline.mjs",
+                "browser-people.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -280,7 +299,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-people.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -304,6 +323,7 @@ def main() -> None:
                     "stock.png",
                     "deliveries.png",
                     "audit.png",
+                    "people.png",
                     "follow-up.png",
                     "report-tablet.png",
                     "report-desktop.png",

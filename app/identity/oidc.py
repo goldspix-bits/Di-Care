@@ -6,6 +6,7 @@ import json
 import secrets
 import time
 from dataclasses import dataclass, field
+from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -37,7 +38,9 @@ class Settings(BaseModel):
     issuer: str
     client_id: str = Field(min_length=1)
     origin: str
-    bindings: tuple[Binding, ...]
+    # With "database", administrators manage access on the screen.
+    assignments: Literal["file", "database"] = "file"
+    bindings: tuple[Binding, ...] = ()
     local_demo: bool = False
     variance: VariancePolicy | None = None
     billing: tuple[BillingTerm, ...] = ()
@@ -70,6 +73,8 @@ class Settings(BaseModel):
                 raise ValueError("Invalid service URL")
         if origin.path or self.issuer.endswith("/"):
             raise ValueError("Use a bare origin and an issuer without trailing slash")
+        if (self.assignments == "file") != ("bindings" in self.model_fields_set):
+            raise ValueError("Bindings belong in the file or in the database")
         mapped = {(t.booked_service, t.payer, t.ownership) for t in self.billing}
         if len(mapped) != len(self.billing):
             raise ValueError("Each billing term must be unique")

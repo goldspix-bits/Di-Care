@@ -30,6 +30,9 @@
         },
         "auditor": {
           "this": {}
+        },
+        "admin": {
+          "this": {}
         }
       },
       "metadata": {
@@ -84,6 +87,13 @@
             ]
           },
           "auditor": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "admin": {
             "directly_related_user_types": [
               {
                 "type": "user"
