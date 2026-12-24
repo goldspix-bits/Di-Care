@@ -430,6 +430,16 @@ def commit_roster(
                 )
             },
         ).one()
+        waiting: int = conn.execute(
+            text("""SELECT count(*) FROM public.external_booking b
+                WHERE b.source = :source AND b.source_booking_id = ANY(:names)
+                  AND NOT EXISTS (SELECT FROM public.care_session s
+                      WHERE (s.operator_id, s.site_id, s.entity_key, s.booking_id)
+                            = (b.operator_id, b.site_id, b.entity_key, b.booking_id))
+                  AND b.source_booking_id NOT IN (SELECT w.source_booking_id
+                      FROM public.walk_in_sessions(CAST(:names AS text[])) w)"""),
+            {"source": SOURCE, "names": list(distinct)},
+        ).scalar_one()
     batch = ImportBatch(
         id=found.id,
         source=found.source,
@@ -438,7 +448,12 @@ def commit_roster(
         checksum=actual,
     )
     return Committed(
-        CommitResult(receipt=to_receipt(receipt), batch=batch, bookings=len(distinct)),
+        CommitResult(
+            receipt=to_receipt(receipt),
+            batch=batch,
+            bookings=len(distinct),
+            waiting=waiting,
+        ),
         created,
     )
 

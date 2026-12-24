@@ -129,6 +129,7 @@ await run(async () => {
   });
   await nurse.page.locator('[data-stat-accepted="1"]').waitFor();
   await nurse.at("roster-commit").click();
+  await nurse.page.getByText("1 of them may be a walk-in already").waitFor();
   await manager.at("look", "true").click();
   await manager.at("waiting", "LATE-3").waitFor();
   await manager.page.screenshot({ path: "/browser/walk-ins.png", fullPage: true });

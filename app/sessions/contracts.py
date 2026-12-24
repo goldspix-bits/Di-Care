@@ -122,6 +122,8 @@ class CommitResult(Model):
     receipt: CommandReceipt
     batch: ImportBatch
     bookings: int
+    # Not on the roster until a manager compares them with a walk-in.
+    waiting: int = 0
 
 
 class Disposition(Model):

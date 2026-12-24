@@ -525,7 +525,7 @@ export function mountRoster(
         checksum: res.batch.checksum,
       };
       if (state.previewDate) changeDate(state.previewDate);
-      state.actionNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).`;
+      state.actionNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
       await refreshAll();
     } catch (err) {
       if (disposed || seq !== actionSeq) return;

@@ -1448,6 +1448,11 @@
           },
           "receipt": {
             "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "waiting": {
+            "default": 0,
+            "title": "Waiting",
+            "type": "integer"
           }
         },
         "required": [

@@ -209,6 +209,7 @@ export type CommitResult = {
   receipt: CommandReceipt;
   batch: ImportBatch;
   bookings: number;
+  waiting?: number;
 };
 export type CompareRequest = { occurred_at: string; service_date: string };
 export type CompareResult = {

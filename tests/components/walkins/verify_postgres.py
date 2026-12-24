@@ -85,16 +85,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
         request = WalkInRequest.model_validate(values | more)
         return add_walk_in(access, by.subject, by, key or uuid4(), request)
 
-    def book(*patients: str, day: date = today) -> None:
+    def book(*patients: str, day: date = today) -> int:
         lines = "".join(
             f"{run}-{name}-{day},{SITE},{day},AM,{run}-{name},HD,PAYER\n"
             for name in patients
         )
         content = (HEADER + lines).encode()
-        commit_roster(
+        done = commit_roster(
             access, nurse.subject, nurse, uuid4(), content,
             sha256(content).hexdigest(), day, now(),
         )  # fmt: skip
+        return done.result.waiting
 
     def roster() -> dict[str, str]:
         page = read_roster(access, nurse.subject, nurse, today)
@@ -130,7 +131,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert f"{run}-ONE" not in stored
 
     # The booking of the same patient waits. Everybody else is on the roster at once.
-    book("ONE", "TWO")
+    assert book("ONE", "TWO") == 1
     assert set(roster().values()) == {f"{run}-ONE", f"{run}-TWO"}
     assert len(roster()) == 2
     (waiting,) = view().waiting
@@ -154,7 +155,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert len(roster()) == 3 and not view().waiting
     linked = {w.session_id: w.linked_booking for w in view().walk_ins}
     assert linked == {first.session_id: f"{run}-ONE-{today}"}
-    book("ONE", "TWO", "THREE", "FOUR")
+    assert book("ONE", "TWO", "THREE", "FOUR") == 0
     assert len(roster()) == 4 and not view().waiting
     with scoped_transaction(runtime, manager.scope) as conn:
         named = conn.execute(
