@@ -113,7 +113,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
             run(
                 "INSERT INTO import_row VALUES (%s,%s,%s,'{}')", (place[0], batch, line)
             )
-            booking = run(
+            booking: UUID = run(
                 """INSERT INTO external_booking (operator_id, site_id, entity_id, source,
                     source_booking_id, fingerprint)
                    VALUES (%s,%s,%s,'audit-demo',%s,repeat('0',64)) RETURNING booking_id""",
