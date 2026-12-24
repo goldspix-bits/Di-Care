@@ -270,6 +270,7 @@ export function mountPlaces(
   function drawLook(): void {
     const busy = work.busy("look");
     const shows = [
+      view !== null,
       present(),
       trouble,
       !draft,

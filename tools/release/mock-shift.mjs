@@ -56,7 +56,8 @@ const signIn = async (login) => {
   await popup.locator("#kc-login").click();
   const fresh = popup.locator("#password-new");
   const choose = page.getByRole("heading", { name: "Choose a site" });
-  await fresh.or(choose).first().waitFor().catch(() => {});
+  // The window closes on its own once the person is known.
+  await Promise.race([fresh.waitFor().catch(() => choose.waitFor()), choose.waitFor()]);
   if (!popup.isClosed() && (await fresh.count())) {
     account.password = randomBytes(12).toString("hex");
     await fresh.fill(account.password);
@@ -65,7 +66,8 @@ const signIn = async (login) => {
     keep();
   }
   await choose.waitFor();
-  await page.locator("[data-context], button").filter({ hasText: state.site }).first().click();
+  // Until somebody names the place, only its number is shown.
+  await page.getByRole("button", { name: /^(Site |Practice centre)/ }).click();
   await page.getByRole("heading", { name: "Your workspace" }).waitFor();
   const at = (name, value) =>
     page.locator(value === undefined ? `[data-${name}]` : `[data-${name}="${value}"]`);

@@ -220,3 +220,12 @@ test("somebody else approves a place, with the second factor", async () => {
   ]);
   assert.match(page.text(), /South is made/);
 });
+
+test("a new place without a name offers to choose one", async () => {
+  const { at, click, text } = await setup({
+    readPlace: async () => ({ revisions: [], requests: [] }),
+  });
+  assert.match(text(), /This place has no name yet/);
+  await click("[data-edit]");
+  assert.ok(at("[data-field-place-name]"));
+});
