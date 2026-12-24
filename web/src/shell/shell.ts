@@ -101,6 +101,8 @@ export type ShellViews = {
   mountRates?: WorkView;
   mountInvoices?: WorkView;
   mountExpenses?: WorkView;
+  mountScheme?: WorkView;
+  mountRehearsal?: WorkView;
   mountAudit?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
@@ -784,6 +786,8 @@ async function workspace(context: Context): Promise<void> {
     if (can("finance.invoice.import"))
       workTab("Invoices", views?.mountInvoices);
     if (can("finance.expense.read")) workTab("Expenses", views?.mountExpenses);
+    if (can("finance.scheme.read")) workTab("Scheme files", views?.mountScheme);
+    if (can("finance.rehearse")) workTab("Exercises", views?.mountRehearsal);
     if (can("finance.rate.read")) workTab("Rates", views?.mountRates);
     if (can("hardware.read")) workTab("Devices", views?.mountHardware);
     if (can("device.revoke")) workTab("Tablets", views?.mountTablets);

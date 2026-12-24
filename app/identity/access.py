@@ -116,7 +116,11 @@ _ROLES = {
             "finance.invoice.import",
             "finance.rate.read",
             "finance.rate.request",
+            "finance.rehearse",
             "finance.review.read",
+            # The settings also have to name the person.
+            "finance.scheme.import",
+            "finance.scheme.read",
             "job.run",
             "site.read",
         }
@@ -196,6 +200,7 @@ _ROLES = {
             "finance.expense.read",
             "finance.rate.decide",
             "finance.rate.read",
+            "finance.rehearse",
             "site.read",
         }
     ),

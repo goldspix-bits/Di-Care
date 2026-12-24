@@ -73,6 +73,8 @@ for table in (
     "movement_link",
     "evidence_file",
     "expense_detail",
+    "scheme_import",
+    "scheme_row",
     "rate_change",
     "rate_decision",
     "expense",

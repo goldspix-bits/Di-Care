@@ -7,6 +7,8 @@ import { mountPaperFromShell } from "./downtime/shell-adapter.js";
 import { mountFollowUpsFromShell } from "./followup/shell-adapter.js";
 import { mountExpensesFromShell } from "./expenses/shell-adapter.js";
 import { mountInvoicesFromShell } from "./invoices/shell-adapter.js";
+import { mountRehearsalFromShell } from "./rehearsal/shell-adapter.js";
+import { mountSchemeFromShell } from "./scheme/shell-adapter.js";
 import { mountHardwareFromShell } from "./hardware/shell-adapter.js";
 import { mountMovesFromShell } from "./moves/shell-adapter.js";
 import { mountOpeningFromShell } from "./opening/shell-adapter.js";
@@ -39,6 +41,8 @@ registerShellViews({
   mountRates: mountRatesFromShell,
   mountInvoices: mountInvoicesFromShell,
   mountExpenses: mountExpensesFromShell,
+  mountScheme: mountSchemeFromShell,
+  mountRehearsal: mountRehearsalFromShell,
   mountAudit: mountAuditFromShell,
   mountPeople: mountPeopleFromShell,
   mountReuse: mountReuseFromShell,

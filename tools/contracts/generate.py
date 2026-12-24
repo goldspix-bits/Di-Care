@@ -27,6 +27,10 @@ from app.finance.rates.contracts import CONTRACT_VERSION as RATES_VERSION
 from app.finance.rates.routes import rate_router
 from app.finance.receipts.contracts import CONTRACT_VERSION as RECEIPTS_VERSION
 from app.finance.receipts.routes import receipt_router
+from app.finance.rehearsal.contracts import CONTRACT_VERSION as EXERCISES_VERSION
+from app.finance.rehearsal.routes import exercise_router
+from app.finance.scheme.contracts import CONTRACT_VERSION as SCHEME_VERSION
+from app.finance.scheme.routes import scheme_router
 from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
 from app.followup.routes import followup_router
 from app.hardware.contracts import CONTRACT_VERSION as HARDWARE_VERSION
@@ -116,6 +120,8 @@ def session_document() -> dict[str, Any]:
     described.include_router(expense_router(access, unavailable, unavailable))
     described.include_router(rate_router(access, unavailable, unavailable))
     described.include_router(receipt_router(access, unavailable, unavailable))
+    described.include_router(exercise_router(access, unavailable))
+    described.include_router(scheme_router(access, unavailable, unavailable))
     described.include_router(followup_router(access, unavailable, unavailable))
     described.include_router(digest_router(access, unavailable, unavailable))
     described.include_router(issue_router(access, unavailable, unavailable))
@@ -156,6 +162,8 @@ def document() -> dict[str, Any]:
         "expenses": EXPENSES_VERSION,
         "rates": RATES_VERSION,
         "receipts": RECEIPTS_VERSION,
+        "exercises": EXERCISES_VERSION,
+        "scheme": SCHEME_VERSION,
         "followup": FOLLOWUP_VERSION,
         "digests": DIGEST_VERSION,
         "stock": STOCK_VERSION,

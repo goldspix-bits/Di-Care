@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.finance.comparison.terms import BillingTerm
 from app.finance.expenses.policy import ExpensePolicy
+from app.finance.scheme.policy import SchemeIntake
 from app.identity.access import Binding, PolicyUnavailable
 from app.identity.relationships import Relationships
 from app.stock.counts.rules import VariancePolicy
@@ -45,6 +46,7 @@ class Settings(BaseModel):
     variance: VariancePolicy | None = None
     billing: tuple[BillingTerm, ...] = ()
     expenses: ExpensePolicy | None = None
+    scheme: SchemeIntake | None = None
     relationships: Relationships | None = None
     step_up: StepUp | None = None
 

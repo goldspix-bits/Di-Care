@@ -75,6 +75,43 @@ await run(async () => {
   await confirm(boss.at("approve", "REC-UI-1"));
   await boss.at("expense", "REC-UI-1/approved").waitFor();
 
+  // The exercise shows both contracts, and leaves nothing behind.
+  await clerk.tab("Exercises");
+  await clerk.at("share", "true").click();
+  await clerk.at("share-billed").getByText("₹600.00").waitFor();
+  await clerk.at("share-collected").getByText("₹540.00").waitFor();
+  await clerk.at("share-unresolved").getByText("₹300.00").waitFor();
+  await clerk.at("pack", "true").click();
+  await clerk.at("pack-left").getByText("2 used, 8 left").waitFor();
+  await clerk.page.screenshot({ path: "/browser/exercises.png", fullPage: true });
+
+  // A file of the scheme: one for somebody else, a good one, and the same again.
+  await clerk.tab("Scheme files");
+  const columns =
+    "scheme,state,entity_ref,period_from,period_to,claim_ref,service_date,package_code,amount,currency,official_status,status_at";
+  const send = (entityRef) =>
+    clerk.at("field-scheme").setInputFiles({
+      name: "scheme.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        `${columns}\nSCHEME-A,KA,${entityRef},2026-11-01,2026-11-30,CLM-1,2026-11-03,HD-01,1500.00,INR,Under process,2026-12-02T10:00:00+05:30\n`,
+      ),
+    });
+  await clerk.at("field-scheme").waitFor();
+  await send("HOSP-2");
+  await clerk.at("file", "rejected/wrong_entity").waitFor();
+  await send("HOSP-1");
+  await clerk.at("file", "imported/ok").waitFor();
+  await send("HOSP-1");
+  await clerk.at("file", "duplicate/ok").waitFor();
+  await clerk.at("open").first().click();
+  await clerk.at("claim", "CLM-1").getByText("Under process").waitFor();
+  await clerk.page.screenshot({ path: "/browser/scheme.png", fullPage: true });
+  assert.equal(
+    await boss.page.getByRole("button", { name: "Scheme files", exact: true }).count(),
+    0,
+  );
+
   await control("/money/verify");
-  console.log("Approved one rate and one photographed bill with a second person and factor.");
+  console.log("Approved one rate and one photographed bill with a second person, and kept one scheme file once.");
 });

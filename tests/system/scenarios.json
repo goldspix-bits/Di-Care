@@ -123,9 +123,9 @@
         "where": "tools/ci/browser-devices.mjs"
       },
       {
-        "needs": "A rate and a photographed bill count only after a second person approved them",
+        "needs": "A rate and a photographed bill count only after a second person approved them, and a scheme file is kept once",
         "suite": "browser",
-        "shows": "Approved one rate and one photographed bill with a second person and factor.",
+        "shows": "Approved one rate and one photographed bill with a second person, and kept one scheme file once.",
         "where": "tools/ci/browser-money.mjs"
       },
       {

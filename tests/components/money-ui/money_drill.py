@@ -9,12 +9,12 @@ PLACE = UUID(int=28)
 
 
 class MoneyDrill:
-    def __init__(self, admin: Engine, shift: Any) -> None:
-        self.admin = admin
+    def __init__(self, admin: Engine, role: str, shift: Any) -> None:
+        self.admin, self.role = admin, role
         self.place = (shift["A"], shift["SITE"], PLACE)
         self.people = (
-            (shift["AVERY"], "approver", UUID(int=2_901)),
-            (shift["BLAIR"], "billing", UUID(int=2_902)),
+            (shift["AVERY"], "approver", UUID(int=2_903)),
+            (shift["BLAIR"], "billing", UUID(int=2_904)),
         )
 
     def bindings(self) -> list[dict[str, Any]]:
@@ -29,10 +29,23 @@ class MoneyDrill:
             for person, role, grant in self.people
         ]  # fmt: skip
 
+    def scheme(self) -> dict[str, Any]:
+        """Blair is the named officer for one made-up scheme file."""
+        operator, site, entity = (str(value) for value in self.place)
+        return dict(
+            operator_id=operator, site_id=site, entity_id=entity, source="portal",
+            scheme="SCHEME-A", state="KA", entity_ref="HOSP-1",
+            officers=[str(self.people[1][0])],
+        )  # fmt: skip
+
     def prepare(self) -> dict[str, Any]:
         operator, site, entity = self.place
         with self.admin.begin() as conn:
             run = conn.exec_driver_sql
+            run(
+                "GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof"
+                f" TO {self.role}"
+            )
             run("INSERT INTO billing_entity VALUES (%s,%s,'money')", (operator, entity))
             run("INSERT INTO site_entity VALUES (%s,%s,%s)", self.place)
             for person, relation, grant in self.people:
@@ -69,4 +82,12 @@ class MoneyDrill:
             assert rows(
                 "SELECT count(*)::int FROM export_line WHERE entity_id = %s"
             ) == [(1,)]
+            assert rows(
+                """SELECT outcome, reason, row_count FROM scheme_import
+                   WHERE entity_id = %s ORDER BY created_at"""
+            ) == [
+                ("rejected", "wrong_entity", None),
+                ("imported", None, 1),
+                ("duplicate", None, None),
+            ]
         return {"verified": True}

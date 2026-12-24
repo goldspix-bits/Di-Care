@@ -905,6 +905,41 @@ export type OpeningSignature = {
   proof_id: string;
 };
 export type PackUnit = { name: string; factor: string };
+export type PackageExercise = {
+  sessions: number;
+  price_minor: number;
+  sold_on: string;
+  expires_on: string;
+  as_of: string;
+  moves?: Array<PackageMove>;
+};
+export type PackageMove = {
+  ref: string;
+  kind: "payment" | "session" | "refund";
+  on: string;
+  amount_minor?: number | null;
+};
+export type PackageOutcome = {
+  synthetic?: true;
+  used: number;
+  left: number;
+  expired: number;
+  paid_minor: number;
+  refunded_minor: number;
+  used_value_minor: number;
+  deposit_minor: number;
+  owed_minor: number;
+  repeated: number;
+  problems: Array<PackageProblem>;
+};
+export type PackageProblem = {
+  ref: string;
+  problem:
+    | "before_the_sale"
+    | "after_expiry"
+    | "no_session_left"
+    | "more_than_unused";
+};
 export type PaperEntry = {
   session_id: string;
   source_booking_id: string;
@@ -1364,6 +1399,42 @@ export type RunningSession = {
   patient_id: string;
   station_id: string | null;
 };
+export type SchemeFile = {
+  import_id: string;
+  source: string;
+  checksum: string | null;
+  outcome: "imported" | "duplicate" | "rejected";
+  reason: string | null;
+  line: number | null;
+  row_count: number | null;
+  period_from: string | null;
+  period_to: string | null;
+  dataset_id: string | null;
+  uploaded_by: string;
+  uploaded_at: string;
+};
+export type SchemeFiles = {
+  accepts: SchemeScope;
+  columns: Array<string>;
+  files: Array<SchemeFile>;
+};
+export type SchemeResult = { receipt: CommandReceipt; file: SchemeFile };
+export type SchemeRow = {
+  line: number;
+  claim_ref: string;
+  service_date: string;
+  package_code: string;
+  amount_minor: number | null;
+  official_status: string;
+  status_at: string;
+};
+export type SchemeRows = { file: SchemeFile; rows: Array<SchemeRow> };
+export type SchemeScope = {
+  source: string;
+  scheme: string;
+  state: string;
+  entity_ref: string;
+};
 export type SendRequest = {
   sent_at: string;
   lot_id: string;
@@ -1456,6 +1527,60 @@ export type SettlementRequest = {
   settled_at: string;
   outcome: "back" | "lost";
   reason: string;
+};
+export type ShareCharge = {
+  ref: string;
+  revision?: number;
+  service_date: string;
+  amount_minor: number;
+};
+export type ShareCollection = {
+  ref: string;
+  charge_ref: string;
+  amount_minor: number;
+};
+export type ShareDifference = {
+  ref: string;
+  charge_ref: string;
+  kind: "discount" | "deduction" | "written_off" | "still_due";
+  amount_minor: number;
+};
+export type ShareExercise = {
+  basis: "billed" | "collected";
+  rates: Array<ShareRate>;
+  charges: Array<ShareCharge>;
+  collections?: Array<ShareCollection>;
+  differences?: Array<ShareDifference>;
+};
+export type ShareLine = {
+  charge_ref: string;
+  revision: number;
+  billed_minor: number;
+  collected_minor: number;
+  explained_minor: number;
+  unresolved_minor: number;
+  share_bp: number | null;
+  billed_share_minor: number | null;
+  collected_share_minor: number | null;
+  problem: "no_rate" | "more_than_billed" | null;
+};
+export type ShareOutcome = {
+  synthetic?: true;
+  basis: "billed" | "collected";
+  lines: Array<ShareLine>;
+  repeated: number;
+  billed_minor: number;
+  collected_minor: number;
+  unresolved_minor: number;
+  billed_share_minor: number;
+  collected_share_minor: number;
+  share_minor: number;
+  complete: boolean;
+};
+export type ShareRate = {
+  share_bp: number;
+  valid_from: string;
+  valid_to?: string | null;
 };
 export type ShiftReadiness = {
   service_date: string;
@@ -2135,6 +2260,34 @@ export function readEvidence(input: {
   return apiBlob(
     `/api/v1/evidence/${encodeURIComponent(input.evidence_id)}`,
     input.signal,
+  );
+}
+export function rehearsePackage(input: {
+  csrf: string;
+  body: PackageExercise;
+  signal?: AbortSignal;
+}): Promise<PackageOutcome> {
+  return apiPost<PackageOutcome>(
+    `/api/v1/exercises/package`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
+  );
+}
+export function rehearseShare(input: {
+  csrf: string;
+  body: ShareExercise;
+  signal?: AbortSignal;
+}): Promise<ShareOutcome> {
+  return apiPost<ShareOutcome>(
+    `/api/v1/exercises/share`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
   );
 }
 export function listExpenseDetails(input: {
@@ -2906,6 +3059,36 @@ export function commitRoster(input: {
       "Idempotency-Key": String(input.key),
       "X-Roster-SHA256": String(input.checksum),
     },
+  );
+}
+export function listSchemeFiles(input: {
+  signal?: AbortSignal;
+}): Promise<SchemeFiles> {
+  return apiGet<SchemeFiles>(`/api/v1/scheme-files`, input.signal);
+}
+export function sendSchemeFile(input: {
+  occurred_at: string;
+  key: string;
+  csrf: string;
+  body: string;
+  signal?: AbortSignal;
+}): Promise<SchemeResult> {
+  return apiPost<SchemeResult>(
+    `/api/v1/scheme-files` + queryString({ occurred_at: input.occurred_at }),
+    input.csrf,
+    input.body,
+    "text/csv",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readSchemeFile(input: {
+  import_id: string;
+  signal?: AbortSignal;
+}): Promise<SchemeRows> {
+  return apiGet<SchemeRows>(
+    `/api/v1/scheme-files/${encodeURIComponent(input.import_id)}`,
+    input.signal,
   );
 }
 export function readSerial(input: {

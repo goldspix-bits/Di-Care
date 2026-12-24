@@ -58,7 +58,7 @@ loops = water["WaterDrill"](admin, runtime, "browser_app", shift, day)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
 opening = first["OpeningDrill"](admin, "browser_app", shift)
 moves = parcels["MovesDrill"](admin, "browser_app", shift)
-money = ledgers["MoneyDrill"](admin, shift)
+money = ledgers["MoneyDrill"](admin, "browser_app", shift)
 again = second["ReuseDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day, ISSUER)
 staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
 centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
@@ -70,7 +70,7 @@ billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
 Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
     origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
     bindings=bindings, billing=billing, step_up=dict(acr="mfa"),
-    expenses=dict(limit_minor=500000, currency="INR"))))
+    expenses=dict(limit_minor=500000, currency="INR"), scheme=money.scheme())))
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
@@ -405,6 +405,8 @@ def main() -> None:
                     "devices.png",
                     "rates.png",
                     "expenses.png",
+                    "exercises.png",
+                    "scheme.png",
                     "walk-ins.png",
                     "unlock.png",
                     "outage.png",

@@ -6609,6 +6609,195 @@
         "title": "PackUnit",
         "type": "object"
       },
+      "PackageExercise": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "format": "date",
+            "title": "As Of",
+            "type": "string"
+          },
+          "expires_on": {
+            "format": "date",
+            "title": "Expires On",
+            "type": "string"
+          },
+          "moves": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PackageMove"
+            },
+            "maxItems": 1000,
+            "title": "Moves",
+            "type": "array"
+          },
+          "price_minor": {
+            "maximum": 1000000000000.0,
+            "minimum": 1.0,
+            "title": "Price Minor",
+            "type": "integer"
+          },
+          "sessions": {
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "sold_on": {
+            "format": "date",
+            "title": "Sold On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessions",
+          "price_minor",
+          "sold_on",
+          "expires_on",
+          "as_of"
+        ],
+        "title": "PackageExercise",
+        "type": "object"
+      },
+      "PackageMove": {
+        "additionalProperties": false,
+        "description": "A payment or refund has an amount. A session has none.",
+        "properties": {
+          "amount_minor": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Minor"
+          },
+          "kind": {
+            "enum": [
+              "payment",
+              "session",
+              "refund"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "on": {
+            "format": "date",
+            "title": "On",
+            "type": "string"
+          },
+          "ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,79}$",
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "on"
+        ],
+        "title": "PackageMove",
+        "type": "object"
+      },
+      "PackageOutcome": {
+        "additionalProperties": false,
+        "description": "A move with a problem is not counted.",
+        "properties": {
+          "deposit_minor": {
+            "title": "Deposit Minor",
+            "type": "integer"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "integer"
+          },
+          "left": {
+            "title": "Left",
+            "type": "integer"
+          },
+          "owed_minor": {
+            "title": "Owed Minor",
+            "type": "integer"
+          },
+          "paid_minor": {
+            "title": "Paid Minor",
+            "type": "integer"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/PackageProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "refunded_minor": {
+            "title": "Refunded Minor",
+            "type": "integer"
+          },
+          "repeated": {
+            "title": "Repeated",
+            "type": "integer"
+          },
+          "synthetic": {
+            "const": true,
+            "default": true,
+            "title": "Synthetic",
+            "type": "boolean"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_value_minor": {
+            "title": "Used Value Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "left",
+          "expired",
+          "paid_minor",
+          "refunded_minor",
+          "used_value_minor",
+          "deposit_minor",
+          "owed_minor",
+          "repeated",
+          "problems"
+        ],
+        "title": "PackageOutcome",
+        "type": "object"
+      },
+      "PackageProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "problem": {
+            "enum": [
+              "before_the_sale",
+              "after_expiry",
+              "no_session_left",
+              "more_than_unused"
+            ],
+            "title": "Problem",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "problem"
+        ],
+        "title": "PackageProblem",
+        "type": "object"
+      },
       "PaperEntry": {
         "additionalProperties": false,
         "properties": {
@@ -9730,6 +9919,287 @@
         "title": "RunningSession",
         "type": "object"
       },
+      "SchemeFile": {
+        "additionalProperties": false,
+        "description": "One upload. A duplicate names the first import, a rejected file says why.",
+        "properties": {
+          "checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "import_id": {
+            "format": "uuid",
+            "title": "Import Id",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "outcome": {
+            "enum": [
+              "imported",
+              "duplicate",
+              "rejected"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "period_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period From"
+          },
+          "period_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period To"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "uploaded_at": {
+            "format": "date-time",
+            "title": "Uploaded At",
+            "type": "string"
+          },
+          "uploaded_by": {
+            "format": "uuid",
+            "title": "Uploaded By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id",
+          "source",
+          "checksum",
+          "outcome",
+          "reason",
+          "line",
+          "row_count",
+          "period_from",
+          "period_to",
+          "dataset_id",
+          "uploaded_by",
+          "uploaded_at"
+        ],
+        "title": "SchemeFile",
+        "type": "object"
+      },
+      "SchemeFiles": {
+        "additionalProperties": false,
+        "properties": {
+          "accepts": {
+            "$ref": "#/components/schemas/SchemeScope"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SchemeFile"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "accepts",
+          "columns",
+          "files"
+        ],
+        "title": "SchemeFiles",
+        "type": "object"
+      },
+      "SchemeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/SchemeFile"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "file"
+        ],
+        "title": "SchemeResult",
+        "type": "object"
+      },
+      "SchemeRow": {
+        "additionalProperties": false,
+        "description": "As the source gave it. The status is official only at `status_at`.",
+        "properties": {
+          "amount_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Minor"
+          },
+          "claim_ref": {
+            "title": "Claim Ref",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "official_status": {
+            "title": "Official Status",
+            "type": "string"
+          },
+          "package_code": {
+            "title": "Package Code",
+            "type": "string"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "status_at": {
+            "format": "date-time",
+            "title": "Status At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "claim_ref",
+          "service_date",
+          "package_code",
+          "amount_minor",
+          "official_status",
+          "status_at"
+        ],
+        "title": "SchemeRow",
+        "type": "object"
+      },
+      "SchemeRows": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/SchemeFile"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SchemeRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "rows"
+        ],
+        "title": "SchemeRows",
+        "type": "object"
+      },
+      "SchemeScope": {
+        "additionalProperties": false,
+        "description": "The only files that this place takes.",
+        "properties": {
+          "entity_ref": {
+            "title": "Entity Ref",
+            "type": "string"
+          },
+          "scheme": {
+            "title": "Scheme",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "scheme",
+          "state",
+          "entity_ref"
+        ],
+        "title": "SchemeScope",
+        "type": "object"
+      },
       "SendRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10384,6 +10854,363 @@
           "reason"
         ],
         "title": "SettlementRequest",
+        "type": "object"
+      },
+      "ShareCharge": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,79}$",
+            "title": "Ref",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "service_date",
+          "amount_minor"
+        ],
+        "title": "ShareCharge",
+        "type": "object"
+      },
+      "ShareCollection": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "charge_ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,79}$",
+            "title": "Charge Ref",
+            "type": "string"
+          },
+          "ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,79}$",
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "charge_ref",
+          "amount_minor"
+        ],
+        "title": "ShareCollection",
+        "type": "object"
+      },
+      "ShareDifference": {
+        "additionalProperties": false,
+        "description": "What somebody found out about a part that was not collected.",
+        "properties": {
+          "amount_minor": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "charge_ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,79}$",
+            "title": "Charge Ref",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "discount",
+              "deduction",
+              "written_off",
+              "still_due"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,79}$",
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "charge_ref",
+          "kind",
+          "amount_minor"
+        ],
+        "title": "ShareDifference",
+        "type": "object"
+      },
+      "ShareExercise": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "billed",
+              "collected"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "charges": {
+            "items": {
+              "$ref": "#/components/schemas/ShareCharge"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Charges",
+            "type": "array"
+          },
+          "collections": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ShareCollection"
+            },
+            "maxItems": 500,
+            "title": "Collections",
+            "type": "array"
+          },
+          "differences": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ShareDifference"
+            },
+            "maxItems": 500,
+            "title": "Differences",
+            "type": "array"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/ShareRate"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Rates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "rates",
+          "charges"
+        ],
+        "title": "ShareExercise",
+        "type": "object"
+      },
+      "ShareLine": {
+        "additionalProperties": false,
+        "description": "`unresolved_minor` is billed, but neither collected nor explained.",
+        "properties": {
+          "billed_minor": {
+            "title": "Billed Minor",
+            "type": "integer"
+          },
+          "billed_share_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed Share Minor"
+          },
+          "charge_ref": {
+            "title": "Charge Ref",
+            "type": "string"
+          },
+          "collected_minor": {
+            "title": "Collected Minor",
+            "type": "integer"
+          },
+          "collected_share_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected Share Minor"
+          },
+          "explained_minor": {
+            "title": "Explained Minor",
+            "type": "integer"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_rate",
+                  "more_than_billed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "share_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Bp"
+          },
+          "unresolved_minor": {
+            "title": "Unresolved Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "charge_ref",
+          "revision",
+          "billed_minor",
+          "collected_minor",
+          "explained_minor",
+          "unresolved_minor",
+          "share_bp",
+          "billed_share_minor",
+          "collected_share_minor",
+          "problem"
+        ],
+        "title": "ShareLine",
+        "type": "object"
+      },
+      "ShareOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "billed",
+              "collected"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "billed_minor": {
+            "title": "Billed Minor",
+            "type": "integer"
+          },
+          "billed_share_minor": {
+            "title": "Billed Share Minor",
+            "type": "integer"
+          },
+          "collected_minor": {
+            "title": "Collected Minor",
+            "type": "integer"
+          },
+          "collected_share_minor": {
+            "title": "Collected Share Minor",
+            "type": "integer"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ShareLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "repeated": {
+            "title": "Repeated",
+            "type": "integer"
+          },
+          "share_minor": {
+            "title": "Share Minor",
+            "type": "integer"
+          },
+          "synthetic": {
+            "const": true,
+            "default": true,
+            "title": "Synthetic",
+            "type": "boolean"
+          },
+          "unresolved_minor": {
+            "title": "Unresolved Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "basis",
+          "lines",
+          "repeated",
+          "billed_minor",
+          "collected_minor",
+          "unresolved_minor",
+          "billed_share_minor",
+          "collected_share_minor",
+          "share_minor",
+          "complete"
+        ],
+        "title": "ShareOutcome",
+        "type": "object"
+      },
+      "ShareRate": {
+        "additionalProperties": false,
+        "description": "The partner's share in hundredths of a percent. The last day is included.",
+        "properties": {
+          "share_bp": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Share Bp",
+            "type": "integer"
+          },
+          "valid_from": {
+            "format": "date",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "required": [
+          "share_bp",
+          "valid_from"
+        ],
+        "title": "ShareRate",
         "type": "object"
       },
       "ShiftReadiness": {
@@ -14673,6 +15500,116 @@
         "summary": "Show",
         "tags": [
           "expenses"
+        ]
+      }
+    },
+    "/api/v1/exercises/package": {
+      "post": {
+        "operationId": "rehearsePackage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackageExercise"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Package",
+        "tags": [
+          "exercises"
+        ]
+      }
+    },
+    "/api/v1/exercises/share": {
+      "post": {
+        "operationId": "rehearseShare",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareExercise"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Share",
+        "tags": [
+          "exercises"
         ]
       }
     },
@@ -19164,6 +20101,195 @@
         ]
       }
     },
+    "/api/v1/scheme-files": {
+      "get": {
+        "operationId": "listSchemeFiles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemeFiles"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Files",
+        "tags": [
+          "scheme"
+        ]
+      },
+      "post": {
+        "operationId": "sendSchemeFile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "occurred_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Occurred At",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemeResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemeResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Send",
+        "tags": [
+          "scheme"
+        ]
+      }
+    },
+    "/api/v1/scheme-files/{import_id}": {
+      "get": {
+        "operationId": "readSchemeFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Import Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemeRows"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Rows",
+        "tags": [
+          "scheme"
+        ]
+      }
+    },
     "/api/v1/serials/{serial}": {
       "get": {
         "operationId": "readSerial",
@@ -22112,6 +23238,7 @@
     "decisions": "1.0.0",
     "digests": "1.1.0",
     "downtime": "1.0.0",
+    "exercises": "1.0.0",
     "expenses": "1.0.0",
     "followup": "1.0.0",
     "handover": "1.0.0",
@@ -22128,6 +23255,7 @@
     "receipts": "1.0.0",
     "receiving": "1.0.0",
     "reuse": "1.0.0",
+    "scheme": "1.0.0",
     "sessions": "1.2.0",
     "shipments": "1.0.0",
     "stock": "1.2.0",
