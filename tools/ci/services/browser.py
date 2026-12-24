@@ -49,7 +49,8 @@ bindings = [
 bindings.append(dict(subject=BLAIR, role="billing",
     scope={**PRIMARY, "principal_id": BLAIR, "assignment_id": str(shift["COVER"])}))
 stock = goods["StockDrill"](admin, "browser_app", "browser_store", password, shift, day)
-bindings += stock.bindings()
+follow = missed["FollowDrill"](admin, "browser_app", shift, day)
+bindings += stock.bindings() + follow.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -79,6 +80,10 @@ class Control(BaseHTTPRequestHandler):
                 check = "verify_care" if self.path == "/verify" else "verify_correction"
                 totals[check](admin, day)
                 self.reply(200, "Database totals match")
+                return
+            if self.path in ("/follow/prepare", "/follow/verify"):
+                step = self.path.removeprefix("/follow/")
+                self.reply(200, json.dumps(getattr(follow, step)()))
                 return
             if self.path in ("/stock/prepare", "/stock/verify"):
                 step = self.path.removeprefix("/stock/")
@@ -140,6 +145,9 @@ def main() -> None:
         drill = (ROOT / "tests/components/release-drill/drill.py").read_text(
             encoding="utf-8"
         )
+        missed = (ROOT / "tests/components/followup-ui/follow_drill.py").read_text(
+            encoding="utf-8"
+        )
         goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
             encoding="utf-8"
         )
@@ -151,6 +159,7 @@ def main() -> None:
             ("totals", totals),
             ("drill", drill),
             ("goods", goods),
+            ("missed", missed),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
@@ -206,6 +215,7 @@ def main() -> None:
                 "browser-shift.mjs",
                 "browser-release.mjs",
                 "browser-stock.mjs",
+                "browser-follow.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -230,7 +240,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-follow.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -252,6 +262,7 @@ def main() -> None:
                     "shift-billing.png",
                     "shift-centre.png",
                     "stock.png",
+                    "follow-up.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:

@@ -52,6 +52,7 @@ export type ShellViews = {
   ) => Dispose;
   mountCentre?: WorkView;
   mountCounts?: WorkView;
+  mountFollowUps?: WorkView;
 };
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
@@ -390,6 +391,7 @@ async function workspace(context: Context): Promise<void> {
     const mountBilling = views?.mountBilling;
     if (can("loop.read") || can("handover.read"))
       workTab("Centre", views?.mountCentre);
+    if (can("followup.read")) workTab("Follow-up", views?.mountFollowUps);
     if (can("variance.read")) workTab("Stock", views?.mountCounts);
     if (mountBilling && can("finance.review.read"))
       tab("Billing", (view, token) =>
