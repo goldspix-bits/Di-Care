@@ -125,7 +125,7 @@ services:
       DI_CARE_PATIENT_KEYS: /keys/patient-keys.json
       DI_CARE_SYNTHETIC: "1"
       IDENTITY_DATABASE_URL: postgresql+psycopg://di_care_app:${APP_DB_PASSWORD:?}@postgres:5432/di_care
-      SSL_CERT_FILE: /certs/ca.crt
+      DI_CARE_CA_FILE: /certs/ca.crt
     volumes:
       - keys:/keys:ro
       - ./config:/config:ro

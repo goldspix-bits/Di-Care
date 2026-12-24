@@ -9,7 +9,6 @@
 	header {
 		Strict-Transport-Security max-age=31536000
 		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
 		-Server
 	}
 }
@@ -17,6 +16,8 @@
 https://{$CARE_HOST} {
 	import shared
 	header X-Frame-Options DENY
+	# Not no-referrer: a browser would hide the origin, and the sign-in checks it.
+	header Referrer-Policy same-origin
 	reverse_proxy web:8765
 }
 

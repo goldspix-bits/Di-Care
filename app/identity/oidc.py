@@ -19,6 +19,7 @@ from app.finance.expenses.policy import ExpensePolicy
 from app.finance.scheme.policy import SchemeIntake
 from app.identity.access import Binding, PolicyUnavailable
 from app.identity.relationships import Relationships
+from app.identity.trust import trusted
 from app.stock.counts.rules import VariancePolicy
 
 
@@ -144,7 +145,7 @@ class Provider:
         return endpoints
 
     def begin(self, challenge: Challenge, acr: str | None = None) -> str:
-        with httpx.Client(timeout=5, trust_env=False) as client:
+        with httpx.Client(timeout=5, trust_env=False, verify=trusted()) as client:
             endpoint = self.metadata(client)["authorization_endpoint"]
         digest = hashlib.sha256(challenge.verifier.encode()).digest()
         # The provider may still answer with a lower level. The caller checks it.
@@ -166,7 +167,7 @@ class Provider:
         return endpoint + "?" + query
 
     def finish(self, challenge: Challenge, code: str) -> Identity:
-        with httpx.Client(timeout=5, trust_env=False) as client:
+        with httpx.Client(timeout=5, trust_env=False, verify=trusted()) as client:
             metadata = self.metadata(client)
             response = client.post(
                 metadata["token_endpoint"],

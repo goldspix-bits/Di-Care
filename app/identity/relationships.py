@@ -8,6 +8,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.identity.access import Binding, FixedRoles, PolicyUnavailable
+from app.identity.trust import trusted
 
 # One relationship: the person, the role and the scope it covers.
 Tuple = tuple[str, str, str]
@@ -29,7 +30,9 @@ class Relationships(BaseModel):
 def connect(timeout: float = 2) -> httpx.Client:
     token = os.getenv("OPENFGA_API_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    return httpx.Client(timeout=timeout, trust_env=False, headers=headers)
+    return httpx.Client(
+        timeout=timeout, trust_env=False, headers=headers, verify=trusted()
+    )
 
 
 class RelationshipPolicy:
