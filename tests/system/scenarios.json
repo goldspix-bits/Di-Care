@@ -192,7 +192,7 @@
         "needs": "A locked tablet opens without a connection, starts nothing, and a second person compares the paper sheet",
         "suite": "browser",
         "shows": "Worked through an outage on a locked tablet, and compared its paper sheet.",
-        "where": "tools/ci/browser-unlock.mjs"
+        "where": "tools/ci/browser-outage.mjs"
       },
       {
         "needs": "A start needs current readings, and a stopped loop names its patients until its release",

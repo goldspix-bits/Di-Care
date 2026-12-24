@@ -1,0 +1,132 @@
+// The connection is lost. A tablet that was set up opens again, takes a short code, and
+// records work. Later it sends everything, and a manager compares the paper sheet.
+// Runs after browser-offline.mjs, at the same centre and with a tablet of its own.
+import assert from "node:assert/strict";
+import { browser, control, run } from "./browser-open.mjs";
+
+const ENTITY = "00000000-0000-0000-0000-000000000b9a";
+const CODE = "271828";
+
+await run(async () => {
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+  context.setDefaultTimeout(20000);
+  const page = await context.newPage();
+  const at = (field, value) =>
+    page.locator(value === undefined ? `[data-${field}]` : `[data-${field}="${value}"]`);
+  const press = (name) => page.getByRole("button", { name, exact: true }).click();
+  const working = () => page.getByRole("heading", { name: "Your workspace" }).waitFor();
+  const signIn = async (person) => {
+    // The provider may still know the last person. The tablet keeps its own cookies.
+    await context.clearCookies({ domain: "oidc" });
+    const [popup] = await Promise.all([page.waitForEvent("popup"), press("Sign in")]);
+    await popup.locator("#username").fill(`${person}.demo`);
+    await popup.locator("#password").fill(`demo-login-${person}`);
+    await popup.locator("#kc-login").click();
+    await page.getByRole("button", { name: new RegExp(`Entity ${ENTITY}`) }).click();
+    await working();
+  };
+  const enter = async (code) => {
+    await at("person", "Blair").click();
+    await at("field-code").fill(code);
+    await at("unlock").click();
+  };
+
+  await page.goto("http://127.0.0.1:8765/", { waitUntil: "networkidle" });
+  await signIn("avery");
+  await at("set-up").click();
+  await at("tablet", "ready").waitFor();
+  await press("Sign out");
+
+  await signIn("blair");
+  await at("choose-code").click();
+  await at("field-code-name").fill("Blair");
+  for (const field of ["new", "again"]) await at(`field-code-${field}`).fill(CODE);
+  await at("save-code").click();
+  await at("saved", "code").waitFor();
+
+  // The connection is lost. Even after a restart the page opens and takes the code.
+  await page.waitForFunction(async () =>
+    Boolean(await (await caches.open("di-care-page")).match("/assets/main.js")),
+  );
+  await press("Lock");
+  const listed = page.waitForResponse((answer) => /\/copy$/.test(answer.url()));
+  await enter(CODE);
+  await working();
+  assert.equal((await listed).status(), 200);
+  await at("tablet", "ready").waitFor();
+  const before = JSON.parse(await control("/offline/verify"));
+  // Playwright's switch does not reach the service worker, so cut its network as well.
+  const connected = async (on) => {
+    await context.setOffline(!on);
+    const [worker] = context.serviceWorkers();
+    await worker.evaluate((yes) => {
+      self.network ??= self.fetch;
+      self.fetch = yes ? self.network : () => Promise.reject(new TypeError("No network"));
+    }, on);
+  };
+  await connected(false);
+  await press("Lock");
+  await page.getByText("No connection. You can go on with your code").waitFor();
+  await page.reload();
+  await page.getByText("No connection. You can go on with your code").waitFor();
+  // This page came from the tablet. Nobody answers for anything else.
+  assert.equal(
+    await page.evaluate(() =>
+      fetch("/assets/not-there.js").then(
+        () => "answered",
+        () => "nobody",
+      ),
+    ),
+    "nobody",
+  );
+  await enter("314159");
+  await at("refused", "unlock").waitFor();
+  await enter(CODE);
+  await page.getByRole("heading", { name: "Working without a connection" }).waitFor();
+  await page.getByText("Start no treatment here.").waitFor();
+  const local = (hours) =>
+    page.evaluate((ago) => {
+      const at = new Date(Date.now() - ago * 3_600_000);
+      return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace(/:00$/, "");
+    }, hours);
+  await at("field-outage-meter").selectOption({ index: 1 });
+  await at("field-outage-value").fill("12");
+  await at("outage-reading", "true").click();
+  await at("saved", "outage-reading").waitFor();
+  await at("field-outage-session").selectOption({ index: 1 });
+  await at("field-outage-ended").fill(await local(0));
+  await at("outage-finish", "true").click();
+  await at("saved", "outage-finish").waitFor();
+  await at("field-paper-session").selectOption({ index: 1 });
+  await at("field-paper-station").selectOption({ index: 1 });
+  await at("field-paper-sheet").fill("SHEET-1");
+  await at("field-paper-from").fill(await local(5));
+  await at("field-paper-to").fill(await local(1));
+  await at("outage-paper", "true").click();
+  await at("saved", "outage-paper").waitFor();
+  assert.equal(await page.locator("[data-unsent]").count(), 3);
+  await page.screenshot({ path: "/browser/outage.png", fullPage: true });
+  assert.deepEqual(JSON.parse(await control("/offline/verify")), before);
+  await connected(true);
+  await press("Unlock and send");
+  await enter(CODE);
+  await working();
+  await at("tablet", "ready").waitFor();
+  assert.equal(await at("attention").count(), 0);
+  const after = JSON.parse(await control("/offline/verify"));
+  assert.deepEqual(
+    [after.readings - before.readings, after.papers, after.ended - before.ended],
+    [1, 1, 2],
+  );
+  await press("Sign out");
+  await page.getByText("Session closed.").waitFor();
+
+  // The manager compares the sheet.
+  await signIn("avery");
+  await press("Paper sheets");
+  await at("field-sheet-sheet-1").fill("Same times and water log");
+  await at("sheet-confirm", "SHEET-1").click();
+  await at("verdict", "confirmed").waitFor();
+  await page.screenshot({ path: "/browser/paper.png", fullPage: true });
+  console.log("Worked through an outage on a locked tablet, and compared its paper sheet.");
+});
