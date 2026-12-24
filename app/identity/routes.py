@@ -64,6 +64,7 @@ from app.stock.decisions.routes import decision_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
 from app.stock.receiving.routes import receiving_router
+from app.stock.reuse.routes import reuse_router
 from app.sync.routes import sync_router
 
 # Shown to the signed-in person. The authorizer decides again on every request.
@@ -80,6 +81,11 @@ PROFILE_ACTIONS = (
     "session.record_use",
     "stock.read",
     "stock.count",
+    "stock.discard",
+    "reuse.read",
+    "reuse.request",
+    "reuse.decide",
+    "reuse.test",
     "stock.hold",
     "stock.reserve",
     "stock.transfer",
@@ -140,6 +146,7 @@ class StepUpAsk(BaseModel):
         "stock.adjustment.decide",
         "finance.expense.decide",
         "access.decide",
+        "reuse.decide",
     ]
     object_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,199}$")]
 
@@ -230,6 +237,7 @@ def create_identity_app(
     app.include_router(sync_router(access, reader, writer))
     app.include_router(decision_router(access, reader, writer))
     app.include_router(issue_router(access, reader, writer))
+    app.include_router(reuse_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
     app.include_router(summary_router(access, reader))

@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import DBAPIError
 
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
@@ -164,19 +165,26 @@ def apply_use(
         actor=scope.principal_id,
     )
     use_no = history.uses + 1
-    use_id = conn.scalar(
-        _ADD_USE,
-        dict(
-            **base,
-            session=session_id,
-            serial=row.id,
-            use_no=use_no,
-            patient=session.patient_ref,
-            capture=request.capture,
-            verification="byo_visual" if row.owner == "BYO" else "operator_lot",
-            event=key,
-        ),
-    )
+    try:
+        with conn.begin_nested():
+            use_id = conn.scalar(
+                _ADD_USE,
+                dict(
+                    **base,
+                    session=session_id,
+                    serial=row.id,
+                    use_no=use_no,
+                    patient=session.patient_ref,
+                    capture=request.capture,
+                    verification="byo_visual" if row.owner == "BYO" else "operator_lot",
+                    event=key,
+                ),
+            )
+    except DBAPIError as exc:
+        # The database knows which reuse was approved when it happened.
+        if getattr(exc.orig, "sqlstate", None) == "DC104":
+            raise Refused(409, "reuse_not_approved", ("serial",)) from exc
+        raise
     set_serial_state(conn, row, "EXHAUSTED" if use_no == row.max_uses else "AVAILABLE")
     conn.execute(
         _ADD_COMPONENT,

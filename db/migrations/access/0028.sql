@@ -11,7 +11,8 @@ CREATE TABLE public.access_request (
     person_name text NOT NULL CHECK (person_name = btrim(person_name)
         AND length(person_name) BETWEEN 1 AND 80),
     relation text NOT NULL CHECK (relation IN ('capture', 'technician', 'stores', 'billing',
-        'release', 'auditor', 'warehouse', 'checker', 'approver', 'manager', 'admin')),
+        'release', 'auditor', 'warehouse', 'checker', 'approver', 'manager', 'medical',
+        'admin')),
     starts_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     reason text NOT NULL CHECK (reason <> ''),

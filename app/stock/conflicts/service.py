@@ -23,6 +23,8 @@ from app.stock.issue.service import apply_use, load_use
 # itself is incomplete or impossible.
 CONTESTED = frozenset(
     {
+        "release_missing",
+        "reuse_not_approved",
         "serial_changed",
         "serial_in_use",
         "serial_unavailable",

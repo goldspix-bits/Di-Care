@@ -19,7 +19,8 @@ from app.sessions.contracts import (
 CONTRACT_VERSION = "1.0.0"
 
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
-SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
+# UNTESTED: used, and waiting for the test after its cleaning.
+SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD", "UNTESTED"]
 
 
 class ByoCheck(Model):

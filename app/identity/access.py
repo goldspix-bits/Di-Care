@@ -58,6 +58,8 @@ _CHAIRSIDE = frozenset(
         "loop.hold",
         "loop.read",
         "reading.record",
+        "reuse.read",
+        "reuse.test",
         "roster.commit",
         "roster.preview",
         "roster.read",
@@ -68,7 +70,8 @@ _CHAIRSIDE = frozenset(
         "session.terminate",
         "site.read",
         "station.read",
-        # Anybody may stop a suspect lot.
+        # Anybody may stop a suspect lot, or discard a suspect dialyzer.
+        "stock.discard",
         "stock.hold",
         "stock.read",
     }
@@ -78,6 +81,7 @@ _STOCK_KEEPING = frozenset(
         "stock.adjustment.read",
         "stock.adjustment.request",
         "stock.count",
+        "stock.discard",
         "stock.hold",
         "stock.read",
         "stock.reserve",
@@ -180,6 +184,18 @@ _ROLES = {
             "site.read",
         }
     ),
+    # Approves and ends the reuse of dialyzers. Asks for none and tests none.
+    "medical": frozenset(
+        {
+            "context.select",
+            "events.read",
+            "events.submit",
+            "reuse.decide",
+            "reuse.read",
+            "site.read",
+            "stock.read",
+        }
+    ),
     "manager": frozenset(
         {
             "context.select",
@@ -199,6 +215,8 @@ _ROLES = {
             "digest.read",
             "metrics.read",
             "metrics.run",
+            "reuse.read",
+            "reuse.request",
             "site.read",
             "summary.read",
             "variance.read",
@@ -213,6 +231,7 @@ PRIVILEGED = frozenset(
         "access.decide",
         "finance.expense.decide",
         "loop.release",
+        "reuse.decide",
         "stock.adjustment.decide",
     }
 )

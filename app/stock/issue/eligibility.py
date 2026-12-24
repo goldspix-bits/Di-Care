@@ -57,6 +57,10 @@ def check_unit(
         raise blocked("wrong_patient")
     if unit.uses >= unit.max_uses:
         raise blocked("uses_exhausted")
+    if unit.state == "UNTESTED" and not unit.in_use:
+        raise blocked("release_missing")
+    if unit.state == "UNTESTED":
+        raise blocked("serial_in_use", refresh=True)
     if unit.state != "AVAILABLE":
         raise blocked("serial_unavailable")
     if unit.in_use:

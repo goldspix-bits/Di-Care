@@ -22,6 +22,7 @@ Role = Literal[
     "checker",
     "approver",
     "manager",
+    "medical",
     "admin",
 ]
 # The identifier that the sign-in service gives the account, its `sub`.

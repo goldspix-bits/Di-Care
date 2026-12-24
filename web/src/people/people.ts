@@ -38,6 +38,7 @@ export const ROLES: [Role, string][] = [
   ["technician", "Technician: sessions, scans, water and machines"],
   ["stores", "Stores: counts, moves and corrects stock"],
   ["manager", "Manager: reports, tablets and follow-up"],
+  ["medical", "Medical director: approves the reuse of dialyzers"],
   ["release", "Loop release: decides on the water loop"],
   ["warehouse", "Warehouse: receives and labels goods"],
   ["checker", "Stock checker: decides on stock corrections"],

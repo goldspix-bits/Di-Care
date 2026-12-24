@@ -36,7 +36,7 @@ from app.stock.receiving.contracts import (
     whole,
 )
 
-# Reuse needs an approved policy, and the product has none yet.
+# The database raises this for an item whose reuse is approved.
 SINGLE_USE = 1
 SHOWN = 50
 
