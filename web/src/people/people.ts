@@ -326,7 +326,7 @@ export function mountPeople(
       el(
         "p",
         undefined,
-        `Account ${grant.account}. ${grant.approved_by ? `Asked by ${who(grant.requested_by)}, approved by ${who(grant.approved_by)}.` : "Set up on the server."}${grant.covers_for ? ` Covers for ${who(grant.covers_for)}.` : ""}`,
+        `Account ${grant.account}. ${grant.approved_by ? `Asked by ${who(grant.requested_by)}, approved by ${who(grant.approved_by)}.` : "Set up together with this place."}${grant.covers_for ? ` Covers for ${who(grant.covers_for)}.` : ""}`,
       ),
     );
     if (!works) return row;

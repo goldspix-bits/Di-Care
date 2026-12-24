@@ -35,7 +35,7 @@ Expenses need an optional `expenses` object with `limit_minor` and `currency`. W
 
 Give billing staff the `billing` role. It can import invoice observations, enter expenses and read amounts, and it has no chairside, roster or stock action. The `capture` role cannot read amounts from billing. The `manager` role can run and read weekly metrics, read variance cases and download the centre summary. It cannot record care, count stock or read billing.
 
-Instead of `bindings`, set `"assignments": "database"`. Administrators then give and end access on a screen, without a restart, and the relation of each assignment is its role. See `app/people/README.md`.
+Instead of `bindings`, set `"assignments": "database"`. Administrators then give and end access on a screen, without a restart, and the relation of each assignment is its role. See `app/people/README.md`. Administrators also name the places and add new ones. See `app/places/README.md`.
 
 Give an auditor the `auditor` role. It searches the audit and does nothing else. See `app/audit/README.md`.
 

@@ -234,6 +234,9 @@ def main() -> None:
         people_checks = (ROOT / "tests/components/people/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        place_checks = (ROOT / "tests/components/places/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         receiving_checks = (
             ROOT / "tests/components/receiving/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -310,6 +313,8 @@ audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
 people = {{"__name__": "people_check"}}
 exec(compile({people_checks!r}, "people_postgres.py", "exec"), people)
+places = {{"__name__": "place_check"}}
+exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -692,6 +697,18 @@ except Exception as error:
     assert "Access was given or ended here" in str(error), error
 else:
     raise AssertionError("Downgrade erased who gave access")
+command.upgrade(cfg, "0028")
+command.downgrade(cfg, "0027")
+command.upgrade(cfg, "0028")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+places["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0027")
+except Exception as error:
+    assert "Places were set up here" in str(error), error
+else:
+    raise AssertionError("Downgrade erased how places were made")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

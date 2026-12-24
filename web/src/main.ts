@@ -6,6 +6,7 @@ import { mountDigestsFromShell } from "./digest/shell-adapter.js";
 import { mountFollowUpsFromShell } from "./followup/shell-adapter.js";
 import { mountTabletFromShell } from "./offline/shell-adapter.js";
 import { mountPeopleFromShell } from "./people/shell-adapter.js";
+import { mountPlacesFromShell } from "./places/shell-adapter.js";
 import { mountReceivingFromShell } from "./receiving/shell-adapter.js";
 import { mountRosterFromShell } from "./roster/shell-adapter.js";
 import { mountScanFromShell } from "./scan/shell-adapter.js";
@@ -21,6 +22,7 @@ registerShellViews({
   mountReceiving: mountReceivingFromShell,
   mountAudit: mountAuditFromShell,
   mountPeople: mountPeopleFromShell,
+  mountPlaces: mountPlacesFromShell,
   mountFollowUps: mountFollowUpsFromShell,
   mountDigests: mountDigestsFromShell,
   mountTablet: mountTabletFromShell,

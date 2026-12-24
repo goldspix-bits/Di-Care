@@ -580,6 +580,12 @@ export type KitRecipe = {
   components: Array<PlannedComponent>;
 };
 export type LiftRequest = { lifted_at: string };
+export type Look = {
+  place_name: string;
+  brand_name: string;
+  colour: string;
+  logo?: string | null;
+};
 export type LoopReadiness = {
   loop_id: string;
   version: number;
@@ -647,10 +653,23 @@ export type Movement = {
   lot_id: string;
   quantity: string;
 };
+export type NewSite = { code: string; region_code: string; timezone: string };
 export type OpenHold = {
   hold_id: string;
   policy_version: string;
   opened_at: string;
+};
+export type OpenPlace = {
+  request_id: string;
+  place_name: string;
+  site_code: string | null;
+  region_code: string | null;
+  timezone: string | null;
+  entity: "same" | "new" | "none";
+  entity_code: string | null;
+  reason: string;
+  requested_by: string;
+  requested_at: string;
 };
 export type OpenRequest = {
   request_id: string;
@@ -696,6 +715,25 @@ export type People = {
   requests: Array<OpenRequest>;
   grants: Array<Grant>;
   more: boolean;
+};
+export type PlaceDecision = {
+  decided_at: string;
+  verdict: "approve" | "reject";
+  reason: string;
+  proof_id: string;
+};
+export type PlaceRequest = {
+  requested_at: string;
+  place_name: string;
+  site?: NewSite | null;
+  entity: "same" | "new" | "none";
+  entity_code?: string | null;
+  reason: string;
+};
+export type PlaceResult = { receipt: CommandReceipt };
+export type PlaceView = {
+  revisions: Array<SettingsRevision>;
+  requests: Array<OpenPlace>;
 };
 export type PlanRequest = {
   planned_at: string;
@@ -949,6 +987,26 @@ export type SessionView = {
   reason: string | null;
   opened: Array<OpenedSupply>;
   disposition: Disposition | null;
+};
+export type SettingsChange = {
+  changed_at: string;
+  base_revision: number;
+  look: Look;
+};
+export type SettingsRestore = {
+  changed_at: string;
+  base_revision: number;
+  revision: number;
+};
+export type SettingsRevision = {
+  revision: number;
+  place_name: string;
+  brand_name: string;
+  colour: string;
+  logo: string | null;
+  restored_from: number | null;
+  changed_by: string;
+  changed_at: string;
 };
 export type ShiftReadiness = {
   service_date: string;
@@ -1784,6 +1842,70 @@ export function returnAsset(input: {
 }
 export function readPeople(input: { signal?: AbortSignal }): Promise<People> {
   return apiGet<People>(`/api/v1/people`, input.signal);
+}
+export function readPlace(input: { signal?: AbortSignal }): Promise<PlaceView> {
+  return apiGet<PlaceView>(`/api/v1/place`, input.signal);
+}
+export function requestPlace(input: {
+  key: string;
+  csrf: string;
+  body: PlaceRequest;
+  signal?: AbortSignal;
+}): Promise<PlaceResult> {
+  return apiPost<PlaceResult>(
+    `/api/v1/place-requests`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decidePlace(input: {
+  request_id: string;
+  key: string;
+  csrf: string;
+  body: PlaceDecision;
+  signal?: AbortSignal;
+}): Promise<PlaceResult> {
+  return apiPost<PlaceResult>(
+    `/api/v1/place-requests/${encodeURIComponent(input.request_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function changePlaceSettings(input: {
+  key: string;
+  csrf: string;
+  body: SettingsChange;
+  signal?: AbortSignal;
+}): Promise<PlaceResult> {
+  return apiPost<PlaceResult>(
+    `/api/v1/place/settings`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function restorePlaceSettings(input: {
+  key: string;
+  csrf: string;
+  body: SettingsRestore;
+  signal?: AbortSignal;
+}): Promise<PlaceResult> {
+  return apiPost<PlaceResult>(
+    `/api/v1/place/settings/restore`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function recordReading(input: {
   key: string;

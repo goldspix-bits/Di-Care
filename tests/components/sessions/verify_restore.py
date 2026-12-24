@@ -84,6 +84,9 @@ for table in (
     "access_request",
     "access_decision",
     "access_end",
+    "place_request",
+    "place_decision",
+    "place_setting",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

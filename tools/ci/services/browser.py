@@ -56,6 +56,7 @@ tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store"
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
 staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
+centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
 bindings += audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
@@ -101,6 +102,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/audit/prepare", "/audit/verify"):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
+                return
+            if self.path in ("/places/prepare", "/places/verify"):
+                step = self.path.removeprefix("/places/")
+                self.reply(200, json.dumps(getattr(centres, step)()))
                 return
             if self.path in ("/people/prepare", "/people/verify"):
                 step = self.path.removeprefix("/people/")
@@ -200,6 +205,9 @@ def main() -> None:
         joiners = (ROOT / "tests/components/people-ui/people_drill.py").read_text(
             encoding="utf-8"
         )
+        setup = (ROOT / "tests/components/places-ui/place_drill.py").read_text(
+            encoding="utf-8"
+        )
         totals = (ROOT / "tests/components/journey/totals.py").read_text(
             encoding="utf-8"
         )
@@ -211,6 +219,7 @@ def main() -> None:
             ("arrivals", arrivals),
             ("lookup", lookup),
             ("joiners", joiners),
+            ("setup", setup),
             ("missed", missed),
             ("report", report),
             ("offline", offline),
@@ -275,6 +284,7 @@ def main() -> None:
                 "browser-digest.mjs",
                 "browser-offline.mjs",
                 "browser-people.mjs",
+                "browser-places.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -299,7 +309,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-people.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -324,6 +334,7 @@ def main() -> None:
                     "deliveries.png",
                     "audit.png",
                     "people.png",
+                    "setup.png",
                     "follow-up.png",
                     "report-tablet.png",
                     "report-desktop.png",

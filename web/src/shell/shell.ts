@@ -1,5 +1,6 @@
 import { linkedReport } from "../digest/link.js";
 import { apiGet, apiPost, type Context } from "../generated/client.js";
+import { dress } from "../places/look.js";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -7,6 +8,22 @@ let csrf = "";
 let generation = 0;
 let pending: AbortController | undefined;
 let contexts: Context[] = [];
+type NamedPlace = Context & {
+  site_code: string;
+  entity_code: string | null;
+  place_name: string | null;
+  brand_name: string | null;
+  colour: string | null;
+  logo: string | null;
+};
+let places: NamedPlace[] = [];
+const nameOf = (context: Context): NamedPlace | undefined =>
+  places.find(
+    (place) =>
+      place.operator_id === context.operator_id &&
+      place.site_id === context.site_id &&
+      (place.entity_id ?? null) === (context.entity_id ?? null),
+  );
 let expiryTimer: number | undefined;
 type Dispose = () => void;
 type Operation = (...args: never[]) => Promise<unknown>;
@@ -56,6 +73,7 @@ export type ShellViews = {
   mountReceiving?: WorkView;
   mountAudit?: WorkView;
   mountPeople?: WorkView;
+  mountPlaces?: WorkView;
   mountFollowUps?: WorkView;
   mountDigests?: WorkView;
   mountTablets?: WorkView;
@@ -136,6 +154,7 @@ function signedOut(
   clear();
   csrf = "";
   contexts = [];
+  places = [];
   const main = frame("Care starts here", note);
   main.append(button("Sign in", login));
   const status = element("p", "");
@@ -148,6 +167,7 @@ function login(): void {
   const token = clear();
   csrf = "";
   contexts = [];
+  places = [];
   const main = frame("Signing in", "Complete sign in in the secure window.");
   const status = element("p", "Waiting for sign in…");
   status.setAttribute("role", "status");
@@ -213,6 +233,12 @@ async function chooseContext(previous: number): Promise<void> {
     );
     if (previous !== generation) return;
     contexts = loaded;
+    // A person can choose by ID as well, so the names never hold anybody up.
+    places = await apiGet<NamedPlace[]>(
+      "/api/v1/me/places",
+      pending?.signal,
+    ).catch(() => []);
+    if (previous !== generation) return;
     selectScreen();
   } catch {
     if (previous === generation)
@@ -231,8 +257,11 @@ function selectScreen(): void {
   list.className = "choices";
   let selecting = false;
   for (const context of contexts) {
+    const named = nameOf(context);
     const choice = button(
-      `Site ${context.site_id} · Operator ${context.operator_id} · Entity ${context.entity_id ?? "Site only"}`,
+      named?.place_name
+        ? `${named.place_name} · Site ${named.site_code}${named.entity_code ? ` · Entity ${named.entity_code}` : ""}`
+        : `Site ${context.site_id} · Operator ${context.operator_id} · Entity ${context.entity_id ?? "Site only"}`,
       () => {
         if (selecting) return;
         selecting = true;
@@ -300,7 +329,20 @@ async function workspace(context: Context): Promise<void> {
     );
     if (token !== generation) return;
     clear();
-    const main = frame("Your workspace", `Site ${site.local_key}`);
+    const named = nameOf(context);
+    const main = frame(
+      "Your workspace",
+      named?.place_name
+        ? `${named.place_name} · Site ${site.local_key}`
+        : `Site ${site.local_key}`,
+    );
+    const header = root!.querySelector<HTMLElement>("header");
+    if (header && named?.brand_name && named.colour)
+      dress(header, {
+        brand_name: named.brand_name,
+        colour: named.colour,
+        logo: named.logo,
+      });
     main.append(
       element(
         "p",
@@ -453,6 +495,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("stock.receive")) workTab("Deliveries", views?.mountReceiving);
     if (can("audit.search")) workTab("Audit", views?.mountAudit);
     if (can("access.read")) workTab("People", views?.mountPeople);
+    if (can("place.read")) workTab("Setup", views?.mountPlaces);
     if (mountBilling && can("finance.review.read"))
       tab("Billing", (view, token) =>
         mountBilling(view, {
@@ -492,6 +535,7 @@ function logout(): void {
   const token = clear();
   csrf = "";
   contexts = [];
+  places = [];
   frame("Closing session", "Please wait while your session is closed.");
   if (!prior) {
     signedOut();

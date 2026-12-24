@@ -41,6 +41,9 @@ from app.identity.relationships import RelationshipPolicy
 from app.identity.scope import scoped_transaction
 from app.identity.sessions import Session, Sessions, StepUpRequest
 from app.people.routes import people_router
+from app.places.contracts import NamedPlace
+from app.places.routes import place_router
+from app.places.service import named_places
 from app.reporting.digest.routes import digest_router
 from app.reporting.metrics.routes import metric_router
 from app.reporting.summary.routes import summary_router
@@ -84,6 +87,9 @@ PROFILE_ACTIONS = (
     "access.request",
     "access.decide",
     "access.end",
+    "place.read",
+    "place.change",
+    "place.request",
     "audit.search",
     "stock.item.add",
     "stock.receipt.read",
@@ -217,6 +223,7 @@ def create_identity_app(
     app.include_router(receiving_router(access, reader, writer))
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
+    app.include_router(place_router(access, reader, writer))
     app.include_router(conflict_router(access, reader, writer))
     app.include_router(handover_router(access, reader, writer))
     app.include_router(followup_router(access, reader, writer))
@@ -351,6 +358,15 @@ def create_identity_app(
         choices = access.contexts(session.identity.subject)
         sessions.current(token(request))
         return choices
+
+    @app.get("/api/v1/me/places")
+    def places(request: Request) -> tuple[NamedPlace, ...]:
+        """The names of the contexts. Without them, a person can still choose by ID."""
+        session = sessions.current(token(request))
+        subject = session.identity.subject
+        found = named_places(access, subject, access.contexts(subject))
+        sessions.current(token(request))
+        return found
 
     @app.get("/api/v1/me")
     def profile(request: Request) -> dict[str, object]:

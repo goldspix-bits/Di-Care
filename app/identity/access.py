@@ -121,6 +121,9 @@ _ROLES = {
             "context.select",
             "events.read",
             "events.submit",
+            "place.change",
+            "place.read",
+            "place.request",
             "site.read",
         }
     ),
