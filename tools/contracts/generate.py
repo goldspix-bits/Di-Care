@@ -37,6 +37,8 @@ from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
 from app.reporting.metrics.routes import metric_router
 from app.reporting.summary.contracts import CONTRACT_VERSION as SUMMARY_VERSION
 from app.reporting.summary.routes import summary_router
+from app.roster.walkins.contracts import CONTRACT_VERSION as WALK_INS_VERSION
+from app.roster.walkins.routes import walk_ins_router
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
 from app.sessions.routes import session_router
 from app.stock.availability.contracts import CONTRACT_VERSION as AVAILABILITY_VERSION
@@ -92,6 +94,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(warehouse_router(access, unavailable, unavailable))
     described.include_router(shipments_router(access, unavailable, unavailable))
     described.include_router(planning_router(access, unavailable))
+    described.include_router(walk_ins_router(access, unavailable, unavailable))
     described.include_router(reuse_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
     described.include_router(people_router(access, unavailable, unavailable))
@@ -129,6 +132,7 @@ def document() -> dict[str, Any]:
         "warehouse": WAREHOUSE_VERSION,
         "shipments": SHIPMENTS_VERSION,
         "planning": PLANNING_VERSION,
+        "walk-ins": WALK_INS_VERSION,
         "receiving": RECEIVING_VERSION,
         "reuse": REUSE_VERSION,
         "conflicts": CONFLICTS_VERSION,

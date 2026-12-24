@@ -60,7 +60,10 @@ class FollowDrill:
         )
         return {
             "entity": str(x),
+            "day": str(self.day),
             "next": str(later),
+            "late": self.shift["HEADER"]
+            + f"LATE-3,{site},{self.day},AM,SYN-F3,HD,PAYER\n",
             "roster": self.shift["HEADER"]
             + "".join(f"{b},{site},{d},AM,{p},HD,PAYER\n" for b, d, p in rows),
         }
@@ -81,6 +84,21 @@ class FollowDrill:
                     (ENTITY,),
                 ).all()
             ]
+            (sessions, linked) = conn.exec_driver_sql(
+                """SELECT count(*), count(d.verdict) FILTER (WHERE d.verdict = 'same')
+                   FROM walk_in w
+                   LEFT JOIN booking_match m ON m.session_id = w.session_id
+                   LEFT JOIN match_decision d ON d.booking_id = m.booking_id
+                   WHERE w.entity_id = %s""",
+                (ENTITY,),
+            ).one()
+            late: int = conn.exec_driver_sql(
+                """SELECT count(*) FROM care_session s JOIN external_booking b
+                     ON b.booking_id = s.booking_id
+                   WHERE b.entity_id = %s AND b.source_booking_id = 'LATE-3'""",
+                (ENTITY,),
+            ).scalar_one()
+        assert (sessions, linked, late) == (1, 1, 0)
         (nurse, _, _), (manager, _, _) = self.people
         assert found == [
             (1, "open", nurse, "missed"),

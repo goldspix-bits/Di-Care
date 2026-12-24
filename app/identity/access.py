@@ -220,6 +220,8 @@ _ROLES = {
             "digest.read",
             "metrics.read",
             "metrics.run",
+            # Adds a patient without a booking, and joins a late booking to it.
+            "roster.walk_in",
             "reuse.read",
             "reuse.request",
             "site.read",

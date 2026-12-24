@@ -99,6 +99,45 @@ await run(async () => {
   await manager.page.getByText("No open follow-ups.").waitFor();
   await manager.at("follow-state", "rebooked").waitFor();
   await manager.at("save-plan").waitFor({ state: "detached" });
+
+  // A patient comes without a booking. The answer to that is lost once.
+  await manager.tab("Walk-ins");
+  await manager.page.getByText("None is waiting.").waitFor();
+  await manager.at("field-day").fill(drill.day);
+  await manager.at("field-patient").fill("SYN-F3");
+  await manager.at("field-shift").selectOption("AM");
+  await manager.at("field-service").selectOption("HD");
+  await manager.at("field-payer").selectOption("PAYER");
+  await manager.at("field-reason").fill("Transferred today");
+  let sent = 0;
+  await manager.page.route("**/api/v1/walk-ins", async (route) => {
+    if (route.request().method() !== "POST" || sent++) return route.continue();
+    assert.equal((await route.fetch()).status(), 201);
+    return route.abort();
+  });
+  await manager.at("add", "true").click();
+  await manager.at("unanswered", "add").waitFor();
+  await manager.at("retry", "add").click();
+  await manager.at("walk-in", "SYN-F3").waitFor();
+
+  // The booking arrives with the next file. It waits, and never doubles the session.
+  await nurse.tab("Roster");
+  await nurse.at("roster-file").setInputFiles({
+    name: "late.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(drill.late),
+  });
+  await nurse.page.locator('[data-stat-accepted="1"]').waitFor();
+  await nurse.at("roster-commit").click();
+  await nurse.page.getByText("1 of them may be a walk-in already").waitFor();
+  await manager.at("look", "true").click();
+  await manager.at("waiting", "LATE-3").waitFor();
+  await manager.page.screenshot({ path: "/browser/walk-ins.png", fullPage: true });
+  await manager.at("field-reason-LATE-3").fill("Checked with patient");
+  await manager.at("same", "LATE-3").click();
+  await manager.at("walk-in", "SYN-F3").getByText("Booking LATE-3.").waitFor();
+
   await control("/follow/verify");
   console.log("Followed one missed session to its new date, ended by the care team only.");
+  console.log("Treated a patient without a booking once, although the booking arrived later.");
 });

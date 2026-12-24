@@ -95,6 +95,9 @@ for table in (
     "opening_signature",
     "label_reprint",
     "supplier_return",
+    "walk_in",
+    "booking_match",
+    "match_decision",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

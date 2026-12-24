@@ -215,6 +215,100 @@ _ADD_DRAFT = text("""
 """)
 
 
+def lock_roster(conn: Connection, scope: Scope) -> None:
+    """Rosters and walk-ins of one place take turns."""
+    conn.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {
+            "key": f"roster:{scope.operator_id}:{scope.site_id}:{scope.entity_id}:{SOURCE}"
+        },
+    )
+
+
+def add_batch(
+    conn: Connection,
+    scope: Scope,
+    keys: PatientKeys,
+    site_code: str,
+    batch: UUID,
+    source: str,
+    source_date: date,
+    checksum: str,
+    rows: list[Booking],
+) -> None:
+    conn.execute(
+        _ADD_BATCH,
+        dict(
+            **_params(scope),
+            batch=batch,
+            source=source,
+            source_date=source_date,
+            checksum=bytes.fromhex(checksum),
+        ),
+    )
+    conn.execute(
+        _ADD_ROW,
+        [
+            dict(
+                operator=scope.operator_id,
+                batch=batch,
+                line=row.line,
+                payload=json.dumps(
+                    _row_payload(site_code, row)
+                    | {
+                        "patient_ref": keys.seal(
+                            scope.operator_id, batch, row.line, row.patient_ref
+                        )
+                    }
+                ),
+            )
+            for row in rows
+        ],
+    )
+
+
+def add_bookings(
+    conn: Connection, scope: Scope, keys: PatientKeys, source: str, rows: list[Booking]
+) -> None:
+    conn.execute(
+        _ADD_BOOKING,
+        [
+            dict(
+                **_params(scope),
+                source=source,
+                booking=row.key.source_booking_id,
+                fingerprint=keys.mark(scope.operator_id, row.fingerprint),
+            )
+            for row in rows
+        ],
+    )
+
+
+def add_draft(
+    conn: Connection,
+    scope: Scope,
+    *,
+    booking: UUID,
+    patient: UUID,
+    batch: UUID,
+    line: int,
+    event: UUID,
+    occurred: datetime,
+) -> None:
+    conn.execute(
+        _ADD_DRAFT,
+        dict(
+            **_params(scope),
+            booking=booking,
+            patient=patient,
+            batch=batch,
+            line=line,
+            event=event,
+            occurred=occurred,
+        ),
+    )
+
+
 def commit_roster(
     access: Access,
     subject: str,
@@ -237,18 +331,12 @@ def commit_roster(
     distinct: dict[str, Booking] = {}
     for row in rows:
         distinct.setdefault(row.key.source_booking_id, row)
-    base = _params(scope)
     keys = access.patients
     mark = partial(keys.mark, scope.operator_id)
 
     def write(conn: Connection) -> None:
-        conn.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {
-                "key": f"roster:{scope.operator_id}:{scope.site_id}:{scope.entity_id}:{SOURCE}"
-            },
-        )
-        _check_patient_keys(conn, access)
+        lock_roster(conn, scope)
+        check_patient_keys(conn, access)
         fingerprints = {
             row.source_booking_id: row.fingerprint
             for row in conn.execute(
@@ -267,48 +355,29 @@ def commit_roster(
         )
         batch = key if found is None else found
         if found is None:
-            conn.execute(
-                _ADD_BATCH,
-                dict(
-                    **base,
-                    batch=batch,
-                    source=SOURCE,
-                    source_date=source_date,
-                    checksum=bytes.fromhex(actual),
-                ),
-            )
-            conn.execute(
-                _ADD_ROW,
-                [
-                    dict(
-                        operator=scope.operator_id,
-                        batch=batch,
-                        line=row.line,
-                        payload=json.dumps(
-                            _row_payload(site_code, row)
-                            | {
-                                "patient_ref": keys.seal(
-                                    scope.operator_id, batch, row.line, row.patient_ref
-                                )
-                            }
-                        ),
-                    )
-                    for row in rows
-                ],
+            add_batch(
+                conn, scope, keys, site_code, batch, SOURCE, source_date, actual, rows
             )
         if checked.accepted:
-            conn.execute(
-                _ADD_BOOKING,
-                [
-                    dict(
-                        **base,
-                        source=SOURCE,
-                        booking=row.key.source_booking_id,
-                        fingerprint=mark(row.fingerprint),
-                    )
-                    for row in checked.accepted
-                ],
+            add_bookings(conn, scope, keys, SOURCE, list(checked.accepted))
+        patients = {
+            name: keys.patient_id(scope.operator_id, row.patient_ref)
+            for name, row in distinct.items()
+        }
+        # A booking of a patient who already came as a walk-in waits for the manager.
+        waiting = set(
+            conn.scalars(
+                text("""SELECT public.match_walk_ins(
+                    CAST(:names AS text[]), CAST(:patients AS uuid[]),
+                    CAST(:days AS text[]), :event)"""),
+                {
+                    "names": list(distinct),
+                    "patients": [patients[name] for name in distinct],
+                    "days": [r.service_date.isoformat() for r in distinct.values()],
+                    "event": key,
+                },
             )
+        )
         missing = conn.execute(
             text("""SELECT b.booking_id, b.source_booking_id
                 FROM public.external_booking b
@@ -318,25 +387,18 @@ def commit_roster(
                             = (b.operator_id, b.site_id, b.entity_key, b.booking_id))"""),
             {"source": SOURCE, "ids": list(distinct)},
         ).all()
-        if missing:
-            conn.execute(
-                _ADD_DRAFT,
-                [
-                    dict(
-                        **base,
-                        booking=row.booking_id,
-                        patient=keys.patient_id(
-                            scope.operator_id,
-                            distinct[row.source_booking_id].patient_ref,
-                        ),
-                        batch=batch,
-                        line=distinct[row.source_booking_id].line,
-                        event=key,
-                        occurred=occurred_at,
-                    )
-                    for row in missing
-                ],
-            )
+        for row in missing:
+            if row.source_booking_id not in waiting:
+                add_draft(
+                    conn,
+                    scope,
+                    booking=row.booking_id,
+                    patient=patients[row.source_booking_id],
+                    batch=batch,
+                    line=distinct[row.source_booking_id].line,
+                    event=key,
+                    occurred=occurred_at,
+                )
 
     receipt, created = run_command(
         access,
@@ -368,6 +430,16 @@ def commit_roster(
                 )
             },
         ).one()
+        waiting: int = conn.execute(
+            text("""SELECT count(*) FROM public.external_booking b
+                WHERE b.source = :source AND b.source_booking_id = ANY(:names)
+                  AND NOT EXISTS (SELECT FROM public.care_session s
+                      WHERE (s.operator_id, s.site_id, s.entity_key, s.booking_id)
+                            = (b.operator_id, b.site_id, b.entity_key, b.booking_id))
+                  AND b.source_booking_id NOT IN (SELECT w.source_booking_id
+                      FROM public.walk_in_sessions(CAST(:names AS text[])) w)"""),
+            {"source": SOURCE, "names": list(distinct)},
+        ).scalar_one()
     batch = ImportBatch(
         id=found.id,
         source=found.source,
@@ -376,12 +448,17 @@ def commit_roster(
         checksum=actual,
     )
     return Committed(
-        CommitResult(receipt=to_receipt(receipt), batch=batch, bookings=len(distinct)),
+        CommitResult(
+            receipt=to_receipt(receipt),
+            batch=batch,
+            bookings=len(distinct),
+            waiting=waiting,
+        ),
         created,
     )
 
 
-def _check_patient_keys(conn: Connection, access: Access) -> None:
+def check_patient_keys(conn: Connection, access: Access) -> None:
     """Other keys would split one patient in two, or store a reference in the open."""
     last = conn.execute(
         text("""SELECT s.operator_id, s.patient_ref AS patient_id, s.batch_id, s.line,

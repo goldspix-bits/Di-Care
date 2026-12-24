@@ -79,6 +79,10 @@ _BOOKINGS = text("""
     JOIN public.care_session s ON (s.operator_id, s.site_id, s.entity_key, s.booking_id)
          = (b.operator_id, b.site_id, b.entity_key, b.booking_id)
     WHERE b.source = 'register' AND b.source_booking_id = ANY(:bookings)
+    UNION ALL
+    -- The care of these bookings is on the session of a walk-in.
+    SELECT w.source_booking_id, w.id
+    FROM public.walk_in_sessions(CAST(:bookings AS text[])) w
 """)
 _LINES = text("""
     SELECT * FROM public.invoice_fact f

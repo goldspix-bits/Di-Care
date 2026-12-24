@@ -306,6 +306,12 @@
         "suite": "browser",
         "shows": "Followed one missed session to its new date, ended by the care team only.",
         "where": "tools/ci/browser-follow.mjs"
+      },
+      {
+        "needs": "A patient without a booking has one session, also when the booking arrives later",
+        "suite": "browser",
+        "shows": "Treated a patient without a booking once, although the booking arrived later.",
+        "where": "tools/ci/browser-follow.mjs"
       }
     ],
     "pending": []
