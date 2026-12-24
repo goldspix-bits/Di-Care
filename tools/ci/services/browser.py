@@ -390,6 +390,8 @@ def main() -> None:
                     "moves.png",
                     "walk-ins.png",
                     "unlock.png",
+                    "outage.png",
+                    "paper.png",
                     "water-hold.png",
                     "water-release.png",
                 ):

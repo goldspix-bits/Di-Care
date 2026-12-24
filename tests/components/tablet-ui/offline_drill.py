@@ -1,6 +1,6 @@
 """A small centre whose tablets lose their connection, for the browser suite.
 
-Avery manages it and Blair is the nurse. Three sessions have started. The
+Avery manages it and Blair is the nurse. Three of four sessions have started. The
 screens do everything else. `verify` reads what the server has in the end.
 """
 
@@ -96,7 +96,7 @@ class OfflineDrill:
         )
         access = Access(self.runtime, self.shift["ISSUER"], (nurse,), FixedRoles())
         rows = "".join(
-            f"OFF-{n},{site},{self.day},AM,SYN-O{n},HD,PAYER\n" for n in (1, 2, 3)
+            f"OFF-{n},{site},{self.day},AM,SYN-O{n},HD,PAYER\n" for n in (1, 2, 3, 4)
         )
         roster = (self.shift["HEADER"] + rows).encode()
         commit_roster(
@@ -105,14 +105,14 @@ class OfflineDrill:
         )  # fmt: skip
         with self.admin.connect() as conn:
             sessions: Any = conn.exec_driver_sql(
-                "SELECT id, version FROM care_session WHERE entity_id=%s ORDER BY id",
+                "SELECT id, version FROM care_session WHERE entity_id=%s ORDER BY line",
                 (x,),
             ).all()
         reading = ReadingRequest(
             meter_id=METER, value="10", unit="ppm", captured_at=datetime.now(UTC)
         )
         record_reading(access, nurse.subject, nurse, uuid4(), reading)
-        for n, (session, version) in enumerate(sessions, 1):
+        for n, (session, version) in enumerate(sessions[:3], 1):
             start = StartRequest(
                 occurred_at=datetime.now(UTC),
                 station_id=UUID(int=2_980 + n),
@@ -169,6 +169,10 @@ class OfflineDrill:
                 "readings": one(f"SELECT count(*) FROM asset_reading {where}")[0],
                 "holds": one(f"SELECT count(*) FROM loop_hold {where}")[0],
                 "tablets": one(f"SELECT count(*) FROM sync_device {where}")[0],
+                "papers": one(f"SELECT count(*) FROM downtime_entry {where}")[0],
+                "ended": one(
+                    f"SELECT count(*) FROM care_session {where} AND state='completed'"
+                )[0],
                 "results": [
                     list(row)
                     for row in conn.exec_driver_sql(

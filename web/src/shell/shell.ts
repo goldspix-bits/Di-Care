@@ -96,6 +96,7 @@ export type ShellViews = {
   mountWarehouse?: WorkView;
   mountMoves?: WorkView;
   mountWalkIns?: WorkView;
+  mountPaper?: WorkView;
   mountAudit?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
@@ -754,6 +755,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("loop.read") || can("handover.read"))
       workTab("Centre", views?.mountCentre);
     if (can("roster.walk_in")) workTab("Walk-ins", views?.mountWalkIns);
+    if (can("downtime.read")) workTab("Paper sheets", views?.mountPaper);
     if (can("followup.read")) workTab("Follow-up", views?.mountFollowUps);
     if (can("variance.read")) workTab("Stock", views?.mountCounts);
     if (can("stock.transfer") || can("stock.hold"))

@@ -1,4 +1,5 @@
 import { createWork } from "../shell/work.js";
+import { toCode } from "../shell/words.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
 
@@ -14,12 +15,6 @@ const PICK: Choice = ["", "Choose"];
 const NUMBER = /^[0-9]{1,12}(\.[0-9]{1,6})?$/;
 const REASON = /^[a-z][a-z0-9_]{0,63}$/;
 const SHEET = /^[A-Za-z0-9][A-Za-z0-9/_.-]{0,63}$/;
-const code = (text: string): string =>
-  text
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
 
 /**
  * What the care team can record while nobody answers. There is no start here:
@@ -102,7 +97,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   function saveFinish(view: TabletView): void {
     const session = view.open?.find((o) => o.session_id === finish.session);
     const at = time(finish.at);
-    const reason = code(finish.reason);
+    const reason = toCode(finish.reason);
     const short = finish.outcome === "shortened";
     if (!session || !at || (short && !REASON.test(reason))) {
       work.invalid(
@@ -130,7 +125,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   function savePaper(view: TabletView): void {
     const booked = view.booked?.find((o) => o.session_id === paper.session);
     const [from, to] = [time(paper.from), time(paper.to)];
-    const reason = code(paper.reason);
+    const reason = toCode(paper.reason);
     const short = paper.outcome === "shortened";
     if (
       !booked ||
