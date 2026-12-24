@@ -134,6 +134,7 @@ def main(
             FROM assignment WHERE delegated_from IS NOT NULL;
             GRANT EXECUTE ON FUNCTION public.policy_synced(text, text) TO scope_reader;
             GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO scope_reader;
+            GRANT INSERT ON public.read_audit TO scope_reader;
         """)
         conn.exec_driver_sql(
             f"CREATE ROLE grants_http LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}' IN ROLE scope_reader"

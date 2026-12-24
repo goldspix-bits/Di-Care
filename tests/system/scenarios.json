@@ -31,14 +31,15 @@
         "suite": "browser",
         "shows": "Read one weekly report by its address, and closed it to everybody else.",
         "where": "tools/ci/browser-digest.mjs"
+      },
+      {
+        "needs": "Each read leaves an audit row, allowed or denied, and nothing is shown without it",
+        "suite": "integration",
+        "shows": "Verified that each read leaves one audit row, and none is shown without it.",
+        "where": "tests/components/reads/verify_http.py"
       }
     ],
-    "pending": [
-      {
-        "needs": "An audit row for each sensitive read that is allowed",
-        "reason": "Reading a receipt is recorded. Reading sessions, reports and documents is not."
-      }
-    ]
+    "pending": []
   },
   "shift-lead": {
     "title": "Six bookings from a corrected file that is sent twice",
