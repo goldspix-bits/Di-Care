@@ -1,6 +1,8 @@
 import { linkedReport } from "../digest/link.js";
 import { apiGet, apiPost, type Context } from "../generated/client.js";
 import { dress } from "../places/look.js";
+import { openShelf } from "../offline/shelf.js";
+import { mountCode, mountUnlock, type Person } from "./unlock.js";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -25,6 +27,20 @@ const nameOf = (context: Context): NamedPlace | undefined =>
       (place.entity_id ?? null) === (context.entity_id ?? null),
   );
 let expiryTimer: number | undefined;
+// A tablet that nobody touches locks itself.
+const IDLE = 5 * 60_000;
+let idleTimer: number | undefined;
+let working = false;
+function stillHere(): void {
+  window.clearTimeout(idleTimer);
+  if (working)
+    idleTimer = window.setTimeout(
+      () => logout("Locked, because nobody used it for five minutes."),
+      IDLE,
+    );
+}
+for (const sign of ["pointerdown", "keydown", "input"])
+  window.addEventListener(sign, stillHere, { capture: true, passive: true });
 type Dispose = () => void;
 type Operation = (...args: never[]) => Promise<unknown>;
 export type SelectedSession = {
@@ -95,6 +111,7 @@ export type ShellViews = {
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
 let disposeTablet: Dispose | undefined;
+let disposeCode: Dispose | undefined;
 // Opens the report that the address names, while a site is selected.
 let openLinked: Dispose | undefined;
 window.addEventListener("hashchange", () => {
@@ -110,6 +127,10 @@ export function registerShellViews(value: ShellViews): void {
 
 function clear(): number {
   generation++;
+  working = false;
+  window.clearTimeout(idleTimer);
+  disposeCode?.();
+  disposeCode = undefined;
   dispose?.();
   dispose = undefined;
   disposeTablet?.();
@@ -152,15 +173,63 @@ function signedOut(
 ): void {
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
-  clear();
+  const token = clear();
   csrf = "";
   contexts = [];
   places = [];
   const main = frame("Care starts here", note);
-  main.append(button("Sign in", login));
+  const quick = element("section", "");
+  main.append(quick, button("Sign in", login));
   const status = element("p", "");
   status.setAttribute("role", "status");
   main.append(status);
+  // Without an answer, everybody can still sign in.
+  void apiGet<Person[]>("/api/v1/auth/unlock", pending?.signal)
+    .then((people) => {
+      if (token !== generation || !people.length) return;
+      disposeCode = mountUnlock(quick, {
+        people,
+        unlock: async (person, code) => {
+          const opened = await apiPost<{ csrf: string; context: Context }>(
+            "/api/v1/auth/unlock",
+            "",
+            JSON.stringify({ person, code }),
+          );
+          if (token !== generation) return;
+          csrf = opened.csrf;
+          void resume(opened.context);
+        },
+      });
+    })
+    .catch(() => {});
+}
+/** Back to the same place after a short code. */
+async function resume(context: Context): Promise<void> {
+  const token = clear();
+  frame("Loading site", "Checking your access…");
+  const load = <T>(path: string, none: T): Promise<T> =>
+    apiGet<T>(path, pending?.signal).catch(() => none);
+  const [found, named] = await Promise.all([
+    load<Context[]>("/api/v1/me/contexts", [context]),
+    load<NamedPlace[]>("/api/v1/me/places", []),
+  ]);
+  if (token !== generation) return;
+  contexts = found;
+  places = named;
+  void workspace(context);
+}
+/** The number of this tablet at this place, if a manager set it up. */
+async function tabletHere(context: Context): Promise<string | null> {
+  if (!globalThis.isSecureContext || !globalThis.indexedDB) return null;
+  const shelf = await openShelf(
+    `di-care/${context.operator_id}/${context.site_id}/${context.entity_id ?? "site"}`,
+  );
+  try {
+    const device = await shelf.device();
+    return device?.enrolled ? device.device_id : null;
+  } finally {
+    shelf.close();
+  }
 }
 function login(): void {
   window.clearTimeout(expiryTimer);
@@ -294,7 +363,10 @@ function selectScreen(): void {
   }
   if (!contexts.length)
     list.append(element("p", "No sites are assigned to this account."));
-  main.append(list, button("Sign out", logout));
+  main.append(
+    list,
+    button("Sign out", () => logout()),
+  );
   const status = element("p", "");
   status.setAttribute("role", "status");
   main.append(status);
@@ -308,6 +380,7 @@ async function workspace(context: Context): Promise<void> {
     const profile = await apiGet<{
       account_id: string;
       person_id: string | null;
+      name?: string | null;
       expires_at: number;
       actions: Record<string, boolean>;
     }>("/api/v1/me", pending?.signal);
@@ -329,7 +402,9 @@ async function workspace(context: Context): Promise<void> {
       pending?.signal,
     );
     if (token !== generation) return;
-    clear();
+    const workToken = clear();
+    working = true;
+    stillHere();
     const named = nameOf(context);
     const main = frame(
       "Your workspace",
@@ -347,7 +422,7 @@ async function workspace(context: Context): Promise<void> {
     main.append(
       element(
         "p",
-        `Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
+        `${profile.name ? `${profile.name} · ` : ""}Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
       ),
     );
     const area = element("section", "");
@@ -356,6 +431,25 @@ async function workspace(context: Context): Promise<void> {
     const strip = element("section", "");
     strip.setAttribute("aria-label", "This tablet");
     main.append(strip, tabs, area);
+    if (profile.actions["device.sync"] === true)
+      void tabletHere(context)
+        .then((device_id) => {
+          if (!device_id || workToken !== generation) return;
+          const codeCsrf = csrf;
+          const place = element("section", "");
+          place.setAttribute("aria-label", "Code for this tablet");
+          area.after(place);
+          disposeCode = mountCode(place, {
+            name: profile.name ?? null,
+            setCode: (name, code) =>
+              apiPost<void>(
+                "/api/v1/auth/unlock-code",
+                codeCsrf,
+                JSON.stringify({ device_id, name, code }),
+              ),
+          });
+        })
+        .catch(() => {});
     const tabletCsrf = csrf;
     let scanFromTablet: ((session: SelectedSession) => void) | undefined;
     disposeTablet = views?.mountTablet?.(strip, {
@@ -516,10 +610,16 @@ async function workspace(context: Context): Promise<void> {
         forgetLink();
         login();
       }),
-      button("Lock", logout),
+      button("Lock", () => logout()),
       button("Sign out", () => {
         forgetLink();
-        logout();
+        // Whoever signs out leaves no code behind on this tablet.
+        const leaving = generation;
+        void apiPost<void>("/api/v1/auth/unlock-code/forget", csrf)
+          .catch(() => {})
+          .then(() => {
+            if (leaving === generation) logout();
+          });
       }),
     );
   } catch {
@@ -530,7 +630,7 @@ async function workspace(context: Context): Promise<void> {
   }
 }
 
-function logout(): void {
+function logout(note = "Session closed. Sign in to continue."): void {
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
   const prior = csrf;
@@ -545,8 +645,7 @@ function logout(): void {
   }
   void apiPost<void>("/api/v1/auth/logout", prior)
     .then(() => {
-      if (token === generation)
-        signedOut("Session closed. Sign in to continue.");
+      if (token === generation) signedOut(note);
     })
     .catch(() => {
       if (token === generation) {

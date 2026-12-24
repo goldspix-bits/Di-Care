@@ -293,6 +293,7 @@ def main() -> None:
                 "browser-follow.mjs",
                 "browser-digest.mjs",
                 "browser-offline.mjs",
+                "browser-unlock.mjs",
                 "browser-people.mjs",
                 "browser-places.mjs",
             ):
@@ -319,7 +320,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-people.mjs && node browser-places.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -352,6 +353,7 @@ def main() -> None:
                     "shift-offline.png",
                     "shift-outage.png",
                     "tablets.png",
+                    "unlock.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:

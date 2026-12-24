@@ -107,3 +107,16 @@ returns its computed checksum, expected row count, accepted rows, duplicate
 line numbers, row errors and the last good import if present. A conflicting
 booking ID needs correction. Each preview is read-only, including previews with
 row errors.
+
+## Short codes on shared tablets
+
+A person who works at a tablet can choose a 6-digit code for it, so that a change of hands needs no full sign-in.
+
+- It needs a tablet that a manager set up at that place and has not stopped, and the right to send entries from it.
+- It works for 12 hours after the full sign-in, and using it does not extend that. Each session it opens still ends after 15 minutes at most.
+- It opens the place where it was set. Access that has ended opens nothing, because every request checks it again.
+- It is no second factor. Decisions that need one still go to the identity provider.
+- Five wrong codes in a row remove it. So do a sign-out and a restart of the server.
+- The server keeps only a salted hash, in memory, and never logs a code.
+
+An account that is disabled only at the identity provider keeps its code until those 12 hours end. End its access here as well.

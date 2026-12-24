@@ -91,6 +91,22 @@ class Sessions:
             line = self._entries.get(token)
             self._entries = {k: v for k, v in self._entries.items() if v is not line}
 
+    def unlock(self, entry: Session, replacing: str) -> str:
+        """Open a session with a short code. Whoever worked here before is locked out."""
+        self.revoke(replacing)
+        with self._lock:
+            now = time.time()
+            self._entries = {
+                k: v for k, v in self._entries.items() if v.entry.expires > now
+            }
+            if entry.expires <= now:
+                raise InvalidLogin
+            if len(self._entries) >= 2048:
+                raise PolicyUnavailable
+            token = secrets.token_urlsafe(32)
+            self._entries[token] = Lineage(token, entry)
+            return token
+
     def issue(self, entry: Challenge | Session, replacing: str | None = None) -> str:
         with self._lock:
             now = time.time()

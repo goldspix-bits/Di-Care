@@ -9,8 +9,8 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Engine
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
@@ -35,10 +35,11 @@ from app.identity.access import (
     Selection,
 )
 from app.identity.errors import error
-from app.identity.oidc import Challenge, InvalidLogin, Provider, Settings
+from app.identity.oidc import Challenge, Identity, InvalidLogin, Provider, Settings
 from app.identity.proof import Evidence, issue_proof
 from app.identity.relationships import RelationshipPolicy
-from app.identity.scope import scoped_transaction
+from app.identity.scope import Scope, scoped_transaction
+from app.identity.seats import SHIFT, Seats, too_simple
 from app.identity.sessions import Session, Sessions, StepUpRequest
 from app.people.routes import people_router
 from app.places.contracts import NamedPlace
@@ -137,6 +138,28 @@ PROFILE_ACTIONS = (
 )
 
 
+Code = Annotated[str, Field(pattern=r"^[0-9]{6}$")]
+
+
+class UnlockCode(BaseModel):
+    """A short code for this person on this tablet."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    device_id: UUID
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
+    ]
+    code: Code
+
+
+class Unlock(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    person: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{16}$")]
+    code: Code
+
+
 class StepUpAsk(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -177,6 +200,8 @@ def create_identity_app(
     sessions = Sessions()
     secure = not settings.local_demo
     cookie = "__Host-di-care" if secure else "di-care-demo"
+    seats = Seats()
+    seat_cookie = cookie + "-seat"
 
     def token(request: Request) -> str:
         return request.cookies.get(cookie, "")
@@ -396,6 +421,7 @@ def create_identity_app(
             "account_id": session.identity.subject,
             # What an owner of a task is named by. The account is the provider's name.
             "person_id": str(binding.scope.principal_id) if binding else None,
+            "name": seats.name_of(seat(request), session.identity.subject),
             "expires_at": session.expires,
             "context": binding.selection if binding else None,
             "actions": actions,
@@ -457,6 +483,75 @@ def create_identity_app(
             return error(422, str(exc))
         sessions.current(token(request))
         return result
+
+    def seat(request: Request) -> str:
+        return request.cookies.get(seat_cookie, "")
+
+    def require_tablet(scope: Scope, device_id: UUID) -> None:
+        """Only a tablet that a manager set up here, and has not stopped since."""
+        with scoped_transaction(engine, scope) as conn:
+            if not conn.scalar(
+                text("""SELECT EXISTS (SELECT FROM public.sync_device
+                    WHERE device_id = :device AND revoked_at IS NULL)"""),
+                {"device": device_id},
+            ):
+                raise Refused(409, "not_a_tablet")
+
+    @app.get("/api/v1/auth/unlock")
+    def unlockers(request: Request) -> list[dict[str, str]]:
+        """Who can unlock this browser. Only the names that they chose for it."""
+        return [
+            {"id": person, "name": name}
+            for person, name in seats.people(seat(request)).items()
+        ]
+
+    @app.post("/api/v1/auth/unlock-code", status_code=204)
+    def set_code(request: Request, response: Response, ask: UnlockCode) -> None:
+        session = authenticated_post(request)
+        subject, binding = selected(session)
+        access.read(subject, binding, "device.sync")
+        require_tablet(binding.scope, ask.device_id)
+        if too_simple(ask.code):
+            raise Refused(422, "code_too_simple", ("code",))
+        found = seats.add(
+            seat(request), ask.device_id, session.identity, binding.selection,
+            binding.scope, ask.name, ask.code,
+        )  # fmt: skip
+        response.set_cookie(
+            seat_cookie, found, max_age=SHIFT, secure=secure, httponly=True,
+            samesite="strict",
+        )  # fmt: skip
+
+    @app.post("/api/v1/auth/unlock")
+    def unlock(request: Request, response: Response, ask: Unlock) -> dict[str, object]:
+        """Open a session again. It gives no more than the full login gave."""
+        require_origin(request)
+        member, device_id = seats.open(seat(request), ask.person, ask.code)
+        subject = member.identity.subject
+        try:
+            require_tablet(member.scope, device_id)
+        except Refused:
+            seats.close(seat(request))
+            raise InvalidLogin from None
+        # The access may have ended or changed since the code was set.
+        for binding in access.held(subject):
+            if binding.selection == member.selection:
+                access.read(subject, binding, "context.select")
+                identity = Identity(
+                    subject,
+                    min(time.time() + 900, member.until),
+                    signed_in=member.identity.signed_in,
+                )
+                session = Session(identity, binding)
+                set_cookie(response, session, sessions.unlock(session, token(request)))
+                return {"csrf": session.csrf, "context": binding.selection}
+        seats.forget(seat(request), subject)
+        raise PermissionError
+
+    @app.post("/api/v1/auth/unlock-code/forget", status_code=204)
+    def forget_code(request: Request) -> None:
+        session = authenticated_post(request)
+        seats.forget(seat(request), session.identity.subject)
 
     @app.post("/api/v1/auth/logout", status_code=204)
     def logout(request: Request, response: Response) -> None:

@@ -106,6 +106,8 @@ class Identity:
     expires: float
     acr: str | None = None
     authenticated_at: int | None = None
+    # When the person last signed in at the provider. A short code does not move it.
+    signed_in: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True)

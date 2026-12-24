@@ -85,6 +85,12 @@
         "suite": "browser",
         "shows": "Approved reuse, stopped an untested dialyzer before the start, and discarded one.",
         "where": "tools/ci/browser-reuse.mjs"
+      },
+      {
+        "needs": "Staff take turns on a shared tablet quickly, and it locks when nobody uses it",
+        "suite": "browser",
+        "shows": "Unlocked a shared tablet with a short code, and locked it when nobody used it.",
+        "where": "tools/ci/browser-unlock.mjs"
       }
     ],
     "pending": []
