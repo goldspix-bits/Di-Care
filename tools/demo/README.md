@@ -7,7 +7,7 @@ Everything in this demonstration is made up: the centres, the people, the patien
 You need Docker with about 6 GB of memory, and the ports 8080 and 8765 of this computer.
 
 ```
-docker compose -f compose.demo.yaml up --build --wait --wait-timeout 1200
+docker compose -f tools/demo/compose.yaml up --build --wait --wait-timeout 1200
 ```
 
 The first start makes three weeks of work and takes some minutes. Then open <http://127.0.0.1:8765>.
@@ -15,7 +15,7 @@ The first start makes three weeks of work and takes some minutes. Then open <htt
 The data is made for the day of the first start. To start anew for today, remove it first:
 
 ```
-docker compose -f compose.demo.yaml down --volumes
+docker compose -f tools/demo/compose.yaml down --volumes
 ```
 
 ## Logins
@@ -39,7 +39,7 @@ The password is `demo-login-` and the login, such as `demo-login-nurse`. Each lo
 Some decisions ask for a second factor. This command shows the code of one person:
 
 ```
-docker compose -f compose.demo.yaml exec demo python -m tools.demo code approver
+docker compose -f tools/demo/compose.yaml exec demo python -m tools.demo code approver
 ```
 
 ## A tour

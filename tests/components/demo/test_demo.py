@@ -34,6 +34,6 @@ def test_every_centre_says_that_it_is_made_up() -> None:
 
 
 def test_the_demonstration_listens_on_this_computer_only() -> None:
-    text = Path("compose.demo.yaml").read_text(encoding="utf-8")
+    text = Path("tools/demo/compose.yaml").read_text(encoding="utf-8")
     ports = re.findall(r'^\s+- "([\d.:]+)"$', text, re.MULTILINE)
     assert ports and all(port.startswith("127.0.0.1:") for port in ports)

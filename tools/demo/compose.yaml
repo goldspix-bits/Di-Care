@@ -1,18 +1,18 @@
-# Five made-up centres on this computer. See tools/demo/README.md.
+# Five made-up centres on this computer. See README.md in this folder.
 # Every credential is a fixture. Nothing here is for real work.
 name: di-care-demo
 
 services:
   postgres:
     extends:
-      file: compose.yaml
+      file: ../../compose.yaml
       service: postgres
     environment:
       POSTGRES_DB: di_care_demo
 
   oidc:
     extends:
-      file: compose.yaml
+      file: ../../compose.yaml
       service: oidc
     # The sign-in service, the application and the page share one address, so that
     # a browser on this computer and the application see the same names.
@@ -20,10 +20,10 @@ services:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8765:8765"
     volumes: !override
-      - ./tools/demo/realm.json:/opt/keycloak/data/import/di-care-demo-realm.json:ro
+      - ./realm.json:/opt/keycloak/data/import/di-care-demo-realm.json:ro
 
   demo:
-    build: .
+    build: ../..
     command: ["python", "-m", "tools.demo", "serve"]
     network_mode: service:oidc
     environment:
@@ -47,7 +47,7 @@ services:
 
   web:
     build:
-      context: .
+      context: ../..
       dockerfile: web/Dockerfile
     network_mode: service:oidc
     environment:
