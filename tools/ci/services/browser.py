@@ -54,8 +54,9 @@ follow = missed["FollowDrill"](admin, "browser_app", shift, day)
 weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", password, shift)
 tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day)
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
+loops = water["WaterDrill"](admin, runtime, "browser_app", shift, day)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
-bindings += audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+bindings += loops.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -96,6 +97,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/follow/prepare", "/follow/verify"):
                 step = self.path.removeprefix("/follow/")
                 self.reply(200, json.dumps(getattr(follow, step)()))
+                return
+            if self.path in ("/water/prepare", "/water/start", "/water/verify"):
+                step = self.path.removeprefix("/water/")
+                self.reply(200, json.dumps(getattr(loops, step)()))
                 return
             if self.path in ("/audit/prepare", "/audit/verify"):
                 step = self.path.removeprefix("/audit/")
@@ -177,6 +182,9 @@ def main() -> None:
         goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
             encoding="utf-8"
         )
+        water = (ROOT / "tests/components/release-drill/water_drill.py").read_text(
+            encoding="utf-8"
+        )
         lookup = (ROOT / "tests/components/audit-ui/audit_drill.py").read_text(
             encoding="utf-8"
         )
@@ -193,6 +201,7 @@ def main() -> None:
             ("goods", goods),
             ("arrivals", arrivals),
             ("lookup", lookup),
+            ("water", water),
             ("missed", missed),
             ("report", report),
             ("offline", offline),
@@ -256,6 +265,8 @@ def main() -> None:
                 "browser-follow.mjs",
                 "browser-digest.mjs",
                 "browser-offline.mjs",
+                "browser-water.mjs",
+                "browser-factor.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -280,7 +291,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-water.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -310,6 +321,8 @@ def main() -> None:
                     "shift-offline.png",
                     "shift-outage.png",
                     "tablets.png",
+                    "water-hold.png",
+                    "water-release.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:
