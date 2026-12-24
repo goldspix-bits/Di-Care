@@ -39,7 +39,11 @@ test("the notice comes first, and the switch goes off at any time", async () => 
       choices: [...choices],
       reports: [],
     }),
-    choose: async ({ body }: { body: { reporting: boolean; seen: number } }) => {
+    choose: async ({
+      body,
+    }: {
+      body: { reporting: boolean; seen: number };
+    }) => {
       sent.push({ reporting: body.reporting, seen: body.seen });
       choices.unshift(choice(choices.length + 1, body.reporting));
     },

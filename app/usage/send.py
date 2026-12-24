@@ -22,7 +22,9 @@ from app.usage.contracts import UsageReport
 from app.usage.policy import UsagePolicy, load
 
 
-def send_due(engine: Engine, client: httpx.Client, policy: UsagePolicy) -> int:
+def send_due(
+    engine: Engine, client: httpx.Client, policy: UsagePolicy, release: str = RELEASE
+) -> int:
     """Give the number of reports that arrived. What fails waits for the next run."""
     with engine.begin() as conn:
         allowed: bool = conn.execute(
@@ -32,7 +34,7 @@ def send_due(engine: Engine, client: httpx.Client, policy: UsagePolicy) -> int:
             return 0
         conn.execute(
             text("SELECT public.usage_prepare(:release, :kind)"),
-            {"release": RELEASE, "kind": policy.deployment_type},
+            {"release": release, "kind": policy.deployment_type},
         )
     arrived = 0
     while True:

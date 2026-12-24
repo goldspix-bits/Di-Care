@@ -41,4 +41,27 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
         pass
     else:
         raise AssertionError("The demonstration was built over existing data")
+    # The weekly report of an installation counts no synthetic session. A real one
+    # with a verified scan answers yes, for its own week only.
+    with admin.connect() as conn, conn.begin() as work:
+        run = conn.exec_driver_sql
+        run("ALTER TABLE observation ALTER COLUMN origin DROP EXPRESSION")
+        run("SET LOCAL session_replication_role = replica")
+        found = run(
+            """SELECT e.event_id, date_trunc('week', e.observed_at AT TIME ZONE 'UTC')
+                   ::date AS week
+               FROM session_event e JOIN serial_use u ON u.operator_id = e.operator_id
+                   AND u.session_id = e.session_id
+               WHERE e.kind = 'completed' AND u.capture = 'barcode' LIMIT 1"""
+        ).one_or_none()
+        assert found is not None, "No scanned session to look at"
+        asked = "SELECT usage_scanned(%s)"
+        assert run(asked, (found[1],)).scalar_one() is False
+        run(
+            "UPDATE observation SET origin = 'live' WHERE event_id = %s",
+            (found[0],),
+        )
+        assert run(asked, (found[1],)).scalar_one() is True
+        assert run("SELECT usage_scanned(%s - 7)", (found[1],)).scalar_one() is False
+        work.rollback()
     print("Verified five made-up centres that the application itself wrote.")

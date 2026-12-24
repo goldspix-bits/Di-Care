@@ -1,7 +1,9 @@
 import {
   changePlaceSettings,
+  chooseUsageReporting,
   decidePlace,
   readPlace,
+  readUsageReporting,
   requestPlace,
   restorePlaceSettings,
 } from "../generated/client.js";
@@ -17,11 +19,10 @@ export function mountPlacesFromShell(
   const controller = new AbortController();
   const { signal } = controller;
   const { csrf, me } = options;
-  const [place, usage] = [0, 1].map(() => {
-    const half = document.createElement("div");
-    root.appendChild(half);
-    return half;
-  }) as [HTMLElement, HTMLElement];
+  const place = document.createElement("div");
+  const usage = document.createElement("div");
+  root.appendChild(place);
+  root.appendChild(usage);
   const unmount = mountPlaces(place, {
     me,
     confirm: (action, object_ref) => stepUp(csrf(), action, object_ref),
