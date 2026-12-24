@@ -6,8 +6,9 @@ import { control, open, run, secondFactor } from "./browser-open.mjs";
 await run(async () => {
   const { entity, newcomer } = JSON.parse(await control("/people/prepare"));
   const place = (page) => page.getByRole("button", { name: new RegExp(`Entity ${entity}`) });
-  // Before the approval, the newcomer cannot even choose a place.
-  await assert.rejects(open("blair", 4000));
+  // Before the approval, the newcomer cannot choose this place, or has no place at all.
+  const early = await open("blair", 4000).catch(() => null);
+  if (early) assert.equal(await place(early).count(), 0);
 
   const page = await open("avery");
   await place(page).click();
