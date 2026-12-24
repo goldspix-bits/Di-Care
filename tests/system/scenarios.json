@@ -129,6 +129,12 @@
         "where": "tools/ci/browser-money.mjs"
       },
       {
+        "needs": "Only enrolled phones have photos read, five in one hour, and a person confirms each value",
+        "suite": "browser",
+        "shows": "Read five label photos in one hour, refused the sixth, and used none without a person.",
+        "where": "tools/ci/browser-photos.mjs"
+      },
+      {
         "needs": "A shortage for the booked day is seen before the day starts",
         "suite": "integration",
         "shows": "Verified the stock that a day needs, and what is set aside.",
