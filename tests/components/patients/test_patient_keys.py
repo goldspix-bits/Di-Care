@@ -1,0 +1,110 @@
+"""Patient references are sealed per operator, per row and per key."""
+
+import json
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid5
+
+import pytest
+from pydantic import ValidationError
+
+from app.patients.__main__ import add_key, new_key
+from app.patients.keys import SEALED, PatientKeyError, PatientKeys, load_keys
+from app.roster.preview import ImportContext, preview_csv
+
+A, B, BATCH = UUID(int=1), UUID(int=2), UUID(int=3)
+FIRST, SECOND, LOOKUP, ELSEWHERE = (new_key() for _ in range(4))
+HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
+
+
+def keys(current: str = "one", **own: Any) -> PatientKeys:
+    ring: dict[str, Any] = {
+        "current": current,
+        "keys": {"one": FIRST, "two": SECOND},
+        "lookup": LOOKUP,
+    }
+    other = {"current": "one", "keys": {"one": ELSEWHERE}}
+    return PatientKeys.model_validate_json(
+        json.dumps({"operators": {str(A): ring | own, str(B): other}})
+    )
+
+
+def test_a_reference_opens_only_where_it_was_sealed() -> None:
+    ring = keys()
+    sealed = ring.seal(A, BATCH, 1, "MRN-1")
+    assert sealed.startswith(SEALED + "one:") and "MRN" not in sealed
+    assert ring.open(A, BATCH, 1, sealed) == "MRN-1"
+    assert sealed != ring.seal(A, BATCH, 1, "MRN-1")
+    for operator, batch, line in ((A, BATCH, 2), (A, B, 1), (B, BATCH, 1)):
+        with pytest.raises(PatientKeyError):
+            ring.open(operator, batch, line, sealed)
+    for broken in (sealed[:-4], sealed + "!", SEALED, SEALED + "three:AAAA"):
+        with pytest.raises(PatientKeyError):
+            ring.open(A, BATCH, 1, broken)
+    with pytest.raises(PatientKeyError):
+        PatientKeys().open(A, BATCH, 1, sealed)
+
+
+def test_an_old_key_still_opens_after_a_change() -> None:
+    old = keys().seal(A, BATCH, 1, "MRN-1")
+    ring = keys("two")
+    assert ring.open(A, BATCH, 1, old) == "MRN-1"
+    assert not ring.is_current(A, old)
+    assert ring.is_current(A, ring.seal(A, BATCH, 1, "MRN-1"))
+
+
+def test_only_a_lookup_key_changes_the_numbers_of_patients() -> None:
+    plain, named = uuid5(A, "patient:MRN-1"), keys(lookup=None)
+    assert PatientKeys().patient_id(A, "MRN-1") == plain == named.patient_id(A, "MRN-1")
+    assert named.mark(A, "f") == "f"
+    keyed = keys().patient_id(A, "MRN-1")
+    assert keyed not in (plain, keys().patient_id(A, "MRN-2"))
+    assert keyed == keys("two").patient_id(A, "MRN-1")
+    assert len(keys().mark(A, "f")) == 64
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        {"current": "three"},
+        {"lookup": FIRST},
+        {"lookup": ELSEWHERE},
+        {"keys": {"one": "c2hvcnQ="}},
+        {"keys": {"one": FIRST, "Two:": SECOND}},
+        {"secret": "x"},
+    ],
+)
+def test_a_wrong_key_file_stops_the_start_and_shows_no_key(
+    own: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        keys(**own)
+    assert not any(key in str(caught.value) for key in (FIRST, SECOND, ELSEWHERE))
+    shown = repr(keys()) + repr(keys().operators[A])
+    assert not any(key in shown for key in (FIRST, SECOND, LOOKUP, ELSEWHERE))
+
+
+def test_a_register_cannot_send_something_that_looks_sealed() -> None:
+    context = ImportContext(A, BATCH, None, "S", "register")
+    row = f"B-1,S,2026-09-07,AM,{SEALED}one:AAAA,HD,PAYER\n"
+    (problem,) = preview_csv(context, (HEADER + row).encode()).rejected
+    assert problem.field == "patient_ref"
+
+
+def test_the_key_file_grows_and_never_loses_a_key(tmp_path: Path) -> None:
+    path = tmp_path / "keys.json"
+    assert load_keys(None) == PatientKeys()
+    add_key(path, A, "one", lookup=True)
+    sealed = load_keys(str(path)).seal(A, BATCH, 1, "MRN-1")
+    number = load_keys(str(path)).patient_id(A, "MRN-1")
+    add_key(path, A, "two", lookup=False)
+    add_key(path, B, "one", lookup=False)
+    ring = load_keys(str(path))
+    assert ring.operators[A].current == "two"
+    assert ring.open(A, BATCH, 1, sealed) == "MRN-1"
+    assert ring.patient_id(A, "MRN-1") == number
+    before = path.read_bytes()
+    for name, lookup in (("one", False), ("three", True)):
+        with pytest.raises(SystemExit):
+            add_key(path, A, name, lookup)
+    assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]

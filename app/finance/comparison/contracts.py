@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 
-from app.finance.comparison.rules import Note, Reason
+from app.finance.comparison.rules import Reason
 from app.finance.contracts.pricing import Code, ServiceDisposition
 from app.sessions.contracts import CommandReceipt, Model
 
@@ -76,7 +76,7 @@ class Review(Model):
     revision: int
     state: ReviewState
     reasons: tuple[Reason, ...]
-    notes: tuple[Note, ...]
+    notes: tuple[Literal["booking_date"], ...]
     due_on: date | None
     expected_code: str | None
     expected_amount_minor: int | None
@@ -84,6 +84,8 @@ class Review(Model):
     rate_revision: UUID | None
     invoice: InvoiceView | None
     compared_at: datetime
+    # The first dialyzer is compared. Another one followed during the session.
+    dialyzer_replaced: bool = False
 
 
 class PastComparison(Model):

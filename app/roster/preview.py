@@ -5,11 +5,13 @@ import io
 import json
 import re
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
 from uuid import UUID
+
+from app.patients.keys import SEALED
 
 COLUMNS = (
     "source_booking_id",
@@ -133,6 +135,7 @@ def parse_csv(
                 if not value
                 or len(value) > 128
                 or any(ord(char) < 32 for char in value)
+                or value.startswith(SEALED)
             ]
             if invalid:
                 errors.extend(invalid)
@@ -179,7 +182,9 @@ def classify(
     rows: list[Booking],
     errors: list[RowError],
     existing: Mapping[str, str],
+    mark: Callable[[str], str] = str,
 ) -> Preview:
+    """`mark` gives a fingerprint as `existing` has it."""
     by_id: dict[str, list[Booking]] = defaultdict(list)
     for row in rows:
         by_id[row.key.source_booking_id].append(row)
@@ -187,7 +192,7 @@ def classify(
     duplicates: list[int] = []
     rejected = errors.copy()
     for source_id, matches in by_id.items():
-        fingerprints = {row.fingerprint for row in matches}
+        fingerprints = {mark(row.fingerprint) for row in matches}
         if source_id in existing:
             fingerprints.add(existing[source_id])
         if len(fingerprints) > 1:

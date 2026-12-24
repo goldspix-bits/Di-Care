@@ -9,6 +9,7 @@ const oneTimeCode = (step) => {
   return String(number % 1000000).padStart(6, "0");
 };
 
+// Each code works once, so a second approval within the same half minute has to wait.
 export const confirmAsAvery = async (popup) => {
   await popup.waitForURL("http://oidc:8080/**");
   const code = popup.locator("#otp");
@@ -21,6 +22,15 @@ export const confirmAsAvery = async (popup) => {
     await popup.locator("#kc-login").click();
     await code.waitFor();
   }
-  await code.fill(oneTimeCode(Math.floor(Date.now() / 30000)));
-  await popup.locator("#kc-login").click();
+  for (let tries = 0; tries < 2; tries++) {
+    const step = Math.floor(Date.now() / 30000);
+    const closed = popup.waitForEvent("close", { timeout: 60000 }).then(() => true);
+    await code.fill(oneTimeCode(step));
+    await popup.locator("#kc-login").click();
+    const again = popup.getByText("Invalid authenticator code").waitFor();
+    if (await Promise.race([closed, again.then(() => false, () => closed)])) return;
+    closed.catch(() => {});
+    await new Promise((next) => setTimeout(next, (step + 1) * 30000 - Date.now() + 500));
+  }
+  throw new Error("The second factor was refused twice");
 };

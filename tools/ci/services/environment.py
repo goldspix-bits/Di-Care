@@ -234,6 +234,27 @@ def main() -> None:
         audit_checks = (ROOT / "tests/components/audit/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        people_checks = (ROOT / "tests/components/people/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        place_checks = (ROOT / "tests/components/places/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        replacement_checks = (
+            ROOT / "tests/components/replacement/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        warehouse_checks = (
+            ROOT / "tests/components/warehouse/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        opening_checks = (
+            ROOT / "tests/components/opening/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        patient_checks = (
+            ROOT / "tests/components/patients/verify_postgres.py"
+        ).read_text(encoding="utf-8")
+        reuse_checks = (ROOT / "tests/components/reuse/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         receiving_checks = (
             ROOT / "tests/components/receiving/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -310,6 +331,20 @@ evidence = {{"__name__": "evidence_check"}}
 exec(compile({evidence_checks!r}, "evidence_postgres.py", "exec"), evidence)
 audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
+people = {{"__name__": "people_check"}}
+exec(compile({people_checks!r}, "people_postgres.py", "exec"), people)
+places = {{"__name__": "place_check"}}
+exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
+reuse = {{"__name__": "reuse_check"}}
+exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
+patients = {{"__name__": "patient_check"}}
+exec(compile({patient_checks!r}, "patient_postgres.py", "exec"), patients)
+opening = {{"__name__": "opening_check"}}
+exec(compile({opening_checks!r}, "opening_postgres.py", "exec"), opening)
+replacement = {{"__name__": "replacement_check"}}
+exec(compile({replacement_checks!r}, "replacement_postgres.py", "exec"), replacement)
+warehouse = {{"__name__": "warehouse_check"}}
+exec(compile({warehouse_checks!r}, "warehouse_postgres.py", "exec"), warehouse)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -689,6 +724,79 @@ command.downgrade(cfg, "0026")
 command.upgrade(cfg, "0027")
 evidence["verify"](admin, runtime)
 runtime.dispose()
+command.upgrade(cfg, "0028")
+command.downgrade(cfg, "0027")
+command.upgrade(cfg, "0028")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+people["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0027")
+except Exception as error:
+    assert "Access was given or ended here" in str(error), error
+else:
+    raise AssertionError("Downgrade erased who gave access")
+command.upgrade(cfg, "0029")
+command.downgrade(cfg, "0028")
+command.upgrade(cfg, "0029")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+places["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0028")
+except Exception as error:
+    assert "Places were set up here" in str(error), error
+else:
+    raise AssertionError("Downgrade erased how places were made")
+command.upgrade(cfg, "0030")
+command.downgrade(cfg, "0029")
+command.upgrade(cfg, "0030")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+reuse["verify"](admin, runtime)
+patients["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0029")
+except Exception as error:
+    assert "Reuse or a discard was recorded" in str(error), error
+else:
+    raise AssertionError("Downgrade erased who approved reuse")
+command.upgrade(cfg, "0031")
+command.downgrade(cfg, "0030")
+command.upgrade(cfg, "0031")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+opening["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0030")
+except Exception as error:
+    assert "An opening count was recorded" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a signed count")
+command.upgrade(cfg, "0032")
+command.downgrade(cfg, "0031")
+command.upgrade(cfg, "0032")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+replacement["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0031")
+except Exception as error:
+    assert "A dialyzer was replaced during a session" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a replaced dialyzer")
+command.upgrade(cfg, "0033")
+command.downgrade(cfg, "0032")
+command.upgrade(cfg, "0033")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+warehouse["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0032")
+except Exception as error:
+    assert "goods were returned" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a return")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

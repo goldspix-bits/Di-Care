@@ -63,6 +63,149 @@
       }
     },
     "schemas": {
+      "AccessDecision": {
+        "additionalProperties": false,
+        "description": "Needs a proof for `access.decide` on `access/{request_id}`.",
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "proof_id": {
+            "format": "uuid",
+            "title": "Proof Id",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decided_at",
+          "verdict",
+          "reason",
+          "proof_id"
+        ],
+        "title": "AccessDecision",
+        "type": "object"
+      },
+      "AccessEnd": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ended_at",
+          "reason"
+        ],
+        "title": "AccessEnd",
+        "type": "object"
+      },
+      "AccessRequest": {
+        "additionalProperties": false,
+        "description": "Ask for access at the selected place. It does nothing until it is approved.",
+        "properties": {
+          "account": {
+            "pattern": "^[!-~]{1,255}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "person_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Person Name",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "capture",
+              "technician",
+              "stores",
+              "billing",
+              "release",
+              "auditor",
+              "warehouse",
+              "checker",
+              "approver",
+              "manager",
+              "medical",
+              "admin"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at",
+          "account",
+          "person_name",
+          "role",
+          "starts_at",
+          "expires_at",
+          "reason"
+        ],
+        "title": "AccessRequest",
+        "type": "object"
+      },
+      "AccessResult": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "id"
+        ],
+        "title": "AccessResult",
+        "type": "object"
+      },
       "AddItemRequest": {
         "additionalProperties": false,
         "description": "The base unit is always a unit to receive in. `packs` adds larger ones.",
@@ -1968,6 +2111,75 @@
         "title": "DeviceView",
         "type": "object"
       },
+      "DialyzerCheck": {
+        "additionalProperties": false,
+        "description": "Whether this unit fits this booking now. It reserves nothing and records nothing\nabout the unit. `problem` has the code with which its use would be refused.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "serial": {
+            "$ref": "#/components/schemas/SerialView"
+          }
+        },
+        "required": [
+          "serial",
+          "problem",
+          "day"
+        ],
+        "title": "DialyzerCheck",
+        "type": "object"
+      },
+      "DialyzerItem": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "code"
+        ],
+        "title": "DialyzerItem",
+        "type": "object"
+      },
+      "DialyzerResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "serial": {
+            "$ref": "#/components/schemas/SerialView"
+          }
+        },
+        "required": [
+          "receipt",
+          "serial"
+        ],
+        "title": "DialyzerResult",
+        "type": "object"
+      },
       "Digest": {
         "additionalProperties": false,
         "description": "`content_hash` is the SHA-256 of the content. The PDF prints the same value.",
@@ -2162,6 +2374,27 @@
           "digest"
         ],
         "title": "DigestResult",
+        "type": "object"
+      },
+      "DiscardRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "discarded_at": {
+            "format": "date-time",
+            "title": "Discarded At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "discarded_at",
+          "reason"
+        ],
+        "title": "DiscardRequest",
         "type": "object"
       },
       "Disposition": {
@@ -3306,6 +3539,139 @@
         "title": "GoodsReceipt",
         "type": "object"
       },
+      "Grant": {
+        "additionalProperties": false,
+        "description": "`waiting` means that the relationship service has not confirmed it yet.\n`person_name` and `requested_by` are null if it was not requested here.",
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "covers_for": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covers For"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "grant_id": {
+            "format": "uuid",
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "person": {
+            "format": "uuid",
+            "title": "Person",
+            "type": "string"
+          },
+          "person_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Name"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "planned",
+              "waiting",
+              "active",
+              "expired",
+              "ended"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "person",
+          "account",
+          "person_name",
+          "role",
+          "state",
+          "starts_at",
+          "expires_at",
+          "ended_at",
+          "covers_for",
+          "requested_by",
+          "approved_by",
+          "ended_by"
+        ],
+        "title": "Grant",
+        "type": "object"
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -3990,6 +4356,118 @@
         "title": "KitRecipe",
         "type": "object"
       },
+      "LabelResult": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/LabelView"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "label"
+        ],
+        "title": "LabelResult",
+        "type": "object"
+      },
+      "LabelView": {
+        "additionalProperties": false,
+        "description": "Where a label comes from. It never says who was treated with the unit.",
+        "properties": {
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "external_ref": {
+            "title": "External Ref",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "labelled_at": {
+            "format": "date-time",
+            "title": "Labelled At",
+            "type": "string"
+          },
+          "labelled_by": {
+            "format": "uuid",
+            "title": "Labelled By",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "reprint_count": {
+            "title": "Reprint Count",
+            "type": "integer"
+          },
+          "reprints": {
+            "items": {
+              "$ref": "#/components/schemas/Reprint"
+            },
+            "title": "Reprints",
+            "type": "array"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "AVAILABLE",
+                  "EXHAUSTED",
+                  "DISCARDED",
+                  "HELD"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "UNTESTED",
+                  "RETURNED"
+                ],
+                "type": "string"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "serial",
+          "item_code",
+          "lot_code",
+          "expiry",
+          "state",
+          "source",
+          "external_ref",
+          "labelled_at",
+          "labelled_by",
+          "reprints",
+          "reprint_count"
+        ],
+        "title": "LabelView",
+        "type": "object"
+      },
       "LiftRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4003,6 +4481,47 @@
           "lifted_at"
         ],
         "title": "LiftRequest",
+        "type": "object"
+      },
+      "Look": {
+        "additionalProperties": false,
+        "properties": {
+          "brand_name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Brand Name",
+            "type": "string"
+          },
+          "colour": {
+            "pattern": "^#[0-9a-f]{6}$",
+            "title": "Colour",
+            "type": "string"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "maxLength": 140000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
+          "place_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Place Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place_name",
+          "brand_name",
+          "colour"
+        ],
+        "title": "Look",
         "type": "object"
       },
       "LoopReadiness": {
@@ -4510,6 +5029,35 @@
         "title": "Movement",
         "type": "object"
       },
+      "NewSite": {
+        "additionalProperties": false,
+        "description": "`code` is also the `site_code` of the roster files of this site.",
+        "properties": {
+          "code": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "region_code": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$",
+            "title": "Region Code",
+            "type": "string"
+          },
+          "timezone": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "region_code",
+          "timezone"
+        ],
+        "title": "NewSite",
+        "type": "object"
+      },
       "OnLoop": {
         "additionalProperties": false,
         "description": "A session that runs on this loop now.",
@@ -4568,6 +5116,160 @@
         "title": "OpenHold",
         "type": "object"
       },
+      "OpenPlace": {
+        "additionalProperties": false,
+        "properties": {
+          "entity": {
+            "enum": [
+              "same",
+              "new",
+              "none"
+            ],
+            "title": "Entity",
+            "type": "string"
+          },
+          "entity_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Code"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "region_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Code"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "title": "Requested By",
+            "type": "string"
+          },
+          "site_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Code"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "request_id",
+          "place_name",
+          "site_code",
+          "region_code",
+          "timezone",
+          "entity",
+          "entity_code",
+          "reason",
+          "requested_by",
+          "requested_at"
+        ],
+        "title": "OpenPlace",
+        "type": "object"
+      },
+      "OpenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "person_name": {
+            "title": "Person Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "title": "Requested By",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "account",
+          "person_name",
+          "role",
+          "starts_at",
+          "expires_at",
+          "reason",
+          "requested_by",
+          "requested_at"
+        ],
+        "title": "OpenRequest",
+        "type": "object"
+      },
       "OpenedSupply": {
         "additionalProperties": false,
         "description": "A supply opened for care that was not delivered, in the item's base unit.",
@@ -4614,6 +5316,203 @@
           "quantity"
         ],
         "title": "OpenedSupply",
+        "type": "object"
+      },
+      "OpeningCount": {
+        "additionalProperties": false,
+        "properties": {
+          "count_id": {
+            "format": "uuid",
+            "title": "Count Id",
+            "type": "string"
+          },
+          "counted_by": {
+            "format": "uuid",
+            "title": "Counted By",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "signed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed At"
+          },
+          "signed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed By"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "signed",
+              "returned",
+              "in_stock"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count_id",
+          "state",
+          "counted_by",
+          "recorded_at",
+          "signed_by",
+          "signed_at",
+          "reason",
+          "lines"
+        ],
+        "title": "OpeningCount",
+        "type": "object"
+      },
+      "OpeningCountRequest": {
+        "additionalProperties": false,
+        "description": "Everything on the shelf, by item, lot and expiry, with the labels put on it.",
+        "properties": {
+          "counted_at": {
+            "format": "date-time",
+            "title": "Counted At",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceivedLine"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counted_at",
+          "lines"
+        ],
+        "title": "OpeningCountRequest",
+        "type": "object"
+      },
+      "OpeningCounts": {
+        "additionalProperties": false,
+        "description": "The newest first.",
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/OpeningCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts"
+        ],
+        "title": "OpeningCounts",
+        "type": "object"
+      },
+      "OpeningPost": {
+        "additionalProperties": false,
+        "properties": {
+          "posted_at": {
+            "format": "date-time",
+            "title": "Posted At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "posted_at"
+        ],
+        "title": "OpeningPost",
+        "type": "object"
+      },
+      "OpeningResult": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "$ref": "#/components/schemas/OpeningCount"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "count"
+        ],
+        "title": "OpeningResult",
+        "type": "object"
+      },
+      "OpeningSignature": {
+        "additionalProperties": false,
+        "description": "`return` sends the count back. The warehouse then enters a new one.",
+        "properties": {
+          "proof_id": {
+            "format": "uuid",
+            "title": "Proof Id",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "signed_at": {
+            "format": "date-time",
+            "title": "Signed At",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "sign",
+              "return"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signed_at",
+          "verdict",
+          "reason",
+          "proof_id"
+        ],
+        "title": "OpeningSignature",
         "type": "object"
       },
       "PackUnit": {
@@ -4691,6 +5590,174 @@
           "compared_at"
         ],
         "title": "PastComparison",
+        "type": "object"
+      },
+      "People": {
+        "additionalProperties": false,
+        "description": "What works or waits comes first. `more` says that older grants are left out.",
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/OpenRequest"
+            },
+            "title": "Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests",
+          "grants",
+          "more"
+        ],
+        "title": "People",
+        "type": "object"
+      },
+      "PlaceDecision": {
+        "additionalProperties": false,
+        "description": "Needs a proof for `access.decide` on `place/{request_id}`.",
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "proof_id": {
+            "format": "uuid",
+            "title": "Proof Id",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decided_at",
+          "verdict",
+          "reason",
+          "proof_id"
+        ],
+        "title": "PlaceDecision",
+        "type": "object"
+      },
+      "PlaceRequest": {
+        "additionalProperties": false,
+        "description": "A new site, a new billing entity or both. Leave out `site` for the same site.",
+        "properties": {
+          "entity": {
+            "enum": [
+              "same",
+              "new",
+              "none"
+            ],
+            "title": "Entity",
+            "type": "string"
+          },
+          "entity_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Code"
+          },
+          "place_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Place Name",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewSite"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "requested_at",
+          "place_name",
+          "entity",
+          "reason"
+        ],
+        "title": "PlaceRequest",
+        "type": "object"
+      },
+      "PlaceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "title": "PlaceResult",
+        "type": "object"
+      },
+      "PlaceView": {
+        "additionalProperties": false,
+        "description": "The newest revision first, at most 20.",
+        "properties": {
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPlace"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revisions",
+          "requests"
+        ],
+        "title": "PlaceView",
         "type": "object"
       },
       "PlanRequest": {
@@ -4778,6 +5845,23 @@
           "quantity"
         ],
         "title": "PlannedComponent",
+        "type": "object"
+      },
+      "PolicyResult": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/ReusePolicy"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "policy"
+        ],
+        "title": "PolicyResult",
         "type": "object"
       },
       "PooledValue": {
@@ -5417,6 +6501,223 @@
         "title": "ReleaseResult",
         "type": "object"
       },
+      "ReleaseTest": {
+        "additionalProperties": false,
+        "description": "What was seen after the cleaning. The server decides whether that passes.",
+        "properties": {
+          "disinfectant_clear": {
+            "title": "Disinfectant Clear",
+            "type": "boolean"
+          },
+          "evidence_ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,199}$",
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "label_readable": {
+            "title": "Label Readable",
+            "type": "boolean"
+          },
+          "leak_passed": {
+            "title": "Leak Passed",
+            "type": "boolean"
+          },
+          "tested_at": {
+            "format": "date-time",
+            "title": "Tested At",
+            "type": "string"
+          },
+          "volume_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Volume Pct",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tested_at",
+          "volume_pct",
+          "leak_passed",
+          "disinfectant_clear",
+          "label_readable",
+          "evidence_ref"
+        ],
+        "title": "ReleaseTest",
+        "type": "object"
+      },
+      "Replacement": {
+        "additionalProperties": false,
+        "description": "Another dialyzer of the same session, in the order of their use.",
+        "properties": {
+          "capture": {
+            "enum": [
+              "barcode",
+              "manual"
+            ],
+            "title": "Capture",
+            "type": "string"
+          },
+          "max_uses": {
+            "title": "Max Uses",
+            "type": "integer"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "ownership": {
+            "$ref": "#/components/schemas/ServiceDisposition"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "serial": {
+            "title": "Serial",
+            "type": "string"
+          },
+          "use_no": {
+            "title": "Use No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "serial",
+          "use_no",
+          "max_uses",
+          "ownership",
+          "capture",
+          "reason",
+          "occurred_at"
+        ],
+        "title": "Replacement",
+        "type": "object"
+      },
+      "ReplacementRequest": {
+        "additionalProperties": false,
+        "description": "A second dialyzer for the same session, after `reason` stopped the one before.\n\n`kit` lists only what was opened in addition, such as new tubing.",
+        "properties": {
+          "byo_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ByoCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture": {
+            "enum": [
+              "barcode",
+              "manual"
+            ],
+            "title": "Capture",
+            "type": "string"
+          },
+          "capture_reason": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Reason"
+          },
+          "kit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Kit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "serial": {
+            "maxLength": 200,
+            "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+            "title": "Serial",
+            "type": "string"
+          },
+          "serial_version": {
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Serial Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "serial",
+          "serial_version",
+          "capture",
+          "reason"
+        ],
+        "title": "ReplacementRequest",
+        "type": "object"
+      },
+      "Reprint": {
+        "additionalProperties": false,
+        "properties": {
+          "printed_at": {
+            "format": "date-time",
+            "title": "Printed At",
+            "type": "string"
+          },
+          "printed_by": {
+            "format": "uuid",
+            "title": "Printed By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "printed_at",
+          "printed_by",
+          "reason"
+        ],
+        "title": "Reprint",
+        "type": "object"
+      },
+      "ReprintRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "printed_at": {
+            "format": "date-time",
+            "title": "Printed At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "printed_at",
+          "reason"
+        ],
+        "title": "ReprintRequest",
+        "type": "object"
+      },
       "ReserveRequest": {
         "additionalProperties": false,
         "description": "`source_ref` says what the stock is for, such as a session.",
@@ -5572,6 +6873,256 @@
         "title": "ReturnRequest",
         "type": "object"
       },
+      "ReuseDecision": {
+        "additionalProperties": false,
+        "description": "Needs a proof for `reuse.decide` on `reuse/{policy_id}`.",
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "proof_id": {
+            "format": "uuid",
+            "title": "Proof Id",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decided_at",
+          "verdict",
+          "reason",
+          "proof_id"
+        ],
+        "title": "ReuseDecision",
+        "type": "object"
+      },
+      "ReuseEnd": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ended_at",
+          "reason"
+        ],
+        "title": "ReuseEnd",
+        "type": "object"
+      },
+      "ReusePolicies": {
+        "additionalProperties": false,
+        "description": "The newest 100. `items` have labelled units, so a policy can name them.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DialyzerItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/components/schemas/ReusePolicy"
+            },
+            "title": "Policies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policies",
+          "items"
+        ],
+        "title": "ReusePolicies",
+        "type": "object"
+      },
+      "ReusePolicy": {
+        "additionalProperties": false,
+        "description": "`replaced` was approved, and a later approval for the same item took its place.",
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "evidence_ref": {
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Code"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "max_uses": {
+            "title": "Max Uses",
+            "type": "integer"
+          },
+          "min_volume_pct": {
+            "title": "Min Volume Pct",
+            "type": "integer"
+          },
+          "policy_id": {
+            "format": "uuid",
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "title": "Requested By",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "in_force",
+              "rejected",
+              "ended",
+              "replaced"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy_id",
+          "item_id",
+          "item_code",
+          "max_uses",
+          "min_volume_pct",
+          "evidence_ref",
+          "reason",
+          "state",
+          "requested_by",
+          "requested_at",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "ReusePolicy",
+        "type": "object"
+      },
+      "ReusePolicyRequest": {
+        "additionalProperties": false,
+        "description": "Ask for reuse of one item, or of the patients' own dialyzers without `item_id`.",
+        "properties": {
+          "evidence_ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,199}$",
+            "title": "Evidence Ref",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "max_uses": {
+            "maximum": 50.0,
+            "minimum": 2.0,
+            "title": "Max Uses",
+            "type": "integer"
+          },
+          "min_volume_pct": {
+            "default": 80,
+            "maximum": 100.0,
+            "minimum": 80.0,
+            "title": "Min Volume Pct",
+            "type": "integer"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at",
+          "item_id",
+          "max_uses",
+          "evidence_ref",
+          "reason"
+        ],
+        "title": "ReusePolicyRequest",
+        "type": "object"
+      },
       "ReversalRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5629,6 +7180,11 @@
               }
             ],
             "title": "Delivered On"
+          },
+          "dialyzer_replaced": {
+            "default": false,
+            "title": "Dialyzer Replaced",
+            "type": "boolean"
           },
           "due_on": {
             "anyOf": [
@@ -6184,6 +7740,21 @@
         "additionalProperties": false,
         "description": "`patient_id` is null until the unit is associated with a patient.",
         "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "UNTESTED",
+                  "RETURNED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "expiry": {
             "anyOf": [
               {
@@ -6464,6 +8035,124 @@
           "disposition"
         ],
         "title": "SessionView",
+        "type": "object"
+      },
+      "SettingsChange": {
+        "additionalProperties": false,
+        "description": "`base_revision` is the revision that was seen, or 0 if there was none.",
+        "properties": {
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "look": {
+            "$ref": "#/components/schemas/Look"
+          }
+        },
+        "required": [
+          "changed_at",
+          "base_revision",
+          "look"
+        ],
+        "title": "SettingsChange",
+        "type": "object"
+      },
+      "SettingsRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed_at",
+          "base_revision",
+          "revision"
+        ],
+        "title": "SettingsRestore",
+        "type": "object"
+      },
+      "SettingsRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "brand_name": {
+            "title": "Brand Name",
+            "type": "string"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "changed_by": {
+            "format": "uuid",
+            "title": "Changed By",
+            "type": "string"
+          },
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
+          "place_name": {
+            "title": "Place Name",
+            "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "place_name",
+          "brand_name",
+          "colour",
+          "logo",
+          "restored_from",
+          "changed_by",
+          "changed_at"
+        ],
+        "title": "SettingsRevision",
         "type": "object"
       },
       "ShiftReadiness": {
@@ -6990,6 +8679,182 @@
         "title": "SummaryResult",
         "type": "object"
       },
+      "SupplierReturn": {
+        "additionalProperties": false,
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "external_ref": {
+            "title": "External Ref",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "title": "Return Id",
+            "type": "string"
+          },
+          "returned_at": {
+            "format": "date-time",
+            "title": "Returned At",
+            "type": "string"
+          },
+          "returned_by": {
+            "format": "uuid",
+            "title": "Returned By",
+            "type": "string"
+          },
+          "serials": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Serials",
+            "type": "array"
+          },
+          "supplier": {
+            "title": "Supplier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "supplier",
+          "external_ref",
+          "item_code",
+          "base_unit",
+          "lot_code",
+          "quantity",
+          "serials",
+          "reason",
+          "returned_at",
+          "returned_by"
+        ],
+        "title": "SupplierReturn",
+        "type": "object"
+      },
+      "SupplierReturnRequest": {
+        "additionalProperties": false,
+        "description": "One lot on one return note: a quantity, or the label of each unit.",
+        "properties": {
+          "external_ref": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "External Ref",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "returned_at": {
+            "format": "date-time",
+            "title": "Returned At",
+            "type": "string"
+          },
+          "serials": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Serials",
+            "type": "array"
+          },
+          "supplier": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Supplier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "returned_at",
+          "supplier",
+          "external_ref",
+          "lot_id",
+          "reason"
+        ],
+        "title": "SupplierReturnRequest",
+        "type": "object"
+      },
+      "SupplierReturnResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "supplier_return": {
+            "$ref": "#/components/schemas/SupplierReturn"
+          }
+        },
+        "required": [
+          "receipt",
+          "supplier_return"
+        ],
+        "title": "SupplierReturnResult",
+        "type": "object"
+      },
+      "SupplierReturns": {
+        "additionalProperties": false,
+        "description": "The newest first. `more` says that older ones are left out.",
+        "properties": {
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "returns": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierReturn"
+            },
+            "title": "Returns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "returns",
+          "more"
+        ],
+        "title": "SupplierReturns",
+        "type": "object"
+      },
       "SyncRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7468,6 +9333,7 @@
       },
       "UseView": {
         "additionalProperties": false,
+        "description": "The first dialyzer of the session. The supplies count for all of them.",
         "properties": {
           "capture": {
             "enum": [
@@ -7507,6 +9373,14 @@
             "format": "date-time",
             "title": "Recorded At",
             "type": "string"
+          },
+          "replacements": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Replacement"
+            },
+            "title": "Replacements",
+            "type": "array"
           },
           "serial": {
             "title": "Serial",
@@ -7934,6 +9808,263 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/access-grants/{grant_id}/end": {
+      "post": {
+        "operationId": "endAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grant Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "End",
+        "tags": [
+          "people"
+        ]
+      }
+    },
+    "/api/v1/access-requests": {
+      "post": {
+        "operationId": "requestAccess",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ask",
+        "tags": [
+          "people"
+        ]
+      }
+    },
+    "/api/v1/access-requests/{request_id}/decision": {
+      "post": {
+        "operationId": "decideAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide",
+        "tags": [
+          "people"
+        ]
+      }
+    },
     "/api/v1/assets/{asset_id}/outages": {
       "post": {
         "operationId": "openOutage",
@@ -10410,6 +12541,154 @@
         ]
       }
     },
+    "/api/v1/labels/{serial}": {
+      "get": {
+        "operationId": "readLabel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "serial",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+              "title": "Serial",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Label",
+        "tags": [
+          "warehouse"
+        ]
+      }
+    },
+    "/api/v1/labels/{serial}/reprints": {
+      "post": {
+        "operationId": "reprintLabel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "serial",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+              "title": "Serial",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReprintRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Reprint",
+        "tags": [
+          "warehouse"
+        ]
+      }
+    },
     "/api/v1/loops/{loop_id}": {
       "get": {
         "operationId": "readLoop",
@@ -11180,6 +13459,306 @@
         ]
       }
     },
+    "/api/v1/opening-counts": {
+      "get": {
+        "operationId": "readOpeningCounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Counts",
+        "tags": [
+          "opening"
+        ]
+      },
+      "post": {
+        "operationId": "recordOpeningCount",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningCountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record",
+        "tags": [
+          "opening"
+        ]
+      }
+    },
+    "/api/v1/opening-counts/{count_id}/posting": {
+      "post": {
+        "operationId": "postOpeningCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Count Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningPost"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Post",
+        "tags": [
+          "opening"
+        ]
+      }
+    },
+    "/api/v1/opening-counts/{count_id}/signature": {
+      "post": {
+        "operationId": "signOpeningCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Count Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpeningSignature"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpeningResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Sign",
+        "tags": [
+          "opening"
+        ]
+      }
+    },
     "/api/v1/outages": {
       "get": {
         "operationId": "readOutages",
@@ -11311,6 +13890,422 @@
         "summary": "Give Back",
         "tags": [
           "outages"
+        ]
+      }
+    },
+    "/api/v1/people": {
+      "get": {
+        "operationId": "readPeople",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/People"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "People",
+        "tags": [
+          "people"
+        ]
+      }
+    },
+    "/api/v1/place": {
+      "get": {
+        "operationId": "readPlace",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Place",
+        "tags": [
+          "places"
+        ]
+      }
+    },
+    "/api/v1/place-requests": {
+      "post": {
+        "operationId": "requestPlace",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ask",
+        "tags": [
+          "places"
+        ]
+      }
+    },
+    "/api/v1/place-requests/{request_id}/decision": {
+      "post": {
+        "operationId": "decidePlace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide",
+        "tags": [
+          "places"
+        ]
+      }
+    },
+    "/api/v1/place/settings": {
+      "post": {
+        "operationId": "changePlaceSettings",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Change",
+        "tags": [
+          "places"
+        ]
+      }
+    },
+    "/api/v1/place/settings/restore": {
+      "post": {
+        "operationId": "restorePlaceSettings",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Restore",
+        "tags": [
+          "places"
         ]
       }
     },
@@ -11619,6 +14614,306 @@
         ]
       }
     },
+    "/api/v1/reuse-policies": {
+      "get": {
+        "operationId": "readReusePolicies",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReusePolicies"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Policies",
+        "tags": [
+          "reuse"
+        ]
+      },
+      "post": {
+        "operationId": "requestReusePolicy",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReusePolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ask",
+        "tags": [
+          "reuse"
+        ]
+      }
+    },
+    "/api/v1/reuse-policies/{policy_id}/decision": {
+      "post": {
+        "operationId": "decideReusePolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Policy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Decide",
+        "tags": [
+          "reuse"
+        ]
+      }
+    },
+    "/api/v1/reuse-policies/{policy_id}/end": {
+      "post": {
+        "operationId": "endReusePolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Policy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReuseEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "End",
+        "tags": [
+          "reuse"
+        ]
+      }
+    },
     "/api/v1/rosters": {
       "get": {
         "operationId": "readRoster",
@@ -11886,6 +15181,184 @@
         ]
       }
     },
+    "/api/v1/serials/{serial}/discard": {
+      "post": {
+        "operationId": "discardDialyzer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "serial",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "title": "Serial",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscardRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialyzerResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialyzerResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Discard",
+        "tags": [
+          "reuse"
+        ]
+      }
+    },
+    "/api/v1/serials/{serial}/release-tests": {
+      "post": {
+        "operationId": "recordReleaseTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "serial",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "title": "Serial",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialyzerResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialyzerResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Tested",
+        "tags": [
+          "reuse"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}": {
       "get": {
         "operationId": "readSession",
@@ -12032,6 +15505,73 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/dialyzer-check": {
+      "get": {
+        "operationId": "checkDialyzer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "serial",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "title": "Serial",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialyzerCheck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Check",
+        "tags": [
+          "reuse"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/finish": {
       "post": {
         "operationId": "finishSession",
@@ -12130,6 +15670,107 @@
         "summary": "Finish",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/replacements": {
+      "post": {
+        "operationId": "replaceDialyzer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The session version last read.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The session version last read.",
+              "pattern": "^\"?[1-9][0-9]{0,18}\"?$",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Replace",
+        "tags": [
+          "stock"
         ]
       }
     },
@@ -13190,6 +16831,128 @@
         ]
       }
     },
+    "/api/v1/supplier-returns": {
+      "get": {
+        "operationId": "readSupplierReturns",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierReturns"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Returns",
+        "tags": [
+          "warehouse"
+        ]
+      },
+      "post": {
+        "operationId": "returnGoods",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierReturnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierReturnResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierReturnResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Return Goods",
+        "tags": [
+          "warehouse"
+        ]
+      }
+    },
     "/api/v1/sync/quarantine": {
       "get": {
         "operationId": "readQuarantine",
@@ -13642,13 +17405,18 @@
     "handover": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",
+    "opening": "1.0.0",
     "outages": "1.0.0",
+    "people": "1.0.0",
+    "places": "1.0.0",
     "readings": "1.1.0",
     "receiving": "1.0.0",
+    "reuse": "1.0.0",
     "sessions": "1.2.0",
-    "stock": "1.0.0",
+    "stock": "1.2.0",
     "summaries": "1.1.0",
-    "sync": "1.1.0"
+    "sync": "1.1.0",
+    "warehouse": "1.0.0"
   },
   "x-planned-operations": []
 }

@@ -6,6 +6,7 @@ import type {
   KitRecipe,
   LotList,
   LotView,
+  ReplacementRequest,
   SerialView,
   UseRequest,
   UseResult,
@@ -40,6 +41,13 @@ export type ScanOperations = {
     version: number;
     body: UseRequest;
   }) => Promise<UseResult | SavedHere>;
+  // Records the next dialyzer of a session. It needs the connection.
+  replaceDialyzer?: (input: {
+    session_id: string;
+    key: string;
+    version: number;
+    body: ReplacementRequest;
+  }) => Promise<UseResult>;
   // True while a use of this session waits on this tablet.
   waitsHere?: (session_id: string) => boolean;
   watchHere?: (act: () => void) => () => void;

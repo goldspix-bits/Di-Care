@@ -23,6 +23,8 @@ from app.stock.issue.service import apply_use, load_use
 # itself is incomplete or impossible.
 CONTESTED = frozenset(
     {
+        "release_missing",
+        "reuse_not_approved",
         "serial_changed",
         "serial_in_use",
         "serial_unavailable",
@@ -138,7 +140,7 @@ def submit_claim(
                 reason=claim.reason,
                 dispute_id=claim.dispute_id,
                 use=load_use(conn, session_id) if accepted else None,
-                session=load_session(conn, session_id),
+                session=load_session(conn, session_id, access.patients),
             ),
             created,
         )

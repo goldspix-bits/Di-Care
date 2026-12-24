@@ -338,9 +338,9 @@ def read_rollup(
     if week_start.weekday():
         raise Refused(422, "invalid_week", ("week_start",))
     found: dict[tuple[str, str], CentreWeek] = {}
-    for other in access.bindings:
+    for other in access.held(subject):
         scope = other.scope
-        if other.subject != subject or scope.operator_id != binding.scope.operator_id:
+        if scope.operator_id != binding.scope.operator_id:
             continue
         try:
             centre = _centre(access, subject, other, week_start)

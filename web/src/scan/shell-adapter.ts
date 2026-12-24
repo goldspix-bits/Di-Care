@@ -5,6 +5,7 @@ import {
   readSerial,
   readUse,
   recordUse,
+  replaceDialyzer,
 } from "../generated/client.js";
 import {
   readOrCopy,
@@ -65,6 +66,12 @@ export function mountScanFromShell(
         controller.signal,
       );
     },
+    replaceDialyzer: (input) =>
+      replaceDialyzer({
+        ...input,
+        csrf: getCsrf(),
+        signal: controller.signal,
+      }),
     waitsHere: waitsFor,
     watchHere: watchTablet,
     readUse: ({ session_id }) =>

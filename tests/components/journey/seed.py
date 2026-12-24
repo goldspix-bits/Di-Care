@@ -13,7 +13,7 @@ from sqlalchemy import Engine, create_engine
 
 from app.finance.contracts.fixture import import_fixture_rates
 from app.identity.scope import Scope
-from app.sessions.service import patient_id
+from app.patients.keys import PatientKeys
 from app.stock.catalogue.service import Catalogue
 
 A, B, SITE, X, GRANT, COVER, SITE_GRANT = (UUID(int=i) for i in (1, 2, 3, 5, 7, 8, 13))
@@ -193,7 +193,7 @@ def _stock(store: Engine, today: date) -> None:
     # The third patient brings a dialyzer from home.
     catalogue.issue_label(
         STORE, UUID(int=3_750), "SYN-OWN-3", "BYO", 5, "CHAIRSIDE",
-        patient_ref=patient_id(A, "SYN-3"), provenance_ref="synthetic:own-3",
+        patient_ref=PatientKeys().patient_id(A, "SYN-3"), provenance_ref="synthetic:own-3",
     )  # fmt: skip
 
 

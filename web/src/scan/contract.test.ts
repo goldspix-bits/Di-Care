@@ -59,6 +59,8 @@ test("formatStockError marks hard stops with never retry and timeouts as same_ke
     "lot_expired",
     "uses_exhausted",
     "serial_unavailable",
+    "release_missing",
+    "reuse_not_approved",
   ]) {
     const res = formatStockError({
       status: 409,

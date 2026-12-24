@@ -18,6 +18,7 @@ from app.stock.issue import service
 from app.stock.issue.contracts import (
     KitList,
     LotList,
+    ReplacementRequest,
     SerialView,
     UseRequest,
     UseResult,
@@ -47,6 +48,29 @@ def issue_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     ) -> UseResult:
         subject, binding = writer(request)
         done = service.record_use(
+            access, subject, binding, key, session_id, session_version(version), body
+        )
+        writer(request)
+        response.status_code = 201 if done.created else 200
+        return done.result
+
+    @router.post(
+        "/sessions/{session_id}/replacements",
+        operation_id="replaceDialyzer",
+        response_model=UseResult,
+        status_code=201,
+        responses={200: {"model": UseResult, "description": "Earlier result"}},
+    )
+    def replace(
+        request: Request,
+        response: Response,
+        session_id: UUID,
+        body: ReplacementRequest,
+        key: IdempotencyKey,
+        version: IfMatch,
+    ) -> UseResult:
+        subject, binding = writer(request)
+        done = service.replace_dialyzer(
             access, subject, binding, key, session_id, session_version(version), body
         )
         writer(request)

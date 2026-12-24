@@ -23,6 +23,7 @@ Chairside screens use `/uses`. It refuses a unit that may not be used, so the pe
 | `serial_changed`, `serial_in_use` | Somebody else used the unit after the device last saw it |
 | `serial_unavailable` | The unit is already held or discarded |
 | `uses_exhausted` | The unit had reached its limit |
+| `release_missing`, `reuse_not_approved` | The unit was not released for another use |
 | `wrong_patient` | The unit belongs to another patient |
 | `use_already_recorded` | The session already has another use |
 | `session_not_delivered` | The session was cancelled or missed |

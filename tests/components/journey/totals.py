@@ -27,12 +27,12 @@ STOCK = [
     ("LOT-TUBING", "20", "0", "-4", "0", "16"),
 ]
 SERIALS = [
-    ("SYN-DZ-1", "AVAILABLE", 1),
-    ("SYN-DZ-2", "AVAILABLE", 1),
+    ("SYN-DZ-1", "UNTESTED", 1),
+    ("SYN-DZ-2", "UNTESTED", 1),
     ("SYN-DZ-3", "DISCARDED", 0),
-    ("SYN-DZ-4", "AVAILABLE", 1),
+    ("SYN-DZ-4", "UNTESTED", 1),
     ("SYN-DZ-5", "AVAILABLE", 0),
-    ("SYN-OWN-3", "AVAILABLE", 1),
+    ("SYN-OWN-3", "UNTESTED", 1),
 ]
 REVIEWS = [
     ("SHIFT-1", "matched", []),

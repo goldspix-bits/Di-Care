@@ -119,6 +119,11 @@ def test_a_booking_difference_is_information_only() -> None:
     assert found == Outcome("matched", (), ("booking_date",), date(2026, 1, 12))
 
 
+def test_a_replaced_dialyzer_is_noted_and_the_first_one_compared() -> None:
+    found = outcome(replace(SESSION, replaced=True), TERMS, BILL)
+    assert (found.state, found.notes) == ("matched", ("dialyzer_replaced",))
+
+
 def test_care_that_was_not_delivered_must_not_be_billed() -> None:
     absent = Delivered("undelivered", None, None)
     assert outcome(absent, None, BILL).reasons == ("not_delivered",)

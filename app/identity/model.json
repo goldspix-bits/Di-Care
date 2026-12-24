@@ -30,6 +30,18 @@
         },
         "auditor": {
           "this": {}
+        },
+        "admin": {
+          "this": {}
+        },
+        "technician": {
+          "this": {}
+        },
+        "stores": {
+          "this": {}
+        },
+        "medical": {
+          "this": {}
         }
       },
       "metadata": {
@@ -84,6 +96,34 @@
             ]
           },
           "auditor": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "admin": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "technician": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "stores": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "medical": {
             "directly_related_user_types": [
               {
                 "type": "user"

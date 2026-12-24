@@ -92,7 +92,11 @@ def exercise(
     (saline,) = get("lots", code="USE-sl")["lots"]
     serial = get("serials/use-2")
     # The manual entry in the database proof was its first use, for patient PA.
-    assert (serial["uses"], serial["state"]) == (1, "AVAILABLE")
+    assert (serial["uses"], serial["state"], serial["detail"]) == (
+        1,
+        "HELD",
+        "UNTESTED",
+    )
 
     def scan(serial: str, version: int, **changes: Any) -> dict[str, Any]:
         lines = ((tubing, "1"), (saline, "0.5"))
@@ -158,6 +162,40 @@ def exercise(
     )
     assert done.json()["session"]["disposition"]["ownership"] == "BYO"
     attempt = scan("own-b", owned["version"])
+    # Used once, so it needs an approved policy and a passed test.
+    assert code(send(two + "/uses", 2, attempt, str(uuid4())), 409) == (
+        "release_missing"
+    )
+    test = {
+        "tested_at": now(), "volume_pct": 90, "leak_passed": True,
+        "disinfectant_clear": True, "label_readable": True, "evidence_ref": "FORM-1",
+    }  # fmt: skip
+    tests = "serials/own-b/release-tests"
+    assert code(send(tests, 0, test, str(uuid4())), 409) == "reuse_not_approved"
+    with admin.begin() as conn:
+        # How two people approve it is proved with the policies.
+        conn.exec_driver_sql(
+            """WITH known AS (
+                   SELECT event_id, row_number() OVER (ORDER BY event_id) AS n
+                   FROM observation WHERE operator_id = %(a)s
+               ), policy AS (
+                   INSERT INTO reuse_policy (operator_id, site_id, entity_id, id, max_uses,
+                       min_volume_pct, evidence_ref, reason, actor_id)
+                   SELECT %(a)s::uuid, %(site)s::uuid, %(x)s::uuid, event_id, 5, 80, 'IFU-1', 'synthetic',
+                       (SELECT actor_id FROM serial_unit WHERE serial = 'OWN-B')
+                   FROM known WHERE n = 1 RETURNING *
+               )
+               INSERT INTO reuse_decision (operator_id, site_id, entity_id, id, policy_id,
+                   verdict, reason, proof_id, actor_id)
+               SELECT p.operator_id, p.site_id, p.entity_id, k.event_id, p.id, 'approve',
+                   'synthetic', gen_random_uuid(), p.actor_id
+               FROM policy p, known k WHERE k.n = 2""",
+            {"a": A, "site": SITE, "x": X},
+        )
+    ready = send(tests, 0, test, str(uuid4()))
+    assert ready.status_code == 201, ready.text
+    assert ready.json()["serial"]["state"] == "AVAILABLE"
+    attempt = scan("own-b", ready.json()["serial"]["version"])
     assert (
         code(send(two + "/uses", 2, attempt, str(uuid4())), 422) == "byo_check_required"
     )

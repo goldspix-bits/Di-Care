@@ -6,6 +6,7 @@ continues where the first one ended.
 """
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -51,7 +52,7 @@ _RUNNING = text("""
                AS source_booking_id,
            r.payload->>'service_date' AS service_date,
            r.payload->>'patient_ref' AS patient_ref, s.patient_ref AS patient_id,
-           s.station_id
+           s.station_id, s.operator_id, s.batch_id, s.line
     FROM public.care_session s
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
          = (s.operator_id, s.batch_id, s.line)
@@ -368,6 +369,17 @@ def read_quarantine(access: Access, subject: str, binding: Binding) -> Quarantin
     )
 
 
+def _running(row: Mapping[Any, Any], access: Access) -> RunningSession:
+    found = dict(row)
+    operator, batch, line = (
+        found.pop(name) for name in ("operator_id", "batch_id", "line")
+    )
+    found["patient_ref"] = access.patients.open(
+        operator, batch, line, found["patient_ref"]
+    )
+    return RunningSession(**found)
+
+
 def read_copy(
     access: Access, subject: str, binding: Binding, device_id: UUID
 ) -> WorkingCopy:
@@ -399,7 +411,7 @@ def read_copy(
         kits = load_kits(conn).kits
     return WorkingCopy(
         taken_at=taken_at,
-        sessions=tuple(RunningSession(**row) for row in sessions[:MAX_COPY]),
+        sessions=tuple(_running(row, access) for row in sessions[:MAX_COPY]),
         kits=kits,
         serials=serials[:MAX_COPY],
         lots=lots[:MAX_COPY],

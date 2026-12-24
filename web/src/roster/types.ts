@@ -1,5 +1,6 @@
 import type {
   CommandReceipt,
+  DialyzerCheck,
   CommitResult,
   FinishRequest,
   LotList,
@@ -72,6 +73,10 @@ export type RosterOperations = {
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;
   readSerial: (input: { serial: string }) => Promise<SerialView>;
   findLots: (input: { code: string }) => Promise<LotList>;
+  checkDialyzer?: (input: {
+    session_id: string;
+    serial: string;
+  }) => Promise<DialyzerCheck>;
   createIdempotencyKey?: () => string;
   now?: () => string;
   initialServiceDate?: string;

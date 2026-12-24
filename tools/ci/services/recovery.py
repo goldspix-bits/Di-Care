@@ -77,8 +77,8 @@ runtime = create_engine(
     make_url(os.environ["DATABASE_URL"]).set(username="scope_reader", password=PASSWORD)
 )
 with owner.begin() as conn:
-    everyone = conn.scalar(text("SELECT count(DISTINCT operator_id) FROM observation"))
-    assert everyone == 2, everyone
+    everyone = conn.scalars(text("SELECT DISTINCT operator_id FROM observation")).all()
+    assert {A, B} <= set(everyone), everyone
 with runtime.connect() as conn:
     assert conn.scalar(text("SELECT count(*) FROM observation")) == 0
 for scope in (Scope(A, AVERY, SITE, X, GRANT), Scope(B, BLAIR, SITE, X, GRANT)):

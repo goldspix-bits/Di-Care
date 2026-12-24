@@ -36,9 +36,10 @@ from app.stock.receiving.contracts import (
     whole,
 )
 
-# Reuse needs an approved policy, and the product has none yet.
+# The database raises this for an item whose reuse is approved.
 SINGLE_USE = 1
 SHOWN = 50
+RESERVED = "opening count"
 
 _ITEMS = text("""
     SELECT i.id AS item_id, i.code, i.base_unit,
@@ -143,7 +144,7 @@ def _unique(code: str, fields: tuple[str, ...]) -> Iterator[None]:
         raise
 
 
-def _exact(value: Decimal) -> str:
+def exact(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
@@ -200,7 +201,7 @@ def read_items(access: Access, subject: str, binding: Binding) -> ItemList:
                 unit = Unit(
                     conversion_id=row.conversion_id,
                     name=row.from_unit,
-                    factor=_exact(row.factor),
+                    factor=exact(row.factor),
                 )
                 item = item.model_copy(update={"units": (*item.units, unit)})
             found[row.item_id] = item
@@ -279,6 +280,21 @@ def _receive_line(
             )  # fmt: skip
 
 
+def post_receipt(
+    conn: Connection,
+    base: dict[str, Any],
+    key: UUID,
+    source: str,
+    reference: str,
+    lines: tuple[ReceivedLine, ...],
+) -> None:
+    """Save one receipt with its lots, labels and movements."""
+    with _unique("already_received", ("external_ref",)):
+        conn.execute(_ADD_RECEIPT, dict(base, id=key, source=source, ref=reference))
+    for n, line in enumerate(lines, 1):
+        _receive_line(conn, base, key, n, line)
+
+
 def receive_goods(
     access: Access,
     subject: str,
@@ -287,13 +303,12 @@ def receive_goods(
     request: ReceiveGoodsRequest,
 ) -> Done:
     def write(conn: Connection, base: dict[str, Any]) -> None:
-        with _unique("already_received", ("external_ref",)):
-            conn.execute(
-                _ADD_RECEIPT,
-                dict(base, id=key, source=request.source, ref=request.external_ref),
-            )
-        for n, line in enumerate(request.lines, 1):
-            _receive_line(conn, base, key, n, line)
+        # Only a signed count may use this name. The database refuses it as well.
+        if request.source.lower() == RESERVED:
+            raise Refused(422, "source_reserved", ("source",))
+        post_receipt(
+            conn, base, key, request.source, request.external_ref, request.lines
+        )
 
     return _run(
         access, subject, binding, key, "stock.receive", "stock.goods_received",
@@ -312,9 +327,9 @@ def read_receipts(access: Access, subject: str, binding: Binding) -> ReceiptList
                 ReceiptLine(
                     line=row.line,
                     item_code=row.item_code,
-                    quantity=_exact(row.input_qty),
+                    quantity=exact(row.input_qty),
                     unit=row.from_unit,
-                    base_quantity=_exact(row.qty),
+                    base_quantity=exact(row.qty),
                     base_unit=row.base_unit,
                     lot_code=row.lot_code,
                     expiry=row.expiry,

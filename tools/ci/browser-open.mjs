@@ -11,7 +11,7 @@ export const control = async (path, method = "POST") => {
 
 export const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 
-export const open = async (name) => {
+export const open = async (name, patience = 20000) => {
   const context = await browser.newContext({
     viewport: { width: 768, height: 1024 },
     timezoneId: "Asia/Kolkata",
@@ -26,7 +26,7 @@ export const open = async (name) => {
   await popup.locator("#username").fill(`${name}.demo`);
   await popup.locator("#password").fill(`demo-login-${name}`);
   await popup.locator("#kc-login").click();
-  await page.getByRole("heading", { name: "Choose a site" }).waitFor();
+  await page.getByRole("heading", { name: "Choose a site" }).waitFor({ timeout: patience });
   return page;
 };
 

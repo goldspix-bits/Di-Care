@@ -14,6 +14,7 @@ app.include_router(readiness_router)
 if config_path := os.getenv("DI_CARE_IDENTITY_CONFIG"):
     from app.identity.oidc import Settings
     from app.identity.routes import create_identity_app
+    from app.patients.keys import load_keys
 
     settings = Settings.model_validate_json(Path(config_path).read_bytes())
     engine = create_engine(
@@ -21,4 +22,5 @@ if config_path := os.getenv("DI_CARE_IDENTITY_CONFIG"):
         pool_pre_ping=True,
         connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
     )
-    app.mount("/", create_identity_app(settings, engine))
+    patients = load_keys(os.getenv("DI_CARE_PATIENT_KEYS"))
+    app.mount("/", create_identity_app(settings, engine, patients=patients))

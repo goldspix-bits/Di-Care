@@ -16,10 +16,14 @@ from app.sessions.contracts import (
     SessionView,
 )
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.2.0"
 
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
 SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
+# UNTESTED: used, and waiting for the test after its cleaning.
+SerialDetail = Literal["UNTESTED", "RETURNED"]
+# A published state never gets new values, so an older client still stops here.
+PUBLISHED: dict[str, SerialState] = {"UNTESTED": "HELD", "RETURNED": "DISCARDED"}
 
 
 class ByoCheck(Model):
@@ -75,6 +79,28 @@ class UseRequest(Model):
         return self
 
 
+class ReplacementRequest(Model):
+    """A second dialyzer for the same session, after `reason` stopped the one before.
+
+    `kit` lists only what was opened in addition, such as new tubing.
+    """
+
+    occurred_at: AwareDatetime
+    serial: Serial
+    serial_version: Annotated[int, Field(ge=0, lt=2**63)]
+    capture: Literal["barcode", "manual"]
+    capture_reason: Reason | None = None
+    byo_check: ByoCheck | None = None
+    reason: Reason
+    kit: Kit | None = None
+
+    @model_validator(mode="after")
+    def explain_manual_capture(self) -> "ReplacementRequest":
+        if (self.capture == "manual") != (self.capture_reason is not None):
+            raise ValueError("Only a manual capture has a reason, and it needs one")
+        return self
+
+
 class UsedComponent(Model):
     line_id: UUID
     lot_id: UUID
@@ -95,7 +121,21 @@ class Movement(Model):
     quantity: Signed
 
 
+class Replacement(Model):
+    """Another dialyzer of the same session, in the order of their use."""
+
+    serial: str
+    use_no: int
+    max_uses: int
+    ownership: ServiceDisposition
+    capture: Literal["barcode", "manual"]
+    reason: str
+    occurred_at: datetime
+
+
 class UseView(Model):
+    """The first dialyzer of the session. The supplies count for all of them."""
+
     use_id: UUID
     session_id: UUID
     serial_id: UUID
@@ -109,6 +149,7 @@ class UseView(Model):
     recorded_at: datetime
     components: tuple[UsedComponent, ...]
     movements: tuple[Movement, ...]
+    replacements: tuple[Replacement, ...] = ()
 
 
 class UseResult(Model):
@@ -132,6 +173,8 @@ class SerialView(Model):
     item_code: str | None
     lot_code: str | None
     expiry: date | None
+    # Why the unit is HELD or DISCARDED, where that is known.
+    detail: SerialDetail | None = None
 
 
 class LotView(Model):

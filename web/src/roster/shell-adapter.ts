@@ -1,4 +1,5 @@
 import {
+  checkDialyzer,
   commitRoster,
   findLots,
   finishSession,
@@ -69,6 +70,8 @@ export function mountRosterFromShell(
         signal: controller.signal,
       }),
     readStations: () => readStations({ signal: controller.signal }),
+    checkDialyzer: (input) =>
+      checkDialyzer({ ...input, signal: controller.signal }),
     start: async ({ session_id, key, version, body }) => {
       await sendReadingsFirst();
       return startSession({

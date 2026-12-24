@@ -49,6 +49,66 @@
         "suite": "browser",
         "shows": "Looked up one refused read by person and record, as an auditor.",
         "where": "tools/ci/browser-audit.mjs"
+      },
+      {
+        "needs": "Access needs two people and a second factor, and its end counts at once",
+        "suite": "integration",
+        "shows": "Verified access by two people, its end at once, races and isolation.",
+        "where": "tests/components/people/verify_postgres.py"
+      },
+      {
+        "needs": "A newcomer starts and stops without a restart of the server",
+        "suite": "browser",
+        "shows": "Gave a newcomer access with two people and a second factor, and ended it.",
+        "where": "tools/ci/browser-people.mjs"
+      },
+      {
+        "needs": "A new centre needs two people, and every version of a setting stays",
+        "suite": "integration",
+        "shows": "Verified new places by two people, and every version of name and look.",
+        "where": "tests/components/places/verify_postgres.py"
+      },
+      {
+        "needs": "A centre has its own name and look, and a change can be taken back",
+        "suite": "browser",
+        "shows": "Made a centre with two people, chose it by name, and took back its look.",
+        "where": "tools/ci/browser-places.mjs"
+      },
+      {
+        "needs": "A dialyzer is used once, unless its reuse is approved and its test has passed",
+        "suite": "integration",
+        "shows": "Verified approved reuse, tests after cleaning, and discards.",
+        "where": "tests/components/reuse/verify_postgres.py"
+      },
+      {
+        "needs": "A dialyzer that clots during a session is replaced, and both are counted",
+        "suite": "integration",
+        "shows": "Verified replaced dialyzers, their order, their stock and late entries.",
+        "where": "tests/components/replacement/verify_postgres.py"
+      },
+      {
+        "needs": "The warehouse prints a damaged label again and sends goods back to a supplier",
+        "suite": "integration",
+        "shows": "Verified labels printed again, goods sent back and what may not go back.",
+        "where": "tests/components/warehouse/verify_postgres.py"
+      },
+      {
+        "needs": "Staff find a wrong dialyzer before the start, and can discard one at any time",
+        "suite": "browser",
+        "shows": "Approved reuse, stopped an untested dialyzer before the start, discarded one, and replaced one during a session.",
+        "where": "tools/ci/browser-reuse.mjs"
+      },
+      {
+        "needs": "Staff take turns on a shared tablet quickly, and it locks when nobody uses it",
+        "suite": "browser",
+        "shows": "Unlocked a shared tablet with a short code, and locked it when nobody used it.",
+        "where": "tools/ci/browser-unlock.mjs"
+      },
+      {
+        "needs": "The first stock is counted by the warehouse, signed by the centre lead and posted once",
+        "suite": "browser",
+        "shows": "Put a counted and signed first stock on the books once, printed one label again and sent one unit back.",
+        "where": "tools/ci/browser-opening.mjs"
       }
     ],
     "pending": []

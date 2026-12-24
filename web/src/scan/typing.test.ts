@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { watchTyping } from "./typing.ts";
+
+const enter = (code: string, gap: number, late: number[] = []) => {
+  let at = 0;
+  const typing = watchTyping(() => at);
+  for (let n = 1; n <= code.length; n++) {
+    at += late.includes(n) ? 400 : gap;
+    typing.changed(code.slice(0, n), "insertText");
+  }
+  return typing;
+};
+
+test("keys within a few milliseconds come from a scanner", () => {
+  assert.equal(enter("DZ-00017", 8).byHand(), false);
+  assert.equal(enter("DZ-00017", 8, [4]).byHand(), false);
+});
+
+test("keys at the speed of a hand are typed", () => {
+  assert.equal(enter("DZ-00017", 180).byHand(), true);
+  assert.equal(enter("DZ-00017", 8, [3, 4, 5, 6]).byHand(), true);
+});
+
+test("a whole code at once is a scan, and a pasted one is not", () => {
+  const typing = watchTyping(() => 0);
+  typing.changed("DZ-00017", "insertText");
+  assert.equal(typing.byHand(), false);
+  typing.changed("DZ-00018", "insertFromPaste");
+  assert.equal(typing.byHand(), true);
+});
+
+test("a correction is typed, and the next code starts again", () => {
+  const typing = enter("DZ-00017", 8);
+  typing.changed("DZ-0001", "deleteContentBackward");
+  assert.equal(typing.byHand(), true);
+  typing.changed("", "deleteContentBackward");
+  assert.equal(typing.byHand(), false);
+});

@@ -27,6 +27,10 @@ from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
 from app.followup.routes import followup_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.people.contracts import CONTRACT_VERSION as PEOPLE_VERSION
+from app.people.routes import people_router
+from app.places.contracts import CONTRACT_VERSION as PLACES_VERSION
+from app.places.routes import place_router
 from app.reporting.digest.contracts import CONTRACT_VERSION as DIGEST_VERSION
 from app.reporting.digest.routes import digest_router
 from app.reporting.metrics.contracts import CONTRACT_VERSION as METRICS_VERSION
@@ -45,8 +49,14 @@ from app.stock.decisions.contracts import CONTRACT_VERSION as DECISIONS_VERSION
 from app.stock.decisions.routes import decision_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
+from app.stock.opening.contracts import CONTRACT_VERSION as OPENING_VERSION
+from app.stock.opening.routes import opening_router
 from app.stock.receiving.contracts import CONTRACT_VERSION as RECEIVING_VERSION
 from app.stock.receiving.routes import receiving_router
+from app.stock.reuse.contracts import CONTRACT_VERSION as REUSE_VERSION
+from app.stock.reuse.routes import reuse_router
+from app.stock.warehouse.contracts import CONTRACT_VERSION as WAREHOUSE_VERSION
+from app.stock.warehouse.routes import warehouse_router
 from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
 from app.sync.routes import sync_router
 
@@ -74,7 +84,12 @@ def session_document() -> dict[str, Any]:
     described.include_router(outage_router(access, unavailable, unavailable))
     described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(receiving_router(access, unavailable, unavailable))
+    described.include_router(opening_router(access, unavailable, unavailable))
+    described.include_router(warehouse_router(access, unavailable, unavailable))
+    described.include_router(reuse_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
+    described.include_router(people_router(access, unavailable, unavailable))
+    described.include_router(place_router(access, unavailable, unavailable))
     described.include_router(conflict_router(access, unavailable, unavailable))
     described.include_router(handover_router(access, unavailable, unavailable))
     described.include_router(sync_router(access, unavailable, unavailable))
@@ -102,7 +117,12 @@ def document() -> dict[str, Any]:
         "outages": OUTAGES_VERSION,
         "availability": AVAILABILITY_VERSION,
         "audit": AUDIT_VERSION,
+        "people": PEOPLE_VERSION,
+        "places": PLACES_VERSION,
+        "opening": OPENING_VERSION,
+        "warehouse": WAREHOUSE_VERSION,
         "receiving": RECEIVING_VERSION,
+        "reuse": REUSE_VERSION,
         "conflicts": CONFLICTS_VERSION,
         "handover": HANDOVER_VERSION,
         "sync": SYNC_VERSION,

@@ -13,7 +13,8 @@ from sqlalchemy import Engine, create_engine
 STORE_Y, ITEM = UUID(int=6), UUID(int=3_900)
 GRANTS = """
     GRANT EXECUTE ON FUNCTION public.decide_adjustment(uuid, uuid, text, uuid, text)
-        TO {role}
+        TO {role};
+    GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO {role}
 """
 
 

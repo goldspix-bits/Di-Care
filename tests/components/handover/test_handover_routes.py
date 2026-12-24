@@ -137,5 +137,5 @@ def test_only_the_care_team_closes_clinical_work() -> None:
         assert roles.permits("manager", action) and roles.permits("capture", action)
         assert not roles.permits("billing", action)
     assert roles.permits("capture", "handover.close_clinical")
-    for role in ("manager", "billing", "release"):
+    for role in ("technician", "stores", "manager", "billing", "release"):
         assert not roles.permits(role, "handover.close_clinical")

@@ -35,6 +35,10 @@ Expenses need an optional `expenses` object with `limit_minor` and `currency`. W
 
 Give billing staff the `billing` role. It can import invoice observations, enter expenses and read amounts, and it has no chairside, roster or stock action. The `capture` role cannot read amounts from billing. The `manager` role can run and read weekly metrics, read variance cases and download the centre summary. It cannot record care, count stock or read billing.
 
+Instead of `bindings`, set `"assignments": "database"`. Administrators then give and end access on a screen, without a restart, and the relation of each assignment is its role. See `app/people/README.md`. Administrators also name the places and add new ones. See `app/places/README.md`.
+
+Give each group its own role. `capture` is for nurses and also ends clinical follow-up. `technician` runs sessions, scans, water and machines, and ends no clinical work. `stores` counts, moves and corrects stock, and sees no patient. `medical` approves the reuse of dialyzers.
+
 Give an auditor the `auditor` role. It searches the audit and does nothing else. See `app/audit/README.md`.
 
 Give warehouse staff, or whoever receives goods at a site, the `warehouse` role. It can add items, enter deliveries and label units, and it has no chairside, count or approval action. Its assignment needs the relation `warehouse` and no delegation, because the database refuses other labels. Publish the relationship model again before you sync these assignments. See `app/stock/receiving/README.md`.
@@ -66,7 +70,7 @@ By default the server file and the database decide. An optional `relationships` 
 ```
 
 1. Use a store for Di-Care alone. `python -m app.identity.sync --create-store https://fga.example` creates one with the model in `app/identity/model.json` and prints the object for the settings. Set `OPENFGA_API_TOKEN` if the service requires a preshared key.
-2. Run `python -m app.identity.sync` after every change of assignments. Set `DATABASE_URL` to the login that provisions assignments, and `DI_CARE_IDENTITY_CONFIG` to the server file. The command makes the store match the assignments, removes everything else in it, reads it back and marks each assignment as synced.
+2. Run `python -m app.identity.sync` after every change of assignments, or keep it running with `--every 60`. Set `DATABASE_URL` to the login that provisions assignments, and `DI_CARE_IDENTITY_CONFIG` to the server file. The command makes the store match the assignments, removes everything else in it, reads it back and marks each assignment as synced.
 3. Set each assignment's `relation` to its role: `capture`, `billing` or `manager`. The command reports assignments with any other relation. They stay unusable.
 4. Grant the identity login EXECUTE on `public.policy_synced(text, text)`.
 
@@ -103,3 +107,16 @@ returns its computed checksum, expected row count, accepted rows, duplicate
 line numbers, row errors and the last good import if present. A conflicting
 booking ID needs correction. Each preview is read-only, including previews with
 row errors.
+
+## Short codes on shared tablets
+
+A person who works at a tablet can choose a 6-digit code for it, so that a change of hands needs no full sign-in.
+
+- It needs a tablet that a manager set up at that place and has not stopped, and the right to send entries from it.
+- It works for 12 hours after the full sign-in, and using it does not extend that. Each session it opens still ends after 15 minutes at most.
+- It opens the place where it was set. Access that has ended opens nothing, because every request checks it again.
+- It is no second factor. Decisions that need one still go to the identity provider.
+- Five wrong codes in a row remove it. So do a sign-out and a restart of the server.
+- The server keeps only a salted hash, in memory, and never logs a code.
+
+An account that is disabled only at the identity provider keeps its code until those 12 hours end. End its access here as well.

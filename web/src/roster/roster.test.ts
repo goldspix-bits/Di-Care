@@ -392,3 +392,40 @@ test("a saved file for another day clears the old day's patients", async () => {
   assert.equal(find("data-roster-date").value, "2026-12-02");
   assert.doesNotMatch(page.textContent, /patient-A/);
 });
+
+test("a dialyzer is checked before the start, for one patient only", async () => {
+  const asked: unknown[] = [];
+  const { find, page, change } = setup({
+    checkDialyzer: async (input: { serial: string }) => {
+      asked.push(input);
+      return {
+        serial: {
+          serial: input.serial,
+          uses: 0,
+          max_uses: 1,
+          owner: "OPERATOR",
+        },
+        problem: input.serial === "BAD" ? "wrong_patient" : null,
+        day: "2026-12-01",
+      };
+    },
+  });
+  await settle();
+  const check = async (serial: string) => {
+    find("data-roster-dialyzer").value = serial;
+    find("data-roster-dialyzer-check").click();
+    await settle();
+  };
+  await check(" BAD ");
+  assert.deepEqual(asked, [{ session_id: "A", serial: "BAD" }]);
+  find('data-roster-dialyzer-answer="stop"');
+  assert.match(page.textContent, /belongs to another patient/);
+  await check("GOOD");
+  find('data-roster-dialyzer-answer="ok"');
+  // It is advice. Whoever confirmed the patient can still start.
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, false);
+  change("data-roster-date", "2026-12-02");
+  await settle();
+  assert.equal(page.querySelector("[data-roster-dialyzer-answer]"), null);
+});

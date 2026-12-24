@@ -56,7 +56,11 @@ tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store"
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
 loops = water["WaterDrill"](admin, runtime, "browser_app", shift, day)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
-bindings += loops.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+opening = first["OpeningDrill"](admin, "browser_app", shift)
+again = second["ReuseDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day, ISSUER)
+staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
+centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
+bindings += loops.bindings() + again.bindings() + opening.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -106,6 +110,29 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
                 return
+            if self.path in ("/opening/prepare", "/opening/verify"):
+                step = self.path.removeprefix("/opening/")
+                self.reply(200, json.dumps(getattr(opening, step)()))
+                return
+            if self.path in ("/reuse/prepare", "/reuse/treat", "/reuse/verify"):
+                step = self.path.removeprefix("/reuse/")
+                self.reply(200, json.dumps(getattr(again, step)()))
+                return
+            if self.path in ("/places/prepare", "/places/verify"):
+                step = self.path.removeprefix("/places/")
+                self.reply(200, json.dumps(getattr(centres, step)()))
+                return
+            if self.path in ("/people/prepare", "/people/verify"):
+                step = self.path.removeprefix("/people/")
+                found = getattr(staff, step)()
+                if step == "prepare":
+                    # From now on, the same server reads who may work from the database.
+                    settings = Settings(origin=ORIGIN, issuer=ISSUER, client_id="di-care-local",
+                                        local_demo=True, assignments="database",
+                                        step_up=dict(acr="mfa"))
+                    app.router.routes[-1].app = create_identity_app(settings, runtime)
+                self.reply(200, json.dumps(found))
+                return
             if self.path in ("/receiving/prepare", "/receiving/verify"):
                 step = self.path.removeprefix("/receiving/")
                 self.reply(200, json.dumps(getattr(receiving, step)()))
@@ -132,6 +159,8 @@ class Control(BaseHTTPRequestHandler):
             self.reply(500, repr(error))
 
 Thread(target=HTTPServer(("127.0.0.1", 8767), Control).serve_forever, daemon=True).start()
+from app.identity.oidc import Settings
+from app.identity.routes import create_identity_app
 from app.main import app
 uvicorn.run(app, host="127.0.0.1", port=8766, access_log=False)
 '''
@@ -191,6 +220,18 @@ def main() -> None:
         arrivals = (
             ROOT / "tests/components/receiving-ui/receiving_drill.py"
         ).read_text(encoding="utf-8")
+        first = (ROOT / "tests/components/opening-ui/opening_drill.py").read_text(
+            encoding="utf-8"
+        )
+        second = (ROOT / "tests/components/reuse-ui/reuse_drill.py").read_text(
+            encoding="utf-8"
+        )
+        joiners = (ROOT / "tests/components/people-ui/people_drill.py").read_text(
+            encoding="utf-8"
+        )
+        setup = (ROOT / "tests/components/places-ui/place_drill.py").read_text(
+            encoding="utf-8"
+        )
         totals = (ROOT / "tests/components/journey/totals.py").read_text(
             encoding="utf-8"
         )
@@ -201,10 +242,14 @@ def main() -> None:
             ("goods", goods),
             ("arrivals", arrivals),
             ("lookup", lookup),
+            ("joiners", joiners),
+            ("setup", setup),
             ("water", water),
             ("missed", missed),
             ("report", report),
             ("offline", offline),
+            ("first", first),
+            ("second", second),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
@@ -262,9 +307,14 @@ def main() -> None:
                 "browser-stock.mjs",
                 "browser-receiving.mjs",
                 "browser-audit.mjs",
+                "browser-opening.mjs",
+                "browser-reuse.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
                 "browser-offline.mjs",
+                "browser-unlock.mjs",
+                "browser-people.mjs",
+                "browser-places.mjs",
                 "browser-water.mjs",
                 "browser-factor.mjs",
             ):
@@ -291,7 +341,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-water.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -315,12 +365,19 @@ def main() -> None:
                     "stock.png",
                     "deliveries.png",
                     "audit.png",
+                    "dialyzers.png",
+                    "people.png",
+                    "setup.png",
                     "follow-up.png",
                     "report-tablet.png",
                     "report-desktop.png",
                     "shift-offline.png",
                     "shift-outage.png",
                     "tablets.png",
+                    "opening.png",
+                    "replaced.png",
+                    "label.png",
+                    "unlock.png",
                     "water-hold.png",
                     "water-release.png",
                 ):
