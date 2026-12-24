@@ -58,17 +58,19 @@ loops = water["WaterDrill"](admin, runtime, "browser_app", shift, day)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
 opening = first["OpeningDrill"](admin, "browser_app", shift)
 moves = parcels["MovesDrill"](admin, "browser_app", shift)
+money = ledgers["MoneyDrill"](admin, shift)
 again = second["ReuseDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day, ISSUER)
 staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
 centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
-bindings += loops.bindings() + moves.bindings() + again.bindings() + opening.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+bindings += loops.bindings() + money.bindings() + moves.bindings() + again.bindings() + opening.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
            for ownership in ("FIRST", "REPEAT", "BYO")]
 Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
     origin=ORIGIN, issuer=ISSUER, client_id="di-care-local", local_demo=True,
-    bindings=bindings, billing=billing, step_up=dict(acr="mfa"))))
+    bindings=bindings, billing=billing, step_up=dict(acr="mfa"),
+    expenses=dict(limit_minor=500000, currency="INR"))))
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
@@ -110,6 +112,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/audit/prepare", "/audit/verify"):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
+                return
+            if self.path in ("/money/prepare", "/money/verify"):
+                step = self.path.removeprefix("/money/")
+                self.reply(200, json.dumps(getattr(money, step)()))
                 return
             if self.path in ("/moves/prepare", "/moves/verify", "/moves/devices"):
                 step = self.path.removeprefix("/moves/")
@@ -231,6 +237,9 @@ def main() -> None:
         parcels = (ROOT / "tests/components/moves-ui/moves_drill.py").read_text(
             encoding="utf-8"
         )
+        ledgers = (ROOT / "tests/components/money-ui/money_drill.py").read_text(
+            encoding="utf-8"
+        )
         second = (ROOT / "tests/components/reuse-ui/reuse_drill.py").read_text(
             encoding="utf-8"
         )
@@ -258,6 +267,7 @@ def main() -> None:
             ("offline", offline),
             ("first", first),
             ("parcels", parcels),
+            ("ledgers", ledgers),
             ("second", second),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
@@ -319,6 +329,7 @@ def main() -> None:
                 "browser-opening.mjs",
                 "browser-moves.mjs",
                 "browser-devices.mjs",
+                "browser-money.mjs",
                 "browser-reuse.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
@@ -353,7 +364,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-devices.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-outage.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-devices.mjs && node browser-money.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-outage.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -392,6 +403,8 @@ def main() -> None:
                     "label.png",
                     "moves.png",
                     "devices.png",
+                    "rates.png",
+                    "expenses.png",
                     "walk-ins.png",
                     "unlock.png",
                     "outage.png",

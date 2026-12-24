@@ -123,6 +123,12 @@
         "where": "tools/ci/browser-devices.mjs"
       },
       {
+        "needs": "A rate and a photographed bill count only after a second person approved them",
+        "suite": "browser",
+        "shows": "Approved one rate and one photographed bill with a second person and factor.",
+        "where": "tools/ci/browser-money.mjs"
+      },
+      {
         "needs": "A shortage for the booked day is seen before the day starts",
         "suite": "integration",
         "shows": "Verified the stock that a day needs, and what is set aside.",
