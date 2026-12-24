@@ -266,6 +266,13 @@ export type CountedLine = {
   unit_cost?: UnitCost | null;
   reported_cause?: string | null;
 };
+export type DayPlan = {
+  day: string;
+  sessions: number;
+  kits: Array<KitNeed>;
+  dialyzers_ready: number;
+  dialyzers_short: number;
+};
 export type Decision = {
   decision_id: string;
   verdict: "approve" | "return" | "reject";
@@ -589,6 +596,7 @@ export type KitComponent = {
   substitution_reason?: string | null;
 };
 export type KitList = { kits: Array<KitRecipe> };
+export type KitNeed = { code: string; revision: number; lines: Array<Need> };
 export type KitRecipe = {
   recipe_id: string;
   code: string;
@@ -637,6 +645,15 @@ export type LoopView = {
   holds: Array<OpenHold>;
   checks: Array<Check>;
   running?: Array<OnLoop> | null;
+};
+export type LotHold = {
+  hold_id: string;
+  lot_id: string;
+  item_code: string;
+  lot_code: string;
+  reason: string;
+  held_at: string;
+  held_by: string;
 };
 export type LotList = { lots: Array<LotView> };
 export type LotStock = {
@@ -690,6 +707,13 @@ export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
   quantity: string;
+};
+export type Need = {
+  item_code: string;
+  base_unit: string;
+  needed: string;
+  usable: string | null;
+  short: string | null;
 };
 export type NewSite = { code: string; region_code: string; timezone: string };
 export type OnLoop = {
@@ -944,6 +968,16 @@ export type Reprint = {
   reason: string;
 };
 export type ReprintRequest = { printed_at: string; reason: string };
+export type Reservation = {
+  reservation_id: string;
+  lot_id: string;
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  quantity: string;
+  expires_at: string;
+  reserved_by: string;
+};
 export type ReserveRequest = {
   reserved_at: string;
   lot_id: string;
@@ -1124,6 +1158,10 @@ export type SessionView = {
   reason: string | null;
   opened: Array<OpenedSupply>;
   disposition: Disposition | null;
+};
+export type SetAside = {
+  reservations: Array<Reservation>;
+  holds: Array<LotHold>;
 };
 export type SettingsChange = {
   changed_at: string;
@@ -2613,6 +2651,11 @@ export function requestReversal(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function readSetAside(input: {
+  signal?: AbortSignal;
+}): Promise<SetAside> {
+  return apiGet<SetAside>(`/api/v1/stock-aside`, input.signal);
+}
 export function liftStockHold(input: {
   hold_id: string;
   key: string;
@@ -2647,6 +2690,15 @@ export function addStockItem(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readDayPlan(input: {
+  day: string;
+  signal?: AbortSignal;
+}): Promise<DayPlan> {
+  return apiGet<DayPlan>(
+    `/api/v1/stock-plan` + queryString({ day: input.day }),
+    input.signal,
   );
 }
 export function readSummary(input: {

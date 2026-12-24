@@ -1,0 +1,148 @@
+"""Compare what a day needs with what can be used, and list what is set aside."""
+
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import text
+
+from app.identity.access import Access, Binding
+from app.identity.scope import scoped_transaction
+from app.stock.availability.service import exact, read_availability
+from app.stock.issue.service import load_kits
+from app.stock.planning.contracts import (
+    DayPlan,
+    KitNeed,
+    LotHold,
+    Need,
+    Reservation,
+    SetAside,
+)
+
+SHOWN = 200
+_SESSIONS = """
+    SELECT c.id FROM public.care_session c
+    JOIN public.import_row r
+      ON (r.operator_id, r.batch_id, r.line) = (c.operator_id, c.batch_id, c.line)
+    WHERE c.state = 'draft' AND r.payload->>'service_date' = CAST(CAST(:day AS date) AS text)
+"""
+# Set aside for one of these sessions, so it is there for them.
+_FOR_DAY = text(f"""
+    SELECT l.item_id, sum(s.qty) AS qty
+    FROM public.stock_reservation s
+    JOIN public.lot_availability l
+      ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+         = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+    WHERE s.cancel_event_id IS NULL AND s.expires_at > clock_timestamp()
+      AND l.status = 'usable' AND (l.expiry IS NULL OR l.expiry >= CAST(:day AS date))
+      AND s.source_ref IN ({_SESSIONS})
+    GROUP BY l.item_id
+""")
+# A label that is ready for a use, also a tested one of a patient who is booked.
+_DIALYZERS = text(f"""
+    SELECT count(*) FROM public.serial_unit s
+    LEFT JOIN public.lot_availability l
+      ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+         = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+    LEFT JOIN LATERAL (
+        SELECT u.patient_ref FROM public.serial_use u
+        WHERE (u.operator_id, u.site_id, u.entity_key, u.serial_id)
+              = (s.operator_id, s.site_id, s.entity_key, s.id) LIMIT 1
+    ) u ON true
+    WHERE s.state = 'AVAILABLE'
+      AND (s.lot_id IS NULL OR l.status = 'usable' AND l.expiry >= CAST(:day AS date))
+      AND (coalesce(s.patient_ref, u.patient_ref) IS NULL
+           OR coalesce(s.patient_ref, u.patient_ref) IN (
+               SELECT c.patient_ref FROM public.care_session c
+               WHERE c.id IN ({_SESSIONS})))
+""")
+_RESERVED = text("""
+    SELECT s.id AS reservation_id, s.lot_id, i.code AS item_code, i.base_unit,
+           l.lot_code, s.qty, s.expires_at, s.actor_id AS reserved_by
+    FROM public.stock_reservation s
+    JOIN public.stock_lot l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+        = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+    JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
+        = (l.operator_id, l.site_id, l.entity_key, l.item_id)
+    WHERE s.cancel_event_id IS NULL AND s.expires_at > clock_timestamp()
+    ORDER BY s.expires_at, s.id LIMIT :shown
+""")
+_HELD = text("""
+    SELECT h.event_id AS hold_id, h.lot_id, i.code AS item_code, l.lot_code, h.reason,
+           h.created_at AS held_at, h.actor_id AS held_by
+    FROM public.stock_hold h
+    JOIN public.stock_lot l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+        = (h.operator_id, h.site_id, h.entity_key, h.lot_id)
+    JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
+        = (l.operator_id, l.site_id, l.entity_key, l.item_id)
+    WHERE h.lift_event_id IS NULL ORDER BY h.created_at, h.event_id LIMIT :shown
+""")
+
+
+def _short(needed: Decimal, usable: Decimal | None) -> str | None:
+    return None if usable is None else exact(max(needed - usable, Decimal(0)))
+
+
+def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayPlan:
+    """Counts sessions only. It never says who is booked."""
+    stock = read_availability(access, subject, binding, day)
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        values = {"day": day.isoformat()}
+        sessions = len(conn.execute(text(_SESSIONS), values).all())
+        ready: int = conn.execute(_DIALYZERS, values).scalar_one()
+        kept = {row.item_id: row.qty for row in conn.execute(_FOR_DAY, values)}
+        kits = load_kits(conn).kits
+    usable = {
+        item.item_id: None
+        if item.usable is None
+        else Decimal(item.usable) + kept.get(item.item_id, 0)
+        for item in stock.items
+    }
+
+    def need(item: str, unit: str, needed: Decimal, there: Decimal | None) -> Need:
+        return Need(
+            item_code=item,
+            base_unit=unit,
+            needed=exact(needed),
+            usable=None if there is None else exact(there),
+            short=_short(needed, there),
+        )
+
+    return DayPlan(
+        day=day,
+        sessions=sessions,
+        kits=tuple(
+            KitNeed(
+                code=kit.code,
+                revision=kit.revision,
+                lines=tuple(
+                    need(
+                        line.item_code,
+                        line.base_unit,
+                        Decimal(line.quantity) * sessions,
+                        usable.get(line.item_id),
+                    )
+                    for line in kit.components
+                ),
+            )
+            for kit in kits
+        ),
+        dialyzers_ready=ready,
+        dialyzers_short=max(sessions - ready, 0),
+    )
+
+
+def read_set_aside(access: Access, subject: str, binding: Binding) -> SetAside:
+    access.read(subject, binding, "stock.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        reserved = conn.execute(_RESERVED, {"shown": SHOWN}).mappings().all()
+        held = conn.execute(_HELD, {"shown": SHOWN}).mappings().all()
+    return SetAside(
+        reservations=tuple(
+            Reservation(
+                **{k: v for k, v in row.items() if k != "qty"},
+                quantity=exact(row["qty"]),
+            )
+            for row in reserved
+        ),
+        holds=tuple(LotHold(**row) for row in held),
+    )

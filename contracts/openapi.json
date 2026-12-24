@@ -1882,6 +1882,45 @@
         "title": "CountedLine",
         "type": "object"
       },
+      "DayPlan": {
+        "additionalProperties": false,
+        "description": "`sessions` are booked and have not started. Every one also needs a dialyzer.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "dialyzers_ready": {
+            "title": "Dialyzers Ready",
+            "type": "integer"
+          },
+          "dialyzers_short": {
+            "title": "Dialyzers Short",
+            "type": "integer"
+          },
+          "kits": {
+            "items": {
+              "$ref": "#/components/schemas/KitNeed"
+            },
+            "title": "Kits",
+            "type": "array"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "sessions",
+          "kits",
+          "dialyzers_ready",
+          "dialyzers_short"
+        ],
+        "title": "DayPlan",
+        "type": "object"
+      },
       "Decision": {
         "additionalProperties": false,
         "properties": {
@@ -4362,6 +4401,34 @@
         "title": "KitList",
         "type": "object"
       },
+      "KitNeed": {
+        "additionalProperties": false,
+        "description": "What the day needs if every open session uses this kit.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "revision",
+          "lines"
+        ],
+        "title": "KitNeed",
+        "type": "object"
+      },
       "KitRecipe": {
         "additionalProperties": false,
         "properties": {
@@ -4673,6 +4740,54 @@
           "checks"
         ],
         "title": "LoopView",
+        "type": "object"
+      },
+      "LotHold": {
+        "additionalProperties": false,
+        "properties": {
+          "held_at": {
+            "format": "date-time",
+            "title": "Held At",
+            "type": "string"
+          },
+          "held_by": {
+            "format": "uuid",
+            "title": "Held By",
+            "type": "string"
+          },
+          "hold_id": {
+            "format": "uuid",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hold_id",
+          "lot_id",
+          "item_code",
+          "lot_code",
+          "reason",
+          "held_at",
+          "held_by"
+        ],
+        "title": "LotHold",
         "type": "object"
       },
       "LotList": {
@@ -5067,6 +5182,58 @@
           "quantity"
         ],
         "title": "Movement",
+        "type": "object"
+      },
+      "Need": {
+        "additionalProperties": false,
+        "description": "`usable` and `short` are null when the stock of the item is not known.",
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "needed": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Needed",
+            "type": "string"
+          },
+          "short": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short"
+          },
+          "usable": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usable"
+          }
+        },
+        "required": [
+          "item_code",
+          "base_unit",
+          "needed",
+          "usable",
+          "short"
+        ],
+        "title": "Need",
         "type": "object"
       },
       "NewSite": {
@@ -6791,6 +6958,60 @@
         "title": "ReprintRequest",
         "type": "object"
       },
+      "Reservation": {
+        "additionalProperties": false,
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "lot_id": {
+            "format": "uuid",
+            "title": "Lot Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "reservation_id": {
+            "format": "uuid",
+            "title": "Reservation Id",
+            "type": "string"
+          },
+          "reserved_by": {
+            "format": "uuid",
+            "title": "Reserved By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "lot_id",
+          "item_code",
+          "base_unit",
+          "lot_code",
+          "quantity",
+          "expires_at",
+          "reserved_by"
+        ],
+        "title": "Reservation",
+        "type": "object"
+      },
       "ReserveRequest": {
         "additionalProperties": false,
         "description": "`source_ref` says what the stock is for, such as a session.",
@@ -8109,6 +8330,32 @@
           "disposition"
         ],
         "title": "SessionView",
+        "type": "object"
+      },
+      "SetAside": {
+        "additionalProperties": false,
+        "description": "Every open reservation and hold, at most 200 of each.",
+        "properties": {
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/LotHold"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "reservations": {
+            "items": {
+              "$ref": "#/components/schemas/Reservation"
+            },
+            "title": "Reservations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reservations",
+          "holds"
+        ],
+        "title": "SetAside",
         "type": "object"
       },
       "SettingsChange": {
@@ -17118,6 +17365,51 @@
         ]
       }
     },
+    "/api/v1/stock-aside": {
+      "get": {
+        "operationId": "readSetAside",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetAside"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Aside",
+        "tags": [
+          "planning"
+        ]
+      }
+    },
     "/api/v1/stock-holds/{hold_id}/lift": {
       "post": {
         "operationId": "liftStockHold",
@@ -17326,6 +17618,63 @@
         "summary": "Add Item",
         "tags": [
           "receiving"
+        ]
+      }
+    },
+    "/api/v1/stock-plan": {
+      "get": {
+        "operationId": "readDayPlan",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "day",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Day",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Plan",
+        "tags": [
+          "planning"
         ]
       }
     },
@@ -18022,6 +18371,7 @@
     "outages": "1.0.0",
     "people": "1.0.0",
     "places": "1.0.0",
+    "planning": "1.0.0",
     "readings": "1.1.0",
     "receiving": "1.0.0",
     "reuse": "1.0.0",
