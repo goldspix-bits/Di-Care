@@ -23,4 +23,9 @@ if config_path := os.getenv("DI_CARE_IDENTITY_CONFIG"):
         connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
     )
     patients = load_keys(os.getenv("DI_CARE_PATIENT_KEYS"))
-    app.mount("/", create_identity_app(settings, engine, patients=patients))
+    # Marks every page of a report, as the web service marks every screen.
+    synthetic = os.getenv("DI_CARE_SYNTHETIC") == "1"
+    app.mount(
+        "/",
+        create_identity_app(settings, engine, patients=patients, synthetic=synthetic),
+    )

@@ -1,0 +1,29 @@
+{
+	admin off
+	auto_https off
+}
+
+(shared) {
+	tls /certs/site.crt /certs/site.key
+	encode zstd gzip
+	header {
+		Strict-Transport-Security max-age=31536000
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+https://{$CARE_HOST} {
+	import shared
+	header X-Frame-Options DENY
+	reverse_proxy web:8765
+}
+
+https://{$LOGIN_HOST} {
+	import shared
+	# People sign in here. The administration stays inside the installation.
+	@admin path /admin /admin/* /realms/master /realms/master/* /metrics /health /health/*
+	respond @admin 404
+	reverse_proxy oidc:8080
+}

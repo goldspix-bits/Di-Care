@@ -1,0 +1,188 @@
+# One installation on one server. See README.md in this folder.
+name: di-care
+
+x-app: &app
+  image: di-care:${DI_CARE_RELEASE:?Run secrets.sh first}
+  build: ../..
+  restart: unless-stopped
+  networks: [inside]
+
+x-usage: &usage
+  DI_CARE_USAGE_REPORTING: ${DI_CARE_USAGE_REPORTING:-}
+  DI_CARE_DEPLOYMENT_TYPE: ${DI_CARE_DEPLOYMENT_TYPE:-self_hosted}
+
+x-owner: &owner
+  DATABASE_URL: postgresql+psycopg://di_care_owner:${OWNER_DB_PASSWORD:?}@postgres:5432/di_care
+
+services:
+  postgres:
+    image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    restart: unless-stopped
+    networks: [inside]
+    environment:
+      POSTGRES_DB: di_care
+      POSTGRES_USER: di_care_owner
+      POSTGRES_PASSWORD: ${OWNER_DB_PASSWORD:?}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+      DI_CARE_EMPTY: ${DI_CARE_EMPTY:-}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./databases.sh:/docker-entrypoint-initdb.d/databases.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "di_care_owner", "-d", "di_care"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  oidc:
+    image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    command: ["start", "--import-realm"]
+    restart: unless-stopped
+    networks: [inside]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}
+      KC_BOOTSTRAP_ADMIN_USERNAME: setup
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${SIGN_IN_PASSWORD:?}
+      KC_HOSTNAME: https://${LOGIN_HOST:?}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      CARE_ORIGIN: https://${CARE_HOST:?}
+    volumes:
+      - ./realm.json:/opt/keycloak/data/import/di-care-realm.json:ro
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'HEAD /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r <&3;
+          [[ "$$REPLY" == *" 200 "* ]]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # Brings the database to this version at every start.
+  prepare:
+    <<: *app
+    command: ["python", "-m", "app.setup", "prepare"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *owner
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+      USAGE_DB_PASSWORD: ${USAGE_DB_PASSWORD:?}
+
+  # For the commands in the guide. It does not run on its own.
+  setup:
+    <<: *app
+    entrypoint: ["python", "-m", "app.setup"]
+    restart: "no"
+    profiles: [setup]
+    # It writes the keys for patient references, which only the service may read.
+    user: "0:0"
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      oidc:
+        condition: service_healthy
+    environment:
+      <<: *owner
+      ISSUER: https://${LOGIN_HOST:?}/realms/di-care
+      SIGN_IN_URL: http://oidc:8080
+      SIGN_IN_ADMIN: setup
+      SIGN_IN_PASSWORD: ${SIGN_IN_PASSWORD:?}
+      DI_CARE_PATIENT_KEYS: /keys/patient-keys.json
+    volumes:
+      - keys:/keys
+      - ./config:/config:ro
+
+  api:
+    <<: *app
+    # One process holds the sign-ins, so never start a second one.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      oidc:
+        condition: service_healthy
+      proxy:
+        condition: service_started
+    environment:
+      <<: *usage
+      DI_CARE_IDENTITY_CONFIG: /config/care.json
+      DI_CARE_PATIENT_KEYS: /keys/patient-keys.json
+      DI_CARE_SYNTHETIC: "1"
+      IDENTITY_DATABASE_URL: postgresql+psycopg://di_care_app:${APP_DB_PASSWORD:?}@postgres:5432/di_care
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes:
+      - keys:/keys:ro
+      - ./config:/config:ro
+      - ./certs/ca.crt:/certs/ca.crt:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=8).close()"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  web:
+    image: di-care-web:${DI_CARE_RELEASE:?}
+    build:
+      context: ../..
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    networks: [inside]
+    environment:
+      API_UPSTREAM: http://api:8000
+      DI_CARE_SYNTHETIC: "1"
+
+  # The only part that a browser reaches.
+  proxy:
+    image: caddy:2.10.2@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb
+    restart: unless-stopped
+    networks:
+      outside:
+      inside:
+        # The application reaches the sign-in service under its public name.
+        aliases: ["${LOGIN_HOST:?}"]
+    ports:
+      - "${CARE_ADDRESS:-0.0.0.0}:${CARE_PORT:-443}:443"
+    environment:
+      CARE_HOST: ${CARE_HOST:?}
+      LOGIN_HOST: ${LOGIN_HOST:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+
+  # Sends nothing before an administrator agreed. See app/usage/README.md.
+  usage:
+    <<: *app
+    command: ["python", "-m", "app.usage.send", "--every", "3600"]
+    networks: [inside, outside]
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    environment:
+      <<: *usage
+      USAGE_DATABASE_URL: postgresql+psycopg://di_care_usage:${USAGE_DB_PASSWORD:?}@postgres:5432/di_care
+
+networks:
+  # Without a way out.
+  inside:
+    internal: true
+  outside:
+
+volumes:
+  postgres:
+  keys:

@@ -226,7 +226,9 @@ def create_identity_app(
     engine: Engine,
     policy: Authorizer | None = None,
     patients: PatientKeys | None = None,
+    synthetic: bool = False,
 ) -> FastAPI:
+    synthetic = synthetic or settings.local_demo
     app = FastAPI(
         title="Di-Care identity",
         openapi_url="/api/v1/identity/openapi.json",
@@ -325,8 +327,8 @@ def create_identity_app(
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
     app.include_router(name_router(access, reader))
-    app.include_router(summary_router(access, reader, settings.local_demo))
-    app.include_router(digest_router(access, reader, writer, settings.local_demo))
+    app.include_router(summary_router(access, reader, synthetic))
+    app.include_router(digest_router(access, reader, writer, synthetic))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
     app.include_router(expense_router(access, reader, writer, settings.expenses))
     app.include_router(rate_router(access, reader, writer, settings.billing))
