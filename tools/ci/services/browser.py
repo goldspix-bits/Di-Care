@@ -1,5 +1,6 @@
 """Run the synthetic identity journey in a disposable Compose namespace."""
 
+import json
 import os
 import secrets
 import shutil
@@ -7,6 +8,8 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+
+from tools.ci.services.witness import checklist
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -55,6 +58,8 @@ Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
+runtime = create_engine(url.set(username="browser_app", password=password))
+release = drill["Drill"](admin, runtime, "browser_app", shift, day, METER)
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
@@ -72,6 +77,12 @@ class Control(BaseHTTPRequestHandler):
                 check = "verify_care" if self.path == "/verify" else "verify_correction"
                 totals[check](admin, day)
                 self.reply(200, "Database totals match")
+                return
+            if self.path.startswith("/drill/"):
+                step = self.path.removeprefix("/drill/")
+                assert step in ("prepare", "high_reading", "release", "silence_writer",
+                                "evidence")
+                self.reply(200, json.dumps(getattr(release, step)()))
                 return
             status = self.path.removeprefix("/loop/")
             assert status in ("held", "released")
@@ -120,10 +131,13 @@ def main() -> None:
         )
         source = source[: source.index("def main() -> None:")]
         seed = (ROOT / "tests/components/journey/seed.py").read_text(encoding="utf-8")
+        drill = (ROOT / "tests/components/release-drill/drill.py").read_text(
+            encoding="utf-8"
+        )
         totals = (ROOT / "tests/components/journey/totals.py").read_text(
             encoding="utf-8"
         )
-        for name, code in (("shift", seed), ("totals", totals)):
+        for name, code in (("shift", seed), ("totals", totals), ("drill", drill)):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
         source += SERVER
@@ -172,7 +186,12 @@ def main() -> None:
             else:
                 run("docker", "exec", api, "cat", "/tmp/browser-server.log")
                 raise RuntimeError("Synthetic browser server did not become ready")
-            for name in ("browser-test.mjs", "browser-shift.mjs"):
+            for name in (
+                "browser-test.mjs",
+                "browser-open.mjs",
+                "browser-shift.mjs",
+                "browser-release.mjs",
+            ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
                 ROOT / "web/node_modules/playwright",
@@ -196,13 +215,21 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
                 run("docker", "exec", api, "tail", "-60", "/tmp/browser-server.log")
                 raise
+            revision = run("git", "rev-parse", "HEAD", capture_output=True).stdout
+            evidence = json.loads(
+                (Path(folder) / "release-evidence.json").read_text(encoding="utf-8")
+            )
+            signed_later = checklist(evidence, revision.strip())
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
+                Path(screenshot).with_name("release-witness.md").write_text(
+                    signed_later, encoding="utf-8"
+                )
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
                 for name in (
                     "shift-scan.png",
