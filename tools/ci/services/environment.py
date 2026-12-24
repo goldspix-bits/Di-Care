@@ -1049,6 +1049,26 @@ runtime = create_engine(url.set(username="demo_app", password=password), pool_si
 checks["verify"](create_engine(url), runtime, "demo_app")
 """
         compose("exec", "-T", "api", "python", "-", input_text=demo_runner)
+        # An empty database, set up with the commands of the install guide.
+        setup_checks = (ROOT / "tests/components/setup/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        setup_runner = f"""
+import os, sys
+sys.path.insert(0, "/srv/di-care")
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE first_centre")
+url = source.set(database="first_centre")
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+checks = {{"__name__": "setup_check"}}
+exec(compile({setup_checks!r}, "setup_postgres.py", "exec"), checks)
+checks["verify"](create_engine(url))
+"""
+        compose("exec", "-T", "api", "python", "-", input_text=setup_runner)
         # Restore the finished journey elsewhere and compare every business row.
         compose(
             "exec",
