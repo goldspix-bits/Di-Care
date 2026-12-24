@@ -28,7 +28,7 @@ python -m tools.recovery restore --project <new> --key-file backup.key \
     --file di-care.dcb --secrets secrets.json --output restored
 ```
 
-4. Read `restored/report.json`. It names every difference and shows totals for sessions, stock, holds, invoices, metric runs and audit rows. Continue only when `matches` is true.
+4. Read `restored/report.json`. It names every difference and shows totals for each operator: sessions, stock, serial uses, stock decisions, holds, open handover tasks, invoices, expenses, metric runs, digests, roles and audit rows. Continue only when `matches` is true.
 5. Put the restored configuration in place, start the other services and sign in.
 
 The command ends with an error, before it changes anything, when:
@@ -39,6 +39,18 @@ The command ends with an error, before it changes anything, when:
 - a login could ignore the access rules
 
 If it fails later, remove the new project and start again. The backup and the original are not affected.
+
+## Rehearse without a way out
+
+A rehearsal must not send anything. Add `compose.isolated.yaml` whenever you start the new project:
+
+```
+docker compose -f compose.yaml -f compose.isolated.yaml -p <new> up --wait postgres
+```
+
+Its network has no route to the outside, and no port on your computer leads into it. So run your checks inside the project, with `docker compose -p <new> exec api python ...`. To sign in with a browser, remove the project and restore again without this file.
+
+The integration suite does this on every run. It checks that every container is on the closed network, that both operators see the same rows as before and none of the other's, that login works with the same signing keys, and that one changed role, right, relationship, key, setting or stock movement is reported.
 
 ## Limits
 

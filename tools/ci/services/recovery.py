@@ -5,17 +5,61 @@ import os
 import secrets
 import subprocess
 import tempfile
+from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
+from typing import Any
 
-import httpx
-
-from tools.ci.services.environment import verify_oidc
 from tools.recovery.archive import ArchiveError
 from tools.recovery.compare import differences
 from tools.recovery.stack import Refusal, Stack, backup, restore
 
 ROOT = Path(__file__).resolve().parents[3]
 REALM = ROOT / "tools/seed/di-care-demo-realm.json"
+# The restored copy gets a network without a way out.
+ISOLATED = ("-f", "compose.yaml", "-f", "compose.isolated.yaml")
+A = "00000000-0000-0000-0000-000000000001"
+ROWS, TOTALS, ACCESS = (f"application.{p}." for p in ("tables", "totals", "access"))
+
+# A database, a statement that changes one thing, and the facts that must differ.
+CHANGES = (
+    ("di_care", "REVOKE SELECT ON site FROM scope_reader", ACCESS + "table_grants"),
+    ("di_care", "ALTER TABLE site NO FORCE ROW LEVEL SECURITY",
+     ACCESS + "row_security"),
+    ("di_care", "SELECT nextval('event_audit_audit_id_seq')",
+     "application.sequences.public.event_audit_audit_id_seq"),
+    ("di_care", "UPDATE site SET timezone='Asia/Dhaka' WHERE operator_id IN"
+     " (SELECT operator_id FROM site LIMIT 1)", ROWS + "public.site"),
+    # A person gets another role, and with it another access binding.
+    ("di_care", "UPDATE assignment SET relation='drilled' WHERE (operator_id, id) IN"
+     " (SELECT operator_id, id FROM assignment WHERE revoked_at IS NULL"
+     f" AND operator_id='{A}' AND relation='capture' LIMIT 1)",
+     ROWS + "public.assignment", ROWS + "public.policy_binding", TOTALS + f"access.{A} capture",
+     TOTALS + f"access.{A} drilled"),
+    # Somebody writes to the stock ledger past every rule.
+    ("di_care", "SET session_replication_role = replica;"
+     " INSERT INTO stock_movement (operator_id, site_id, line, kind, lot_id,"
+     " qty_signed, source_ref, actor_id) SELECT operator_id, id, 1, 'receipt',"
+     " gen_random_uuid(), 1, gen_random_uuid(), gen_random_uuid() FROM site"
+     f" WHERE operator_id='{A}' LIMIT 1",
+     ROWS + "public.stock_movement", TOTALS + f"stock.{A} receipt"),
+    # A relationship is lost.
+    ("openfga", "DELETE FROM tuple WHERE ctid IN (SELECT ctid FROM tuple LIMIT 1)",
+     "relationships.tables.public.tuple"),
+    # The login service gets another signing key.
+    ("keycloak", "UPDATE component_config SET value='other' WHERE id IN"
+     " (SELECT id FROM component_config WHERE name='privateKey' LIMIT 1)",
+     "identity.tables.public.component_config"),
+)  # fmt: skip
+
+# Runs beside the restored login service, which only believes its own address.
+LOGIN = """
+import types
+stack = types.ModuleType("stack")
+stack.__file__ = "/app/tools/ci/services/environment.py"
+exec(compile(SOURCE, "environment.py", "exec"), stack.__dict__)
+stack.verify_oidc("http://127.0.0.1:8080")
+"""
 
 # Runs in the restored API container, with the login that the application uses.
 CHECK = """
@@ -74,10 +118,21 @@ print(f"Verified restored access: 2 operators, {answered} relationship answers."
 """
 
 
-def compose(project: str, *args: str, script: str | None = None) -> str:
+def compose(
+    project: str, *args: str, script: str | None = None, files: Sequence[str] = ()
+) -> str:
     print(f"> [{project}] " + " ".join(args)[:120], flush=True)
     return subprocess.run(
-        ("docker", "compose", "--env-file", ".env.example", "-p", project, *args),
+        (
+            "docker",
+            "compose",
+            "--env-file",
+            ".env.example",
+            *files,
+            "-p",
+            project,
+            *args,
+        ),
         cwd=ROOT,
         env={**os.environ, "DI_CARE_API_PORT": "0", "DI_CARE_OIDC_PORT": "0"},
         check=True,
@@ -97,22 +152,65 @@ def refused(kind: type[Exception], call: object, *args: object) -> None:
     raise AssertionError(f"Expected {kind.__name__}")
 
 
+def docker(*args: str, script: str | None = None) -> str:
+    return subprocess.run(
+        ("docker", *args), check=True, text=True, input=script, stdout=subprocess.PIPE
+    ).stdout
+
+
+def view(project: str, database: str) -> dict[str, Any]:
+    script = (ROOT / "tools/ci/services/view.py").read_text(encoding="utf-8")
+    found: dict[str, Any] = json.loads(
+        compose(
+            project, "exec", "-T", "-e", f"DATABASE={database}", "api", "python", "-",
+            script=script,
+        )
+    )  # fmt: skip
+    return found
+
+
+def verify_isolated(project: str) -> None:
+    """Every container, also a stopped one, is on the one closed network."""
+    network = f"{project}_default"
+    internal = docker("network", "inspect", "-f", "{{.Internal}}", network)
+    assert internal.strip() == "true"
+    containers = compose(project, "ps", "--all", "--quiet").split()
+    assert len(containers) >= 5
+    for container in containers:
+        joined = docker(
+            "inspect", "-f", "{{json .NetworkSettings.Networks}}", container
+        )
+        assert list(json.loads(joined)) == [network], joined
+
+
+def verify_login(project: str) -> None:
+    oidc = compose(project, "ps", "--quiet", "oidc").strip()
+    code = (ROOT / "tools/ci/services/environment.py").read_text(encoding="utf-8")
+    script = f"SOURCE = {code!r}\n" + LOGIN
+    beside = ("--network", f"container:{oidc}", f"{project}-api", "python", "-")
+    print(docker("run", "--rm", "-i", *beside, script=script))
+
+
 def verify(project: str, database: str) -> None:
     """Leaves the source with only its database running."""
     target = "di-care-restore-" + secrets.token_hex(6)
     key = secrets.token_bytes(32)
     source, copy = Stack(project, database), Stack(target)
+    there = partial(compose, target, files=ISOLATED)
     try:
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
             file = folder / "backup.dcb"
             refused(Refusal, backup, source, file, key)
+            original = view(project, database)
+            # Without a way out here, its absence in the copy would prove nothing.
+            assert original.pop("outside")["way_out"]
             compose(project, "stop", "api", "worker", "oidc", "openfga")
             manifest = backup(source, file, key, [REALM], ["signing-key"])
             supplied = {name: secrets.token_hex(24) for name in manifest["secrets"]}
             assert "scope_reader" in supplied
 
-            compose(target, "up", "--wait", "--wait-timeout", "120", "postgres")
+            there("up", "--wait", "--wait-timeout", "120", "postgres")
             fewer = {k: v for k, v in supplied.items() if k != "signing-key"}
             out = folder / "restored"
             refused(Refusal, restore, copy, file, key, fewer, out)
@@ -128,31 +226,27 @@ def verify(project: str, database: str) -> None:
         # The source is exactly as it was.
         assert differences(manifest["facts"], source.facts()) == []
 
-        compose(target, "up", "--build", "--wait", "--wait-timeout", "180", "api")
-        ports = {
-            service: compose(target, "port", service, str(port)).strip()
-            for service, port in (("api", 8000), ("oidc", 8080))
-        }
-        with httpx.Client(timeout=15, trust_env=False) as client:
-            client.get(f"http://{ports['api']}/ready").raise_for_status()
-        verify_oidc(f"http://{ports['oidc']}")
+        # Ready means that each service reached the database, login and access rules.
+        there("up", "--build", "--wait", "--wait-timeout", "180", "api", "worker")
+        verify_isolated(target)
+        verify_login(target)
+        # Both operators see their own rows exactly as before, and the login service
+        # signs with the same keys.
+        restored = view(target, "di_care")
+        assert restored.pop("outside") == {"way_out": False, "answer": "ENETUNREACH"}
+        assert differences(original, restored) == []
+        print("Verified the same view for both operators in a copy without a way out.")
         script = f"PASSWORD = {supplied['scope_reader']!r}\n" + CHECK
         print(compose(target, "exec", "-T", "api", "python", "-", script=script))
 
-        # The comparison itself must notice one changed row, right or number.
+        # The comparison itself must notice one changed row, right, key or number.
         before = copy.facts()
-        for sql, changed in (
-            ("REVOKE SELECT ON site FROM scope_reader", "access.table_grants"),
-            ("ALTER TABLE site NO FORCE ROW LEVEL SECURITY", "access.row_security"),
-            ("SELECT nextval('event_audit_audit_id_seq')", "sequences"),
-            ("UPDATE site SET timezone='Asia/Dhaka' WHERE operator_id IN"
-             " (SELECT operator_id FROM site LIMIT 1)", "tables.public.site"),
-        ):  # fmt: skip
+        for name, sql, *changed in CHANGES:
             compose(target, "exec", "-T", "postgres", "psql", "-U", "demo", "-d",
-                    "di_care", "-v", "ON_ERROR_STOP=1", "-qc", sql)  # fmt: skip
+                    name, "-v", "ON_ERROR_STOP=1", "-qc", sql)  # fmt: skip
             after = copy.facts()
             found = differences(before, after)
-            assert len(found) == 1 and changed in found[0], (changed, found)
+            assert found == sorted(changed), (changed, found)
             before = after
     finally:
         compose(target, "down", "--volumes", "--remove-orphans", "--rmi", "local")

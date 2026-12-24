@@ -1,0 +1,12 @@
+# Add this file to rehearse with a copy that cannot reach anything outside it:
+# docker compose -f compose.yaml -f compose.isolated.yaml -p <new> up --wait
+# An internal network has no way out, and also no way in through a port.
+services:
+  oidc:
+    ports: !reset []
+  api:
+    ports: !reset []
+
+networks:
+  default:
+    internal: true
