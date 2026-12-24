@@ -91,6 +91,12 @@
         "suite": "browser",
         "shows": "Unlocked a shared tablet with a short code, and locked it when nobody used it.",
         "where": "tools/ci/browser-unlock.mjs"
+      },
+      {
+        "needs": "The first stock is counted by the warehouse, signed by the centre lead and posted once",
+        "suite": "browser",
+        "shows": "Put a counted and signed first stock on the books once.",
+        "where": "tools/ci/browser-opening.mjs"
       }
     ],
     "pending": []

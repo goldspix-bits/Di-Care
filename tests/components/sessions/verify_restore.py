@@ -91,6 +91,8 @@ for table in (
     "reuse_decision",
     "reuse_release",
     "serial_discard",
+    "opening_count",
+    "opening_signature",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")

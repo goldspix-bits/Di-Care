@@ -183,6 +183,8 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "place.request",
                 "audit.search",
                 "stock.item.add",
+                "stock.opening.read",
+                "stock.opening.sign",
                 "stock.receipt.read",
                 "stock.receive",
                 "sync.read",

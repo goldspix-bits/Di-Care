@@ -119,6 +119,8 @@ def test_profile_flags_follow_denied_action() -> None:
             "place.request": True,
             "audit.search": True,
             "stock.item.add": True,
+            "stock.opening.read": True,
+            "stock.opening.sign": True,
             "stock.receipt.read": True,
             "stock.receive": True,
             "variance.read": True,

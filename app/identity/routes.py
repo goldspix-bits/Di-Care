@@ -65,6 +65,7 @@ from app.stock.counts.routes import count_router
 from app.stock.decisions.routes import decision_router
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.routes import issue_router
+from app.stock.opening.routes import opening_router
 from app.stock.receiving.routes import receiving_router
 from app.stock.reuse.routes import reuse_router
 from app.sync.routes import sync_router
@@ -100,6 +101,8 @@ PROFILE_ACTIONS = (
     "place.request",
     "audit.search",
     "stock.item.add",
+    "stock.opening.read",
+    "stock.opening.sign",
     "stock.receipt.read",
     "stock.receive",
     "variance.read",
@@ -171,6 +174,7 @@ class StepUpAsk(BaseModel):
         "finance.expense.decide",
         "access.decide",
         "reuse.decide",
+        "stock.opening.sign",
     ]
     object_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_-]{0,199}$")]
 
@@ -258,6 +262,7 @@ def create_identity_app(
     app.include_router(outage_router(access, reader, writer))
     app.include_router(availability_router(access, reader, writer))
     app.include_router(receiving_router(access, reader, writer))
+    app.include_router(opening_router(access, reader, writer))
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
     app.include_router(place_router(access, reader, writer))

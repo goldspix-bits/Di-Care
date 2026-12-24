@@ -700,6 +700,29 @@ export type OpenedSupply = {
   quantity: string;
   serial?: string | null;
 };
+export type OpeningCount = {
+  count_id: string;
+  state: "open" | "signed" | "returned" | "in_stock";
+  counted_by: string;
+  recorded_at: string;
+  signed_by: string | null;
+  signed_at: string | null;
+  reason: string | null;
+  lines: Array<ReceiptLine>;
+};
+export type OpeningCountRequest = {
+  counted_at: string;
+  lines: Array<ReceivedLine>;
+};
+export type OpeningCounts = { counts: Array<OpeningCount> };
+export type OpeningPost = { posted_at: string };
+export type OpeningResult = { receipt: CommandReceipt; count: OpeningCount };
+export type OpeningSignature = {
+  signed_at: string;
+  verdict: "sign" | "return";
+  reason: string;
+  proof_id: string;
+};
 export type PackUnit = { name: string; factor: string };
 export type PastComparison = {
   revision: number;
@@ -1870,6 +1893,58 @@ export function readMetricWeek(input: {
   return apiGet<MetricRun>(
     `/api/v1/metrics/weeks/${encodeURIComponent(input.week_start)}`,
     input.signal,
+  );
+}
+export function readOpeningCounts(input: {
+  signal?: AbortSignal;
+}): Promise<OpeningCounts> {
+  return apiGet<OpeningCounts>(`/api/v1/opening-counts`, input.signal);
+}
+export function recordOpeningCount(input: {
+  key: string;
+  csrf: string;
+  body: OpeningCountRequest;
+  signal?: AbortSignal;
+}): Promise<OpeningResult> {
+  return apiPost<OpeningResult>(
+    `/api/v1/opening-counts`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function postOpeningCount(input: {
+  count_id: string;
+  key: string;
+  csrf: string;
+  body: OpeningPost;
+  signal?: AbortSignal;
+}): Promise<OpeningResult> {
+  return apiPost<OpeningResult>(
+    `/api/v1/opening-counts/${encodeURIComponent(input.count_id)}/posting`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function signOpeningCount(input: {
+  count_id: string;
+  key: string;
+  csrf: string;
+  body: OpeningSignature;
+  signal?: AbortSignal;
+}): Promise<OpeningResult> {
+  return apiPost<OpeningResult>(
+    `/api/v1/opening-counts/${encodeURIComponent(input.count_id)}/signature`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readOutages(input: {

@@ -157,6 +157,7 @@ _ROLES = {
             "events.submit",
             "site.read",
             "stock.item.add",
+            "stock.opening.read",
             "stock.read",
             "stock.receipt.read",
             "stock.receive",
@@ -220,6 +221,9 @@ _ROLES = {
             "reuse.read",
             "reuse.request",
             "site.read",
+            # Signs what the warehouse counted on the first day.
+            "stock.opening.read",
+            "stock.opening.sign",
             "summary.read",
             "variance.read",
         }
@@ -235,6 +239,7 @@ PRIVILEGED = frozenset(
         "loop.release",
         "reuse.decide",
         "stock.adjustment.decide",
+        "stock.opening.sign",
     }
 )
 

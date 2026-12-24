@@ -237,6 +237,9 @@ def main() -> None:
         place_checks = (ROOT / "tests/components/places/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        opening_checks = (
+            ROOT / "tests/components/opening/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         patient_checks = (
             ROOT / "tests/components/patients/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -325,6 +328,8 @@ reuse = {{"__name__": "reuse_check"}}
 exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
 patients = {{"__name__": "patient_check"}}
 exec(compile({patient_checks!r}, "patient_postgres.py", "exec"), patients)
+opening = {{"__name__": "opening_check"}}
+exec(compile({opening_checks!r}, "opening_postgres.py", "exec"), opening)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -732,6 +737,18 @@ except Exception as error:
     assert "Reuse or a discard was recorded" in str(error), error
 else:
     raise AssertionError("Downgrade erased who approved reuse")
+command.upgrade(cfg, "0031")
+command.downgrade(cfg, "0030")
+command.upgrade(cfg, "0031")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+opening["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0030")
+except Exception as error:
+    assert "An opening count was recorded" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a signed count")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

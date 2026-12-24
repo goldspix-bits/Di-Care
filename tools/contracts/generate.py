@@ -49,6 +49,8 @@ from app.stock.decisions.contracts import CONTRACT_VERSION as DECISIONS_VERSION
 from app.stock.decisions.routes import decision_router
 from app.stock.issue.contracts import CONTRACT_VERSION as STOCK_VERSION
 from app.stock.issue.routes import issue_router
+from app.stock.opening.contracts import CONTRACT_VERSION as OPENING_VERSION
+from app.stock.opening.routes import opening_router
 from app.stock.receiving.contracts import CONTRACT_VERSION as RECEIVING_VERSION
 from app.stock.receiving.routes import receiving_router
 from app.stock.reuse.contracts import CONTRACT_VERSION as REUSE_VERSION
@@ -80,6 +82,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(outage_router(access, unavailable, unavailable))
     described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(receiving_router(access, unavailable, unavailable))
+    described.include_router(opening_router(access, unavailable, unavailable))
     described.include_router(reuse_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
     described.include_router(people_router(access, unavailable, unavailable))
@@ -113,6 +116,7 @@ def document() -> dict[str, Any]:
         "audit": AUDIT_VERSION,
         "people": PEOPLE_VERSION,
         "places": PLACES_VERSION,
+        "opening": OPENING_VERSION,
         "receiving": RECEIVING_VERSION,
         "reuse": REUSE_VERSION,
         "conflicts": CONFLICTS_VERSION,
