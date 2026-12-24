@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 
+from app.hardware.service import note_contact
 from app.identity.access import Access
 from app.sessions.routes import ERRORS, Caller, IdempotencyKey
 from app.sync import service
@@ -88,6 +89,7 @@ def sync_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     def copy(request: Request, response: Response, device_id: UUID) -> WorkingCopy:
         subject, binding = reader(request)
         found = service.read_copy(access, subject, binding, device_id)
+        note_contact(access, binding, device_id)
         reader(request)
         response.headers["cache-control"] = "no-store"
         return found

@@ -25,6 +25,8 @@ from app.finance.expenses.contracts import CONTRACT_VERSION as EXPENSES_VERSION
 from app.finance.expenses.routes import expense_router
 from app.followup.contracts import CONTRACT_VERSION as FOLLOWUP_VERSION
 from app.followup.routes import followup_router
+from app.hardware.contracts import CONTRACT_VERSION as HARDWARE_VERSION
+from app.hardware.routes import hardware_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
 from app.people.contracts import CONTRACT_VERSION as PEOPLE_VERSION
@@ -98,6 +100,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(planning_router(access, unavailable))
     described.include_router(walk_ins_router(access, unavailable, unavailable))
     described.include_router(downtime_router(access, unavailable, unavailable))
+    described.include_router(hardware_router(access, unavailable, unavailable))
     described.include_router(reuse_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
     described.include_router(people_router(access, unavailable, unavailable))
@@ -137,6 +140,7 @@ def document() -> dict[str, Any]:
         "planning": PLANNING_VERSION,
         "walk-ins": WALK_INS_VERSION,
         "downtime": DOWNTIME_VERSION,
+        "hardware": HARDWARE_VERSION,
         "receiving": RECEIVING_VERSION,
         "reuse": REUSE_VERSION,
         "conflicts": CONFLICTS_VERSION,

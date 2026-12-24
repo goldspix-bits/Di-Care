@@ -68,6 +68,9 @@ RUNTIME_GRANTS = """
     GRANT EXECUTE ON FUNCTION public.holds_relation(text) TO {role};
     GRANT SELECT, INSERT ON walk_in, booking_match, match_decision, downtime_entry,
         downtime_review TO {role};
+    GRANT SELECT, INSERT, UPDATE (seen_at) ON device_contact TO {role};
+    GRANT EXECUTE ON FUNCTION change_hardware(uuid, text, uuid, jsonb), list_hardware(),
+        list_hardware_cases() TO {role};
     GRANT SELECT, INSERT ON digest_revision, digest_source, digest_delivery TO {role};
     GRANT EXECUTE ON FUNCTION public.digest_recipients() TO {role};
 """

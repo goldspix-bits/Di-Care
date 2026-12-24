@@ -97,6 +97,7 @@ export type ShellViews = {
   mountMoves?: WorkView;
   mountWalkIns?: WorkView;
   mountPaper?: WorkView;
+  mountHardware?: WorkView;
   mountAudit?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
@@ -777,6 +778,7 @@ async function workspace(context: Context): Promise<void> {
           canCompare: can("finance.compare"),
         }),
       );
+    if (can("hardware.read")) workTab("Devices", views?.mountHardware);
     if (can("device.revoke")) workTab("Tablets", views?.mountTablets);
     if (can("digest.read"))
       openLinked = workTab("Weekly report", views?.mountDigests);
