@@ -9,12 +9,14 @@ from app.identity.access import Access
 from app.sessions.routes import ERRORS, Caller, IdempotencyKey
 from app.sync import service
 from app.sync.contracts import (
+    DeviceList,
     DeviceRequest,
     DeviceResult,
     Quarantine,
     RevokeRequest,
     SyncRequest,
     SyncResult,
+    WorkingCopy,
 )
 
 EARLIER: dict[int | str, dict[str, Any]] = {
@@ -77,6 +79,26 @@ def sync_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
         done = service.sync(access, subject, binding, device_id, body)
         writer(request)
         return done
+
+    @router.get(
+        "/devices/{device_id}/copy",
+        operation_id="readWorkingCopy",
+        response_model=WorkingCopy,
+    )
+    def copy(request: Request, response: Response, device_id: UUID) -> WorkingCopy:
+        subject, binding = reader(request)
+        found = service.read_copy(access, subject, binding, device_id)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return found
+
+    @router.get("/devices", operation_id="listDevices", response_model=DeviceList)
+    def devices(request: Request, response: Response) -> DeviceList:
+        subject, binding = reader(request)
+        found = service.list_devices(access, subject, binding)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return found
 
     @router.get(
         "/sync/quarantine", operation_id="readQuarantine", response_model=Quarantine

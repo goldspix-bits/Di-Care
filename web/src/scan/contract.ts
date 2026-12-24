@@ -60,6 +60,15 @@ export function formatStockError(err: unknown): {
   if (isApiFailureLike(err)) {
     const detail: ApiError | null = err.detail ?? null;
     const code = detail?.code ?? null;
+    if (code === "not_on_tablet") {
+      return {
+        message:
+          "No connection, and this tablet does not know this code. It may be new, used up or on hold. Use another one, or paper.",
+        retryable: "never",
+        code,
+        hardStop: false,
+      };
+    }
     if (code === "wrong_patient") {
       return {
         message:

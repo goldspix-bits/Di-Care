@@ -13,7 +13,14 @@ from app.identity.scope import Scope
 from app.sessions.contracts import CommandReceipt
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused
-from app.sync.contracts import DeviceResult, EventResult, Quarantine, SyncResult
+from app.sync.contracts import (
+    DeviceList,
+    DeviceResult,
+    EventResult,
+    Quarantine,
+    SyncResult,
+    WorkingCopy,
+)
 from app.sync.routes import sync_router
 from app.sync.service import Changed
 
@@ -137,3 +144,21 @@ def test_the_care_team_sends_and_a_manager_administers() -> None:
         assert not roles.permits("capture", action)
     for role in ("manager", "billing", "release"):
         assert not roles.permits(role, "device.sync")
+
+
+def test_copies_and_devices_are_read_live() -> None:
+    copy = WorkingCopy(
+        taken_at=NOW, sessions=(), kits=(), serials=(), lots=(), complete=True
+    )
+    for path, name, found in (
+        (HERE + "/copy", "read_copy", copy),
+        ("/api/v1/devices", "list_devices", DeviceList(devices=(), more=False)),
+    ):
+        calls: list[str] = []
+        with patch(SERVICE + name, return_value=found):
+            answer = client(calls).get(path)
+        assert answer.status_code == 200
+        assert answer.headers["cache-control"] == "no-store"
+        assert calls == ["read"] * 2
+    with patch(SERVICE + "read_copy", side_effect=Refused(409, "device_revoked")):
+        assert client([]).get(HERE + "/copy").json()["code"] == "device_revoked"

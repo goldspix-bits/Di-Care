@@ -1,6 +1,6 @@
 """Wire contract for device replay, version 1."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,9 +9,9 @@ from pydantic import AwareDatetime, Field, model_validator
 from app.centre.readings.contracts import ReadingRequest
 from app.centre.writer.contracts import HoldRequest
 from app.sessions.contracts import CommandReceipt, Model, Reason
-from app.stock.issue.contracts import UseRequest
+from app.stock.issue.contracts import KitRecipe, LotView, SerialView, UseRequest
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 Status = Literal["accepted", "contested", "quarantined", "conflict", "retry"]
 
@@ -101,3 +101,48 @@ class Quarantine(Model):
     total: int
     waiting: int
     oldest_received_at: datetime | None
+
+
+class RunningSession(Model):
+    """A session that has started and has no dialyzer use yet."""
+
+    session_id: UUID
+    version: int
+    source_booking_id: str
+    service_date: date
+    patient_ref: str
+    patient_id: UUID
+    station_id: UUID | None
+
+
+class WorkingCopy(Model):
+    """What a device needs to scan while the server cannot be reached.
+
+    The server still decides about each use when it arrives. `complete` is false
+    if there was more than one copy may hold.
+    """
+
+    taken_at: datetime
+    sessions: tuple[RunningSession, ...]
+    kits: tuple[KitRecipe, ...]
+    serials: tuple[SerialView, ...]
+    lots: tuple[LotView, ...]
+    complete: bool
+
+
+class DeviceView(Model):
+    """`quarantined` counts its events that a person has to look at."""
+
+    device_id: UUID
+    enrolled_at: datetime
+    enrolled_by: UUID
+    revoked_at: datetime | None
+    last_received_at: datetime | None
+    quarantined: int
+
+
+class DeviceList(Model):
+    """Working devices first. `more` says that older ones are not shown."""
+
+    devices: tuple[DeviceView, ...]
+    more: bool

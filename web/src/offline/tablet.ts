@@ -1,4 +1,6 @@
+import type { WorkingCopy } from "../generated/client.ts";
 import type {
+  Copies,
   Device,
   Entry,
   EntryBody,
@@ -11,10 +13,15 @@ import type {
 const MOST = 50; // As the server allows in one request.
 const FIRST_WAIT = 10_000;
 const LONGEST_WAIT = 300_000;
+const COPY_EVERY = 300_000;
+const COPY_AGAIN = 15_000;
+// An older copy knows too little about what others have used.
+const COPY_LIVES = 12 * 3_600_000;
 
 export type TabletOptions = {
   shelf: Shelf;
   server: Server;
+  copies?: Copies;
   // The person who is signed in. Only this person's entries are shown and sent.
   me: string;
   changed: () => void;
@@ -30,6 +37,9 @@ const status = (error: unknown): number => {
   return typeof found === "number" ? found : 0;
 };
 
+export const same = (one: string, other: string): boolean =>
+  one.trim().toUpperCase() === other.trim().toUpperCase();
+
 /**
  * Entries that this tablet keeps until the server has settled them.
  *
@@ -37,7 +47,7 @@ const status = (error: unknown): number => {
  * that it is the same entry, even if that request arrived and its answer did not.
  */
 export function createTablet(options: TabletOptions) {
-  const { shelf, server, me, changed } = options;
+  const { shelf, server, copies, me, changed } = options;
   const now = options.now ?? Date.now;
   const createId = options.createId ?? (() => crypto.randomUUID());
   const alone =
@@ -56,13 +66,44 @@ export function createTablet(options: TabletOptions) {
   let next = 0;
   let sending: Promise<void> | null = null;
   let closed = false;
+  let copy: WorkingCopy | null = null;
+  let copyDue = 0;
+  let copying: Promise<void> | null = null;
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
     new TextEncoder().encode(`${device!.device_id}/${event_id}`);
 
+  async function seal(name: string, value: unknown) {
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const data = await subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: label(name) },
+      device!.key,
+      new TextEncoder().encode(JSON.stringify(value)),
+    );
+    return { iv, data };
+  }
+  async function loadCopy(): Promise<void> {
+    const sealed = device && copies ? await copies.copy() : null;
+    copy = null;
+    if (!sealed) return;
+    try {
+      const plain = await subtle.decrypt(
+        { name: "AES-GCM", iv: sealed.iv, additionalData: label("copy") },
+        device!.key,
+        sealed.data,
+      );
+      const found = JSON.parse(new TextDecoder().decode(plain)) as WorkingCopy;
+      if (now() - Date.parse(found.taken_at) < COPY_LIVES) copy = found;
+    } catch {
+      // Unreadable is as good as none.
+    }
+    if (!copy) await copies!.keepCopy(null);
+  }
+
   async function load(): Promise<void> {
     device = await shelf.device();
+    await loadCopy();
     const read: Seen[] = [];
     let lost = 0;
     for (const row of device ? await shelf.rows() : []) {
@@ -96,13 +137,7 @@ export function createTablet(options: TabletOptions) {
       saved_at: new Date(now()).toISOString(),
       body,
     };
-    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const data = await subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: label(event_id) },
-      device.key,
-      new TextEncoder().encode(JSON.stringify(entry)),
-    );
-    await shelf.add({ event_id, iv, data });
+    await shelf.add({ event_id, ...(await seal(event_id, entry)) });
     reached = false;
     failures = Math.max(failures, 1);
     next = Math.max(next, now() + FIRST_WAIT);
@@ -204,6 +239,45 @@ export function createTablet(options: TabletOptions) {
     return sending;
   }
 
+  /** Gets the copy for a scan. A stopped tablet has to forget the one it has. */
+  function refresh(hurry = false): Promise<void> {
+    if (copying) return copying;
+    if (!copies || !device?.enrolled || (!hurry && now() < copyDue))
+      return Promise.resolve();
+    copying = (async () => {
+      copyDue = now() + COPY_AGAIN;
+      try {
+        const found = await copies.fetch(device.device_id);
+        await copies.keepCopy(await seal("copy", found));
+        reached = true;
+        copyDue = now() + COPY_EVERY;
+      } catch (error) {
+        const code = status(error);
+        reached = code !== 0 && code < 500;
+        if ([403, 404, 409].includes(code)) await copies.keepCopy(null);
+      }
+    })().finally(async () => {
+      copying = null;
+      await load();
+    });
+    return copying;
+  }
+  // A dialyzer that waits here is taken, whatever the copy says.
+  const taken = (serial: string): boolean =>
+    entries.some(
+      ({ body, status: settled }) =>
+        settled === null &&
+        body.kind === "use" &&
+        same(body.request.serial, serial),
+    );
+  const waitsFor = (session_id: string): boolean =>
+    entries.some(
+      ({ body, status: settled }) =>
+        settled === null &&
+        body.kind === "use" &&
+        body.session_id === session_id,
+    );
+
   /** Makes the key and registers this tablet. A repeat sends the same request. */
   async function setUp(): Promise<void> {
     device = await shelf.begin(
@@ -237,13 +311,16 @@ export function createTablet(options: TabletOptions) {
       await shelf.remove(event_id);
       await load();
     },
-    waitsFor: (session_id: string): boolean =>
-      entries.some(
-        ({ body, status: settled }) =>
-          settled === null &&
-          body.kind === "use" &&
-          body.session_id === session_id,
-      ),
+    refresh,
+    waitsFor,
+    /** Null means that this tablet knows nothing at all. */
+    copy: (): WorkingCopy | null =>
+      copy && {
+        ...copy,
+        serials: copy.serials.map((serial) =>
+          taken(serial.serial) ? { ...serial, in_use: true } : serial,
+        ),
+      },
     view: (): TabletView => {
       const others = entries.filter(
         (entry) => entry.recorded_by !== me && entry.status === null,
@@ -257,6 +334,12 @@ export function createTablet(options: TabletOptions) {
         otherReadings: others.filter((e) => e.body.kind === "reading").length,
         unreadable,
         refused,
+        device_id: device?.device_id ?? null,
+        copied: copy?.taken_at ?? null,
+        complete: copy?.complete ?? true,
+        running:
+          copy?.sessions.filter(({ session_id }) => !waitsFor(session_id)) ??
+          [],
       };
     },
     close: (): void => {

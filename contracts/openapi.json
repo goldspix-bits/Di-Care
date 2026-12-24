@@ -1714,6 +1714,29 @@
         "title": "DeviceEvent",
         "type": "object"
       },
+      "DeviceList": {
+        "additionalProperties": false,
+        "description": "Working devices first. `more` says that older ones are not shown.",
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceView"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "devices",
+          "more"
+        ],
+        "title": "DeviceList",
+        "type": "object"
+      },
       "DeviceRequest": {
         "additionalProperties": false,
         "description": "`key_ref` says where the key is kept. Never send the key.",
@@ -1753,6 +1776,65 @@
           "device_id"
         ],
         "title": "DeviceResult",
+        "type": "object"
+      },
+      "DeviceView": {
+        "additionalProperties": false,
+        "description": "`quarantined` counts its events that a person has to look at.",
+        "properties": {
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "enrolled_at": {
+            "format": "date-time",
+            "title": "Enrolled At",
+            "type": "string"
+          },
+          "enrolled_by": {
+            "format": "uuid",
+            "title": "Enrolled By",
+            "type": "string"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "quarantined": {
+            "title": "Quarantined",
+            "type": "integer"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "required": [
+          "device_id",
+          "enrolled_at",
+          "enrolled_by",
+          "revoked_at",
+          "last_received_at",
+          "quarantined"
+        ],
+        "title": "DeviceView",
         "type": "object"
       },
       "Digest": {
@@ -5530,6 +5612,62 @@
         "title": "RunResult",
         "type": "object"
       },
+      "RunningSession": {
+        "additionalProperties": false,
+        "description": "A session that has started and has no dialyzer use yet.",
+        "properties": {
+          "patient_id": {
+            "format": "uuid",
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "patient_ref": {
+            "title": "Patient Ref",
+            "type": "string"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source_booking_id": {
+            "title": "Source Booking Id",
+            "type": "string"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Id"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "version",
+          "source_booking_id",
+          "service_date",
+          "patient_ref",
+          "patient_id",
+          "station_id"
+        ],
+        "title": "RunningSession",
+        "type": "object"
+      },
       "SendRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7190,6 +7328,59 @@
         "title": "Watermarks",
         "type": "object"
       },
+      "WorkingCopy": {
+        "additionalProperties": false,
+        "description": "What a device needs to scan while the server cannot be reached.\n\nThe server still decides about each use when it arrives. `complete` is false\nif there was more than one copy may hold.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "kits": {
+            "items": {
+              "$ref": "#/components/schemas/KitRecipe"
+            },
+            "title": "Kits",
+            "type": "array"
+          },
+          "lots": {
+            "items": {
+              "$ref": "#/components/schemas/LotView"
+            },
+            "title": "Lots",
+            "type": "array"
+          },
+          "serials": {
+            "items": {
+              "$ref": "#/components/schemas/SerialView"
+            },
+            "title": "Serials",
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/RunningSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "taken_at": {
+            "format": "date-time",
+            "title": "Taken At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taken_at",
+          "sessions",
+          "kits",
+          "serials",
+          "lots",
+          "complete"
+        ],
+        "title": "WorkingCopy",
+        "type": "object"
+      },
       "Workload": {
         "additionalProperties": false,
         "properties": {
@@ -7917,6 +8108,108 @@
         "summary": "Count",
         "tags": [
           "counts"
+        ]
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "operationId": "listDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Devices",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/copy": {
+      "get": {
+        "operationId": "readWorkingCopy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingCopy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Copy",
+        "tags": [
+          "sync"
         ]
       }
     },
@@ -12423,7 +12716,7 @@
     "sessions": "1.2.0",
     "stock": "1.0.0",
     "summaries": "1.1.0",
-    "sync": "1.0.0"
+    "sync": "1.1.0"
   },
   "x-planned-operations": []
 }

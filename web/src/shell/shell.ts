@@ -55,9 +55,19 @@ export type ShellViews = {
   mountCounts?: WorkView;
   mountFollowUps?: WorkView;
   mountDigests?: WorkView;
+  mountTablets?: WorkView;
   mountTablet?: (
     root: HTMLElement,
-    operations: Parameters<WorkView>[1] & { context: Context },
+    operations: Parameters<WorkView>[1] & {
+      context: Context;
+      openScan?: (session: {
+        session_id: string;
+        version: number;
+        service_date: string;
+        source_booking_id: string;
+        patient_ref: string;
+      }) => void;
+    },
   ) => Dispose;
 };
 let views: ShellViews | undefined;
@@ -301,11 +311,20 @@ async function workspace(context: Context): Promise<void> {
     strip.setAttribute("aria-label", "This tablet");
     main.append(strip, tabs, area);
     const tabletCsrf = csrf;
+    let scanFromTablet: ((session: SelectedSession) => void) | undefined;
     disposeTablet = views?.mountTablet?.(strip, {
       context,
       csrf: () => tabletCsrf,
       can: (action) => profile.actions[action] === true,
       me: profile.person_id ?? "",
+      openScan:
+        profile.actions["session.record_use"] === true
+          ? (session) =>
+              scanFromTablet?.({
+                ...session,
+                label: `${session.source_booking_id}, patient ${session.patient_ref}`,
+              })
+          : undefined,
     });
     if (
       views &&
@@ -390,6 +409,7 @@ async function workspace(context: Context): Promise<void> {
         };
         title.focus();
       };
+      scanFromTablet = openScan;
       tabs.append(button("Roster", () => openRoster()));
     }
     // Opens one view in place of the current one. Its token ends with it.
@@ -434,6 +454,7 @@ async function workspace(context: Context): Promise<void> {
           canCompare: can("finance.compare"),
         }),
       );
+    if (can("device.revoke")) workTab("Tablets", views?.mountTablets);
     if (can("digest.read"))
       openLinked = workTab("Weekly report", views?.mountDigests);
     if (linkedReport(location.hash)) openLinked?.();

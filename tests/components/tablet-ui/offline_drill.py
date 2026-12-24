@@ -149,16 +149,6 @@ class OfflineDrill:
             )  # fmt: skip
         engine.dispose()
 
-    def stop_tablets(self) -> dict[str, Any]:
-        """What a manager's revocation leaves."""
-        with self.admin.begin() as conn:
-            stopped = conn.exec_driver_sql(
-                """UPDATE sync_device SET revoked_at=now(), revoked_event_id=enrolled_event_id
-                   WHERE entity_id=%s""",
-                (ENTITY,),
-            )
-        return {"stopped": stopped.rowcount}
-
     def verify(self) -> dict[str, Any]:
         """Everything arrived once. Each tablet's event has one final answer."""
         a, _, x = self.owner

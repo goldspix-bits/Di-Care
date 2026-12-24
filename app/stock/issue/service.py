@@ -317,13 +317,13 @@ def read_use(
     return use
 
 
-def read_serial(
-    access: Access, subject: str, binding: Binding, serial: str
-) -> SerialView:
-    access.read(subject, binding, "stock.read")
-    with scoped_transaction(access.engine, binding.scope) as conn:
-        row = conn.execute(
-            text("""
+def load_serials(
+    conn: Connection, where: str, params: dict[str, object]
+) -> tuple[SerialView, ...]:
+    """`where` is fixed text of this application, never input."""
+    rows = conn.execute(
+        text(
+            """
                 SELECT s.id AS serial_id, s.serial, s.owner, s.state, s.version, s.max_uses,
                        h.uses, h.in_use, coalesce(s.patient_ref, h.patient) AS patient_id,
                        i.code AS item_code, l.lot_code, l.expiry
@@ -344,20 +344,34 @@ def read_serial(
                     WHERE (u.operator_id, u.site_id, u.entity_key, u.serial_id)
                           = (s.operator_id, s.site_id, s.entity_key, s.id)
                 ) h
-                WHERE s.normalized_serial = :serial"""),
-            {"serial": serial},
-        ).one_or_none()
-    if row is None:
-        raise Refused(404, "not_found")
-    return SerialView.model_validate(dict(row._mapping))
+                """
+            + where
+        ),
+        params,
+    ).all()
+    return tuple(SerialView.model_validate(dict(row._mapping)) for row in rows)
 
 
-def find_lots(access: Access, subject: str, binding: Binding, code: str) -> LotList:
-    """Two items may share a printed lot code, so the caller may have to choose."""
+def read_serial(
+    access: Access, subject: str, binding: Binding, serial: str
+) -> SerialView:
     access.read(subject, binding, "stock.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        rows = conn.execute(
-            text("""
+        found = load_serials(
+            conn, "WHERE s.normalized_serial = :serial", {"serial": serial}
+        )
+    if not found:
+        raise Refused(404, "not_found")
+    return found[0]
+
+
+def load_lots(
+    conn: Connection, where: str, params: dict[str, object]
+) -> tuple[LotView, ...]:
+    """`where` is fixed text of this application, never input."""
+    rows = conn.execute(
+        text(
+            """
                 SELECT l.id AS lot_id, l.lot_code, l.item_id, i.code AS item_code,
                        i.base_unit, l.expiry, EXISTS (
                            SELECT FROM public.serial_unit s
@@ -367,32 +381,44 @@ def find_lots(access: Access, subject: str, binding: Binding, code: str) -> LotL
                 FROM public.stock_lot l
                 JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
                      = (l.operator_id, l.site_id, l.entity_key, l.item_id)
-                WHERE l.lot_code = :code
-                ORDER BY i.code COLLATE "C", l.id LIMIT :limit"""),
-            {"code": code.strip(), "limit": MAX_LOTS},
-        ).all()
-    return LotList(lots=tuple(LotView.model_validate(dict(r._mapping)) for r in rows))
+                """
+            + where
+            + ' ORDER BY i.code COLLATE "C", l.id LIMIT :limit'
+        ),
+        params,
+    ).all()
+    return tuple(LotView.model_validate(dict(row._mapping)) for row in rows)
 
 
-def read_kits(access: Access, subject: str, binding: Binding) -> KitList:
+def find_lots(access: Access, subject: str, binding: Binding, code: str) -> LotList:
+    """Two items may share a printed lot code, so the caller may have to choose."""
     access.read(subject, binding, "stock.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        rows: list[Any] = list(
-            conn.execute(
-                text("""
-                    SELECT r.id, r.code, r.revision, c.line, c.item_id,
-                           i.code AS item_code, i.base_unit, c.qty
-                    FROM (SELECT DISTINCT ON (code) * FROM public.kit_recipe
-                          ORDER BY code, revision DESC) r
-                    JOIN public.recipe_component c
-                      ON (c.operator_id, c.site_id, c.entity_key, c.recipe_id)
-                         = (r.operator_id, r.site_id, r.entity_key, r.id)
-                    JOIN public.stock_item i
-                      ON (i.operator_id, i.site_id, i.entity_key, i.id)
-                         = (c.operator_id, c.site_id, c.entity_key, c.item_id)
-                    ORDER BY r.code COLLATE "C", c.line""")
-            )
+        lots = load_lots(
+            conn,
+            "WHERE l.lot_code = :code",
+            {"code": code.strip(), "limit": MAX_LOTS},
         )
+    return LotList(lots=lots)
+
+
+def load_kits(conn: Connection) -> KitList:
+    rows: list[Any] = list(
+        conn.execute(
+            text("""
+                SELECT r.id, r.code, r.revision, c.line, c.item_id,
+                       i.code AS item_code, i.base_unit, c.qty
+                FROM (SELECT DISTINCT ON (code) * FROM public.kit_recipe
+                      ORDER BY code, revision DESC) r
+                JOIN public.recipe_component c
+                  ON (c.operator_id, c.site_id, c.entity_key, c.recipe_id)
+                     = (r.operator_id, r.site_id, r.entity_key, r.id)
+                JOIN public.stock_item i
+                  ON (i.operator_id, i.site_id, i.entity_key, i.id)
+                     = (c.operator_id, c.site_id, c.entity_key, c.item_id)
+                ORDER BY r.code COLLATE "C", c.line""")
+        )
+    )
     recipes = {row.id: row for row in rows}
     return KitList(
         kits=tuple(
@@ -415,3 +441,9 @@ def read_kits(access: Access, subject: str, binding: Binding) -> KitList:
             for recipe in recipes.values()
         )
     )
+
+
+def read_kits(access: Access, subject: str, binding: Binding) -> KitList:
+    access.read(subject, binding, "stock.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        return load_kits(conn)

@@ -87,7 +87,7 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/digest/")
                 self.reply(200, json.dumps(getattr(weekly, step)()))
                 return
-            if self.path in ("/offline/prepare", "/offline/stop_tablets", "/offline/verify"):
+            if self.path in ("/offline/prepare", "/offline/verify"):
                 step = self.path.removeprefix("/offline/")
                 self.reply(200, json.dumps(getattr(tablets, step)()))
                 return
@@ -286,6 +286,8 @@ def main() -> None:
                     "report-tablet.png",
                     "report-desktop.png",
                     "shift-offline.png",
+                    "shift-outage.png",
+                    "tablets.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:

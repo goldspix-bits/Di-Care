@@ -6,7 +6,13 @@ import {
   readUse,
   recordUse,
 } from "../generated/client.js";
-import { sendOrSave, waitsFor, watchTablet } from "../offline/offline.js";
+import {
+  readOrCopy,
+  sendOrSave,
+  waitsFor,
+  watchTablet,
+} from "../offline/offline.js";
+import { same } from "../offline/tablet.js";
 import { mountScan } from "./scan.js";
 
 type ShellOperation = (...args: never[]) => Promise<unknown>;
@@ -29,10 +35,27 @@ export function mountScanFromShell(
   const unmount = mountScan(root, {
     sessionId: operations.sessionId ?? "",
     sessionVersion: operations.sessionVersion ?? 1,
-    readKits: () => readKits({ signal: controller.signal }),
+    readKits: () =>
+      readOrCopy(
+        (signal) => readKits({ signal }),
+        ({ kits }) => ({ kits }),
+        controller.signal,
+      ),
     readSerial: ({ serial }) =>
-      readSerial({ serial, signal: controller.signal }),
-    findLots: ({ code }) => findLots({ code, signal: controller.signal }),
+      readOrCopy(
+        (signal) => readSerial({ serial, signal }),
+        ({ serials }) => serials.find((one) => same(one.serial, serial)),
+        controller.signal,
+      ),
+    findLots: ({ code }) =>
+      readOrCopy(
+        (signal) => findLots({ code, signal }),
+        (copy) => {
+          const lots = copy.lots.filter((lot) => lot.lot_code === code.trim());
+          return lots.length ? { lots } : undefined;
+        },
+        controller.signal,
+      ),
     recordUse: ({ session_id, key, version, body }) => {
       const csrf = getCsrf();
       return sendOrSave(
