@@ -575,6 +575,9 @@ async function workspace(context: Context): Promise<void> {
     if (token !== generation) return;
     const workToken = clear();
     keepNames(names);
+    const who =
+      profile.name ??
+      names?.people.find((one) => one.person_id === profile.person_id)?.name;
     working = true;
     stillHere();
     const named = nameOf(context);
@@ -594,7 +597,7 @@ async function workspace(context: Context): Promise<void> {
     main.append(
       element(
         "p",
-        `${profile.name ? `${profile.name} · ` : ""}Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
+        `${who ? `${who} · ` : ""}Account ID: ${profile.account_id} · Session expires: ${new Date(profile.expires_at * 1000).toLocaleString()}`,
       ),
     );
     const area = element("section", "");

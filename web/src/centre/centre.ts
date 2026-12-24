@@ -1,6 +1,6 @@
 import { savedHere } from "../offline/offline.js";
 import { localDate } from "../roster/roster.js";
-import { assets } from "../shell/names.js";
+import { assets, named } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
 import { GAPS, READINESS, REFUSALS, REVIEWS } from "./contract.js";
@@ -107,7 +107,20 @@ export function mountCentre(
             },
           ),
         );
-      next = { at, stations, loops, faults, shift, shiftName: name };
+      // Bay 2 comes before bay 10.
+      const inOrder = [...stations].sort((a, b) =>
+        named(a.station_id).localeCompare(named(b.station_id), undefined, {
+          numeric: true,
+        }),
+      );
+      next = {
+        at,
+        stations: inOrder,
+        loops,
+        faults,
+        shift,
+        shiftName: name,
+      };
     } catch (error) {
       failed = refusal(error, REFUSALS) ?? "No connection to the server.";
     }

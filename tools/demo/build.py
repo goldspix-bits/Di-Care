@@ -246,12 +246,12 @@ def _places(admin: Engine) -> None:
                 (*place, loop),
             )
             for asset, kind, name in (
-                (loop, "loop", "Water loop A"),
-                (made(f"tds/{code}"), "meter", "Water quality, loop A"),
+                (loop, "loop", "RO-A"),
+                (made(f"tds/{code}"), "meter", "Water quality, RO-A"),
                 (made(f"power/{code}"), "meter", "Electricity meter"),
                 (made(f"power-meter/{code}"), "machine", "Main switchboard"),
                 *(
-                    (made(f"station/{code}/{n}"), "station", f"Station {n + 1}")
+                    (made(f"station/{code}/{n}"), "station", f"Bay {n + 1}")
                     for n in range(STATIONS)
                 ),
             ):

@@ -1002,6 +1002,32 @@ admin.dispose()
 print("Verified scoped roster previews, start guard, command receipts, session outcomes, serial uses, counts, billing comparisons, weekly metrics and migration rollback on PostgreSQL.")
 """
         compose("exec", "-T", "api", "python", "-", input_text=roster_runner)
+        # The five made-up centres, on a database of their own.
+        demo_checks = (ROOT / "tests/components/demo/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
+        demo_runner = f"""
+import os, secrets, sys
+sys.path.insert(0, "/srv/di-care")
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+source = make_url(os.environ["DATABASE_URL"])
+assert source.host == "postgres" and source.database == "di_care"
+password = secrets.token_hex(24)
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE demo_centres")
+    conn.exec_driver_sql(f"CREATE ROLE demo_app LOGIN PASSWORD '{{password}}'")
+url = source.set(database="demo_centres")
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+from alembic import command
+from alembic.config import Config
+command.upgrade(Config("alembic.ini"), "head")
+checks = {{"__name__": "demo_check"}}
+exec(compile({demo_checks!r}, "demo_postgres.py", "exec"), checks)
+runtime = create_engine(url.set(username="demo_app", password=password), pool_size=8)
+checks["verify"](create_engine(url), runtime, "demo_app")
+"""
+        compose("exec", "-T", "api", "python", "-", input_text=demo_runner)
         # Restore the finished journey elsewhere and compare every business row.
         compose(
             "exec",
