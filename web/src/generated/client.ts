@@ -398,6 +398,18 @@ export type EventResult = {
   status: "accepted" | "contested" | "quarantined" | "conflict" | "retry";
   reason: string | null;
 };
+export type EvidenceFile = {
+  evidence_id: string;
+  media_type: "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+  size: number;
+  uploaded_by: string;
+  uploaded_at: string;
+  seen_before: string | null;
+};
+export type EvidenceResult = {
+  receipt: CommandReceipt;
+  evidence: EvidenceFile;
+};
 export type Expense = {
   expense_id: string;
   revision: number;
@@ -428,10 +440,31 @@ export type ExpenseDecisionRequest = {
   reason: string;
   proof_id: string;
 };
+export type ExpenseDetail = {
+  expense_id: string;
+  supplier: string;
+  billed_on: string;
+  asset_ref: string | null;
+  evidence_id: string | null;
+  evidence_type:
+    | "image/jpeg"
+    | "image/png"
+    | "image/webp"
+    | "application/pdf"
+    | null;
+  similar: Array<string>;
+};
+export type ExpenseDetails = { details: Array<ExpenseDetail> };
 export type ExpenseExport = {
   line_id: string;
   status: "pending" | "delayed" | "accepted" | "rejected" | "reversed";
   receiver_ref: string | null;
+};
+export type ExpenseFacts = {
+  supplier: string;
+  billed_on: string;
+  asset_ref?: string | null;
+  evidence_id?: string | null;
 };
 export type ExpenseList = { expenses: Array<Expense> };
 export type ExpenseRequest = {
@@ -441,6 +474,7 @@ export type ExpenseRequest = {
   amount_minor: number;
   currency: string;
   evidence_ref: string;
+  facts?: ExpenseFacts | null;
 };
 export type ExpenseResult = { receipt: CommandReceipt; expense: Expense };
 export type ExpenseReversalRequest = {
@@ -2078,6 +2112,36 @@ export function reviewPaperEntry(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function keepEvidence(input: {
+  occurred_at: string;
+  key: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<EvidenceResult> {
+  return apiPost<EvidenceResult>(
+    `/api/v1/evidence` + queryString({ occurred_at: input.occurred_at }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readEvidence(input: {
+  evidence_id: string;
+  signal?: AbortSignal;
+}): Promise<Blob> {
+  return apiBlob(
+    `/api/v1/evidence/${encodeURIComponent(input.evidence_id)}`,
+    input.signal,
+  );
+}
+export function listExpenseDetails(input: {
+  signal?: AbortSignal;
+}): Promise<ExpenseDetails> {
+  return apiGet<ExpenseDetails>(`/api/v1/expense-details`, input.signal);
+}
 export function listExpenses(input: {
   signal?: AbortSignal;
 }): Promise<ExpenseList> {
@@ -3393,7 +3457,7 @@ async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
 export async function apiPost<T>(
   path: string,
   csrf: string,
-  body?: string,
+  body?: BodyInit,
   contentType = "application/json",
   signal?: AbortSignal,
   headers: Record<string, string> = {},

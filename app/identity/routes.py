@@ -27,6 +27,7 @@ from app.events import reads
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
 from app.finance.rates.routes import rate_router
+from app.finance.receipts.routes import receipt_router
 from app.followup.routes import followup_router
 from app.hardware.routes import hardware_router
 from app.identity.access import (
@@ -307,6 +308,7 @@ def create_identity_app(
     app.include_router(comparison_router(access, reader, writer, settings.billing))
     app.include_router(expense_router(access, reader, writer, settings.expenses))
     app.include_router(rate_router(access, reader, writer, settings.billing))
+    app.include_router(receipt_router(access, reader, writer))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> JSONResponse:

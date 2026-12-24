@@ -93,6 +93,30 @@ class PatientKeys(BaseModel):
             raise PatientKeyError("This patient reference does not open") from None
         return opened.decode()
 
+    def seal_file(self, operator: UUID, file: UUID, content: bytes) -> bytes:
+        own = self.operators.get(operator)
+        if own is None:
+            return content
+        nonce = secrets.token_bytes(12)
+        sealed = AESGCM(b64decode(own.keys[own.current])).encrypt(
+            nonce, content, f"{operator}:file:{file}".encode()
+        )
+        return f"{SEALED}{own.current}:".encode() + nonce + sealed
+
+    def open_file(self, operator: UUID, file: UUID, stored: bytes) -> bytes:
+        if not stored.startswith(SEALED.encode()):
+            return stored
+        name, _, raw = stored.removeprefix(SEALED.encode()).partition(b":")
+        own = self.operators.get(operator)
+        if own is None or name.decode() not in own.keys:
+            raise PatientKeyError("No key for this file")
+        try:
+            return AESGCM(b64decode(own.keys[name.decode()])).decrypt(
+                raw[:12], raw[12:], f"{operator}:file:{file}".encode()
+            )
+        except InvalidTag:
+            raise PatientKeyError("This file does not open") from None
+
     def is_current(self, operator: UUID, stored: str) -> bool:
         own = self.operators.get(operator)
         return own is None or stored.startswith(f"{SEALED}{own.current}:")

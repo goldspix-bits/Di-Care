@@ -71,6 +71,8 @@ for table in (
     "adjustment",
     "adjustment_decision",
     "movement_link",
+    "evidence_file",
+    "expense_detail",
     "rate_change",
     "rate_decision",
     "expense",

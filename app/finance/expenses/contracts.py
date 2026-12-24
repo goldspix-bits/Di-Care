@@ -1,6 +1,6 @@
 """Wire contract for expenses, version 1."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -17,6 +17,15 @@ Reference = Annotated[
 ]
 
 
+class ExpenseFacts(Model):
+    """What stands on the bill. `evidence_id` is its photo or file, sent before."""
+
+    supplier: Annotated[str, Field(pattern=r"^\S(.{0,118}\S)?$", max_length=120)]
+    billed_on: date
+    asset_ref: Reference | None = None
+    evidence_id: UUID | None = None
+
+
 class ExpenseRequest(Model):
     """One bill. The amount is in the smallest unit, such as paise."""
 
@@ -26,6 +35,7 @@ class ExpenseRequest(Model):
     amount_minor: Annotated[int, Field(gt=0, le=10**15, strict=True)]
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
     evidence_ref: Reference
+    facts: ExpenseFacts | None = None
 
 
 class ExpenseReversalRequest(Model):

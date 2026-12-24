@@ -14,6 +14,7 @@ from app.finance.expenses.contracts import (
     ExpenseDecision,
     ExpenseDecisionRequest,
     ExpenseExport,
+    ExpenseFacts,
     ExpenseList,
     ExpenseRequest,
     ExpenseResult,
@@ -169,6 +170,33 @@ def _insert(conn: Connection, binding: Binding, key: UUID, **values: Any) -> Non
     conn.execute(_REQUEST, given | values)
 
 
+def _keep_facts(
+    conn: Connection, binding: Binding, key: UUID, facts: ExpenseFacts
+) -> None:
+    scope = binding.scope
+    if facts.billed_on > conn.execute(text("SELECT current_date + 1")).scalar_one():
+        raise Refused(422, "billed_in_future", ("billed_on",))
+    if facts.evidence_id and not conn.scalar(
+        text("SELECT true FROM public.evidence_file WHERE id = :id"),
+        {"id": facts.evidence_id},
+    ):
+        raise Refused(422, "unknown_evidence", ("evidence_id",))
+    conn.execute(
+        text("""INSERT INTO public.expense_detail (operator_id, site_id, entity_id,
+                    expense_id, supplier, billed_on, asset_ref, evidence_id, actor_id)
+                VALUES (:operator, :site, :entity, :event, :supplier, :billed_on,
+                    :asset_ref, :evidence_id, :actor)"""),
+        dict(
+            operator=scope.operator_id,
+            site=scope.site_id,
+            entity=scope.entity_id,
+            actor=scope.principal_id,
+            event=key,
+            **facts.model_dump(),
+        ),
+    )
+
+
 def request_expense(
     access: Access,
     subject: str,
@@ -198,6 +226,8 @@ def request_expense(
             currency=request.currency,
             evidence=request.evidence_ref,
         )
+        if request.facts:
+            _keep_facts(conn, binding, key, request.facts)
 
     return _change(
         access,
@@ -207,7 +237,8 @@ def request_expense(
         None,
         "finance.expense_requested",
         request.requested_at,
-        request.model_dump(mode="json"),
+        # Without facts as before, so that a retry from an older page stays the same.
+        request.model_dump(mode="json", exclude=None if request.facts else {"facts"}),
         write,
     )
 
