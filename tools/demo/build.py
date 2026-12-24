@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -54,9 +54,8 @@ from app.followup.service import open_incident
 from app.hardware.contracts import HardwareFault, HardwareRequest
 from app.hardware.service import change as change_hardware
 from app.identity.access import Access, Binding, FixedRoles
-from app.identity.proof import issue_proof
+from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
-from app.identity.sessions import Evidence
 from app.people.contracts import AccessRequest
 from app.people.service import request_access
 from app.places.contracts import NewSite, PlaceRequest
@@ -82,7 +81,7 @@ from app.stock.counts.service import read_cases, record_count
 from app.stock.decisions.contracts import AdjustmentRequest
 from app.stock.decisions.service import request_adjustment
 from app.stock.issue.contracts import Kit, KitComponent, UseRequest
-from app.stock.issue.ports import LedgerPort
+from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.service import record_use
 from app.stock.reuse.contracts import (
     ReleaseTest,
@@ -107,6 +106,7 @@ SHIFTS = ("AM", "PM")
 MAX_USES = 4
 HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 PAYERS = ("SCHEME-A", "SELF")
+OWNERSHIPS: tuple[Literal["FIRST", "REPEAT", "BYO"], ...] = ("FIRST", "REPEAT", "BYO")
 PRICES = {"FIRST": 250_000, "REPEAT": 180_000, "BYO": 150_000}
 POLICY = VariancePolicy(value_threshold_minor=100_000, currency="INR")
 BILLS = ExpensePolicy(limit_minor=500_000, currency="INR")
@@ -117,7 +117,7 @@ TERMS = tuple(
         invoice_due_days=7,
     )
     for payer in PAYERS
-    for ownership in ("FIRST", "REPEAT", "BYO")
+    for ownership in OWNERSHIPS
 )  # fmt: skip
 ITEMS = {"DIALYZER": 45_000, "TUBING": 18_000, "SALINE": 4_000}
 # Not moved. These say how things are now, or who may work.
@@ -245,11 +245,12 @@ def _places(admin: Engine) -> None:
             )
             looks = made(f"look/{code}")
             run(
-                """INSERT INTO observation (operator_id,id,site_id,entity_id,actor_id,
-                       assignment_id,event_type,occurred_at,payload)
-                   VALUES (%s,%s,%s,%s,%s,%s,'place.settings_changed',now(),'{}')""",
-                (OPERATOR, looks, centre.id, centre.entity, BY_LOGIN["admin"].id,
-                 made(f"grant/{code}/admin")),
+                """INSERT INTO observation (operator_id,event_id,site_id,entity_id,actor_id,
+                       event_type,schema_version,correlation_id,occurred_at,
+                       business_date,site_timezone,payload)
+                   VALUES (%s,%s,%s,%s,%s,'place.settings_changed',1,%s,now(),
+                       current_date,'Asia/Kolkata','{}')""",
+                (OPERATOR, looks, centre.id, centre.entity, BY_LOGIN["admin"].id, looks),
             )  # fmt: skip
             run(
                 """INSERT INTO place_setting (operator_id,site_id,entity_id,revision,
@@ -309,7 +310,7 @@ def _reuse(work: Work) -> None:
             evidence_ref="IFU-DEMO", reason="maker_permits",
         ),
     )  # fmt: skip
-    policy_id = asked.result.receipt.event_id
+    policy_id = asked[0].receipt.event_id
     access, subject, binding = work["medical"]
     with scoped_transaction(access.engine, binding.scope) as conn:
         proof = issue_proof(
@@ -332,7 +333,7 @@ def _label(work: Work, week: int) -> str:
     serial = f"SYN-{work.centre.code[-1]}-{work.labels:04d}"
     work.store.issue_label(
         work.bindings["warehouse"].scope, uuid4(), serial, "OPERATOR",
-        MAX_USES if work.centre.reuse else 1, "CHAIRSIDE", _lot(work, week, "DIALYZER"),
+        MAX_USES if work.centre.reuse else 1, "WAREHOUSE", _lot(work, week, "DIALYZER"),
         work.id(f"receipt/DIALYZER/{week}"),
     )  # fmt: skip
     return serial
@@ -401,7 +402,7 @@ def _treat(work: Work, week: int, view: Any, n: int, finish: bool = True) -> Non
         return
     finish_session(
         *nurse, uuid4(), view.session_id, version,
-        FinishRequest(occurred_at=now(), outcome="completed"), LedgerPort(),
+        FinishRequest(occurred_at=now(), outcome="completed"), LedgerStock(),
     )  # fmt: skip
     if serial and work.centre.reuse and work.using[view.patient_ref][1] < MAX_USES:
         record_test(
@@ -416,7 +417,7 @@ def _miss(work: Work, view: Any) -> None:
     record_undelivered(
         *work["nurse"], uuid4(), view.booking_id, 1,
         UndeliveredRequest(occurred_at=now(), outcome="missed", reason="did_not_come"),
-        LedgerPort(),
+        LedgerStock(),
     )  # fmt: skip
 
 
@@ -459,13 +460,14 @@ def _past_day(work: Work, week: int, day: date) -> None:
         _supplies(work, week, day)
         if week == 0:
             _reuse(work)
+    # Nobody starts before the water was read.
+    _read(work, str(work.random.randint(18, 34)), 1000 + (day.toordinal() % 1000) * 7)
     _roster(work, day)
     for n, view in enumerate(read_roster(*work["nurse"], day).sessions):
         if chance(work, work.centre.missed):
             _miss(work, view)
         else:
             _treat(work, week, view, n)
-    _read(work, str(work.random.randint(18, 34)), 1000 + (day.toordinal() % 1000) * 7)
     if day.weekday() == 5:
         _count(work, week)
 
@@ -537,6 +539,7 @@ def _today(work: Work, day: date) -> None:
     """An open day: some sessions are over, some run, and some are still to come."""
     week = WEEKS
     code, nurse, manager = work.centre.code, work["nurse"], work["manager"]
+    _read(work, "24", 8900)
     _roster(work, day)
     sessions = read_roster(*nurse, day).sessions
     first = [view for view in sessions if view.shift_code == SHIFTS[0]]
@@ -569,7 +572,8 @@ def _today(work: Work, day: date) -> None:
         ),
     )  # fmt: skip
     # At one centre the water is over its limit, which stops the loop.
-    _read(work, "62" if code == "DEMO-4" else "24", 9000)
+    if code == "DEMO-4":
+        _read(work, "62", 8990)
 
 
 def _extras(works: dict[str, Work], day: date) -> None:
@@ -604,7 +608,7 @@ def _extras(works: dict[str, Work], day: date) -> None:
     )  # fmt: skip
     # A bill with its photo waits for a second person.
     kept = keep_file(*first["billing"], uuid4(), now(), dot())
-    evidence = kept[0].evidence_id if isinstance(kept, tuple) else kept.evidence_id
+    evidence = kept.result.evidence.evidence_id
     request_expense(
         *first["billing"], uuid4(),
         ExpenseRequest(
@@ -676,7 +680,7 @@ def _move(admin: Engine, first: int, since: datetime, days: int) -> None:
         run = conn.exec_driver_sql
         run("SET LOCAL session_replication_role = replica")
         run("SET LOCAL row_security = off")
-        found = run(
+        found: Any = run(
             """SELECT c.table_name, array_agg(c.column_name::text)
                FROM information_schema.columns c
                JOIN information_schema.tables t USING (table_schema, table_name)
@@ -692,12 +696,18 @@ def _move(admin: Engine, first: int, since: datetime, days: int) -> None:
                 f" THEN {c} - %(back)s ELSE {c} END"
                 for c in columns
             )
+            if table == "observation":
+                # The date on site follows from the moment.
+                sets += (
+                    ", business_date = CASE WHEN occurred_at >= %(since)s"
+                    " THEN business_date - %(days)s ELSE business_date END"
+                )
             run(
                 f"UPDATE public.{table} SET {sets}"
                 " WHERE xmin::text::bigint >= %(first)s AND ("
                 + " OR ".join(f"{c} >= %(since)s" for c in columns)
                 + ")",
-                dict(since=since, back=timedelta(days=days), first=first),
+                dict(since=since, back=timedelta(days=days), days=days, first=first),
             )
 
 
@@ -709,6 +719,8 @@ def build(
             raise RuntimeError("Only an empty database can become the demonstration")
         grants = Path("db/grants/application.sql").read_text(encoding="utf-8")
         conn.exec_driver_sql(grants.replace("{role}", role))
+        # No screen makes a kit yet. This right ends with the preparation.
+        conn.exec_driver_sql(f"GRANT INSERT ON kit_recipe, recipe_component TO {role}")
     _places(admin)
     access = Access(runtime, ISSUER, (), FixedRoles(), from_database=True)
     store = Catalogue(runtime)
@@ -745,7 +757,7 @@ def build(
         for day in days:
             week = (day - start).days // 7
             if day.weekday() < 6:
-                in_the_past(day, lambda work, w=week, d=day: _past_day(work, w, d))  # type: ignore[misc]
+                in_the_past(day, lambda work, w=week, d=day: _past_day(work, w, d))
             if day.weekday() == 6:
                 say(f"Week of {day - timedelta(days=6)} is ready.")
         if today.weekday() == 0:
@@ -754,4 +766,8 @@ def build(
         everywhere(lambda work: _reports(work, monday))
         everywhere(lambda work: _today(work, today))
     _extras(works, today)
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            f"REVOKE INSERT ON kit_recipe, recipe_component FROM {role}"
+        )
     say("Five made-up centres are ready.")

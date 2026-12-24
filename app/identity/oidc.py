@@ -58,9 +58,9 @@ class Settings(BaseModel):
     def check_deployment(self) -> "Settings":
         origin, issuer = urlsplit(self.origin), urlsplit(self.issuer)
         if self.local_demo:
-            if (self.origin, self.issuer) != (
-                "http://127.0.0.1:8765",
+            if self.origin != "http://127.0.0.1:8765" or self.issuer not in (
                 "http://oidc:8080/realms/di-care-demo",
+                "http://127.0.0.1:8080/realms/di-care-demo",
             ):
                 raise ValueError(
                     "Demo configuration is restricted to the local test stack"

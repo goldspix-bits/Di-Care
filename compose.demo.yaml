@@ -1,0 +1,61 @@
+# Five made-up centres on this computer. See tools/demo/README.md.
+# Every credential is a fixture. Nothing here is for real work.
+name: di-care-demo
+
+services:
+  postgres:
+    extends:
+      file: compose.yaml
+      service: postgres
+    environment:
+      POSTGRES_DB: di_care_demo
+
+  oidc:
+    extends:
+      file: compose.yaml
+      service: oidc
+    # The sign-in service, the application and the page share one address, so that
+    # a browser on this computer and the application see the same names.
+    ports: !override
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8765:8765"
+    volumes: !override
+      - ./tools/demo/realm.json:/opt/keycloak/data/import/di-care-demo-realm.json:ro
+
+  demo:
+    build: .
+    command: ["python", "-m", "tools.demo", "serve"]
+    network_mode: service:oidc
+    environment:
+      DATABASE_URL: postgresql+psycopg://demo:demo@postgres:5432/di_care_demo
+    depends_on:
+      postgres:
+        condition: service_healthy
+      oidc:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/health', timeout=3)
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 15m
+      start_interval: 5s
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    network_mode: service:oidc
+    environment:
+      API_UPSTREAM: http://127.0.0.1:8766
+      DI_CARE_SYNTHETIC: "1"
+    depends_on:
+      demo:
+        condition: service_healthy
+
+volumes:
+  postgres:

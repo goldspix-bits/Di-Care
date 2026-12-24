@@ -9,6 +9,8 @@
 !tools/
 !tools/seed/
 !tools/seed/**
+!tools/demo/
+!tools/demo/**
 !tools/ci/
 !tools/ci/web-test.mjs
 !web/

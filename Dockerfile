@@ -9,6 +9,7 @@ COPY app app
 COPY db db
 COPY alembic.ini ./
 COPY tools/seed tools/seed
+COPY tools/demo tools/demo
 
 ENV PATH="/srv/di-care/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
