@@ -16,4 +16,4 @@ Every GET of scoped data over HTTP leaves one row in `public.read_audit`: who, w
 
 A denied read by a person with a present assignment leaves a row too. Somebody without a session, or whose assignment has ended, cannot sign one, and sees nothing either. The list of one's own sites, the profile and the name of the chosen site are not recorded.
 
-Apply migration 0025 before this version of the application starts, and give the runtime login INSERT on `public.read_audit`. It must not get SELECT. A person who reviews access needs a separate login. The downgrade is refused once a row exists. The table grows with every read, so plan how long you keep it.
+Apply migration 0025 before this version of the application starts, and give the runtime login INSERT on `public.read_audit`. It must not get SELECT. An auditor looks at the rows through the [audit search](../audit/README.md). The downgrade is refused once a row exists. The table grows with every read, so plan how long you keep it.

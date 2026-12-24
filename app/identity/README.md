@@ -35,6 +35,10 @@ Expenses need an optional `expenses` object with `limit_minor` and `currency`. W
 
 Give billing staff the `billing` role. It can import invoice observations, enter expenses and read amounts, and it has no chairside, roster or stock action. The `capture` role cannot read amounts from billing. The `manager` role can run and read weekly metrics, read variance cases and download the centre summary. It cannot record care, count stock or read billing.
 
+Give an auditor the `auditor` role. It searches the audit and does nothing else. See `app/audit/README.md`.
+
+Give warehouse staff, or whoever receives goods at a site, the `warehouse` role. It can add items, enter deliveries and label units, and it has no chairside, count or approval action. Its assignment needs the relation `warehouse` and no delegation, because the database refuses other labels. Publish the relationship model again before you sync these assignments. See `app/stock/receiving/README.md`.
+
 Set `IDENTITY_DATABASE_URL` to a dedicated `postgresql+psycopg` login with SELECT on public.site and public.principal and EXECUTE on public.scope_active(). Use a non-owner without superuser, role membership in the owner, or row-security bypass. Never reuse the migration account. The separately configured readiness probe does not supply this login.
 
 Provision the principal's exact issuer and subject, site, optional entity and expiring assignment before enabling a binding. One subject can have one binding per operator, site and entity combination. A null entity selects site-only data. Grant `capture` only to an approved matching assignment. The trusted file supplies the role and the database checks current assignment validity. Without the relationship service described below, nothing else confirms the role. Revoke old assignments before changing roles, provision new assignments and bindings, then restart. Restarting discards all outstanding logins and sessions. Keep `local_demo` disabled outside the isolated test harness.

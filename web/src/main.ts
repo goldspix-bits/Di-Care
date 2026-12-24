@@ -1,9 +1,11 @@
+import { mountAuditFromShell } from "./audit/shell-adapter.js";
 import { mountBillingFromShell } from "./billing/shell-adapter.js";
 import { mountCentreFromShell } from "./centre/shell-adapter.js";
 import { mountCountsFromShell } from "./counts/shell-adapter.js";
 import { mountDigestsFromShell } from "./digest/shell-adapter.js";
 import { mountFollowUpsFromShell } from "./followup/shell-adapter.js";
 import { mountTabletFromShell } from "./offline/shell-adapter.js";
+import { mountReceivingFromShell } from "./receiving/shell-adapter.js";
 import { mountRosterFromShell } from "./roster/shell-adapter.js";
 import { mountScanFromShell } from "./scan/shell-adapter.js";
 import { mountTabletsFromShell } from "./tablets/shell-adapter.js";
@@ -15,6 +17,8 @@ registerShellViews({
   mountBilling: mountBillingFromShell,
   mountCentre: mountCentreFromShell,
   mountCounts: mountCountsFromShell,
+  mountReceiving: mountReceivingFromShell,
+  mountAudit: mountAuditFromShell,
   mountFollowUps: mountFollowUpsFromShell,
   mountDigests: mountDigestsFromShell,
   mountTablet: mountTabletFromShell,
