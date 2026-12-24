@@ -351,7 +351,7 @@ def read_rollup(
     return pool(week_start, [found[key] for key in sorted(found)])
 
 
-def to_pdf(digest: Digest) -> bytes:
+def to_pdf(digest: Digest, synthetic: bool = False) -> bytes:
     site = digest.content.summary.site_code
     title = f"Monday digest {site}, week of {digest.week_start}"
-    return render(title, describe_digest(digest))
+    return render(title, describe_digest(digest), synthetic)

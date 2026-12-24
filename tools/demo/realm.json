@@ -1,0 +1,397 @@
+{
+  "realm": "di-care-demo",
+  "enabled": true,
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "di-care-local",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8765/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "cc032b10-6814-5988-9a1b-f23b845116c8",
+      "username": "nurse",
+      "firstName": "Nurse",
+      "lastName": "Demo",
+      "email": "nurse@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-nurse",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-nurse\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "f86961e4-9dc8-5073-a543-72d99bc2c8f6",
+      "username": "technician",
+      "firstName": "Technician",
+      "lastName": "Demo",
+      "email": "technician@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-technician",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-technician\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "72ecca01-b012-5571-a124-cfb08c865b42",
+      "username": "manager",
+      "firstName": "Manager",
+      "lastName": "Demo",
+      "email": "manager@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-manager",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-manager\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "98f0c0f2-f871-58c0-bb6c-944830ceacc2",
+      "username": "warehouse",
+      "firstName": "Warehouse",
+      "lastName": "Demo",
+      "email": "warehouse@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-warehouse",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-warehouse\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "186b1146-7914-51d2-9c6e-e456a552274d",
+      "username": "checker",
+      "firstName": "Checker",
+      "lastName": "Demo",
+      "email": "checker@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-checker",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-checker\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "0ce7568d-2ea8-54ab-9660-8dd320e445a2",
+      "username": "billing",
+      "firstName": "Billing",
+      "lastName": "Demo",
+      "email": "billing@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-billing",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-billing\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "dc9de5ee-92e1-5134-8a1a-a93dd9495126",
+      "username": "approver",
+      "firstName": "Approver",
+      "lastName": "Demo",
+      "email": "approver@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-approver",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-approver\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "47c3ecfe-10ed-5dcd-9cb5-fbe59f3b2091",
+      "username": "medical",
+      "firstName": "Medical",
+      "lastName": "Demo",
+      "email": "medical@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-medical",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-medical\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "bd0c4412-db67-53f1-af98-9bde9063b08d",
+      "username": "water",
+      "firstName": "Water",
+      "lastName": "Demo",
+      "email": "water@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-water",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-water\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "fa0edad3-3879-576c-8482-99d336d7978a",
+      "username": "auditor",
+      "firstName": "Auditor",
+      "lastName": "Demo",
+      "email": "auditor@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-auditor",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-auditor\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "dcf0a02b-ecfe-5cf7-8575-cf4c285b0d4d",
+      "username": "admin",
+      "firstName": "Admin",
+      "lastName": "Demo",
+      "email": "admin@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-admin",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-admin\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
+      "id": "b147d6ac-727a-5aa0-81d3-abaf3abe08d0",
+      "username": "admin2",
+      "firstName": "Admin2",
+      "lastName": "Demo",
+      "email": "admin2@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-admin2",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-admin2\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    }
+  ],
+  "attributes": {
+    "acr.loa.map": "{\"password\": 1, \"mfa\": 2}"
+  },
+  "authenticationFlows": [
+    {
+      "alias": "step up",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "step up forms",
+          "authenticatorFlow": true,
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "step up forms",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "flowAlias": "password level",
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "second factor level",
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "password level",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorConfig": "password level"
+        },
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "second factor level",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false,
+          "authenticatorConfig": "second factor level"
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "password level",
+      "config": {
+        "loa-condition-level": "1",
+        "loa-max-age": "0"
+      }
+    },
+    {
+      "alias": "second factor level",
+      "config": {
+        "loa-condition-level": "2",
+        "loa-max-age": "0"
+      }
+    }
+  ],
+  "browserFlow": "step up",
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 10,
+      "config": {}
+    }
+  ]
+}

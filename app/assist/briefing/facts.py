@@ -99,7 +99,7 @@ def collect(digest: Digest, before: Digest | None) -> tuple[Fact, ...]:
     billing = summary.billing.week
     add(
         f"Billing of this week: {billing.mismatch} different, {billing.overdue} "
-        f"invoices overdue, {billing.unavailable} not comparable.",
+        f"with a late invoice, {billing.unavailable} not comparable.",
         "billing",
         week,
         "billing" not in stale,

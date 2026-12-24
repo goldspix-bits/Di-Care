@@ -17,7 +17,9 @@ from app.reporting.digest.contracts import (
 from app.sessions.routes import ERRORS, Caller, IdempotencyKey
 
 
-def digest_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
+def digest_router(
+    access: Access, reader: Caller, writer: Caller, synthetic: bool = False
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/digests", tags=["digests"], responses=ERRORS)
 
     # Authenticate again after the work, as the session routes do. A link gives
@@ -67,7 +69,7 @@ def digest_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     def document(request: Request, digest_id: UUID) -> Response:
         subject, binding = reader(request)
         found = service.read_digest(access, subject, binding, digest_id)
-        data = service.to_pdf(found)
+        data = service.to_pdf(found, synthetic)
         reader(request)
         name = f"monday-digest-{found.week_start}-r{found.revision}.pdf"
         return Response(

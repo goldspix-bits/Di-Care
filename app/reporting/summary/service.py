@@ -54,6 +54,6 @@ def read_summary(
     return SummaryResult(digest=digest(summary), summary=summary)
 
 
-def to_pdf(summary: Summary) -> bytes:
+def to_pdf(summary: Summary, synthetic: bool = False) -> bytes:
     title = f"Centre summary {summary.site_code}, week of {summary.run.week_start}"
-    return render(title, describe(summary))
+    return render(title, describe(summary), synthetic)

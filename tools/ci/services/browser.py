@@ -306,6 +306,8 @@ def main() -> None:
                 "container:" + api,
                 "-e",
                 "API_UPSTREAM=http://127.0.0.1:8766",
+                "-e",
+                "DI_CARE_SYNTHETIC=1",
                 project,
             )
             for attempt in range(60):

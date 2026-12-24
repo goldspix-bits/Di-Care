@@ -57,3 +57,13 @@ def test_long_text_wraps_and_long_reports_continue() -> None:
     assert len(many) == 3
     assert [f"row {n}" for n in range(150)] == re.findall(r"row \d+", "\n".join(many))
     assert "Page 3 of 3" in many[-1]
+
+
+def test_a_report_about_made_up_data_says_so_on_every_page() -> None:
+    lines = [Line(f"Line {n}") for n in range(200)]
+    marked = render("Report", lines, synthetic=True)
+    pages = marked.count(b"/Type /Page ")
+    assert pages > 2
+    assert marked.count(b"SYNTHETIC DATA. Made-up centres") == pages
+    assert b"/Title (SYNTHETIC DATA. Report)" in marked
+    assert b"SYNTHETIC" not in render("Report", lines)

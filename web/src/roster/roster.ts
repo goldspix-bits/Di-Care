@@ -1197,10 +1197,12 @@ export function mountRoster(
     ];
     if (session.reason) pairs.push(["Reason", session.reason]);
     if (session.disposition) {
-      const reasons = session.disposition.review_reasons.join(", ") || "none";
+      // The price is the work of billing, and nobody here can add it.
       pairs.push([
-        "Disposition",
-        `${session.disposition.status} · rev ${session.disposition.revision} (${reasons})`,
+        "For billing",
+        session.disposition.review_reasons.includes("missing_scan")
+          ? "No dialyzer was recorded, so billing has to look at it."
+          : "The dialyzer is recorded.",
       ]);
     }
     for (const [k, v] of pairs) {

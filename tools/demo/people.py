@@ -1,0 +1,96 @@
+"""The made-up people, places and passwords of the demonstration."""
+
+from dataclasses import dataclass
+from uuid import UUID, uuid5
+
+NAMES = UUID("5e1f0f6e-3b0c-4a53-9c5e-0d1c4a7b2d11")
+ORIGIN = "http://127.0.0.1:8765"
+ISSUER = "http://127.0.0.1:8080/realms/di-care-demo"
+
+
+def made(name: str) -> UUID:
+    """The same name always gives the same id."""
+    return uuid5(NAMES, name)
+
+
+@dataclass(frozen=True)
+class Person:
+    """`role` is held at every centre."""
+
+    login: str
+    role: str
+    does: str
+
+    @property
+    def id(self) -> UUID:
+        return made(f"person/{self.login}")
+
+    @property
+    def name(self) -> str:
+        return f"{self.login.capitalize()} Demo"
+
+    @property
+    def password(self) -> str:
+        return f"demo-login-{self.login}"
+
+    @property
+    def otp(self) -> str:
+        return f"synthetic-otp-{self.login}"
+
+
+PEOPLE = (
+    Person("nurse", "capture", "Prepares, starts, scans and ends sessions"),
+    Person("technician", "technician", "Readings, faults and running sessions"),
+    Person("manager", "manager", "Weekly report, follow-ups, phones and tablets"),
+    Person("warehouse", "warehouse", "Receives, labels and sends stock"),
+    Person("checker", "checker", "Decides on corrections of the stock"),
+    Person("billing", "billing", "Invoices, bills, rates and scheme files"),
+    Person("approver", "approver", "Approves bills and rates"),
+    Person("medical", "medical", "Decides on the reuse of dialyzers"),
+    Person("water", "release", "Releases a water loop"),
+    Person("auditor", "auditor", "Searches who did what"),
+    Person("admin", "admin", "Gives access, and names centres"),
+    Person("admin2", "admin", "The second administrator"),
+)
+BY_LOGIN = {person.login: person for person in PEOPLE}
+
+
+@dataclass(frozen=True)
+class Centre:
+    """How this centre does. Each one has another story to find."""
+
+    code: str
+    name: str
+    colour: str
+    story: str
+    # Out of 100 sessions.
+    typed: int = 4
+    unrecorded: int = 1
+    missed: int = 4
+    reuse: bool = True
+
+    @property
+    def id(self) -> UUID:
+        return made(f"site/{self.code}")
+
+    @property
+    def entity(self) -> UUID:
+        return made(f"entity/{self.code}")
+
+
+CENTRES = (
+    Centre("DEMO-1", "Banyan (made up)", "#103d39", "Runs well"),
+    Centre(
+        "DEMO-2", "Coral (made up)", "#7a2e1f", "Scans less from week to week",
+        typed=18, unrecorded=6,
+    ),
+    Centre(
+        "DEMO-3", "Dune (made up)", "#5a4310", "Tubing is missing at each count",
+        reuse=False,
+    ),
+    Centre("DEMO-4", "Ember (made up)", "#5b2a86", "One water loop is on hold"),
+    Centre(
+        "DEMO-5", "Fern (made up)", "#1f4e79", "Many patients do not come",
+        missed=16, reuse=False,
+    ),
+)  # fmt: skip

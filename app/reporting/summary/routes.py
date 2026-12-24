@@ -10,7 +10,9 @@ from app.reporting.summary.contracts import SummaryResult
 from app.sessions.routes import ERRORS, Caller
 
 
-def summary_router(access: Access, reader: Caller) -> APIRouter:
+def summary_router(
+    access: Access, reader: Caller, synthetic: bool = False
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/summaries", tags=["summaries"], responses=ERRORS)
 
     # Authenticate again after the work, as the session routes do. A link gives
@@ -41,7 +43,7 @@ def summary_router(access: Access, reader: Caller) -> APIRouter:
     def document(request: Request, run_id: UUID) -> Response:
         subject, binding = reader(request)
         found = service.read_summary(access, subject, binding, run_id).summary
-        data = service.to_pdf(found)
+        data = service.to_pdf(found, synthetic)
         reader(request)
         name = f"centre-summary-{found.run.week_start}-{str(run_id)[-8:]}.pdf"
         return Response(

@@ -1,5 +1,6 @@
 import { savedHere } from "../offline/offline.js";
 import { localDate } from "../roster/roster.js";
+import { assets, named } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
 import { GAPS, READINESS, REFUSALS, REVIEWS } from "./contract.js";
@@ -38,7 +39,8 @@ export function mountCentre(
     me: operations.me,
     createIdempotencyKey: operations.createIdempotencyKey,
   });
-  const { view, el, mark, button, input, choice, ownerFields, part } = work;
+  const { view, el, mark, button, input, choice, ownerFields, pick, part } =
+    work;
   const { submit, invalid, result, busy: waiting } = work;
   const now = operations.now ?? (() => Date.now());
   const every =
@@ -105,7 +107,20 @@ export function mountCentre(
             },
           ),
         );
-      next = { at, stations, loops, faults, shift, shiftName: name };
+      // Bay 2 comes before bay 10.
+      const inOrder = [...stations].sort((a, b) =>
+        named(a.station_id).localeCompare(named(b.station_id), undefined, {
+          numeric: true,
+        }),
+      );
+      next = {
+        at,
+        stations: inOrder,
+        loops,
+        faults,
+        shift,
+        shiftName: name,
+      };
     } catch (error) {
       failed = refusal(error, REFUSALS) ?? "No connection to the server.";
     }
@@ -378,8 +393,18 @@ export function mountCentre(
         reading[field] = value.trim();
       };
       const row = el("div", "dc-work-row");
+      row.appendChild(
+        pick(
+          "Meter",
+          "from its label",
+          "meter",
+          reading.meter,
+          assets("meter"),
+          keep("meter"),
+          busy,
+        ),
+      );
       for (const [text, name] of [
-        ["Meter (from its label)", "meter"],
         ["Value as shown", "value"],
         ["Unit as shown", "unit"],
       ] as const)
@@ -464,14 +489,16 @@ export function mountCentre(
       card.appendChild(el("h3", undefined, "Take something out of service"));
       const row = el("div", "dc-work-row");
       row.appendChild(
-        input(
-          "Asset (from its label)",
+        pick(
+          "Asset",
+          "from its label",
           "asset",
           fault.asset,
+          assets("loop", "machine", "meter", "station"),
           (value) => {
-            fault.asset = value.trim();
+            fault.asset = value;
           },
-          { disabled: busy },
+          busy,
         ),
       );
       row.appendChild(
@@ -615,7 +642,7 @@ export function mountCentre(
         const item = el(
           "li",
           undefined,
-          `${name}: ${found.have ?? "unknown"} of ${found.need ?? "unknown"}`,
+          `${name}: ${found.have ?? "unknown"}, needed: ${found.need ?? "unknown"}`,
         );
         mark(item, "resource", `${name.split(" ")[0]}/${found.status}`);
         parts.appendChild(item);

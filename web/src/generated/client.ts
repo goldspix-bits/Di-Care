@@ -939,6 +939,13 @@ export type Movement = {
   lot_id: string;
   quantity: string;
 };
+export type NamedAsset = {
+  asset_id: string;
+  kind: "station" | "loop" | "meter" | "machine";
+  name: string;
+};
+export type NamedPerson = { person_id: string; name: string; role: string };
+export type Names = { people: Array<NamedPerson>; assets: Array<NamedAsset> };
 export type Need = {
   item_code: string;
   base_unit: string;
@@ -2981,6 +2988,9 @@ export function readMetricWeek(input: {
     `/api/v1/metrics/weeks/${encodeURIComponent(input.week_start)}`,
     input.signal,
   );
+}
+export function readNames(input: { signal?: AbortSignal }): Promise<Names> {
+  return apiGet<Names>(`/api/v1/names`, input.signal);
 }
 export function readOpeningCounts(input: {
   signal?: AbortSignal;
