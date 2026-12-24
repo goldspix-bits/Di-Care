@@ -93,8 +93,9 @@ CREATE CONSTRAINT TRIGGER downtime_entry_ended AFTER INSERT ON public.downtime_e
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION public.check_downtime_ended();
 
+-- Runs as the owner, still under the policies, so a start needs no right to this table.
 CREATE FUNCTION public.from_paper(op uuid, place uuid, ekey text, target uuid) RETURNS boolean
-LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT EXISTS (
         SELECT FROM public.downtime_entry d
         WHERE (d.operator_id, d.site_id, d.entity_key, d.session_id) = (op, place, ekey, target))
