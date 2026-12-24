@@ -192,13 +192,13 @@ await run(async () => {
   await back();
   await finish(1);
 
-  // Another patient's dialyzer is refused. Then saline is replaced.
+  // Another patient's used dialyzer is stopped on the screen. That the server refuses
+  // it as well is checked in tests/components/journey. Then saline is replaced.
   await scanFor(2);
   await scanSerial("SYN-DZ-1");
-  assert.equal(await at("scan-submit").isDisabled(), true);
   await addLot("LOT-TUBING", "1");
-  await at("scan-submit").click();
-  await page.locator('[data-scan-error="hard-stop"]').waitFor();
+  await page.getByText("It needs its test after the cleaning.").waitFor();
+  assert.equal(await at("scan-submit").isDisabled(), true);
   await scanSerial("SYN-DZ-2");
   await addLot("LOT-SALINE-ALT", "0.5", "SALINE");
   await at("scan-submit").click();
