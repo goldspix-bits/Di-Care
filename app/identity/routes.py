@@ -1,5 +1,6 @@
 """Optional read-only identity surface, served under the application's origin."""
 
+import logging
 import time
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -35,7 +36,7 @@ from app.identity.access import (
     PolicyUnavailable,
     Selection,
 )
-from app.identity.errors import error
+from app.identity.errors import cause, error
 from app.identity.oidc import Challenge, Identity, InvalidLogin, Provider, Settings
 from app.identity.proof import Evidence, issue_proof
 from app.identity.relationships import RelationshipPolicy
@@ -153,6 +154,8 @@ PROFILE_ACTIONS = (
     "digest.read",
     "digest.make",
 )
+
+LOG = logging.getLogger("uvicorn.error")
 
 
 Code = Annotated[str, Field(pattern=r"^[0-9]{6}$")]
@@ -344,7 +347,13 @@ def create_identity_app(
             response = error(401, "login_required")
         except PermissionError:
             response = error(403, "forbidden")
-        except (PolicyUnavailable, SQLAlchemyError, httpx.HTTPError, ValueError):
+        except (
+            PolicyUnavailable,
+            SQLAlchemyError,
+            httpx.HTTPError,
+            ValueError,
+        ) as exc:
+            LOG.error("%s could not be answered: %s", request.method, cause(exc))
             response = error(503, "identity_unavailable", "later")
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
