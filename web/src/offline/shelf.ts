@@ -1,4 +1,4 @@
-import type { Device, Row, Sealed, Shelf } from "./types.ts";
+import type { CopyShelf, Device, Row, Sealed, Shelf } from "./types.ts";
 
 const done = (transaction: IDBTransaction): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -13,7 +13,7 @@ const answer = <T>(request: IDBRequest<T>): Promise<T> =>
   });
 
 /** Opens the storage of this browser for one site. */
-export async function openShelf(name: string): Promise<Shelf> {
+export async function openShelf(name: string): Promise<Shelf & CopyShelf> {
   const opening = indexedDB.open(name, 1);
   opening.onupgradeneeded = () => {
     opening.result.createObjectStore("device");

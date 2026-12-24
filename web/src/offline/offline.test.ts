@@ -5,7 +5,6 @@ import type {
   Device,
   EntryBody,
   Row,
-  Sealed,
   Server,
   Shelf,
   TabletView,
@@ -16,7 +15,6 @@ const { mountStrip } = await import("./strip.ts");
 const {
   savedHere,
   sendOrSave,
-  readOrCopy,
   sendReadingsFirst,
   tabletChanged,
   useTablet,
@@ -46,18 +44,6 @@ const use = (serial = "SERIAL-9"): EntryBody => ({
     kit: { recipe_id: "kit", components: [] },
   },
 });
-const serial = (code: string) => ({ serial: code, in_use: false });
-const COPY = {
-  taken_at: "2026-12-24T08:00:00Z",
-  sessions: [
-    { session_id: "session-1", source_booking_id: "B-1", patient_ref: "PAT-7" },
-    { session_id: "session-2", source_booking_id: "B-2", patient_ref: "PAT-8" },
-  ],
-  kits: [],
-  serials: [serial("SERIAL-9"), serial("SERIAL-10")],
-  lots: [],
-  complete: true,
-};
 const failure = (status: number) => Object.assign(new Error(), { status });
 
 // Behaves like the browser's storage: one step is saved whole or not at all.
@@ -66,7 +52,6 @@ function memory() {
     device: null as Device | null,
     rows: [] as Row[],
     last: 0,
-    copy: null as Sealed | null,
     full: false,
   };
   const shelf: Shelf = {
@@ -93,10 +78,6 @@ function memory() {
     remove: async (id) => {
       held.rows = held.rows.filter((row) => row.event_id !== id);
     },
-    copy: async () => held.copy,
-    keepCopy: async (copy) => {
-      held.copy = copy;
-    },
     close: () => undefined,
   };
   return { held, shelf };
@@ -114,13 +95,7 @@ async function setup(
   options: { me?: string; store?: ReturnType<typeof memory> } = {},
 ) {
   const store = options.store ?? memory();
-  const seen = {
-    sent: [] as Sent[],
-    enrolled: [] as string[],
-    time: START,
-    copies: 0,
-    copy: (): unknown => COPY,
-  };
+  const seen = { sent: [] as Sent[], enrolled: [] as string[], time: START };
   const known = new Set<string>();
   let ids = 0;
   const tablet = createTablet({
@@ -136,10 +111,6 @@ async function setup(
         return (await answer(events)) as never;
       },
       known: async (key) => known.has(key),
-      copy: async () => {
-        seen.copies++;
-        return seen.copy() as never;
-      },
       enrol: async (device) => {
         seen.enrolled.push(`${device.device_id}/${device.enrol_key}`);
       },
@@ -267,8 +238,6 @@ for (const [status, reason] of [
     assert.equal(tablet.waitsFor("session-1"), true);
     await tablet.send(true);
     assert.equal(tablet.waitsFor("session-1"), false);
-    await tablet.refresh();
-    assert.equal(tablet.copy()!.serials[0]!.in_use, false);
     await tablet.send(true);
     assert.equal(seen.sent.length, 1);
     assert.deepEqual(
@@ -443,7 +412,7 @@ test("a start waits for the readings of this tablet", async () => {
   useTablet(undefined);
 });
 
-function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
+function shown(view: Partial<TabletView>, canSetUp = false) {
   const page = createPage();
   const calls: string[] = [];
   const note = (name: string) => async (id?: unknown) => {
@@ -451,9 +420,6 @@ function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
   };
   const strip = mountStrip(page.root as unknown as HTMLElement, {
     canSetUp,
-    openScan: scans
-      ? ({ session_id }) => calls.push(`scan/${session_id}`)
-      : undefined,
     me: "avery",
     tablet: {
       setUp: note("setUp"),
@@ -468,10 +434,6 @@ function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
         otherReadings: 0,
         unreadable: 0,
         refused: null,
-        device_id: "aaaa1111-2222",
-        copied: null,
-        complete: true,
-        running: [],
         ...view,
       }),
     } as never,
@@ -547,124 +509,4 @@ test("whoever watches the tablet hears of changes until it stops", () => {
   stop();
   tabletChanged();
   assert.equal(heard, 1);
-});
-
-test("the copy is encrypted, survives a restart and is refreshed", async () => {
-  const { tablet, store, seen } = await setup();
-  await tablet.refresh();
-  await tablet.refresh();
-  assert.equal(seen.copies, 1);
-  const raw = new TextDecoder().decode(store.held.copy!.data);
-  assert.ok(!raw.includes("PAT-7") && !raw.includes("SERIAL-9"));
-  const later = await setup(undefined, { store });
-  assert.equal(later.tablet.view().running.length, 2);
-  seen.time += 299_000;
-  await tablet.refresh();
-  assert.equal(seen.copies, 1);
-  seen.time += 1_000;
-  await tablet.refresh();
-  assert.equal(seen.copies, 2);
-});
-
-test("an outage keeps the copy, and it is tried again soon", async () => {
-  const { tablet, store, seen } = await setup();
-  await tablet.refresh();
-  seen.copy = () => {
-    throw new TypeError("network");
-  };
-  await tablet.refresh(true);
-  assert.equal(tablet.view().reached, false);
-  assert.ok(store.held.copy);
-  seen.time += 15_000;
-  await tablet.refresh();
-  assert.equal(seen.copies, 3);
-});
-
-test("a stopped tablet forgets its copy, and so does an old one", async () => {
-  for (const status of [403, 404, 409]) {
-    const { tablet, store, seen } = await setup();
-    await tablet.refresh();
-    seen.copy = () => {
-      throw failure(status);
-    };
-    await tablet.refresh(true);
-    assert.equal(store.held.copy, null);
-    assert.equal(tablet.copy(), null);
-  }
-  const { tablet, store, seen } = await setup();
-  await tablet.refresh();
-  seen.time += 12 * 3_600_000;
-  await tablet.load();
-  assert.equal(tablet.copy(), null);
-  assert.equal(store.held.copy, null);
-});
-
-test("what waits here is taken, although the copy does not know", async () => {
-  const { tablet } = await setup();
-  await tablet.refresh();
-  await tablet.save("a", use("serial-9"));
-  assert.deepEqual(
-    tablet.copy()!.serials.map((one) => one.in_use),
-    [true, false],
-  );
-  assert.deepEqual(
-    tablet.view().running.map((one) => one.session_id),
-    ["session-2"],
-  );
-});
-
-test("the copy answers only when nobody else does", async () => {
-  const { tablet } = await setup();
-  const never = new AbortController().signal;
-  const ask = (error: unknown, code = "SERIAL-10") =>
-    readOrCopy(
-      () => Promise.reject(error),
-      (copy) => copy.serials.find((one) => one.serial === code),
-      never,
-    );
-  useTablet(tablet);
-  await assert.rejects(ask(new TypeError("network")), TypeError);
-  await tablet.refresh();
-  assert.equal((await ask(new TypeError("network"))).serial, "SERIAL-10");
-  assert.equal((await ask(failure(503))).serial, "SERIAL-10");
-  for (const status of [401, 403, 404])
-    await assert.rejects(ask(failure(status)), { status });
-  await assert.rejects(ask(new TypeError("network"), "OTHER"), {
-    detail: { code: "not_on_tablet" },
-  });
-  const gone = AbortSignal.abort(new Error("closed"));
-  await assert.rejects(
-    readOrCopy(
-      () => Promise.reject(new TypeError("network")),
-      (copy) => copy,
-      gone,
-    ),
-    TypeError,
-  );
-  useTablet(undefined);
-});
-
-test("scanning without a connection is offered to those who scan", () => {
-  const running = COPY.sessions as TabletView["running"];
-  const out = { reached: false, copied: COPY.taken_at, running };
-  const nurse = shown(out, false, true);
-  assert.ok(nurse.text().includes("patient PAT-7"));
-  assert.ok(nurse.text().includes("by eye"));
-  assert.ok(!nurse.text().includes("not complete"));
-  (nurse.at('[data-scan-offline="B-2"]') as FakeElement).click();
-  assert.deepEqual(nurse.calls, ["scan/session-2"]);
-  assert.ok(nurse.at('[data-tablet-code="AAAA1111"]'));
-  assert.ok(
-    shown({ ...out, complete: false }, false, true)
-      .text()
-      .includes("not complete"),
-  );
-  assert.ok(
-    shown({ reached: false }, false, true).at('[data-tablet="no-copy"]'),
-  );
-  for (const page of [
-    shown(out),
-    shown({ ...out, reached: true }, false, true),
-  ])
-    assert.ok(!page.text().includes("PAT-7"));
 });

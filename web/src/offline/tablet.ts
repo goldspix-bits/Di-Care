@@ -1,5 +1,6 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type {
+  Copies,
   Device,
   Entry,
   EntryBody,
@@ -20,6 +21,7 @@ const COPY_LIVES = 12 * 3_600_000;
 export type TabletOptions = {
   shelf: Shelf;
   server: Server;
+  copies?: Copies;
   // The person who is signed in. Only this person's entries are shown and sent.
   me: string;
   changed: () => void;
@@ -45,7 +47,7 @@ export const same = (one: string, other: string): boolean =>
  * that it is the same entry, even if that request arrived and its answer did not.
  */
 export function createTablet(options: TabletOptions) {
-  const { shelf, server, me, changed } = options;
+  const { shelf, server, copies, me, changed } = options;
   const now = options.now ?? Date.now;
   const createId = options.createId ?? (() => crypto.randomUUID());
   const alone =
@@ -82,7 +84,7 @@ export function createTablet(options: TabletOptions) {
     return { iv, data };
   }
   async function loadCopy(): Promise<void> {
-    const sealed = device ? await shelf.copy() : null;
+    const sealed = device && copies ? await copies.copy() : null;
     copy = null;
     if (!sealed) return;
     try {
@@ -96,7 +98,7 @@ export function createTablet(options: TabletOptions) {
     } catch {
       // Unreadable is as good as none.
     }
-    if (!copy) await shelf.keepCopy(null);
+    if (!copy) await copies!.keepCopy(null);
   }
 
   async function load(): Promise<void> {
@@ -240,19 +242,19 @@ export function createTablet(options: TabletOptions) {
   /** Gets the copy for a scan. A stopped tablet has to forget the one it has. */
   function refresh(hurry = false): Promise<void> {
     if (copying) return copying;
-    if (!device?.enrolled || (!hurry && now() < copyDue))
+    if (!copies || !device?.enrolled || (!hurry && now() < copyDue))
       return Promise.resolve();
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
-        const found = await server.copy(device.device_id);
-        await shelf.keepCopy(await seal("copy", found));
+        const found = await copies.fetch(device.device_id);
+        await copies.keepCopy(await seal("copy", found));
         reached = true;
         copyDue = now() + COPY_EVERY;
       } catch (error) {
         const code = status(error);
         reached = code !== 0 && code < 500;
-        if ([403, 404, 409].includes(code)) await shelf.keepCopy(null);
+        if ([403, 404, 409].includes(code)) await copies.keepCopy(null);
       }
     })().finally(async () => {
       copying = null;

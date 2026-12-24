@@ -53,8 +53,12 @@ export function mountTabletFromShell(
         strip?.render();
         tabletChanged();
       },
+      copies: options.openScan && {
+        copy: shelf.copy,
+        keepCopy: shelf.keepCopy,
+        fetch: (device_id) => readWorkingCopy({ device_id, signal: patient() }),
+      },
       server: {
-        copy: (device_id) => readWorkingCopy({ device_id, signal: patient() }),
         sync: (device_id, events) =>
           syncDevice({
             device_id,

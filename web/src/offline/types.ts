@@ -43,12 +43,18 @@ export type Shelf = {
   rows: () => Promise<Row[]>;
   settle: (event_id: string, status: string, reason: string) => Promise<void>;
   remove: (event_id: string) => Promise<void>;
-  // What a scan needs while there is no connection, encrypted like an entry.
-  copy: () => Promise<Sealed | null>;
-  keepCopy: (copy: Sealed | null) => Promise<void>;
   close: () => void;
 };
 export type Sealed = Pick<Row, "iv" | "data">;
+/** What a scan needs while there is no connection, encrypted like an entry. */
+export type CopyShelf = {
+  copy: () => Promise<Sealed | null>;
+  keepCopy: (copy: Sealed | null) => Promise<void>;
+};
+// Only for people who scan.
+export type Copies = CopyShelf & {
+  fetch: (device_id: string) => Promise<WorkingCopy>;
+};
 
 export type Seen = Entry & Pick<Row, "event_id" | "status" | "reason">;
 export type TabletView = {
@@ -69,7 +75,6 @@ export type TabletView = {
   running: WorkingCopy["sessions"];
 };
 export type Server = {
-  copy: (device_id: string) => Promise<WorkingCopy>;
   sync: (
     device_id: string,
     events: DeviceEvent[],
