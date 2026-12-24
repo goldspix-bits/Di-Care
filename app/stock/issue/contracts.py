@@ -16,11 +16,13 @@ from app.sessions.contracts import (
     SessionView,
 )
 
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.0"
 
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
 # UNTESTED: used, and waiting for the test after its cleaning.
-SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD", "UNTESTED"]
+SerialState = Literal[
+    "AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD", "UNTESTED", "RETURNED"
+]
 
 
 class ByoCheck(Model):

@@ -590,6 +590,26 @@ export type KitRecipe = {
   revision: number;
   components: Array<PlannedComponent>;
 };
+export type LabelResult = { receipt: CommandReceipt; label: LabelView };
+export type LabelView = {
+  serial: string;
+  item_code: string;
+  lot_code: string;
+  expiry: string | null;
+  state:
+    | "AVAILABLE"
+    | "EXHAUSTED"
+    | "DISCARDED"
+    | "HELD"
+    | "UNTESTED"
+    | "RETURNED";
+  source: string;
+  external_ref: string;
+  labelled_at: string;
+  labelled_by: string;
+  reprints: Array<Reprint>;
+  reprint_count: number;
+};
 export type LiftRequest = { lifted_at: string };
 export type Look = {
   place_name: string;
@@ -911,6 +931,12 @@ export type ReplacementRequest = {
   reason: string;
   kit?: Kit | null;
 };
+export type Reprint = {
+  printed_at: string;
+  printed_by: string;
+  reason: string;
+};
+export type ReprintRequest = { printed_at: string; reason: string };
 export type ReserveRequest = {
   reserved_at: string;
   lot_id: string;
@@ -1058,7 +1084,13 @@ export type SerialView = {
   serial_id: string;
   serial: string;
   owner: "OPERATOR" | "BYO";
-  state: "AVAILABLE" | "EXHAUSTED" | "DISCARDED" | "HELD" | "UNTESTED";
+  state:
+    | "AVAILABLE"
+    | "EXHAUSTED"
+    | "DISCARDED"
+    | "HELD"
+    | "UNTESTED"
+    | "RETURNED";
   version: number;
   uses: number;
   max_uses: number;
@@ -1195,6 +1227,33 @@ export type Summary = {
   billing: Billing;
 };
 export type SummaryResult = { digest: string; summary: Summary };
+export type SupplierReturn = {
+  return_id: string;
+  supplier: string;
+  external_ref: string;
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  quantity: string;
+  serials: Array<string>;
+  reason: string;
+  returned_at: string;
+  returned_by: string;
+};
+export type SupplierReturnRequest = {
+  returned_at: string;
+  supplier: string;
+  external_ref: string;
+  lot_id: string;
+  quantity?: string | null;
+  serials?: Array<string>;
+  reason: string;
+};
+export type SupplierReturnResult = {
+  receipt: CommandReceipt;
+  supplier_return: SupplierReturn;
+};
+export type SupplierReturns = { returns: Array<SupplierReturn>; more: boolean };
 export type SyncRequest = { events: Array<DeviceEvent> };
 export type SyncResult = { results: Array<EventResult> };
 export type Task = {
@@ -1787,6 +1846,31 @@ export function readIncident(input: {
 }
 export function readKits(input: { signal?: AbortSignal }): Promise<KitList> {
   return apiGet<KitList>(`/api/v1/kits`, input.signal);
+}
+export function readLabel(input: {
+  serial: string;
+  signal?: AbortSignal;
+}): Promise<LabelView> {
+  return apiGet<LabelView>(
+    `/api/v1/labels/${encodeURIComponent(input.serial)}`,
+    input.signal,
+  );
+}
+export function reprintLabel(input: {
+  serial: string;
+  key: string;
+  csrf: string;
+  body: ReprintRequest;
+  signal?: AbortSignal;
+}): Promise<LabelResult> {
+  return apiPost<LabelResult>(
+    `/api/v1/labels/${encodeURIComponent(input.serial)}/reprints`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function readLoop(input: {
   loop_id: string;
@@ -2493,6 +2577,26 @@ export function readSummaryPdf(input: {
   return apiBlob(
     `/api/v1/summaries/${encodeURIComponent(input.run_id)}/pdf`,
     input.signal,
+  );
+}
+export function readSupplierReturns(input: {
+  signal?: AbortSignal;
+}): Promise<SupplierReturns> {
+  return apiGet<SupplierReturns>(`/api/v1/supplier-returns`, input.signal);
+}
+export function returnGoods(input: {
+  key: string;
+  csrf: string;
+  body: SupplierReturnRequest;
+  signal?: AbortSignal;
+}): Promise<SupplierReturnResult> {
+  return apiPost<SupplierReturnResult>(
+    `/api/v1/supplier-returns`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readQuarantine(input: {

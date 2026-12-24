@@ -57,6 +57,30 @@ await run(async () => {
   await stores.at("post").click();
   await stores.at("count", "in_stock").waitFor();
 
+  // One label is damaged, and one unit goes back to its supplier.
+  await stores.page.getByRole("button", { name: "Labels and returns", exact: true }).click();
+  await stores.at("field-label-serial").fill("first-1");
+  await stores.at("find-label").click();
+  await stores.at("label-found", "FIRST-1").waitFor();
+  await stores.at("field-label-reason").fill("Torn");
+  await stores.at("reprint").click();
+  await stores.at("print-label", "FIRST-1").waitFor();
+  await stores.page.screenshot({ path: "/browser/label.png", fullPage: true });
+  // On paper there is the label and nothing else.
+  await stores.page.emulateMedia({ media: "print" });
+  assert.equal(await stores.at("reprint").count(), 0);
+  assert.equal(await stores.at("print-label", "FIRST-1").isVisible(), true);
+  assert.equal(await stores.at("save-return").isVisible(), false);
+  await stores.page.emulateMedia({ media: "screen" });
+
+  await stores.at("field-return-supplier").fill("Maker");
+  await stores.at("field-return-note").fill("RMA-1");
+  await stores.at("field-return-lot").selectOption({ index: 1 });
+  await stores.at("field-return-labels").fill("first-2");
+  await stores.at("field-return-reason").fill("Recalled");
+  await stores.at("save-return").click();
+  await stores.at("returned", "RMA-1").getByText("FIRST-2").waitFor();
+
   await control("/opening/verify");
-  console.log("Put a counted and signed first stock on the books once.");
+  console.log("Put a counted and signed first stock on the books once, printed one label again and sent one unit back.");
 });

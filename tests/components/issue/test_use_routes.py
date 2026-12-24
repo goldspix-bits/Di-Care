@@ -192,7 +192,7 @@ def test_scanned_path_is_normalised_and_bounded(client: TestClient) -> None:
 
 def test_published_contract_describes_every_stock_route() -> None:
     document = json.loads(Path("contracts/openapi.json").read_text(encoding="utf-8"))
-    assert document["x-contract-versions"]["stock"] == "1.1.0"
+    assert document["x-contract-versions"]["stock"] == "1.2.0"
     published = {
         (method, path)
         for path, item in document["paths"].items()

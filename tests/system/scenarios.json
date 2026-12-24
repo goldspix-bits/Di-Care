@@ -87,6 +87,12 @@
         "where": "tests/components/replacement/verify_postgres.py"
       },
       {
+        "needs": "The warehouse prints a damaged label again and sends goods back to a supplier",
+        "suite": "integration",
+        "shows": "Verified labels printed again, goods sent back and what may not go back.",
+        "where": "tests/components/warehouse/verify_postgres.py"
+      },
+      {
         "needs": "Staff find a wrong dialyzer before the start, and can discard one at any time",
         "suite": "browser",
         "shows": "Approved reuse, stopped an untested dialyzer before the start, discarded one, and replaced one during a session.",
@@ -101,7 +107,7 @@
       {
         "needs": "The first stock is counted by the warehouse, signed by the centre lead and posted once",
         "suite": "browser",
-        "shows": "Put a counted and signed first stock on the books once.",
+        "shows": "Put a counted and signed first stock on the books once, printed one label again and sent one unit back.",
         "where": "tools/ci/browser-opening.mjs"
       }
     ],

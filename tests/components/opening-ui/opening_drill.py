@@ -12,7 +12,9 @@ from sqlalchemy import Engine
 PLACE, ITEM, UNIT = UUID(int=25), UUID(int=3_960), UUID(int=3_961)
 GRANTS = """
     GRANT SELECT, INSERT ON stock_item, unit_conversion, goods_receipt, receipt_line,
-        stock_lot, lot_receipt, serial_unit, opening_count, opening_signature TO {role};
+        stock_lot, lot_receipt, serial_unit, opening_count, opening_signature,
+        label_reprint, supplier_return, stock_movement TO {role};
+    GRANT UPDATE (state, version) ON serial_unit TO {role};
     GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO {role}
 """
 
@@ -69,7 +71,8 @@ class OpeningDrill:
         return {"entity": str(entity)}
 
     def verify(self) -> dict[str, Any]:
-        """The returned count left nothing. The signed one is in stock once."""
+        """The returned count left nothing. The signed one is in stock once.
+        One label was printed again, and one unit went back."""
         with self.admin.connect() as conn:
 
             def rows(sql: str) -> list[tuple[Any, ...]]:
@@ -89,11 +92,19 @@ class OpeningDrill:
                 """SELECT l.lot_code, m.kind, trim_scale(m.qty_signed)::text
                    FROM stock_movement m JOIN stock_lot l
                      ON (l.operator_id, l.id) = (m.operator_id, m.lot_id)
-                   WHERE m.entity_id = %s"""
+                   WHERE m.entity_id = %s ORDER BY m.created_at"""
             )
-            assert moved == [("LOT-FIRST", "receipt", "2")], moved
+            assert moved == [
+                ("LOT-FIRST", "receipt", "2"), ("LOT-FIRST", "return", "-1"),
+            ], moved  # fmt: skip
             labels = rows(
                 "SELECT serial, state FROM serial_unit WHERE entity_id = %s ORDER BY 1"
             )
-            assert labels == [("FIRST-1", "AVAILABLE"), ("FIRST-2", "AVAILABLE")]
+            assert labels == [("FIRST-1", "AVAILABLE"), ("FIRST-2", "RETURNED")]
+            assert rows(
+                """SELECT s.serial, p.reason FROM label_reprint p
+                   JOIN serial_unit s ON (s.operator_id, s.id)
+                        = (p.operator_id, p.serial_id)
+                   WHERE p.entity_id = %s"""
+            ) == [("FIRST-1", "torn")]
         return {"labels": len(labels)}

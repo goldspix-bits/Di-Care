@@ -55,6 +55,8 @@ from app.stock.receiving.contracts import CONTRACT_VERSION as RECEIVING_VERSION
 from app.stock.receiving.routes import receiving_router
 from app.stock.reuse.contracts import CONTRACT_VERSION as REUSE_VERSION
 from app.stock.reuse.routes import reuse_router
+from app.stock.warehouse.contracts import CONTRACT_VERSION as WAREHOUSE_VERSION
+from app.stock.warehouse.routes import warehouse_router
 from app.sync.contracts import CONTRACT_VERSION as SYNC_VERSION
 from app.sync.routes import sync_router
 
@@ -83,6 +85,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(availability_router(access, unavailable, unavailable))
     described.include_router(receiving_router(access, unavailable, unavailable))
     described.include_router(opening_router(access, unavailable, unavailable))
+    described.include_router(warehouse_router(access, unavailable, unavailable))
     described.include_router(reuse_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
     described.include_router(people_router(access, unavailable, unavailable))
@@ -117,6 +120,7 @@ def document() -> dict[str, Any]:
         "people": PEOPLE_VERSION,
         "places": PLACES_VERSION,
         "opening": OPENING_VERSION,
+        "warehouse": WAREHOUSE_VERSION,
         "receiving": RECEIVING_VERSION,
         "reuse": REUSE_VERSION,
         "conflicts": CONFLICTS_VERSION,
