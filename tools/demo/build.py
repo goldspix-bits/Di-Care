@@ -266,7 +266,7 @@ def _places(admin: Engine) -> None:
                        event_type,schema_version,correlation_id,occurred_at,
                        business_date,site_timezone,payload)
                    VALUES (%s,%s,%s,%s,%s,'place.settings_changed',1,%s,now(),
-                       current_date,'Asia/Kolkata','{}')""",
+                       timezone('Asia/Kolkata',now())::date,'Asia/Kolkata','{}')""",
                 (OPERATOR, looks, centre.id, centre.entity, BY_LOGIN["admin"].id, looks),
             )  # fmt: skip
             run(
