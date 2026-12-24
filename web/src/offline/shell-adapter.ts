@@ -24,6 +24,9 @@ export function mountTabletFromShell(
     csrf: () => string;
     can: (action: string) => boolean;
     me: string;
+    outage?: boolean;
+    // The server says that this tablet or person may not go on here.
+    stopped?: () => void;
     openScan?: (session: WorkingCopy["sessions"][number]) => void;
   },
 ): () => void {
@@ -53,6 +56,7 @@ export function mountTabletFromShell(
     const store = createTablet({
       shelf,
       me,
+      outage: options.outage,
       changed: () => {
         strip?.render();
         outage?.render();
@@ -65,7 +69,18 @@ export function mountTabletFromShell(
       copies: options.openScan && {
         copy: shelf.copy,
         keepCopy: shelf.keepCopy,
-        fetch: (device_id) => readWorkingCopy({ device_id, signal: patient() }),
+        fetch: async (device_id) => {
+          try {
+            return await readWorkingCopy({ device_id, signal: patient() });
+          } catch (error) {
+            if (
+              error instanceof ApiFailure &&
+              [403, 404, 409].includes(error.status)
+            )
+              options.stopped?.();
+            throw error;
+          }
+        },
       },
       server: {
         sync: (device_id, events) =>

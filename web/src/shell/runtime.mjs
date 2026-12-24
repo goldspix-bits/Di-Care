@@ -27,10 +27,10 @@ http
       return;
     }
     const path = target.pathname;
-    if (path === "/" || path.startsWith("/assets/")) {
-      const file =
-        path === "/" ? resolve("index.html") : resolve("dist", path.slice(8));
-      if (path !== "/" && !file.startsWith(assetRoot)) {
+    const single = { "/": "index.html", "/sw.js": "sw.mjs" }[path];
+    if (single || path.startsWith("/assets/")) {
+      const file = single ? resolve(single) : resolve("dist", path.slice(8));
+      if (!single && !file.startsWith(assetRoot)) {
         response.writeHead(404).end();
         return;
       }

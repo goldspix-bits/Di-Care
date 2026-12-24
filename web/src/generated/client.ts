@@ -3014,10 +3014,19 @@ function queryString(
     if (value !== undefined && value !== null) query.set(name, String(value));
   return `?${query}`;
 }
+// While somebody works without a connection, no call may use an older session.
+let cut = false;
+export function cutOff(value: boolean): void {
+  cut = value;
+}
+function connected(): void {
+  if (cut) throw new TypeError("Working without a connection");
+}
 export async function apiGet<T>(
   path: string,
   signal?: AbortSignal,
 ): Promise<T> {
+  connected();
   const response = await fetch(path, {
     credentials: "same-origin",
     signal,
@@ -3027,6 +3036,7 @@ export async function apiGet<T>(
   return response.json() as Promise<T>;
 }
 async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  connected();
   const response = await fetch(path, {
     credentials: "same-origin",
     signal,
@@ -3043,6 +3053,7 @@ export async function apiPost<T>(
   signal?: AbortSignal,
   headers: Record<string, string> = {},
 ): Promise<T> {
+  connected();
   const response = await fetch(path, {
     method: "POST",
     credentials: "same-origin",

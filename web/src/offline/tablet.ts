@@ -28,6 +28,8 @@ export type TabletOptions = {
   me: string;
   changed: () => void;
   now?: () => number;
+  // Opened without a connection, so nothing is sent until the next sign-in.
+  outage?: boolean;
   // Free storage in bytes, or null if nobody knows.
   free?: () => Promise<number | null>;
   createId?: () => string;
@@ -67,7 +69,7 @@ export function createTablet(options: TabletOptions) {
   let device: Device | null = null;
   let entries: Seen[] = [];
   let unreadable = 0;
-  let reached = true;
+  let reached = !options.outage;
   let refused: string | null = null;
   let failures = 0;
   let next = 0;
