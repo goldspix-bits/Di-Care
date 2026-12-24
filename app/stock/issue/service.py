@@ -417,6 +417,11 @@ def read_use(
     return use
 
 
+# A unit that was sent away and came back has an older row as well.
+BY_SERIAL = """WHERE s.normalized_serial = :serial
+    ORDER BY (s.state = 'SENT'), s.created_at DESC LIMIT 1"""
+
+
 def load_serials(
     conn: Connection, where: str, params: dict[str, object]
 ) -> tuple[SerialView, ...]:
@@ -456,7 +461,8 @@ def load_serials(
             else {
                 **row._mapping,
                 "state": PUBLISHED[row.state],
-                "detail": row.state,
+                "detail": None if row.state == "SENT" else row.state,
+                "sent_away": row.state == "SENT",
             }
         )
         for row in rows
@@ -468,9 +474,7 @@ def read_serial(
 ) -> SerialView:
     access.read(subject, binding, "stock.read")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        found = load_serials(
-            conn, "WHERE s.normalized_serial = :serial", {"serial": serial}
-        )
+        found = load_serials(conn, BY_SERIAL, {"serial": serial})
     if not found:
         raise Refused(404, "not_found")
     return found[0]

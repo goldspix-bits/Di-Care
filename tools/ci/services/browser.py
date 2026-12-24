@@ -57,10 +57,11 @@ receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
 loops = water["WaterDrill"](admin, runtime, "browser_app", shift, day)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
 opening = first["OpeningDrill"](admin, "browser_app", shift)
+moves = parcels["MovesDrill"](admin, "browser_app", shift)
 again = second["ReuseDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day, ISSUER)
 staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
 centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
-bindings += loops.bindings() + again.bindings() + opening.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+bindings += loops.bindings() + moves.bindings() + again.bindings() + opening.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -109,6 +110,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/audit/prepare", "/audit/verify"):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
+                return
+            if self.path in ("/moves/prepare", "/moves/verify"):
+                step = self.path.removeprefix("/moves/")
+                self.reply(200, json.dumps(getattr(moves, step)()))
                 return
             if self.path in ("/opening/prepare", "/opening/verify"):
                 step = self.path.removeprefix("/opening/")
@@ -223,6 +228,9 @@ def main() -> None:
         first = (ROOT / "tests/components/opening-ui/opening_drill.py").read_text(
             encoding="utf-8"
         )
+        parcels = (ROOT / "tests/components/moves-ui/moves_drill.py").read_text(
+            encoding="utf-8"
+        )
         second = (ROOT / "tests/components/reuse-ui/reuse_drill.py").read_text(
             encoding="utf-8"
         )
@@ -249,6 +257,7 @@ def main() -> None:
             ("report", report),
             ("offline", offline),
             ("first", first),
+            ("parcels", parcels),
             ("second", second),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
@@ -308,6 +317,7 @@ def main() -> None:
                 "browser-receiving.mjs",
                 "browser-audit.mjs",
                 "browser-opening.mjs",
+                "browser-moves.mjs",
                 "browser-reuse.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
@@ -341,7 +351,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -377,6 +387,7 @@ def main() -> None:
                     "opening.png",
                     "replaced.png",
                     "label.png",
+                    "moves.png",
                     "unlock.png",
                     "water-hold.png",
                     "water-release.png",

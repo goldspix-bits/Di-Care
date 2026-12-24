@@ -45,6 +45,8 @@ class Dispute(Model):
     expected_version: int
     opened_at: datetime
     claims: tuple[Claim, ...]
+    # The unit is out of use for good. The reports still compete.
+    discarded: bool = False
 
 
 class DisputeList(Model):

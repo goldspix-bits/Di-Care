@@ -15,7 +15,9 @@ from app.sessions.lifecycle import Refused
 
 _LOCK_SERIAL = text("""
     SELECT id, serial, lot_id, owner, state, version, max_uses, patient_ref
-    FROM public.serial_unit WHERE normalized_serial = :serial FOR UPDATE
+    FROM public.serial_unit WHERE normalized_serial = :serial
+    -- One that left and came back has an older row as well.
+    ORDER BY (state = 'SENT'), created_at DESC LIMIT 1 FOR UPDATE
 """)
 _USES = text("""
     SELECT count(*) AS uses, (array_agg(u.patient_ref))[1] AS patient,

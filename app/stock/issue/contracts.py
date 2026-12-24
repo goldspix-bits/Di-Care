@@ -23,7 +23,12 @@ SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
 # UNTESTED: used, and waiting for the test after its cleaning.
 SerialDetail = Literal["UNTESTED", "RETURNED"]
 # A published state never gets new values, so an older client still stops here.
-PUBLISHED: dict[str, SerialState] = {"UNTESTED": "HELD", "RETURNED": "DISCARDED"}
+# SENT is on its way to another place, or used there. `sent_away` says so.
+PUBLISHED: dict[str, SerialState] = {
+    "UNTESTED": "HELD",
+    "RETURNED": "DISCARDED",
+    "SENT": "DISCARDED",
+}
 
 
 class ByoCheck(Model):
@@ -175,6 +180,7 @@ class SerialView(Model):
     expiry: date | None
     # Why the unit is HELD or DISCARDED, where that is known.
     detail: SerialDetail | None = None
+    sent_away: bool = False
 
 
 class LotView(Model):

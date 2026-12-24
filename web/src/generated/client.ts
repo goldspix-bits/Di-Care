@@ -71,6 +71,11 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type ArrivalRequest = {
+  quantity?: string | null;
+  serials?: Array<string>;
+  received_at: string;
+};
 export type AuditPage = {
   since: string;
   until: string;
@@ -261,6 +266,13 @@ export type CountedLine = {
   unit_cost?: UnitCost | null;
   reported_cause?: string | null;
 };
+export type DayPlan = {
+  day: string;
+  sessions: number;
+  kits: Array<KitNeed>;
+  dialyzers_ready: number;
+  dialyzers_short: number;
+};
 export type Decision = {
   decision_id: string;
   verdict: "approve" | "return" | "reject";
@@ -342,6 +354,7 @@ export type Dispute = {
   expected_version: number;
   opened_at: string;
   claims: Array<Claim>;
+  discarded?: boolean;
 };
 export type DisputeList = { disputes: Array<Dispute> };
 export type EventEnvelope = {
@@ -584,6 +597,7 @@ export type KitComponent = {
   substitution_reason?: string | null;
 };
 export type KitList = { kits: Array<KitRecipe> };
+export type KitNeed = { code: string; revision: number; lines: Array<Need> };
 export type KitRecipe = {
   recipe_id: string;
   code: string;
@@ -609,6 +623,7 @@ export type LabelView = {
   labelled_by: string;
   reprints: Array<Reprint>;
   reprint_count: number;
+  sent_away?: boolean;
 };
 export type LiftRequest = { lifted_at: string };
 export type Look = {
@@ -631,6 +646,15 @@ export type LoopView = {
   holds: Array<OpenHold>;
   checks: Array<Check>;
   running?: Array<OnLoop> | null;
+};
+export type LotHold = {
+  hold_id: string;
+  lot_id: string;
+  item_code: string;
+  lot_code: string;
+  reason: string;
+  held_at: string;
+  held_by: string;
 };
 export type LotList = { lots: Array<LotView> };
 export type LotStock = {
@@ -684,6 +708,13 @@ export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
   quantity: string;
+};
+export type Need = {
+  item_code: string;
+  base_unit: string;
+  needed: string;
+  usable: string | null;
+  short: string | null;
 };
 export type NewSite = { code: string; region_code: string; timezone: string };
 export type OnLoop = {
@@ -777,6 +808,7 @@ export type People = {
   grants: Array<Grant>;
   more: boolean;
 };
+export type Place = { site_id: string; entity_id: string | null; name: string };
 export type PlaceDecision = {
   decided_at: string;
   verdict: "approve" | "reject";
@@ -937,6 +969,16 @@ export type Reprint = {
   reason: string;
 };
 export type ReprintRequest = { printed_at: string; reason: string };
+export type Reservation = {
+  reservation_id: string;
+  lot_id: string;
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  quantity: string;
+  expires_at: string;
+  reserved_by: string;
+};
 export type ReserveRequest = {
   reserved_at: string;
   lot_id: string;
@@ -1095,6 +1137,7 @@ export type SerialView = {
   lot_code: string | null;
   expiry: string | null;
   detail?: "UNTESTED" | "RETURNED" | null;
+  sent_away?: boolean;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };
@@ -1118,6 +1161,10 @@ export type SessionView = {
   opened: Array<OpenedSupply>;
   disposition: Disposition | null;
 };
+export type SetAside = {
+  reservations: Array<Reservation>;
+  holds: Array<LotHold>;
+};
 export type SettingsChange = {
   changed_at: string;
   base_revision: number;
@@ -1137,6 +1184,13 @@ export type SettingsRevision = {
   restored_from: number | null;
   changed_by: string;
   changed_at: string;
+};
+export type SettlementRequest = {
+  quantity?: string | null;
+  serials?: Array<string>;
+  settled_at: string;
+  outcome: "back" | "lost";
+  reason: string;
 };
 export type ShiftReadiness = {
   service_date: string;
@@ -1162,6 +1216,32 @@ export type ShiftReadiness = {
     | "readings_missing"
   >;
   tasks: Array<Task>;
+};
+export type Shipment = {
+  transfer_id: string;
+  direction: "sent" | "incoming";
+  other: Place;
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  expiry: string | null;
+  sent_at: string;
+  sent: string;
+  received: string | null;
+  open: string;
+  open_serials: Array<string>;
+};
+export type ShipmentBoard = {
+  shipments: Array<Shipment>;
+  places: Array<Place>;
+};
+export type ShipmentRequest = {
+  quantity?: string | null;
+  serials?: Array<string>;
+  sent_at: string;
+  lot_id: string;
+  to_site_id: string;
+  to_entity_id: string | null;
 };
 export type Source = {
   kind: "roster" | "sessions" | "uses" | "readings" | "billing";
@@ -2475,6 +2555,58 @@ export function readShift(input: {
     input.signal,
   );
 }
+export function readShipments(input: {
+  signal?: AbortSignal;
+}): Promise<ShipmentBoard> {
+  return apiGet<ShipmentBoard>(`/api/v1/shipments`, input.signal);
+}
+export function sendShipment(input: {
+  key: string;
+  csrf: string;
+  body: ShipmentRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/shipments`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function receiveShipment(input: {
+  transfer_id: string;
+  key: string;
+  csrf: string;
+  body: ArrivalRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/shipments/${encodeURIComponent(input.transfer_id)}/arrival`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function settleShipment(input: {
+  transfer_id: string;
+  key: string;
+  csrf: string;
+  body: SettlementRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/shipments/${encodeURIComponent(input.transfer_id)}/settlement`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function readStations(input: {
   signal?: AbortSignal;
 }): Promise<StationList> {
@@ -2521,6 +2653,11 @@ export function requestReversal(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function readSetAside(input: {
+  signal?: AbortSignal;
+}): Promise<SetAside> {
+  return apiGet<SetAside>(`/api/v1/stock-aside`, input.signal);
+}
 export function liftStockHold(input: {
   hold_id: string;
   key: string;
@@ -2555,6 +2692,15 @@ export function addStockItem(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readDayPlan(input: {
+  day: string;
+  signal?: AbortSignal;
+}): Promise<DayPlan> {
+  return apiGet<DayPlan>(
+    `/api/v1/stock-plan` + queryString({ day: input.day }),
+    input.signal,
   );
 }
 export function readSummary(input: {

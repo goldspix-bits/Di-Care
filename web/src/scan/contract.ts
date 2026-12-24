@@ -30,6 +30,7 @@ export function serialHardStopReason(serial: SerialView): string | null {
   if (serial.detail === "UNTESTED" && !serial.in_use) {
     return "This dialyzer was used and is not released yet. It needs its test after the cleaning.";
   }
+  if (serial.sent_away) return "This dialyzer was sent to another place.";
   if (serial.state !== "AVAILABLE" && serial.detail !== "UNTESTED") {
     return `Serial is ${serial.detail ?? serial.state} — cannot be used.`;
   }

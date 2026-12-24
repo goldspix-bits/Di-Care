@@ -56,6 +56,7 @@ _CLAIM = text("""
 """)
 _DISPUTES = text("""
     SELECT d.id AS dispute_id, d.serial_id, s.serial, d.expected_version,
+           s.state = 'DISCARDED' AS discarded,
            d.created_at AS opened_at, c.event_id AS claim_id, c.session_id,
            c.patient_ref AS patient_id, c.decision, c.reason, o.occurred_at,
            o.received_at, c.actor_id AS recorded_by
@@ -74,7 +75,14 @@ _DISPUTES = text("""
     WHERE d.state = 'open'
     ORDER BY d.created_at, d.id, o.received_at, c.event_id
 """)
-_HEADER = ("dispute_id", "serial_id", "serial", "expected_version", "opened_at")
+_HEADER = (
+    "dispute_id",
+    "serial_id",
+    "serial",
+    "expected_version",
+    "opened_at",
+    "discarded",
+)
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 from app.stock.issue.eligibility import Unit, check_unit
-from app.stock.issue.service import load_serials
+from app.stock.issue.service import BY_SERIAL, load_serials
 from app.stock.reuse.contracts import (
     DialyzerCheck,
     DialyzerItem,
@@ -203,9 +203,7 @@ def read_policies(access: Access, subject: str, binding: Binding) -> ReusePolici
 
 
 def _unit(conn: Connection, serial: str) -> Any:
-    found = load_serials(
-        conn, "WHERE s.normalized_serial = :serial", {"serial": serial}
-    )
+    found = load_serials(conn, BY_SERIAL, {"serial": serial})
     if not found:
         raise Refused(404, "not_found")
     return found[0]
@@ -224,7 +222,7 @@ def _on_unit(
 ) -> DoneUnit:
     def write(conn: Connection) -> None:
         unit = conn.scalar(
-            text("SELECT id FROM public.serial_unit WHERE normalized_serial = :serial"),
+            text("SELECT s.id FROM public.serial_unit s " + BY_SERIAL),
             {"serial": serial},
         )
         if unit is None:

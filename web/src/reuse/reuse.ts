@@ -1,6 +1,8 @@
 import type {
   DialyzerResult,
   DiscardRequest,
+  Dispute,
+  DisputeList,
   ReleaseTest,
   ReuseDecision,
   ReuseEnd,
@@ -18,6 +20,7 @@ export type ReuseOperations = {
   // Asks for the second factor. Call it directly from a click.
   confirm: (action: string, object_ref: string) => Promise<string>;
   readPolicies: () => Promise<ReusePolicies>;
+  readDisputes: () => Promise<DisputeList>;
   request: (input: Command<ReusePolicyRequest>) => Promise<unknown>;
   decide: (
     input: Command<ReuseDecision> & { policy_id: string },
@@ -43,6 +46,18 @@ const STATES: Record<ReusePolicy["state"], string> = {
   rejected: "Rejected",
   ended: "Ended",
   replaced: "Replaced by a later one",
+};
+// Why a report could not be accepted next to the earlier ones.
+const CONTESTED: Record<string, string> = {
+  serial_changed: "somebody else used the dialyzer meanwhile",
+  serial_in_use: "the dialyzer was in use elsewhere",
+  serial_unavailable: "the dialyzer was held or discarded",
+  uses_exhausted: "the dialyzer had no use left",
+  release_missing: "the dialyzer had not passed its test",
+  reuse_not_approved: "its reuse is not approved",
+  wrong_patient: "the dialyzer belongs to another patient",
+  use_already_recorded: "the session already had another dialyzer",
+  session_not_delivered: "the session did not take place",
 };
 const CHECKS = [
   ["leak", "No leak"],
@@ -77,6 +92,9 @@ export function mountReuse(
   let latest = 0;
   let test = emptyTest();
   let dropped = { serial: "", reason: "" };
+  let picked = 0;
+  let disputes: Dispute[] | null = null;
+  let unread: string | null = null;
   let draft = emptyPolicy();
   let answer = "";
   let confirming = false;
@@ -100,12 +118,28 @@ export function mountReuse(
   const { el, mark, button, part } = work;
   if (can("reuse.test")) work.add("test", "dc-work-card");
   if (can("stock.discard")) work.add("discard", "dc-work-card");
+  if (can("stock.read")) work.add("disputes", "dc-work-card");
   work.add("policies", "dc-work-card");
   if (can("reuse.request")) work.add("ask", "dc-work-card");
   const at = () => new Date((operations.now ?? Date.now)()).toISOString();
 
+  async function lookDisputes(mine: number): Promise<void> {
+    if (!can("stock.read")) return;
+    try {
+      const found = await operations.readDisputes();
+      if (work.closed() || mine !== latest) return;
+      disputes = found.disputes;
+      unread = null;
+    } catch (error) {
+      if (work.closed() || mine !== latest) return;
+      unread = refusal(error) ?? "No answer. This list may be out of date.";
+    }
+    render();
+  }
+
   async function look(): Promise<void> {
     const mine = ++latest;
+    void lookDisputes(mine);
     try {
       const found = await operations.readPolicies();
       if (work.closed() || mine !== latest) return;
@@ -317,7 +351,7 @@ export function mountReuse(
 
   function drawDiscard(): void {
     const busy = work.busy("discard");
-    part("discard", [busy], (card) => {
+    part("discard", [busy, picked], (card) => {
       card.appendChild(el("h2", undefined, "Discard a dialyzer"));
       card.appendChild(
         el(
@@ -401,6 +435,56 @@ export function mountReuse(
 
   function drawPolicies(): void {
     const busy = work.busy("policies") || confirming;
+    part("disputes", [disputes, unread], (card) => {
+      card.appendChild(el("h2", undefined, "Reports that do not fit together"));
+      if (unread) {
+        const node = el("p", "dc-work-note dc-work-bad", unread);
+        node.setAttribute("role", "alert");
+        card.appendChild(node);
+      }
+      if (!disputes) return;
+      if (!disputes.length) {
+        card.appendChild(el("p", undefined, "None. Every report fits."));
+        return;
+      }
+      for (const dispute of disputes) {
+        const row = el("div", "dc-work-item");
+        mark(row, "dispute", dispute.serial);
+        row.appendChild(
+          el(
+            "strong",
+            undefined,
+            dispute.discarded
+              ? `${dispute.serial} is discarded. Its reports stay on record.`
+              : `${dispute.serial} is on hold. Nobody may use it.`,
+          ),
+        );
+        for (const claim of dispute.claims) {
+          const why = CONTESTED[claim.reason ?? ""] ?? claim.reason;
+          row.appendChild(
+            el(
+              "p",
+              undefined,
+              `Used ${new Date(claim.occurred_at).toLocaleString()} for patient ${claim.patient_id.slice(0, 8)}, reported ${new Date(claim.received_at).toLocaleString()}. ${claim.decision === "accepted" ? "This was accepted first." : `Not accepted: ${why}.`}`,
+            ),
+          );
+        }
+        if (!dispute.discarded && can("stock.discard"))
+          row.appendChild(
+            button("Discard this one", "pick", dispute.serial, () => {
+              dropped = {
+                serial: dispute.serial,
+                reason: "Reports do not fit together",
+              };
+              picked++;
+              work.forget("discard");
+              render();
+            }),
+          );
+        card.appendChild(row);
+      }
+    });
+
     part("policies", [view, trouble, confirming, busy], (card) => {
       card.appendChild(
         el("h2", undefined, "Which dialyzers may be used again"),

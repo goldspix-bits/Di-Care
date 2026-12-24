@@ -44,20 +44,26 @@ _REFUSED: dict[str, tuple[int, str, Refusal]] = {
     "DC122": (422, "label_on_other_lot", "never"),
 }
 _LABEL = text("""
-    SELECT s.id, s.serial, i.code AS item_code, l.lot_code, l.expiry, s.state, g.source,
-           g.external_ref, s.created_at AS labelled_at, s.actor_id AS labelled_by
+    SELECT s.id, s.serial, i.code AS item_code, l.lot_code, l.expiry,
+           CASE s.state WHEN 'SENT' THEN 'DISCARDED' ELSE s.state END AS state,
+           s.state = 'SENT' AS sent_away,
+           coalesce(g.source, 'Transfer') AS source,
+           coalesce(g.external_ref, t.transfer_id::text) AS external_ref, s.created_at AS labelled_at, s.actor_id AS labelled_by
     FROM public.serial_unit s
     JOIN public.stock_lot l ON (l.operator_id, l.site_id, l.entity_key, l.id)
         = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
     JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
         = (l.operator_id, l.site_id, l.entity_key, l.item_id)
-    JOIN public.lot_receipt a ON (a.operator_id, a.site_id, a.entity_key, a.id)
+    LEFT JOIN public.transfer_leg t ON (t.operator_id, t.event_id)
+        = (s.operator_id, s.transfer_event_id)
+    LEFT JOIN public.lot_receipt a ON (a.operator_id, a.site_id, a.entity_key, a.id)
         = (s.operator_id, s.site_id, s.entity_key, s.lot_receipt_id)
-    JOIN public.receipt_line r ON (r.operator_id, r.site_id, r.entity_key, r.id)
+    LEFT JOIN public.receipt_line r ON (r.operator_id, r.site_id, r.entity_key, r.id)
         = (a.operator_id, a.site_id, a.entity_key, a.line_id)
-    JOIN public.goods_receipt g ON (g.operator_id, g.site_id, g.entity_key, g.id)
+    LEFT JOIN public.goods_receipt g ON (g.operator_id, g.site_id, g.entity_key, g.id)
         = (r.operator_id, r.site_id, r.entity_key, r.receipt_id)
     WHERE s.normalized_serial = :serial
+    ORDER BY (s.state = 'SENT'), s.created_at DESC LIMIT 1
 """)
 _REPRINTS = text("""
     SELECT created_at AS printed_at, actor_id AS printed_by, reason,
@@ -72,7 +78,7 @@ _ADD_REPRINT = text("""
 """)
 _UNITS = text("""
     SELECT normalized_serial, id FROM public.serial_unit
-    WHERE normalized_serial = ANY(:serials)
+    WHERE normalized_serial = ANY(:serials) AND state <> 'SENT'
 """)
 _ADD_RETURN = text("""
     INSERT INTO public.supplier_return

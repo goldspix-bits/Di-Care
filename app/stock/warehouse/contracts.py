@@ -46,6 +46,8 @@ class LabelView(Model):
     # The newest first, at most 50.
     reprints: tuple[Reprint, ...]
     reprint_count: int
+    # The unit went to another place. Its state is DISCARDED here.
+    sent_away: bool = False
 
 
 class LabelResult(Model):

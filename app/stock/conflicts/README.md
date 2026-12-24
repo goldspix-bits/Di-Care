@@ -34,7 +34,9 @@ Other codes mean that the report itself cannot be right, such as `unknown_serial
 
 There is one open dispute for each contested version of a unit. Later claims join it. It also lists the use that was accepted earlier, which is now in doubt. Nothing is deleted or changed.
 
-A held unit cannot be used. Sessions can still end. A dispute has no decision route yet, so a held unit stays held.
+A held unit cannot be used. Sessions can still end. The Dialyzers screen lists every open dispute with its reports.
+
+The only way out for the unit is to [discard](../reuse/README.md) it. Its dispute then shows `discarded` and stays on record, because the reports still compete. **Known gap:** nobody can release a disputed unit for another use, or decide which report is right.
 
 ## Setup
 

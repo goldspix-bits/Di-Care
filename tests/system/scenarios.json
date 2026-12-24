@@ -109,6 +109,18 @@
         "suite": "browser",
         "shows": "Put a counted and signed first stock on the books once, printed one label again and sent one unit back.",
         "where": "tools/ci/browser-opening.mjs"
+      },
+      {
+        "needs": "Labelled dialyzers travel to a centre, and the sender settles what never arrived",
+        "suite": "browser",
+        "shows": "Sent two labelled units, received one of them once, and put the other back.",
+        "where": "tools/ci/browser-moves.mjs"
+      },
+      {
+        "needs": "A shortage for the booked day is seen before the day starts",
+        "suite": "integration",
+        "shows": "Verified the stock that a day needs, and what is set aside.",
+        "where": "tests/components/planning/verify_postgres.py"
       }
     ],
     "pending": []

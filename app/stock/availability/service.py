@@ -47,6 +47,8 @@ _CODES = {
     "DC027": (404, "not_found"),
     "DC028": (422, "more_than_sent"),
     "DC029": (422, "wrong_lot"),
+    # Labelled units arrive by their label, through the shipments.
+    "DC130": (409, "labelled_stock"),
 }
 _NOW = text("""
     SELECT clock_timestamp() AS now,
@@ -97,14 +99,20 @@ _SENT = text("""
 _TRANSFERS = text("""
     SELECT o.transfer_id, o.item_code, o.base_unit, o.lot_code, o.expiry,
            o.created_at AS sent_at, o.qty AS sent, i.qty AS received,
-           o.qty - i.qty AS missing,
+           o.qty - i.qty - s.qty AS missing,
            CASE WHEN o.site_id = :site
                  AND o.entity_id IS NOT DISTINCT FROM CAST(:entity AS uuid)
                 THEN 'sent' ELSE 'incoming' END AS direction
     FROM public.transfer_leg o
     LEFT JOIN public.transfer_leg i
       ON (i.operator_id, i.transfer_id, i.kind) = (o.operator_id, o.transfer_id, 'in')
-    WHERE o.kind = 'out' AND (i.qty IS NULL OR i.qty < o.qty)
+    CROSS JOIN LATERAL (
+        -- What the sender took back or gave up.
+        SELECT coalesce(sum(x.qty), 0) AS qty FROM public.transfer_leg x
+        WHERE (x.operator_id, x.transfer_id) = (o.operator_id, o.transfer_id)
+          AND x.kind NOT IN ('out', 'in')
+    ) s
+    WHERE o.kind = 'out' AND coalesce(i.qty, 0) + s.qty < o.qty
     ORDER BY o.created_at, o.transfer_id
 """)
 _LOCK_RESERVATION = text("""
@@ -130,7 +138,7 @@ class Done:
 
 
 @contextmanager
-def _refusals(taken: str | None = None) -> Iterator[None]:
+def refusals(taken: str | None = None) -> Iterator[None]:
     """Name what the database refused. `taken` is the code for a duplicate."""
     try:
         yield
@@ -144,7 +152,7 @@ def _refusals(taken: str | None = None) -> Iterator[None]:
         raise
 
 
-def _run(
+def run_stock(
     access: Access,
     subject: str,
     binding: Binding,
@@ -180,12 +188,12 @@ def _run(
     )
 
 
-def _exact(value: Decimal) -> str:
+def exact(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
 def _plain(value: Decimal | None) -> str | None:
-    return None if value is None else _exact(value)
+    return None if value is None else exact(value)
 
 
 def _item(rows: list[Mapping[str, Any]], day: date) -> ItemStock:
@@ -206,7 +214,7 @@ def _item(rows: list[Mapping[str, Any]], day: date) -> ItemStock:
                 expiry=row["expiry"],
                 status=status,
                 on_hand=_plain(row["on_hand"]),
-                reserved=_exact(row["reserved"]),
+                reserved=exact(row["reserved"]),
                 usable=_plain(usable),
             )
         )
@@ -215,8 +223,8 @@ def _item(rows: list[Mapping[str, Any]], day: date) -> ItemStock:
         item_id=first["item_id"],
         code=first["code"],
         base_unit=first["base_unit"],
-        usable=_exact(known) if lots and complete else None,
-        known_usable=_exact(known),
+        usable=exact(known) if lots and complete else None,
+        known_usable=exact(known),
         lots=tuple(lots),
     )
 
@@ -256,10 +264,10 @@ def reserve(
             quantity=Decimal(request.quantity),
             expires=request.expires_at,
         )
-        with _refusals("already_reserved"):
+        with refusals("already_reserved"):
             conn.execute(_RESERVE, values)
 
-    return _run(
+    return run_stock(
         access, subject, binding, key, "stock.reserve", "stock.reserved",
         request.reserved_at, request.model_dump(mode="json"), write,
     )  # fmt: skip
@@ -278,7 +286,7 @@ def hold_lot(
             raise Refused(404, "not_found")
         conn.execute(_HOLD, dict(**base, lot=lot_id, reason=request.reason))
 
-    return _run(
+    return run_stock(
         access, subject, binding, key, "stock.hold", "stock.held", request.held_at,
         {"lot_id": str(lot_id), **request.model_dump(mode="json")}, write,
     )  # fmt: skip
@@ -306,7 +314,7 @@ def cancel_reservation(
     reservation_id: UUID,
     request: CancelRequest,
 ) -> Done:
-    return _run(
+    return run_stock(
         access, subject, binding, key, "stock.reserve", "stock.reservation_cancelled",
         request.cancelled_at,
         {"reservation_id": str(reservation_id), **request.model_dump(mode="json")},
@@ -323,7 +331,7 @@ def lift_hold(
     hold_id: UUID,
     request: LiftRequest,
 ) -> Done:
-    return _run(
+    return run_stock(
         access, subject, binding, key, "stock.hold", "stock.hold_lifted",
         request.lifted_at,
         {"hold_id": str(hold_id), **request.model_dump(mode="json")},
@@ -354,7 +362,7 @@ def _leg(
         other_site=other[0],
         other_entity=other[1],
     )
-    with _refusals("already_received"):
+    with refusals("already_received"):
         conn.execute(_LEG, values)
 
 
@@ -374,7 +382,7 @@ def send_transfer(
                 raise Refused(422, "unknown_destination", ("to_site_id",)) from exc
             raise
 
-    return _run(
+    return run_stock(
         access, subject, binding, key, "stock.transfer", "stock.sent",
         request.sent_at, request.model_dump(mode="json"), write,
     )  # fmt: skip
@@ -400,7 +408,7 @@ def receive_transfer(
             (sent.site_id, sent.entity_id),
         )  # fmt: skip
 
-    return _run(
+    return run_stock(
         access, subject, binding, key, "stock.transfer", "stock.received",
         request.received_at,
         {"transfer_id": str(transfer_id), **request.model_dump(mode="json")},
@@ -421,7 +429,7 @@ def read_transfers(access: Access, subject: str, binding: Binding) -> TransferLi
                 Transfer(
                     **{
                         **row,
-                        "sent": _exact(row["sent"]),
+                        "sent": exact(row["sent"]),
                         "received": _plain(row["received"]),
                         "missing": _plain(row["missing"]),
                     }
