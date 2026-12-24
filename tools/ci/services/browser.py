@@ -49,8 +49,10 @@ bindings = [
 bindings.append(dict(subject=BLAIR, role="billing",
     scope={**PRIMARY, "principal_id": BLAIR, "assignment_id": str(shift["COVER"])}))
 stock = goods["StockDrill"](admin, "browser_app", "browser_store", password, shift, day)
+runtime = create_engine(url.set(username="browser_app", password=password))
 follow = missed["FollowDrill"](admin, "browser_app", shift, day)
-bindings += stock.bindings() + follow.bindings()
+weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", password, shift)
+bindings += stock.bindings() + follow.bindings() + weekly.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -61,7 +63,6 @@ Path("/tmp/browser-identity.json").write_text(json.dumps(dict(
 os.environ["DI_CARE_IDENTITY_CONFIG"] = "/tmp/browser-identity.json"
 os.environ["IDENTITY_DATABASE_URL"] = url.set(
     username="browser_app", password=password).render_as_string(hide_password=False)
-runtime = create_engine(url.set(username="browser_app", password=password))
 release = drill["Drill"](admin, runtime, "browser_app", shift, day, METER)
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -80,6 +81,10 @@ class Control(BaseHTTPRequestHandler):
                 check = "verify_care" if self.path == "/verify" else "verify_correction"
                 totals[check](admin, day)
                 self.reply(200, "Database totals match")
+                return
+            if self.path in ("/digest/prepare", "/digest/end_role"):
+                step = self.path.removeprefix("/digest/")
+                self.reply(200, json.dumps(getattr(weekly, step)()))
                 return
             if self.path in ("/follow/prepare", "/follow/verify"):
                 step = self.path.removeprefix("/follow/")
@@ -148,6 +153,9 @@ def main() -> None:
         missed = (ROOT / "tests/components/followup-ui/follow_drill.py").read_text(
             encoding="utf-8"
         )
+        report = (ROOT / "tests/components/digest-ui/digest_drill.py").read_text(
+            encoding="utf-8"
+        )
         goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
             encoding="utf-8"
         )
@@ -160,6 +168,7 @@ def main() -> None:
             ("drill", drill),
             ("goods", goods),
             ("missed", missed),
+            ("report", report),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
@@ -216,6 +225,7 @@ def main() -> None:
                 "browser-release.mjs",
                 "browser-stock.mjs",
                 "browser-follow.mjs",
+                "browser-digest.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -240,7 +250,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-follow.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-follow.mjs && node browser-digest.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -263,6 +273,8 @@ def main() -> None:
                     "shift-centre.png",
                     "stock.png",
                     "follow-up.png",
+                    "report-tablet.png",
+                    "report-desktop.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:

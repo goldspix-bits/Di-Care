@@ -1,3 +1,4 @@
+import { linkedReport } from "../digest/link.js";
 import { apiGet, apiPost, type Context } from "../generated/client.js";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -53,9 +54,19 @@ export type ShellViews = {
   mountCentre?: WorkView;
   mountCounts?: WorkView;
   mountFollowUps?: WorkView;
+  mountDigests?: WorkView;
 };
 let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
+// Opens the report that the address names, while a site is selected.
+let openLinked: Dispose | undefined;
+window.addEventListener("hashchange", () => {
+  if (linkedReport(location.hash)) openLinked?.();
+});
+// The next person starts without the address of the last one.
+function forgetLink(): void {
+  history.replaceState(null, "", location.pathname + location.search);
+}
 export function registerShellViews(value: ShellViews): void {
   views = value;
 }
@@ -64,6 +75,7 @@ function clear(): number {
   generation++;
   dispose?.();
   dispose = undefined;
+  openLinked = undefined;
   pending?.abort();
   pending = new AbortController();
   root!.replaceChildren();
@@ -95,7 +107,9 @@ function message(text: string): void {
   if (status) status.textContent = text;
 }
 function signedOut(
-  note = "Sign in with your named account to continue.",
+  note = linkedReport(location.hash)
+    ? "Sign in to open the report."
+    : "Sign in with your named account to continue.",
 ): void {
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
@@ -189,7 +203,9 @@ function selectScreen(): void {
   const token = clear();
   const main = frame(
     "Choose a site",
-    "Select the site and entity for this session.",
+    linkedReport(location.hash)
+      ? "Select the site and entity of the report."
+      : "Select the site and entity for this session.",
   );
   const list = element("div", "");
   list.className = "choices";
@@ -364,30 +380,32 @@ async function workspace(context: Context): Promise<void> {
     const tab = (
       label: string,
       mount: (root: HTMLElement, token: () => string) => Dispose,
-    ): void => {
-      tabs.append(
-        button(label, () => {
-          dispose?.();
-          area.replaceChildren();
-          const viewGeneration = generation;
-          const viewCsrf = csrf;
-          let active = true;
-          const unmount = mount(area, () =>
-            active && viewGeneration === generation ? viewCsrf : "",
-          );
-          dispose = () => {
-            active = false;
-            unmount();
-          };
-        }),
-      );
+    ): Dispose => {
+      const show = (): void => {
+        dispose?.();
+        area.replaceChildren();
+        const viewGeneration = generation;
+        const viewCsrf = csrf;
+        let active = true;
+        const unmount = mount(area, () =>
+          active && viewGeneration === generation ? viewCsrf : "",
+        );
+        dispose = () => {
+          active = false;
+          unmount();
+        };
+      };
+      tabs.append(button(label, show));
+      return show;
     };
     const can = (action: string): boolean => profile.actions[action] === true;
     const me = profile.person_id ?? "";
-    const workTab = (label: string, mount: WorkView | undefined): void => {
-      if (mount)
-        tab(label, (view, token) => mount(view, { csrf: token, can, me }));
-    };
+    const workTab = (
+      label: string,
+      mount: WorkView | undefined,
+    ): Dispose | undefined =>
+      mount &&
+      tab(label, (view, token) => mount(view, { csrf: token, can, me }));
     const mountBilling = views?.mountBilling;
     if (can("loop.read") || can("handover.read"))
       workTab("Centre", views?.mountCentre);
@@ -400,12 +418,21 @@ async function workspace(context: Context): Promise<void> {
           canCompare: can("finance.compare"),
         }),
       );
+    if (can("digest.read"))
+      openLinked = workTab("Weekly report", views?.mountDigests);
+    if (linkedReport(location.hash)) openLinked?.();
     main.append(element("p", "Your site is selected."));
     main.append(
       button("Change site", selectScreen),
-      button("Switch user", login),
+      button("Switch user", () => {
+        forgetLink();
+        login();
+      }),
       button("Lock", logout),
-      button("Sign out", logout),
+      button("Sign out", () => {
+        forgetLink();
+        logout();
+      }),
     );
   } catch {
     if (token === generation) {
