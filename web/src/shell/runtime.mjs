@@ -13,6 +13,9 @@ if (
 )
   throw new Error("API_UPSTREAM must be a bare HTTP origin");
 const assetRoot = resolve("dist") + sep;
+// Outside the application, so that no screen can remove or cover it.
+const MARK = `<style>.dc-synthetic{position:sticky;top:0;z-index:9;padding:6px 6vw;background:#ffd34d;color:#231a00;font-weight:700}@media print{.dc-synthetic,body .dc-synthetic{visibility:visible;position:fixed;top:auto;bottom:0;left:0}}</style><div class="dc-synthetic" role="note">SYNTHETIC DATA. Made-up centres, people and money.</div>`;
+const synthetic = process.env.DI_CARE_SYNTHETIC === "1";
 http
   .createServer(async (request, response) => {
     if (!request.url?.startsWith("/") || request.url.startsWith("//")) {
@@ -35,7 +38,9 @@ http
         return;
       }
       try {
-        const body = await readFile(file);
+        let body = await readFile(file);
+        if (synthetic && path === "/")
+          body = body.toString("utf8").replace("<body>", "<body>" + MARK);
         response.writeHead(200, {
           "content-type":
             path === "/"

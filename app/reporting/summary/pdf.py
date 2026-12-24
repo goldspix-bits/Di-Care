@@ -56,7 +56,10 @@ def _paginate(lines: Sequence[Line]) -> list[list[bytes]]:
     return pages
 
 
-def render(title: str, lines: Sequence[Line]) -> bytes:
+def render(title: str, lines: Sequence[Line], synthetic: bool = False) -> bytes:
+    """`synthetic` marks every page of a report about made-up data."""
+    if synthetic:
+        title = f"SYNTHETIC DATA. {title}"
     pages = _paginate(lines)
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R /Lang (en) >>",
@@ -68,7 +71,11 @@ def render(title: str, lines: Sequence[Line]) -> bytes:
     ]
     for number, content in enumerate(pages, 1):
         footer = Line(f"{title}. Page {number} of {len(pages)}")
-        stream = b"\n".join([*content, _show(footer, MARGIN - 14)])
+        marks = [_show(footer, MARGIN - 14)]
+        if synthetic:
+            mark = Line("SYNTHETIC DATA. Made-up centres, people and money.", "heading")
+            marks.append(_show(mark, HEIGHT - MARGIN + 10))
+        stream = b"\n".join([*content, *marks])
         objects.append(
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R"
             b" /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>"
