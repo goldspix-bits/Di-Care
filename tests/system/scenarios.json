@@ -140,6 +140,18 @@
     "title": "First use, repeats, a patient's own dialyzer and the kit",
     "checks": [
       {
+        "needs": "Each unit is traced to one delivery, and only the warehouse labels it",
+        "suite": "integration",
+        "shows": "Verified deliveries, labels, repeats, races and isolation on PostgreSQL.",
+        "where": "tests/components/receiving/verify_postgres.py"
+      },
+      {
+        "needs": "A delivery is entered once on the screen, also after a lost answer",
+        "suite": "browser",
+        "shows": "Received one labelled delivery once, although its answer was lost.",
+        "where": "tools/ci/browser-receiving.mjs"
+      },
+      {
         "needs": "Two uses of one serial make one issue, a patient's own makes none, invalid uses are refused",
         "suite": "integration",
         "shows": "Verified serial uses, kit deductions, waste, replay, races, rollback and isolation.",
