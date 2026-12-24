@@ -12,6 +12,7 @@ import type {
   ShiftReadiness,
   StationView,
 } from "../generated/client.ts";
+import type { SavedHere } from "../offline/offline.ts";
 
 export type { Fault, KitRecipe, LoopView, ShiftReadiness, StationView };
 
@@ -31,7 +32,7 @@ export type CentreOperations = {
   recordReading: (input: {
     key: string;
     body: ReadingRequest;
-  }) => Promise<ReadingResult>;
+  }) => Promise<ReadingResult | SavedHere>;
   openOutage: (input: {
     asset_id: string;
     key: string;

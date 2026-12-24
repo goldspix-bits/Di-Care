@@ -1,0 +1,189 @@
+// Two tablets lose their connection. What they saved survives a crash, belongs to
+// its author, is encrypted, and reaches the server once.
+import assert from "node:assert/strict";
+import { chromium } from "./node_modules/playwright/index.mjs";
+import { browser, control } from "./browser-open.mjs";
+
+const HOME = "http://127.0.0.1:8765/";
+const drill = JSON.parse(await control("/offline/prepare"));
+const contexts = [];
+
+const tablet = async (name) => {
+  const context = await chromium.launchPersistentContext(`/tmp/tablet-${name}`, {
+    headless: true,
+    args: ["--no-sandbox"],
+    viewport: { width: 768, height: 1024 },
+    timezoneId: "Asia/Kolkata",
+  });
+  context.setDefaultTimeout(20000);
+  contexts.push(context);
+  const page = context.pages()[0] ?? (await context.newPage());
+  const at = (field, value) =>
+    page.locator(value === undefined ? `[data-${field}]` : `[data-${field}="${value}"]`);
+  const says = (name) => at("tablet", name).waitFor();
+  const tab = (name) => page.getByRole("button", { name, exact: true }).click();
+  const signIn = async (person) => {
+    // The provider may still know the last person.
+    await context.clearCookies();
+    await page.goto(HOME, { waitUntil: "networkidle" });
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("button", { name: "Sign in" }).click(),
+    ]);
+    await popup.locator("#username").fill(`${person}.demo`);
+    await popup.locator("#password").fill(`demo-login-${person}`);
+    await popup.locator("#kc-login").click();
+    await page.getByRole("button", { name: new RegExp(`Entity ${drill.entity}`) }).click();
+    await page.getByRole("heading", { name: "Your workspace" }).waitFor();
+  };
+  const setUp = async () => {
+    await signIn("avery");
+    await says("absent");
+    await at("set-up").click();
+    await says("ready");
+    await tab("Sign out");
+    await page.getByText("Session closed.").waitFor();
+  };
+  const read = async (value) => {
+    await tab("Centre");
+    await at("field-meter").fill(drill.meter);
+    await at("field-value").fill(value);
+    await at("field-unit").fill("ppm");
+    await at("save-reading").click();
+    await at("saved", "reading").getByText("Saved on this tablet only").waitFor();
+  };
+  // Everything that needs the server happens before the connection is lost.
+  const scan = async (booking, serial) => {
+    await tab("Roster");
+    await page.locator(`[data-booking-id="${booking}"]`).click();
+    await at("roster-open-scan").click();
+    await at("scan-recipe-select").locator("option").first().waitFor({ state: "attached" });
+    await at("scan-serial-input").fill(serial);
+    await page.keyboard.press("Enter");
+    await at("scan-serial-view", serial).waitFor();
+    await at("scan-lot-input").fill("LOT-OFF-TUBING");
+    await page.keyboard.press("Enter");
+    await at("scan-component-qty").fill("1");
+    await at("scan-add-component").click();
+    await page.getByRole("button", { name: /lot LOT-OFF-TUBING$/ }).waitFor();
+  };
+  return { context, page, at, says, tab, signIn, setUp, read, scan };
+};
+
+const stored = (page) =>
+  page.evaluate(async () => {
+    const answer = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const [{ name }] = (await indexedDB.databases()).filter((d) => d.name.startsWith("di-care/"));
+    const db = await answer(indexedDB.open(name));
+    const read = (store) => answer(db.transaction(store).objectStore(store).getAll());
+    const [[device], rows] = [await read("device"), await read("entries")];
+    db.close();
+    return {
+      extractable: device.key.extractable,
+      rows: rows.map((row) => ({ ...row, data: new TextDecoder("latin1").decode(row.data) })),
+    };
+  });
+
+try {
+  let one = await tablet("one");
+  await one.setUp();
+  await one.signIn("blair");
+  await one.says("ready");
+
+  // A reading above the limit, without a connection.
+  await one.context.setOffline(true);
+  await one.read("60");
+  await one.says("waiting");
+  await one.at("tablet", "waiting").getByText("No connection.").waitFor();
+  await one.page.screenshot({ path: "/browser/shift-offline.png", fullPage: true });
+  const kept = await stored(one.page);
+  assert.equal(kept.extractable, false);
+  assert.equal(kept.rows.length, 1);
+  assert.ok(!JSON.stringify(kept.rows).includes(drill.meter));
+  assert.equal(JSON.parse(await control("/offline/verify")).readings, 0);
+
+  // The browser dies. Another person signs in first, then the author.
+  const session = await one.context.newCDPSession(one.page);
+  const died = one.context.waitForEvent("close");
+  session.send("Browser.crash").catch(() => {});
+  await died;
+  one = await tablet("one");
+  await one.signIn("avery");
+  await one.at("tablet", "others").getByText("1 from other people").waitFor();
+  assert.ok(!(await one.page.locator("body").innerText()).includes(drill.meter));
+  await one.signIn("blair");
+  await one.says("ready");
+  let server = JSON.parse(await control("/offline/verify"));
+  assert.deepEqual([server.readings, server.holds], [1, 1]);
+  assert.deepEqual(server.results, [["reading", "accepted", null]]);
+  assert.equal((await stored(one.page)).rows.length, 0);
+
+  // Both tablets use one dialyzer while neither can see the other.
+  const two = await tablet("two");
+  await two.setUp();
+  await two.signIn("blair");
+  await two.says("ready");
+  await one.scan("OFF-1", "SYN-OFF-1");
+  await two.scan("OFF-2", "SYN-OFF-1");
+  for (const { context, page, at, tab } of [one, two]) {
+    await context.setOffline(true);
+    await at("scan-submit").click();
+    await at("scan-saved-here").waitFor();
+    assert.equal(await at("scan-submit").isDisabled(), true);
+    await tab("Centre");
+    assert.equal(await page.locator("[data-unsent]").count(), 1);
+  }
+  await two.context.setOffline(false);
+  await two.says("ready");
+  assert.equal(await two.at("attention").count(), 0);
+  await one.context.setOffline(false);
+  await one.at("attention").getByText("a review is open").waitFor();
+  await one.at("dismiss").click();
+  await one.at("attention").waitFor({ state: "detached" });
+
+  // The server saved the use, but its answer is lost. The tablet finds that out.
+  await two.scan("OFF-3", "SYN-OFF-2");
+  let arrived;
+  const seen = new Promise((resolve) => (arrived = resolve));
+  await two.page.route("**/api/v1/sessions/*/uses", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const answer = await route.fetch();
+    assert.equal(answer.status(), 201);
+    await route.abort();
+    arrived();
+  });
+  await two.at("scan-submit").click();
+  await seen;
+  await two.at("recorded-use-id").waitFor();
+  assert.equal(await two.at("scan-saved-here").count(), 0);
+  await two.says("ready");
+  server = JSON.parse(await control("/offline/verify"));
+  assert.equal(server.uses, 2);
+  assert.deepEqual(server.results.slice(1).map((row) => row.slice(0, 2)), [
+    ["use", "accepted"],
+    ["use", "contested"],
+  ]);
+
+  // A stopped tablet keeps nothing secret from its author, and changes nothing.
+  await two.context.setOffline(true);
+  await two.read("10");
+  await control("/offline/stop_tablets");
+  await two.context.setOffline(false);
+  await two.at("attention").getByText("a manager had stopped this tablet").waitFor();
+  server = JSON.parse(await control("/offline/verify"));
+  assert.equal(server.readings, 1);
+  assert.deepEqual(server.results.at(-1), ["reading", "quarantined", "device_revoked"]);
+} catch (error) {
+  for (const context of contexts)
+    for (const page of context.pages())
+      console.error((await page.locator("body").innerText().catch(() => "")).slice(0, 3000));
+  throw error;
+} finally {
+  for (const context of contexts) await context.close().catch(() => {});
+  await browser.close();
+}
+console.log("Saved offline on two tablets, and each entry reached the server once.");

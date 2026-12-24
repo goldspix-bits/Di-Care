@@ -1,3 +1,4 @@
+import { savedHere } from "../offline/offline.js";
 import { localDate } from "../roster/roster.js";
 import { createWork } from "../shell/work.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
@@ -293,6 +294,8 @@ export function mountCentre(
     void submit("reading", async (key) => {
       const saved = await operations.recordReading({ key, body });
       reading.value = "";
+      if (savedHere(saved))
+        return "Saved on this tablet only. Nobody else can see it, and no water loop was stopped. If the value is above the limit, stop the loop yourself now.";
       if (saved.held)
         return "Saved. The value is above the limit, so the loop is on hold now.";
       if (saved.review)

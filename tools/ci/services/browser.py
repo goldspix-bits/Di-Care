@@ -52,7 +52,8 @@ stock = goods["StockDrill"](admin, "browser_app", "browser_store", password, shi
 runtime = create_engine(url.set(username="browser_app", password=password))
 follow = missed["FollowDrill"](admin, "browser_app", shift, day)
 weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", password, shift)
-bindings += stock.bindings() + follow.bindings() + weekly.bindings()
+tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day)
+bindings += stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -85,6 +86,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/digest/prepare", "/digest/end_role"):
                 step = self.path.removeprefix("/digest/")
                 self.reply(200, json.dumps(getattr(weekly, step)()))
+                return
+            if self.path in ("/offline/prepare", "/offline/stop_tablets", "/offline/verify"):
+                step = self.path.removeprefix("/offline/")
+                self.reply(200, json.dumps(getattr(tablets, step)()))
                 return
             if self.path in ("/follow/prepare", "/follow/verify"):
                 step = self.path.removeprefix("/follow/")
@@ -156,6 +161,9 @@ def main() -> None:
         report = (ROOT / "tests/components/digest-ui/digest_drill.py").read_text(
             encoding="utf-8"
         )
+        offline = (ROOT / "tests/components/tablet-ui/offline_drill.py").read_text(
+            encoding="utf-8"
+        )
         goods = (ROOT / "tests/components/variance-ui/stock_drill.py").read_text(
             encoding="utf-8"
         )
@@ -169,6 +177,7 @@ def main() -> None:
             ("goods", goods),
             ("missed", missed),
             ("report", report),
+            ("offline", offline),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
@@ -226,6 +235,7 @@ def main() -> None:
                 "browser-stock.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
+                "browser-offline.mjs",
             ):
                 shutil.copy(ROOT / "tools/ci" / name, Path(folder) / name)
             shutil.copytree(
@@ -250,7 +260,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-follow.mjs && node browser-digest.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -275,6 +285,7 @@ def main() -> None:
                     "follow-up.png",
                     "report-tablet.png",
                     "report-desktop.png",
+                    "shift-offline.png",
                 ):
                     shutil.copy(Path(folder) / name, Path(screenshot).with_name(name))
     finally:
