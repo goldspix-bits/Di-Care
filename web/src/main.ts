@@ -13,6 +13,7 @@ import {
   mountPhonesFromShell,
   mountPhotosFromShell,
 } from "./photos/shell-adapter.js";
+import { mountQuestionsFromShell } from "./questions/shell-adapter.js";
 import { mountHardwareFromShell } from "./hardware/shell-adapter.js";
 import { mountMovesFromShell } from "./moves/shell-adapter.js";
 import { mountOpeningFromShell } from "./opening/shell-adapter.js";
@@ -47,6 +48,7 @@ registerShellViews({
   mountExpenses: mountExpensesFromShell,
   mountPhotos: mountPhotosFromShell,
   mountPhones: mountPhonesFromShell,
+  mountQuestions: mountQuestionsFromShell,
   mountScheme: mountSchemeFromShell,
   mountRehearsal: mountRehearsalFromShell,
   mountAudit: mountAuditFromShell,

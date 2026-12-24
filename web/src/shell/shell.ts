@@ -63,6 +63,8 @@ type WorkView = (
     can: (action: string) => boolean;
     me: string;
     openScan?: (session: SelectedSession) => void;
+    // Opens another tab of this place. False if there is none.
+    openView?: (label: string) => boolean;
   },
 ) => Dispose;
 export type ShellViews = {
@@ -107,6 +109,7 @@ export type ShellViews = {
   mountExpenses?: WorkView;
   mountPhotos?: WorkView;
   mountPhones?: WorkView;
+  mountQuestions?: WorkView;
   mountScheme?: WorkView;
   mountRehearsal?: WorkView;
   mountAudit?: WorkView;
@@ -734,6 +737,7 @@ async function workspace(context: Context): Promise<void> {
       scanFromTablet = openScan;
       tabs.append(button("Roster", () => openRoster()));
     }
+    const opened = new Map<string, Dispose>();
     // Opens one view in place of the current one. Its token ends with it.
     const tab = (
       label: string,
@@ -754,6 +758,7 @@ async function workspace(context: Context): Promise<void> {
         };
       };
       tabs.append(button(label, show));
+      opened.set(label, show);
       return show;
     };
     const can = (action: string): boolean => profile.actions[action] === true;
@@ -768,6 +773,11 @@ async function workspace(context: Context): Promise<void> {
           csrf: token,
           can,
           me,
+          openView: (name) => {
+            const open = opened.get(name);
+            open?.();
+            return open !== undefined;
+          },
           ...(can("session.record_use") && scanFromTablet
             ? { openScan: scanFromTablet }
             : {}),
@@ -811,6 +821,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("device.revoke")) workTab("Tablets", views?.mountTablets);
     if (can("digest.read"))
       openLinked = workTab("Weekly report", views?.mountDigests);
+    if (can("assist.ask")) workTab("Questions", views?.mountQuestions);
     if (linkedReport(location.hash)) openLinked?.();
     main.append(element("p", "Your site is selected."));
     main.append(

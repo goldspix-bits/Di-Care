@@ -282,10 +282,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     alone = question("scan coverage last week", other)
     assert [line.text[:7] for line in alone.lines] == ["BRIEF-2"]
     assert "of 1 sites" in alone.text
-    closed = question("Which site had the largest stock difference last week?", nurse)
+    clerk = people["clerk"]
+    closed = question("Which site had the largest stock difference last week?", clerk)
     assert (closed.outcome, closed.lines) == ("declined", ())
     assert "3,000" not in closed.text
-    review = question("Which services need review?", people["clerk"])
+    review = question("Which services need review?", clerk)
     assert review.text == "No service needs review."
     assert question("Which services need review?").outcome == "declined"
     shift = question("What is at risk next shift?", nurse)

@@ -420,6 +420,8 @@ def main() -> None:
                     "scheme.png",
                     "photos.png",
                     "phones.png",
+                    "briefing.png",
+                    "questions.png",
                     "walk-ins.png",
                     "unlock.png",
                     "outage.png",

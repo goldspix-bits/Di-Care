@@ -121,6 +121,33 @@ await run(async () => {
   await enter(second, drill.entity);
   await second.getByRole("button", { name: "Weekly report" }).click();
   await seen("report-open", drill.second).waitFor();
+
+  // A machine drafts a text from the report. It counts after a person approved it.
+  await seen("text-draft").click();
+  await seen("briefing", "open").waitFor();
+  assert.ok((await seen("sentence", "fact").count()) > 2);
+  await seen("sentence", "guess").getByText("Only a guess").waitFor();
+  await seen("field-why-text").fill("Compared with the report");
+  await seen("text-approve").click();
+  await seen("briefing", "approve").waitFor();
+  await second.screenshot({ path: "/browser/briefing.png", fullPage: true });
+
+  // A question gets its figure from the same report, or no figure at all.
+  await second.getByRole("button", { name: "Questions", exact: true }).click();
+  await seen("question", "2").click();
+  await seen("answer", "clarify/scan_coverage").waitFor();
+  await seen("week", drill.week).click();
+  await seen("answer", "answered/scan_coverage").waitFor();
+  await second.getByText("1 of 3 sessions, 33.3%").waitFor();
+  await second.screenshot({ path: "/browser/questions.png", fullPage: true });
+  await seen("field-question").fill("Which patients are ill?");
+  await seen("ask").click();
+  await seen("answer", "declined/none").waitFor();
+  await seen("question", "2").click();
+  await seen("week", drill.week).click();
+  await seen("open-screen").click();
+  await seen("report-open", drill.second).waitFor();
+
   const cookies = await second.context().cookies();
   await second.context().clearCookies();
   await seen("pdf").click();
