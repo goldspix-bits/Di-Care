@@ -2,8 +2,10 @@ import {
   ApiFailure,
   enrolDevice,
   readReceipt,
+  readWorkingCopy,
   syncDevice,
   type Context,
+  type WorkingCopy,
 } from "../generated/client.js";
 import { tabletChanged, useTablet } from "./offline.js";
 import { openShelf } from "./shelf.js";
@@ -19,6 +21,7 @@ export function mountTabletFromShell(
     csrf: () => string;
     can: (action: string) => boolean;
     me: string;
+    openScan?: (session: WorkingCopy["sessions"][number]) => void;
   },
 ): () => void {
   const { context, csrf, can, me } = options;
@@ -51,6 +54,7 @@ export function mountTabletFromShell(
         tabletChanged();
       },
       server: {
+        copy: (device_id) => readWorkingCopy({ device_id, signal: patient() }),
         sync: (device_id, events) =>
           syncDevice({
             device_id,
@@ -94,11 +98,18 @@ export function mountTabletFromShell(
       tablet: store,
       canSetUp: can("device.enrol"),
       me,
+      openScan: options.openScan,
     });
-    const timer = window.setInterval(() => void store.send(), EVERY);
-    window.addEventListener("online", () => void store.send(true), { signal });
+    // Only somebody who may scan gets the copy.
+    const work = (hurry = false): void => {
+      void store.send(hurry);
+      if (options.openScan) void store.refresh(hurry);
+    };
+    const timer = window.setInterval(() => work(), EVERY);
+    for (const change of ["online", "offline"])
+      window.addEventListener(change, () => work(true), { signal });
     signal.addEventListener("abort", () => window.clearInterval(timer));
-    void store.send(true);
+    work(true);
   }
   // A manager sets the tablet up. The care team saves entries on it.
   if ((can("device.sync") || can("device.enrol")) && me)

@@ -1,3 +1,4 @@
+import type { WorkingCopy } from "../generated/client.ts";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody } from "./types.ts";
 
@@ -50,6 +51,34 @@ export async function sendOrSave<T extends object>(
     }
     if (kept) return { saved_here: true };
     throw error;
+  }
+}
+
+/**
+ * Asks the server, or this tablet's copy if nobody answers in time.
+ * `find` returns nothing if the copy does not know it.
+ */
+export async function readOrCopy<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  find: (copy: WorkingCopy) => T | undefined,
+  signal: AbortSignal,
+  patience = 5_000,
+): Promise<T> {
+  const store = tablet;
+  try {
+    return await read(AbortSignal.any([signal, AbortSignal.timeout(patience)]));
+  } catch (error) {
+    const { status } = (error ?? {}) as { status?: unknown };
+    const copy = store?.copy();
+    if ((typeof status === "number" && status < 500) || signal.aborted || !copy)
+      throw error;
+    const found = find(copy);
+    if (found === undefined)
+      throw Object.assign(new Error("Not in the copy"), {
+        status: 409,
+        detail: { code: "not_on_tablet" },
+      });
+    return found;
   }
 }
 

@@ -299,6 +299,7 @@ export function mountScan(
     if (!trimmed || disposed || state.busy) return;
     const mySeq = ++seq;
     state.busy = true;
+    state.serialQuery = "";
     state.lastError = null;
     state.lastErrorHardStop = false;
     state.notice = null;
@@ -337,6 +338,7 @@ export function mountScan(
     if (!trimmed || disposed || state.busy) return;
     const mySeq = ++seq;
     state.busy = true;
+    state.lotQuery = "";
     if (!state.lastErrorHardStop) state.lastError = null;
     render();
     try {
@@ -585,6 +587,9 @@ export function mountScan(
     sInput.type = "text";
     sInput.value = state.serialQuery;
     sInput.setAttribute("data-scan-serial-input", "true");
+    sInput.addEventListener("input", () => (state.serialQuery = sInput.value), {
+      signal,
+    });
     sInput.addEventListener(
       "keydown",
       (ev) => {
@@ -755,6 +760,13 @@ export function mountScan(
     lotInput.placeholder = "Scan lot code";
     lotInput.value = state.lotQuery;
     lotInput.setAttribute("data-scan-lot-input", "true");
+    lotInput.addEventListener(
+      "input",
+      () => (state.lotQuery = lotInput.value),
+      {
+        signal,
+      },
+    );
     lotInput.addEventListener(
       "keydown",
       (ev) => {

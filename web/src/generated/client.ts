@@ -232,8 +232,17 @@ export type DeviceEvent = {
   recorded_by: string;
   body: UseEvent | ReadingEvent | HoldEvent;
 };
+export type DeviceList = { devices: Array<DeviceView>; more: boolean };
 export type DeviceRequest = { occurred_at: string; key_ref: string };
 export type DeviceResult = { receipt: CommandReceipt; device_id: string };
+export type DeviceView = {
+  device_id: string;
+  enrolled_at: string;
+  enrolled_by: string;
+  revoked_at: string | null;
+  last_received_at: string | null;
+  quarantined: number;
+};
 export type Digest = {
   digest_id: string;
   week_start: string;
@@ -775,6 +784,15 @@ export type RosterPage = {
 };
 export type RunRequest = { occurred_at: string; week_start: string };
 export type RunResult = { receipt: CommandReceipt; run: MetricRun };
+export type RunningSession = {
+  session_id: string;
+  version: number;
+  source_booking_id: string;
+  service_date: string;
+  patient_ref: string;
+  patient_id: string;
+  station_id: string | null;
+};
 export type SendRequest = {
   sent_at: string;
   lot_id: string;
@@ -1021,6 +1039,14 @@ export type Watermarks = {
   sessions: string | null;
   uses: string | null;
 };
+export type WorkingCopy = {
+  taken_at: string;
+  sessions: Array<RunningSession>;
+  kits: Array<KitRecipe>;
+  serials: Array<SerialView>;
+  lots: Array<LotView>;
+  complete: boolean;
+};
 export type Workload = { open: number; past_due: number };
 export function openOutage(input: {
   asset_id: string;
@@ -1140,6 +1166,20 @@ export function readCount(input: {
 }): Promise<CountView> {
   return apiGet<CountView>(
     `/api/v1/counts/${encodeURIComponent(input.count_id)}`,
+    input.signal,
+  );
+}
+export function listDevices(input: {
+  signal?: AbortSignal;
+}): Promise<DeviceList> {
+  return apiGet<DeviceList>(`/api/v1/devices`, input.signal);
+}
+export function readWorkingCopy(input: {
+  device_id: string;
+  signal?: AbortSignal;
+}): Promise<WorkingCopy> {
+  return apiGet<WorkingCopy>(
+    `/api/v1/devices/${encodeURIComponent(input.device_id)}/copy`,
     input.signal,
   );
 }

@@ -23,21 +23,57 @@ from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 from app.stock.conflicts.service import submit_claim
+from app.stock.issue.service import load_kits, load_lots, load_serials
 from app.sync.contracts import (
     DeviceEvent,
+    DeviceList,
     DeviceRequest,
     DeviceResult,
+    DeviceView,
     EventResult,
     HoldEvent,
     Quarantine,
     QuarantinedEvent,
     ReadingEvent,
     RevokeRequest,
+    RunningSession,
     SyncRequest,
     SyncResult,
     UseEvent,
+    WorkingCopy,
 )
 
+# More than one centre has in use. A copy must stay small enough to refresh often.
+MAX_COPY = 1000
+MAX_DEVICES = 200
+_RUNNING = text("""
+    SELECT s.id AS session_id, s.version, r.payload->>'source_booking_id'
+               AS source_booking_id,
+           r.payload->>'service_date' AS service_date,
+           r.payload->>'patient_ref' AS patient_ref, s.patient_ref AS patient_id,
+           s.station_id
+    FROM public.care_session s
+    JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+         = (s.operator_id, s.batch_id, s.line)
+    WHERE s.state = 'started' AND NOT EXISTS (
+        SELECT FROM public.serial_use u
+        WHERE (u.operator_id, u.session_id) = (s.operator_id, s.id))
+    ORDER BY r.payload->>'source_booking_id' COLLATE "C", s.id LIMIT :limit
+""")
+_DEVICES = text("""
+    SELECT d.device_id, c.accepted_at AS enrolled_at, d.actor_id AS enrolled_by,
+           d.revoked_at, e.last_received_at, e.quarantined
+    FROM public.sync_device d
+    JOIN public.command_receipt c
+      ON (c.operator_id, c.event_id) = (d.operator_id, d.enrolled_event_id)
+    CROSS JOIN LATERAL (
+        SELECT max(received_at) AS last_received_at,
+               count(*) FILTER (WHERE status = 'quarantined') AS quarantined
+        FROM public.sync_result r
+        WHERE (r.operator_id, r.device_id) = (d.operator_id, d.device_id)
+    ) e
+    ORDER BY d.revoked_at IS NOT NULL, c.accepted_at DESC, d.device_id LIMIT :limit
+""")
 _DEVICE = "SELECT revoked_at FROM public.sync_device WHERE device_id = :device"
 _ENROL = text("""
     INSERT INTO public.sync_device
@@ -329,4 +365,53 @@ def read_quarantine(access: Access, subject: str, binding: Binding) -> Quarantin
         total=counted.total,
         waiting=counted.waiting,
         oldest_received_at=counted.oldest,
+    )
+
+
+def read_copy(
+    access: Access, subject: str, binding: Binding, device_id: UUID
+) -> WorkingCopy:
+    """Only a device that still works gets one. A lost one must stop knowing."""
+    for action in ("device.sync", "session.read", "stock.read"):
+        access.read(subject, binding, action)
+    limit: dict[str, object] = {"limit": MAX_COPY + 1}
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        device = conn.execute(text(_DEVICE), {"device": device_id}).one_or_none()
+        if device is None:
+            raise Refused(404, "unknown_device")
+        if device.revoked_at is not None:
+            raise Refused(409, "device_revoked")
+        # Before the reads, so that the copy is never newer than it says.
+        taken_at = conn.scalar(text("SELECT clock_timestamp()"))
+        sessions = conn.execute(_RUNNING, limit).mappings().all()
+        serials = load_serials(
+            conn,
+            """WHERE s.state = 'AVAILABLE' AND h.uses < s.max_uses
+               ORDER BY s.normalized_serial COLLATE "C" LIMIT :limit""",
+            limit,
+        )
+        lots = load_lots(
+            conn,
+            """WHERE l.expiry >= (SELECT timezone(timezone, now())::date
+                                  FROM public.site)""",
+            limit,
+        )
+        kits = load_kits(conn).kits
+    return WorkingCopy(
+        taken_at=taken_at,
+        sessions=tuple(RunningSession(**row) for row in sessions[:MAX_COPY]),
+        kits=kits,
+        serials=serials[:MAX_COPY],
+        lots=lots[:MAX_COPY],
+        complete=max(len(sessions), len(serials), len(lots)) <= MAX_COPY,
+    )
+
+
+def list_devices(access: Access, subject: str, binding: Binding) -> DeviceList:
+    access.read(subject, binding, "sync.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        rows = conn.execute(_DEVICES, {"limit": MAX_DEVICES + 1}).mappings().all()
+    return DeviceList(
+        devices=tuple(DeviceView(**row) for row in rows[:MAX_DEVICES]),
+        more=len(rows) > MAX_DEVICES,
     )

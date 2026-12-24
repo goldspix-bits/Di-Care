@@ -29,7 +29,12 @@ export type StripOptions = {
   // Only a manager may set a tablet up.
   canSetUp: boolean;
   me: string;
+  // Opens the scan of one running session. Absent for people who do not scan.
+  openScan?: (session: TabletView["running"][number]) => void;
 };
+/** Short enough to write on the back of the tablet. */
+export const tabletCode = (device_id: string): string =>
+  device_id.slice(0, 8).toUpperCase();
 
 /** Shows on every screen what only this tablet knows. */
 export function mountStrip(root: HTMLElement, options: StripOptions) {
@@ -106,6 +111,28 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
           button("Send now", "send-now", "true", () => void tablet.send(true)),
         );
       } else say("ready", "Nothing of yours is waiting on this tablet.");
+      if (options.openScan && !view.reached) {
+        if (!view.copied)
+          say(
+            "no-copy",
+            "This tablet has no list for scanning. Use paper until the connection is back.",
+          );
+        else {
+          say(
+            "copy",
+            `You can scan against the list of ${clock(view.copied)}. Others may have used a dialyzer since then. Check the patient, the label and the expiry date by eye.${view.complete ? "" : " The list is not complete."}`,
+          );
+          for (const session of view.running)
+            card.appendChild(
+              button(
+                `Scan for ${session.source_booking_id}, patient ${session.patient_ref}`,
+                "scan-offline",
+                session.source_booking_id,
+                () => options.openScan!(session),
+              ),
+            );
+        }
+      }
       if (view.others)
         say(
           "others",
@@ -126,6 +153,15 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
           ),
         );
         card.appendChild(item);
+      }
+      if (view.device_id) {
+        const code = el(
+          "p",
+          "dc-work-small",
+          `Tablet ${tabletCode(view.device_id)}`,
+        );
+        mark(code, "tablet-code", tabletCode(view.device_id));
+        card.appendChild(code);
       }
     });
   }

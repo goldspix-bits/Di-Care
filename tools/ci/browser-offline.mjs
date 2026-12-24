@@ -2,7 +2,7 @@
 // its author, is encrypted, and reaches the server once.
 import assert from "node:assert/strict";
 import { chromium } from "./node_modules/playwright/index.mjs";
-import { browser, control } from "./browser-open.mjs";
+import { browser, control, open } from "./browser-open.mjs";
 
 const HOME = "http://127.0.0.1:8765/";
 const drill = JSON.parse(await control("/offline/prepare"));
@@ -57,17 +57,27 @@ const tablet = async (name) => {
     await tab("Roster");
     await page.locator(`[data-booking-id="${booking}"]`).click();
     await at("roster-open-scan").click();
+    await fill(serial);
+  };
+  // The connection is gone before anything was looked up.
+  const scanInOutage = async (booking, serial) => {
+    await context.setOffline(true);
+    await at("scan-offline", booking).click();
+    await page.getByRole("heading", { name: `Scan for ${booking}, patient SYN-` }).waitFor();
+    await fill(serial);
+  };
+  const fill = async (serial) => {
     await at("scan-recipe-select").locator("option").first().waitFor({ state: "attached" });
     await at("scan-serial-input").fill(serial);
     await page.keyboard.press("Enter");
-    await at("scan-serial-view", serial).waitFor();
+    await at("scan-serial-view", serial.toUpperCase()).waitFor();
     await at("scan-lot-input").fill("LOT-OFF-TUBING");
     await page.keyboard.press("Enter");
     await at("scan-component-qty").fill("1");
     await at("scan-add-component").click();
     await page.getByRole("button", { name: /lot LOT-OFF-TUBING$/ }).waitFor();
   };
-  return { context, page, at, says, tab, signIn, setUp, read, scan };
+  return { context, page, at, says, tab, signIn, setUp, read, scan, scanInOutage };
 };
 
 const stored = (page) =>
@@ -80,10 +90,13 @@ const stored = (page) =>
     const [{ name }] = (await indexedDB.databases()).filter((d) => d.name.startsWith("di-care/"));
     const db = await answer(indexedDB.open(name));
     const read = (store) => answer(db.transaction(store).objectStore(store).getAll());
-    const [[device], rows] = [await read("device"), await read("entries")];
+    const [kept, rows] = [await read("device"), await read("entries")];
+    const device = kept.find((one) => one.key);
+    const copy = kept.find((one) => one.data);
     db.close();
     return {
       extractable: device.key.extractable,
+      copy: copy ? new TextDecoder("latin1").decode(copy.data) : null,
       rows: rows.map((row) => ({ ...row, data: new TextDecoder("latin1").decode(row.data) })),
     };
   });
@@ -127,7 +140,9 @@ try {
   await two.setUp();
   await two.signIn("blair");
   await two.says("ready");
-  await one.scan("OFF-1", "SYN-OFF-1");
+  const { copy } = await stored(one.page);
+  assert.ok(copy.length > 500 && !copy.includes("SYN-O"));
+  await one.scanInOutage("OFF-1", "syn-off-1");
   await two.scan("OFF-2", "SYN-OFF-1");
   for (const { context, page, at, tab } of [one, two]) {
     await context.setOffline(true);
@@ -137,6 +152,20 @@ try {
     await tab("Centre");
     assert.equal(await page.locator("[data-unsent]").count(), 1);
   }
+  // On this tablet, neither the session nor the dialyzer can be used again.
+  await one.at("scan-offline", "OFF-3").waitFor();
+  assert.equal(await one.at("scan-offline", "OFF-1").count(), 0);
+  await one.at("scan-offline", "OFF-3").click();
+  await one.page.getByRole("heading", { name: "Scan for OFF-3" }).waitFor();
+  await one.at("scan-recipe-select").locator("option").first().waitFor({ state: "attached" });
+  await one.at("scan-serial-input").fill("SYN-OFF-1");
+  await one.page.keyboard.press("Enter");
+  await one.page.getByText("currently in use").waitFor();
+  await one.at("scan-serial-input").fill("SYN-OFF-9");
+  await one.page.keyboard.press("Enter");
+  await one.page.getByText("this tablet does not know this code").waitFor();
+  await one.page.screenshot({ path: "/browser/shift-outage.png", fullPage: true });
+  await one.tab("Centre");
   await two.context.setOffline(false);
   await two.says("ready");
   assert.equal(await two.at("attention").count(), 0);
@@ -171,9 +200,36 @@ try {
   // A stopped tablet keeps nothing secret from its author, and changes nothing.
   await two.context.setOffline(true);
   await two.read("10");
-  await control("/offline/stop_tablets");
+  const code = await two.at("tablet-code").getAttribute("data-tablet-code");
+  const desk = await open("avery");
+  const desktop = (field, value) => desk.locator(`[data-${field}="${value}"]`);
+  await desk.getByRole("button", { name: new RegExp(`Entity ${drill.entity}`) }).click();
+  await desk.getByRole("button", { name: "Tablets", exact: true }).click();
+  await desktop("choose", code).click();
+  await desktop("field-stop-reason", "true").fill("Lost");
+  await desktop("stop", code).click();
+  await desktop("device", `${code}/stopped`).waitFor();
+  assert.notEqual((await stored(two.page)).copy, null);
   await two.context.setOffline(false);
   await two.at("attention").getByText("a manager had stopped this tablet").waitFor();
+  await two.page.waitForFunction(async () => {
+    const [{ name }] = (await indexedDB.databases()).filter((d) => d.name.startsWith("di-care/"));
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+    });
+    const copy = await new Promise((resolve) => {
+      const request = db.transaction("device").objectStore("device").get("copy");
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    return copy === undefined;
+  });
+  await two.context.setOffline(true);
+  await two.says("no-copy");
+  await desk.getByRole("button", { name: "Look again" }).click();
+  await desktop("kept", "reading/device_revoked").waitFor();
+  await desk.screenshot({ path: "/browser/tablets.png", fullPage: true });
   server = JSON.parse(await control("/offline/verify"));
   assert.equal(server.readings, 1);
   assert.deepEqual(server.results.at(-1), ["reading", "quarantined", "device_revoked"]);

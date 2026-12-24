@@ -1,4 +1,8 @@
-import type { DeviceEvent, EventResult } from "../generated/client.ts";
+import type {
+  DeviceEvent,
+  EventResult,
+  WorkingCopy,
+} from "../generated/client.ts";
 
 export type EntryBody = Extract<
   DeviceEvent["body"],
@@ -39,8 +43,12 @@ export type Shelf = {
   rows: () => Promise<Row[]>;
   settle: (event_id: string, status: string, reason: string) => Promise<void>;
   remove: (event_id: string) => Promise<void>;
+  // What a scan needs while there is no connection, encrypted like an entry.
+  copy: () => Promise<Sealed | null>;
+  keepCopy: (copy: Sealed | null) => Promise<void>;
   close: () => void;
 };
+export type Sealed = Pick<Row, "iv" | "data">;
 
 export type Seen = Entry & Pick<Row, "event_id" | "status" | "reason">;
 export type TabletView = {
@@ -54,8 +62,14 @@ export type TabletView = {
   // Rows that this key cannot open.
   unreadable: number;
   refused: string | null;
+  device_id: string | null;
+  // Since when the copy for a scan is unchanged, and which sessions it offers.
+  copied: string | null;
+  complete: boolean;
+  running: WorkingCopy["sessions"];
 };
 export type Server = {
+  copy: (device_id: string) => Promise<WorkingCopy>;
   sync: (
     device_id: string,
     events: DeviceEvent[],

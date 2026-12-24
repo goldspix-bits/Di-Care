@@ -260,3 +260,25 @@ test("changing the kit never lifts the stop on another patient's dialyzer", asyn
   assert.match(page.textContent, /belongs to another patient/);
   assert.equal(find("data-scan-submit").disabled, true);
 });
+
+test("a code typed while the screen still loads is kept, and then cleared", async () => {
+  let answer: (value: unknown) => void = () => undefined;
+  const { find, scan } = setup({
+    readKits: () => new Promise((resolve) => (answer = resolve)),
+    readSerial: async () => {
+      throw { status: 404, detail: { code: "not_found" } };
+    },
+  });
+  for (const name of ["data-scan-serial-input", "data-scan-lot-input"]) {
+    const field = find(name);
+    field.value = "HALF";
+    field.dispatchEvent({ type: "input" } as never);
+  }
+  answer({ kits: [] });
+  await settle();
+  assert.equal(find("data-scan-serial-input").value, "HALF");
+  assert.equal(find("data-scan-lot-input").value, "HALF");
+  // A refused code must not stay in front of the next one.
+  await scan("data-scan-serial-input", "DZ-404");
+  assert.equal(find("data-scan-serial-input").value, "");
+});

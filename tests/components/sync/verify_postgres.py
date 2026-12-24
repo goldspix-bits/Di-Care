@@ -28,6 +28,8 @@ from app.sync.contracts import (
 )
 from app.sync.service import (
     enrol_device,
+    list_devices,
+    read_copy,
     read_quarantine,
     revoke_device,
     sync,
@@ -340,14 +342,51 @@ def verify(admin: Engine, runtime: Engine) -> None:
     answered([(1, "accepted", None)], send(LOST, done))
     stop = RevokeRequest(occurred_at=now(), reason="lost")
     key = uuid4()
+    # Until then it may hold what a scan needs, and nothing that cannot be used.
+    copy = read_copy(*who, LOST)
+    known = {serial.serial for serial in copy.serials}
+    assert "SYNC-2" in known and "SYNC-1" not in known, known
+    mine = {s.source_booking_id: s for s in copy.sessions if s.service_date == DAY}
+    assert {"Y3", "Y4"} <= set(mine) and "Y2" not in mine, set(mine)
+    assert (mine["Y3"].session_id, mine["Y3"].patient_ref) == (sessions["Y3"], "Y")
+    assert LOTS[TUBING] in {lot.lot_id for lot in copy.lots}
+    assert RECIPE in {kit.recipe_id for kit in copy.kits} and copy.complete
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE stock_lot SET expiry='2020-01-01' WHERE id=%s", (LOTS[TUBING],)
+        )
+    assert LOTS[TUBING] not in {lot.lot_id for lot in read_copy(*who, LOST).lots}
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE stock_lot SET expiry='2099-01-01' WHERE id=%s", (LOTS[TUBING],)
+        )
+    refused("unknown_device", lambda: read_copy(*who, uuid4()))
+    for denied in (lambda: read_copy(*boss, LOST), lambda: list_devices(*who)):
+        try:
+            denied()
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Expected denial")
     revoke_device(*boss, key, LOST, stop)
     revoke_device(*boss, key, LOST, stop)
     refused("already_revoked", lambda: revoke_device(*boss, uuid4(), LOST, stop))
+    refused("device_revoked", lambda: read_copy(*who, LOST))
+    listed = {d.device_id: d for d in list_devices(*boss).devices}
+    assert listed[LOST].revoked_at and not listed[ONE].revoked_at
+    assert listed[LOST].enrolled_by == PRIMARY.principal_id
+    assert listed[LOST].last_received_at and listed[LOST].quarantined == 0
+    order = [d.revoked_at is not None for d in list_devices(*boss).devices]
+    assert order == sorted(order)
     before = counts()
     offline = event(2, use("sync-2", sessions["Y3"]))
     for _ in range(2):
         answered([(2, "quarantined", "device_revoked")], send(LOST, offline))
     grew(before, sync_result=1)
+    listed = {d.device_id: d for d in list_devices(*boss).devices}
+    assert listed[LOST].quarantined == 1
     answered([(1, "accepted", None)], send(LOST, done))
     assert read_serial(*who, "SYNC-2").uses == 0
     refused("unknown_device", lambda: send(uuid4(), event(1, reading())))
