@@ -31,7 +31,6 @@
 | starlette | 1.3.1 | BSD-3-Clause |
 | typing-extensions | 4.16.0 | PSF-2.0 |
 | typing-inspection | 0.4.5 | MIT |
-| tzdata | 2026.6 | Apache-2.0 |
 | uvicorn | 0.34.3 | BSD-3-Clause |
 
 psycopg is under the LGPL. The application uses it unchanged, and you can replace it in the container with another version. certifi is under the MPL, also unchanged.
@@ -75,6 +74,7 @@ No part of an installation contains these. The pages that a browser gets contain
 | six | 1.17.0 | MIT |
 | sqlcipher3 | 0.6.5 | Zlib |
 | types-jsonschema | 4.26.0.20261006 | Apache-2.0 |
+| tzdata | 2026.6 | Apache-2.0 |
 | @types/node | 22.15.34 | MIT |
 | fsevents | 2.3.2 | MIT |
 | playwright | 1.57.0 | Apache-2.0 |
