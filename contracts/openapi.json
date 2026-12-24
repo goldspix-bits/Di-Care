@@ -932,6 +932,105 @@
         "title": "BookingHistory",
         "type": "object"
       },
+      "BotBoard": {
+        "additionalProperties": false,
+        "description": "The phones of this place, and what the bot did with messages for 7 days.",
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/BotCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/Phone"
+            },
+            "title": "Phones",
+            "type": "array"
+          },
+          "route": {
+            "enum": [
+              "off",
+              "stand_in"
+            ],
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route",
+          "phones",
+          "counts"
+        ],
+        "title": "BotBoard",
+        "type": "object"
+      },
+      "BotCount": {
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "title": "Messages",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "admitted",
+              "unknown_sender",
+              "ended_sender",
+              "over_limit",
+              "group_message"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "messages"
+        ],
+        "title": "BotCount",
+        "type": "object"
+      },
+      "BotReply": {
+        "additionalProperties": false,
+        "description": "What the bot writes back. It names no patient, no serial and no session.",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "admitted",
+              "unknown_sender",
+              "ended_sender",
+              "over_limit",
+              "group_message"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "photo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhotoReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "text",
+          "photo"
+        ],
+        "title": "BotReply",
+        "type": "object"
+      },
       "ByoCheck": {
         "additionalProperties": false,
         "description": "What staff confirmed by eye on the patient's own dialyzer.",
@@ -1548,6 +1647,37 @@
           "sessions"
         ],
         "title": "CompareResult",
+        "type": "object"
+      },
+      "ConfirmedField": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "changed"
+        ],
+        "title": "ConfirmedField",
         "type": "object"
       },
       "ContactRequest": {
@@ -2937,6 +3067,27 @@
           "seen_before"
         ],
         "title": "EvidenceFile",
+        "type": "object"
+      },
+      "EvidenceReadRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_id": {
+            "format": "uuid",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at",
+          "evidence_id"
+        ],
+        "title": "EvidenceReadRequest",
         "type": "object"
       },
       "EvidenceResult": {
@@ -7073,6 +7224,344 @@
         "title": "People",
         "type": "object"
       },
+      "Phone": {
+        "additionalProperties": false,
+        "description": "Only the last three digits are shown. The number itself is not kept.",
+        "properties": {
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "enrolled_at": {
+            "format": "date-time",
+            "title": "Enrolled At",
+            "type": "string"
+          },
+          "last_digits": {
+            "title": "Last Digits",
+            "type": "string"
+          },
+          "person_id": {
+            "format": "uuid",
+            "title": "Person Id",
+            "type": "string"
+          },
+          "phone_id": {
+            "format": "uuid",
+            "title": "Phone Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone_id",
+          "last_digits",
+          "person_id",
+          "enrolled_at",
+          "ended_at"
+        ],
+        "title": "Phone",
+        "type": "object"
+      },
+      "PhoneEndRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ended_at"
+        ],
+        "title": "PhoneEndRequest",
+        "type": "object"
+      },
+      "PhoneRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enrolled_at": {
+            "format": "date-time",
+            "title": "Enrolled At",
+            "type": "string"
+          },
+          "number": {
+            "pattern": "^\\+[1-9][0-9]{7,14}$",
+            "title": "Number",
+            "type": "string"
+          },
+          "person_id": {
+            "format": "uuid",
+            "title": "Person Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enrolled_at",
+          "number",
+          "person_id"
+        ],
+        "title": "PhoneRequest",
+        "type": "object"
+      },
+      "PhoneResult": {
+        "additionalProperties": false,
+        "properties": {
+          "phone": {
+            "$ref": "#/components/schemas/Phone"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "phone"
+        ],
+        "title": "PhoneResult",
+        "type": "object"
+      },
+      "PhotoList": {
+        "additionalProperties": false,
+        "description": "`stand_in` means that only made-up pictures can be read here.",
+        "properties": {
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoReading"
+            },
+            "title": "Photos",
+            "type": "array"
+          },
+          "route": {
+            "enum": [
+              "off",
+              "stand_in"
+            ],
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route",
+          "photos"
+        ],
+        "title": "PhotoList",
+        "type": "object"
+      },
+      "PhotoReading": {
+        "additionalProperties": false,
+        "description": "A proposal. Nothing uses it before a person confirms each field.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "label",
+              "meter",
+              "receipt",
+              "stock_count",
+              "supplier_document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "page",
+              "bot",
+              "evidence"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "proposed",
+              "unreadable",
+              "unavailable"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "photo_id": {
+            "format": "uuid",
+            "title": "Photo Id",
+            "type": "string"
+          },
+          "read_at": {
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhotoReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "photo_id",
+          "kind",
+          "origin",
+          "model",
+          "schema_version",
+          "outcome",
+          "fields",
+          "read_at",
+          "review"
+        ],
+        "title": "PhotoReading",
+        "type": "object"
+      },
+      "PhotoResult": {
+        "additionalProperties": false,
+        "properties": {
+          "photo": {
+            "$ref": "#/components/schemas/PhotoReading"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "photo"
+        ],
+        "title": "PhotoResult",
+        "type": "object"
+      },
+      "PhotoReview": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "accepted",
+              "corrected",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "title": "Reviewed At",
+            "type": "string"
+          },
+          "reviewed_by": {
+            "format": "uuid",
+            "title": "Reviewed By",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "required": [
+          "decision",
+          "fields",
+          "session_id",
+          "reviewed_by",
+          "reviewed_at"
+        ],
+        "title": "PhotoReview",
+        "type": "object"
+      },
+      "PhotoReviewRequest": {
+        "additionalProperties": false,
+        "description": "The values as the person confirmed them. Null means that it is not there.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "confirmed",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Fields",
+            "type": "object"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "title": "Reviewed At",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "required": [
+          "reviewed_at",
+          "decision"
+        ],
+        "title": "PhotoReviewRequest",
+        "type": "object"
+      },
       "Place": {
         "additionalProperties": false,
         "properties": {
@@ -7427,6 +7916,45 @@
           "service_date"
         ],
         "title": "Proposal",
+        "type": "object"
+      },
+      "ProposedField": {
+        "additionalProperties": false,
+        "description": "`value` is null when the picture does not say. That is never zero.",
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "confidence"
+        ],
+        "title": "ProposedField",
         "type": "object"
       },
       "Quarantine": {
@@ -14298,6 +14826,318 @@
         ]
       }
     },
+    "/api/v1/bot": {
+      "get": {
+        "operationId": "readBot",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotBoard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Board",
+        "tags": [
+          "bot"
+        ]
+      }
+    },
+    "/api/v1/bot/messages": {
+      "post": {
+        "description": "The test phone. Without a stand-in there is no way in from here.",
+        "operationId": "sendTestMessage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:=-]{1,200}$",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sent_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Sent At",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Group",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Bot-Sender",
+            "required": true,
+            "schema": {
+              "pattern": "^\\+[1-9][0-9]{7,14}$",
+              "title": "X-Bot-Sender",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Message",
+        "tags": [
+          "bot"
+        ]
+      }
+    },
+    "/api/v1/bot/phones": {
+      "post": {
+        "operationId": "enrolPhone",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Enrol",
+        "tags": [
+          "bot"
+        ]
+      }
+    },
+    "/api/v1/bot/phones/{phone_id}/end": {
+      "post": {
+        "operationId": "endPhone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "phone_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Phone Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneEndRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "End",
+        "tags": [
+          "bot"
+        ]
+      }
+    },
     "/api/v1/counts": {
       "post": {
         "operationId": "recordCount",
@@ -18524,6 +19364,322 @@
         "summary": "People",
         "tags": [
           "people"
+        ]
+      }
+    },
+    "/api/v1/photos": {
+      "get": {
+        "operationId": "listPhotos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Photos",
+        "tags": [
+          "photos"
+        ]
+      },
+      "post": {
+        "operationId": "readPhoto",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "label",
+                "meter",
+                "stock_count",
+                "supplier_document"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "occurred_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Occurred At",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Read",
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/v1/photos/evidence": {
+      "post": {
+        "operationId": "readBillPhoto",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Bill",
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/v1/photos/{photo_id}/review": {
+      "post": {
+        "operationId": "reviewPhoto",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Photo Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Review",
+        "tags": [
+          "photos"
         ]
       }
     },
@@ -23233,6 +24389,7 @@
     "audit": "1.0.0",
     "availability": "1.0.0",
     "billing": "1.0.0",
+    "bot": "1.0.0",
     "conflicts": "1.0.0",
     "counts": "1.0.0",
     "decisions": "1.0.0",
@@ -23248,6 +24405,7 @@
     "opening": "1.0.0",
     "outages": "1.0.0",
     "people": "1.0.0",
+    "photos": "1.0.0",
     "places": "1.0.0",
     "planning": "1.0.0",
     "rates": "1.0.0",

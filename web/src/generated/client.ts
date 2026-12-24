@@ -148,6 +148,30 @@ export type BookingHistory = {
   bookings: Array<BookedSession>;
   moves: Array<Moved>;
 };
+export type BotBoard = {
+  route: "off" | "stand_in";
+  phones: Array<Phone>;
+  counts: Array<BotCount>;
+};
+export type BotCount = {
+  outcome:
+    | "admitted"
+    | "unknown_sender"
+    | "ended_sender"
+    | "over_limit"
+    | "group_message";
+  messages: number;
+};
+export type BotReply = {
+  outcome:
+    | "admitted"
+    | "unknown_sender"
+    | "ended_sender"
+    | "over_limit"
+    | "group_message";
+  text: string;
+  photo: PhotoReading | null;
+};
 export type ByoCheck = {
   serial_matches: true;
   model_matches: true;
@@ -221,6 +245,11 @@ export type CompareResult = {
   receipt: CommandReceipt;
   service_date: string;
   sessions: number;
+};
+export type ConfirmedField = {
+  name: string;
+  value: string | null;
+  changed: boolean;
 };
 export type ContactRequest = {
   device_id: string;
@@ -406,6 +435,7 @@ export type EvidenceFile = {
   uploaded_at: string;
   seen_before: string | null;
 };
+export type EvidenceReadRequest = { requested_at: string; evidence_id: string };
 export type EvidenceResult = {
   receipt: CommandReceipt;
   evidence: EvidenceFile;
@@ -991,6 +1021,49 @@ export type People = {
   grants: Array<Grant>;
   more: boolean;
 };
+export type Phone = {
+  phone_id: string;
+  last_digits: string;
+  person_id: string;
+  enrolled_at: string;
+  ended_at: string | null;
+};
+export type PhoneEndRequest = { ended_at: string };
+export type PhoneRequest = {
+  enrolled_at: string;
+  number: string;
+  person_id: string;
+};
+export type PhoneResult = { receipt: CommandReceipt; phone: Phone };
+export type PhotoList = {
+  route: "off" | "stand_in";
+  photos: Array<PhotoReading>;
+};
+export type PhotoReading = {
+  photo_id: string;
+  kind: "label" | "meter" | "receipt" | "stock_count" | "supplier_document";
+  origin: "page" | "bot" | "evidence";
+  model: string;
+  schema_version: number;
+  outcome: "proposed" | "unreadable" | "unavailable";
+  fields: Array<ProposedField>;
+  read_at: string;
+  review: PhotoReview | null;
+};
+export type PhotoResult = { receipt: CommandReceipt; photo: PhotoReading };
+export type PhotoReview = {
+  decision: "accepted" | "corrected" | "rejected";
+  fields: Array<ConfirmedField>;
+  session_id: string | null;
+  reviewed_by: string;
+  reviewed_at: string;
+};
+export type PhotoReviewRequest = {
+  reviewed_at: string;
+  decision: "confirmed" | "rejected";
+  fields?: Record<string, string | null>;
+  session_id?: string | null;
+};
 export type Place = { site_id: string; entity_id: string | null; name: string };
 export type PlaceDecision = {
   decided_at: string;
@@ -1035,6 +1108,11 @@ export type PooledValue = {
   left_out: number;
 };
 export type Proposal = { service_date: string; session_id?: string | null };
+export type ProposedField = {
+  name: string;
+  value: string | null;
+  confidence: number | null;
+};
 export type Quarantine = {
   events: Array<QuarantinedEvent>;
   total: number;
@@ -2062,6 +2140,63 @@ export function recordUndelivered(input: {
     { "Idempotency-Key": String(input.key), "If-Match": String(input.version) },
   );
 }
+export function readBot(input: { signal?: AbortSignal }): Promise<BotBoard> {
+  return apiGet<BotBoard>(`/api/v1/bot`, input.signal);
+}
+export function sendTestMessage(input: {
+  message_id: string;
+  sent_at: string;
+  group?: boolean;
+  sender: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<BotReply> {
+  return apiPost<BotReply>(
+    `/api/v1/bot/messages` +
+      queryString({
+        message_id: input.message_id,
+        sent_at: input.sent_at,
+        group: input.group,
+      }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "X-Bot-Sender": String(input.sender) },
+  );
+}
+export function enrolPhone(input: {
+  key: string;
+  csrf: string;
+  body: PhoneRequest;
+  signal?: AbortSignal;
+}): Promise<PhoneResult> {
+  return apiPost<PhoneResult>(
+    `/api/v1/bot/phones`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function endPhone(input: {
+  phone_id: string;
+  key: string;
+  csrf: string;
+  body: PhoneEndRequest;
+  signal?: AbortSignal;
+}): Promise<PhoneResult> {
+  return apiPost<PhoneResult>(
+    `/api/v1/bot/phones/${encodeURIComponent(input.phone_id)}/end`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function recordCount(input: {
   key: string;
   csrf: string;
@@ -2780,6 +2915,60 @@ export function returnAsset(input: {
 }
 export function readPeople(input: { signal?: AbortSignal }): Promise<People> {
   return apiGet<People>(`/api/v1/people`, input.signal);
+}
+export function listPhotos(input: {
+  signal?: AbortSignal;
+}): Promise<PhotoList> {
+  return apiGet<PhotoList>(`/api/v1/photos`, input.signal);
+}
+export function readPhoto(input: {
+  kind: "label" | "meter" | "stock_count" | "supplier_document";
+  occurred_at: string;
+  key: string;
+  csrf: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<PhotoResult> {
+  return apiPost<PhotoResult>(
+    `/api/v1/photos` +
+      queryString({ kind: input.kind, occurred_at: input.occurred_at }),
+    input.csrf,
+    input.body,
+    "application/octet-stream",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function readBillPhoto(input: {
+  key: string;
+  csrf: string;
+  body: EvidenceReadRequest;
+  signal?: AbortSignal;
+}): Promise<PhotoResult> {
+  return apiPost<PhotoResult>(
+    `/api/v1/photos/evidence`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function reviewPhoto(input: {
+  photo_id: string;
+  key: string;
+  csrf: string;
+  body: PhotoReviewRequest;
+  signal?: AbortSignal;
+}): Promise<PhotoResult> {
+  return apiPost<PhotoResult>(
+    `/api/v1/photos/${encodeURIComponent(input.photo_id)}/review`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function readPlace(input: { signal?: AbortSignal }): Promise<PlaceView> {
   return apiGet<PlaceView>(`/api/v1/place`, input.signal);

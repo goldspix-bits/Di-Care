@@ -47,6 +47,8 @@ class Settings(BaseModel):
     billing: tuple[BillingTerm, ...] = ()
     expenses: ExpensePolicy | None = None
     scheme: SchemeIntake | None = None
+    # Reads photos. The stand-in only knows made-up pictures.
+    assist: Literal["off", "stand_in"] = "off"
     relationships: Relationships | None = None
     step_up: StepUp | None = None
 
@@ -61,6 +63,8 @@ class Settings(BaseModel):
                 raise ValueError(
                     "Demo configuration is restricted to the local test stack"
                 )
+        elif self.assist == "stand_in":
+            raise ValueError("The stand-in is only for the local test stack")
         elif origin.scheme != "https" or issuer.scheme != "https":
             raise ValueError("HTTPS required")
         elif self.relationships and not self.relationships.encrypted:
