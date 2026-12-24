@@ -5,7 +5,7 @@ WORKDIR /srv/di-care
 COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-build
-COPY LICENSE NOTICE THIRD_PARTY.md ./
+COPY LICENSE docs/legal/NOTICE docs/legal/THIRD_PARTY.md ./
 COPY app app
 COPY db db
 COPY alembic.ini ./

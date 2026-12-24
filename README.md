@@ -23,4 +23,4 @@ Nothing, until an administrator has read the notice and agreed. It can be switch
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE), [parts by others](THIRD_PARTY.md) and the [rules for the name](TRADEMARKS.md).
+Apache License 2.0. See [LICENSE](LICENSE), [parts by others](docs/legal/THIRD_PARTY.md) and the [rules for the name](docs/legal/TRADEMARKS.md).

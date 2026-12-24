@@ -3,8 +3,9 @@
 !uv.lock
 !alembic.ini
 !LICENSE
-!NOTICE
-!THIRD_PARTY.md
+!docs/
+!docs/legal/
+!docs/legal/**
 !app/
 !app/**
 !db/

@@ -10,7 +10,7 @@ import tomllib
 from importlib.metadata import metadata
 from pathlib import Path
 
-TARGET = Path("THIRD_PARTY.md")
+TARGET = Path("docs/legal/THIRD_PARTY.md")
 # What a container of this project is made from, or what an installation starts.
 IMAGES = {
     "postgres": ("PostgreSQL, the database", "PostgreSQL"),

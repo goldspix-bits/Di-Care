@@ -1,3 +1,2 @@
 # These run inside Linux containers, whatever the computer that holds them.
-deploy/install/** text eol=lf
-*.sh text eol=lf
+* text eol=lf
