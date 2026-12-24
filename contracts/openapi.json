@@ -206,6 +206,21 @@
         "title": "AccessResult",
         "type": "object"
       },
+      "AcknowledgeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at"
+        ],
+        "title": "AcknowledgeRequest",
+        "type": "object"
+      },
       "AddItemRequest": {
         "additionalProperties": false,
         "description": "The base unit is always a unit to receive in. `packs` adds larger ones.",
@@ -889,6 +904,32 @@
           "state"
         ],
         "title": "BookedSession",
+        "type": "object"
+      },
+      "BookingHistory": {
+        "additionalProperties": false,
+        "description": "Every booking that this one replaced or was replaced by, the original first.\n\nOne entry alone means that it was never rescheduled.",
+        "properties": {
+          "bookings": {
+            "items": {
+              "$ref": "#/components/schemas/BookedSession"
+            },
+            "title": "Bookings",
+            "type": "array"
+          },
+          "moves": {
+            "items": {
+              "$ref": "#/components/schemas/Moved"
+            },
+            "title": "Moves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bookings",
+          "moves"
+        ],
+        "title": "BookingHistory",
         "type": "object"
       },
       "ByoCheck": {
@@ -3364,6 +3405,30 @@
         "title": "FaultResult",
         "type": "object"
       },
+      "FaultySettled": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": [
+              "returned",
+              "quarantined"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "outcome"
+        ],
+        "title": "FaultySettled",
+        "type": "object"
+      },
       "FinishRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3853,6 +3918,335 @@
           "ended_by"
         ],
         "title": "Grant",
+        "type": "object"
+      },
+      "Hardware": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_tag": {
+            "title": "Asset Tag",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tablet",
+              "scanner",
+              "printer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "spare",
+              "in_use",
+              "faulty",
+              "on_way"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_tag",
+          "kind",
+          "state"
+        ],
+        "title": "Hardware",
+        "type": "object"
+      },
+      "HardwareBoard": {
+        "additionalProperties": false,
+        "description": "Silent tablets had no contact for a day. Call the centre.",
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/HardwareCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "hardware": {
+            "items": {
+              "$ref": "#/components/schemas/Hardware"
+            },
+            "title": "Hardware",
+            "type": "array"
+          },
+          "silent": {
+            "items": {
+              "$ref": "#/components/schemas/SilentTablet"
+            },
+            "title": "Silent",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hardware",
+          "cases",
+          "silent"
+        ],
+        "title": "HardwareBoard",
+        "type": "object"
+      },
+      "HardwareCase": {
+        "additionalProperties": false,
+        "description": "`here` is false for a case of another place, which only a depot sees.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "asset_tag": {
+            "title": "Asset Tag",
+            "type": "string"
+          },
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "courier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Courier"
+          },
+          "diagnosis": {
+            "title": "Diagnosis",
+            "type": "string"
+          },
+          "eta": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta"
+          },
+          "fault_at": {
+            "format": "date-time",
+            "title": "Fault At",
+            "type": "string"
+          },
+          "here": {
+            "title": "Here",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "tablet",
+              "scanner",
+              "printer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "late": {
+            "anyOf": [
+              {
+                "enum": [
+                  "acknowledge",
+                  "replace"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Late"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "replacement_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Tag"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "settled": {
+            "anyOf": [
+              {
+                "enum": [
+                  "returned",
+                  "quarantined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled"
+          }
+        },
+        "required": [
+          "case_id",
+          "here",
+          "place",
+          "asset_tag",
+          "kind",
+          "fault_at",
+          "diagnosis",
+          "reported_at",
+          "acknowledged_at",
+          "replacement_tag",
+          "courier",
+          "eta",
+          "sent_at",
+          "closed_at",
+          "settled",
+          "late"
+        ],
+        "title": "HardwareCase",
+        "type": "object"
+      },
+      "HardwareFault": {
+        "additionalProperties": false,
+        "description": "`fault_at` is when it failed. The targets count from the report.",
+        "properties": {
+          "asset_tag": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.-]{0,63}$",
+            "title": "Asset Tag",
+            "type": "string"
+          },
+          "diagnosis": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Diagnosis",
+            "type": "string"
+          },
+          "fault_at": {
+            "format": "date-time",
+            "title": "Fault At",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "asset_tag",
+          "fault_at",
+          "diagnosis"
+        ],
+        "title": "HardwareFault",
+        "type": "object"
+      },
+      "HardwareRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_tag": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.-]{0,63}$",
+            "title": "Asset Tag",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tablet",
+              "scanner",
+              "printer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "in_use",
+              "spare"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "asset_tag",
+          "kind",
+          "state"
+        ],
+        "title": "HardwareRequest",
+        "type": "object"
+      },
+      "HardwareResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "title": "HardwareResult",
         "type": "object"
       },
       "HealthResponse": {
@@ -5344,6 +5738,56 @@
           "kind"
         ],
         "title": "MissingReading",
+        "type": "object"
+      },
+      "Moved": {
+        "additionalProperties": false,
+        "description": "One agreed change to a later booking. `reason` is what the care team wrote.",
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "from_session_id": {
+            "format": "uuid",
+            "title": "From Session Id",
+            "type": "string"
+          },
+          "incident_id": {
+            "format": "uuid",
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "incident_reason": {
+            "title": "Incident Reason",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "to_session_id": {
+            "format": "uuid",
+            "title": "To Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_session_id",
+          "to_session_id",
+          "incident_id",
+          "incident_reason",
+          "reason",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "Moved",
         "type": "object"
       },
       "Movement": {
@@ -7291,6 +7735,72 @@
           "reason"
         ],
         "title": "ReplacementRequest",
+        "type": "object"
+      },
+      "ReplacementSent": {
+        "additionalProperties": false,
+        "description": "A spare of the same kind from this place.",
+        "properties": {
+          "asset_tag": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.-]{0,63}$",
+            "title": "Asset Tag",
+            "type": "string"
+          },
+          "courier": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Courier",
+            "type": "string"
+          },
+          "eta": {
+            "format": "date-time",
+            "title": "Eta",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "asset_tag",
+          "courier",
+          "eta"
+        ],
+        "title": "ReplacementSent",
+        "type": "object"
+      },
+      "ReplacementTested": {
+        "additionalProperties": false,
+        "description": "The replacement works at the centre. Each test that its kind needs was done.",
+        "properties": {
+          "printed": {
+            "default": false,
+            "title": "Printed",
+            "type": "boolean"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "scanned": {
+            "default": false,
+            "title": "Scanned",
+            "type": "boolean"
+          },
+          "synced": {
+            "default": false,
+            "title": "Synced",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recorded_at"
+        ],
+        "title": "ReplacementTested",
         "type": "object"
       },
       "Reprint": {
@@ -9255,6 +9765,27 @@
           "to_entity_id"
         ],
         "title": "ShipmentRequest",
+        "type": "object"
+      },
+      "SilentTablet": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "last_contact": {
+            "format": "date-time",
+            "title": "Last Contact",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "last_contact"
+        ],
+        "title": "SilentTablet",
         "type": "object"
       },
       "Source": {
@@ -13815,6 +14346,563 @@
         ]
       }
     },
+    "/api/v1/hardware": {
+      "get": {
+        "operationId": "readHardware",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareBoard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Board",
+        "tags": [
+          "hardware"
+        ]
+      },
+      "post": {
+        "operationId": "registerHardware",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HardwareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Add",
+        "tags": [
+          "hardware"
+        ]
+      }
+    },
+    "/api/v1/hardware/faults": {
+      "post": {
+        "operationId": "reportFault",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HardwareFault"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Report",
+        "tags": [
+          "hardware"
+        ]
+      }
+    },
+    "/api/v1/hardware/faults/{case_id}/acknowledgement": {
+      "post": {
+        "operationId": "acknowledgeFault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Acknowledge",
+        "tags": [
+          "hardware"
+        ]
+      }
+    },
+    "/api/v1/hardware/faults/{case_id}/replacement": {
+      "post": {
+        "operationId": "sendReplacement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacementSent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Send",
+        "tags": [
+          "hardware"
+        ]
+      }
+    },
+    "/api/v1/hardware/faults/{case_id}/settlement": {
+      "post": {
+        "operationId": "settleFaulty",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FaultySettled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Settle",
+        "tags": [
+          "hardware"
+        ]
+      }
+    },
+    "/api/v1/hardware/faults/{case_id}/test": {
+      "post": {
+        "operationId": "closeFault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacementTested"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Close",
+        "tags": [
+          "hardware"
+        ]
+      }
+    },
     "/api/v1/incidents": {
       "post": {
         "operationId": "openIncident",
@@ -16871,6 +17959,63 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/bookings": {
+      "get": {
+        "operationId": "readBookingHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "History",
+        "tags": [
+          "follow-ups"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/claims": {
       "post": {
         "operationId": "submitUseClaim",
@@ -19472,6 +20617,7 @@
     "expenses": "1.0.0",
     "followup": "1.0.0",
     "handover": "1.0.0",
+    "hardware": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",
     "opening": "1.0.0",

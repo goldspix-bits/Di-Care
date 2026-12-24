@@ -1,4 +1,5 @@
 import type {
+  BookingHistory,
   CommandReceipt,
   DialyzerCheck,
   CommitResult,
@@ -18,6 +19,7 @@ import type {
 import type { LastImport, ScopedPreview } from "./contract.ts";
 
 export type {
+  BookingHistory,
   CommandReceipt,
   CommitResult,
   FinishRequest,
@@ -73,6 +75,7 @@ export type RosterOperations = {
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;
   readSerial: (input: { serial: string }) => Promise<SerialView>;
   findLots: (input: { code: string }) => Promise<LotList>;
+  readHistory?: (input: { session_id: string }) => Promise<BookingHistory>;
   checkDialyzer?: (input: {
     session_id: string;
     serial: string;

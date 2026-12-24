@@ -155,10 +155,19 @@ def test_copies_and_devices_are_read_live() -> None:
         ("/api/v1/devices", "list_devices", DeviceList(devices=(), more=False)),
     ):
         calls: list[str] = []
-        with patch(SERVICE + name, return_value=found):
+        with (
+            patch(SERVICE + name, return_value=found),
+            patch("app.sync.routes.note_contact") as noted,
+        ):
             answer = client(calls).get(path)
         assert answer.status_code == 200
+        # Only a tablet that got its lists counts as seen.
+        assert noted.call_count == (name == "read_copy")
         assert answer.headers["cache-control"] == "no-store"
         assert calls == ["read"] * 2
-    with patch(SERVICE + "read_copy", side_effect=Refused(409, "device_revoked")):
+    with (
+        patch(SERVICE + "read_copy", side_effect=Refused(409, "device_revoked")),
+        patch("app.sync.routes.note_contact") as noted,
+    ):
         assert client([]).get(HERE + "/copy").json()["code"] == "device_revoked"
+    noted.assert_not_called()

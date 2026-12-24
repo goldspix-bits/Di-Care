@@ -29,6 +29,7 @@ from app.followup.service import (
     open_incident,
     plan_follow_up,
     read_follow_ups,
+    read_history,
     read_incident,
     resolve_follow_up,
 )
@@ -347,6 +348,18 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     second = incident(followed)[new]
     resolve(second.follow_up_id, 1, "rebooked", twice)
+    # From any of the three, the whole way from the original booking is visible.
+    chain = [today["MISS"], new, twice]
+    for one in chain:
+        way = read_history(*care, one)
+        assert [s.session_id for s in way.bookings] == chain
+        assert [(m.from_session_id, m.to_session_id) for m in way.moves] == [
+            (chain[0], chain[1]),
+            (chain[1], chain[2]),
+        ]
+    alone = read_history(*care, today["SHORT"])
+    assert (len(alone.bookings), alone.moves) == (1, ())
+    refused("not_found", lambda: read_history(*care, uuid4()))
     extra = roster(date(2026, 10, 22), "MISS")["MISS"]
     lose(extra)
     third = incident(followed.model_copy(update={"session_id": extra}))[extra]

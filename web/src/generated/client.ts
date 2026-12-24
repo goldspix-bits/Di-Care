@@ -28,6 +28,7 @@ export type AccessRequest = {
   reason: string;
 };
 export type AccessResult = { receipt: CommandReceipt; id: string };
+export type AcknowledgeRequest = { recorded_at: string };
 export type AddItemRequest = {
   added_at: string;
   code: string;
@@ -142,6 +143,10 @@ export type BookedSession = {
   service_date: string;
   shift_code: string;
   state: State;
+};
+export type BookingHistory = {
+  bookings: Array<BookedSession>;
+  moves: Array<Moved>;
 };
 export type ByoCheck = {
   serial_matches: true;
@@ -462,6 +467,10 @@ export type FaultRequest = {
   due_at: string;
 };
 export type FaultResult = { receipt: CommandReceipt; fault_id: string };
+export type FaultySettled = {
+  recorded_at: string;
+  outcome: "returned" | "quarantined";
+};
 export type FinishRequest = {
   occurred_at: string;
   outcome: "completed" | "shortened";
@@ -528,6 +537,47 @@ export type Grant = {
   approved_by: string | null;
   ended_by: string | null;
 };
+export type Hardware = {
+  asset_tag: string;
+  kind: "tablet" | "scanner" | "printer";
+  state: "spare" | "in_use" | "faulty" | "on_way";
+};
+export type HardwareBoard = {
+  hardware: Array<Hardware>;
+  cases: Array<HardwareCase>;
+  silent: Array<SilentTablet>;
+};
+export type HardwareCase = {
+  case_id: string;
+  here: boolean;
+  place: string | null;
+  asset_tag: string;
+  kind: "tablet" | "scanner" | "printer";
+  fault_at: string;
+  diagnosis: string;
+  reported_at: string;
+  acknowledged_at: string | null;
+  replacement_tag: string | null;
+  courier: string | null;
+  eta: string | null;
+  sent_at: string | null;
+  closed_at: string | null;
+  settled: "returned" | "quarantined" | null;
+  late: "acknowledge" | "replace" | null;
+};
+export type HardwareFault = {
+  recorded_at: string;
+  asset_tag: string;
+  fault_at: string;
+  diagnosis: string;
+};
+export type HardwareRequest = {
+  recorded_at: string;
+  asset_tag: string;
+  kind: "tablet" | "scanner" | "printer";
+  state: "in_use" | "spare";
+};
+export type HardwareResult = { receipt: CommandReceipt };
 export type HealthResponse = { status: "ok" };
 export type HoldEvent = { kind: "hold"; loop_id: string; request: HoldRequest };
 export type HoldRequest = {
@@ -734,6 +784,15 @@ export type MetricValue = {
   unknown_reason: "no_roster" | "no_eligible_sessions" | null;
 };
 export type MissingReading = { loop_id: string; kind: string };
+export type Moved = {
+  from_session_id: string;
+  to_session_id: string;
+  incident_id: string;
+  incident_reason: string;
+  reason: string;
+  decided_by: string;
+  decided_at: string;
+};
 export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
@@ -1017,6 +1076,18 @@ export type ReplacementRequest = {
   byo_check?: ByoCheck | null;
   reason: string;
   kit?: Kit | null;
+};
+export type ReplacementSent = {
+  recorded_at: string;
+  asset_tag: string;
+  courier: string;
+  eta: string;
+};
+export type ReplacementTested = {
+  recorded_at: string;
+  scanned?: boolean;
+  printed?: boolean;
+  synced?: boolean;
 };
 export type Reprint = {
   printed_at: string;
@@ -1304,6 +1375,7 @@ export type ShipmentRequest = {
   to_site_id: string;
   to_entity_id: string | null;
 };
+export type SilentTablet = { device_id: string; last_contact: string };
 export type Source = {
   kind: "roster" | "sessions" | "uses" | "readings" | "billing";
   last_recorded_at: string | null;
@@ -2032,6 +2104,105 @@ export function closeHandoverTask(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function readHardware(input: {
+  signal?: AbortSignal;
+}): Promise<HardwareBoard> {
+  return apiGet<HardwareBoard>(`/api/v1/hardware`, input.signal);
+}
+export function registerHardware(input: {
+  key: string;
+  csrf: string;
+  body: HardwareRequest;
+  signal?: AbortSignal;
+}): Promise<HardwareResult> {
+  return apiPost<HardwareResult>(
+    `/api/v1/hardware`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function reportFault(input: {
+  key: string;
+  csrf: string;
+  body: HardwareFault;
+  signal?: AbortSignal;
+}): Promise<HardwareResult> {
+  return apiPost<HardwareResult>(
+    `/api/v1/hardware/faults`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function acknowledgeFault(input: {
+  case_id: string;
+  key: string;
+  csrf: string;
+  body: AcknowledgeRequest;
+  signal?: AbortSignal;
+}): Promise<HardwareResult> {
+  return apiPost<HardwareResult>(
+    `/api/v1/hardware/faults/${encodeURIComponent(input.case_id)}/acknowledgement`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function sendReplacement(input: {
+  case_id: string;
+  key: string;
+  csrf: string;
+  body: ReplacementSent;
+  signal?: AbortSignal;
+}): Promise<HardwareResult> {
+  return apiPost<HardwareResult>(
+    `/api/v1/hardware/faults/${encodeURIComponent(input.case_id)}/replacement`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function settleFaulty(input: {
+  case_id: string;
+  key: string;
+  csrf: string;
+  body: FaultySettled;
+  signal?: AbortSignal;
+}): Promise<HardwareResult> {
+  return apiPost<HardwareResult>(
+    `/api/v1/hardware/faults/${encodeURIComponent(input.case_id)}/settlement`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function closeFault(input: {
+  case_id: string;
+  key: string;
+  csrf: string;
+  body: ReplacementTested;
+  signal?: AbortSignal;
+}): Promise<HardwareResult> {
+  return apiPost<HardwareResult>(
+    `/api/v1/hardware/faults/${encodeURIComponent(input.case_id)}/test`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function openIncident(input: {
   key: string;
   csrf: string;
@@ -2555,6 +2726,15 @@ export function readSession(input: {
 }): Promise<SessionView> {
   return apiGet<SessionView>(
     `/api/v1/sessions/${encodeURIComponent(input.session_id)}`,
+    input.signal,
+  );
+}
+export function readBookingHistory(input: {
+  session_id: string;
+  signal?: AbortSignal;
+}): Promise<BookingHistory> {
+  return apiGet<BookingHistory>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/bookings`,
     input.signal,
   );
 }

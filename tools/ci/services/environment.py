@@ -252,6 +252,9 @@ def main() -> None:
         walk_in_checks = (
             ROOT / "tests/components/walkins/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        hardware_checks = (
+            ROOT / "tests/components/hardware/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         paper_checks = (
             ROOT / "tests/components/downtime/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -365,6 +368,8 @@ walk_ins = {{"__name__": "walk_in_check"}}
 exec(compile({walk_in_checks!r}, "walk_in_postgres.py", "exec"), walk_ins)
 paper = {{"__name__": "paper_check"}}
 exec(compile({paper_checks!r}, "paper_postgres.py", "exec"), paper)
+hardware = {{"__name__": "hardware_check"}}
+exec(compile({hardware_checks!r}, "hardware_postgres.py", "exec"), hardware)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -860,6 +865,18 @@ except Exception as error:
     assert "A treatment was entered from paper" in str(error), error
 else:
     raise AssertionError("Downgrade erased a treatment from paper")
+command.upgrade(cfg, "0037")
+command.downgrade(cfg, "0036")
+command.upgrade(cfg, "0037")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+hardware["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0036")
+except Exception as error:
+    assert "Hardware is registered" in str(error), error
+else:
+    raise AssertionError("Downgrade erased registered hardware")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

@@ -78,6 +78,28 @@ class BookedSession(Model):
     state: State
 
 
+class Moved(Model):
+    """One agreed change to a later booking. `reason` is what the care team wrote."""
+
+    from_session_id: UUID
+    to_session_id: UUID
+    incident_id: UUID
+    incident_reason: str
+    reason: str
+    decided_by: UUID
+    decided_at: datetime
+
+
+class BookingHistory(Model):
+    """Every booking that this one replaced or was replaced by, the original first.
+
+    One entry alone means that it was never rescheduled.
+    """
+
+    bookings: tuple[BookedSession, ...]
+    moves: tuple[Moved, ...]
+
+
 class Step(Model):
     revision: int
     state: FollowUpState

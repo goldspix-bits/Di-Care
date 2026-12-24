@@ -12,6 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from app.events.service import Receipt
 from app.followup.contracts import (
     BookedSession,
+    BookingHistory,
     FollowUp,
     FollowUpList,
     FollowUpResult,
@@ -19,6 +20,7 @@ from app.followup.contracts import (
     Incident,
     IncidentRequest,
     IncidentResult,
+    Moved,
     PlanRequest,
     ResolveRequest,
     Step,
@@ -442,6 +444,66 @@ def read_follow_ups(access: Access, subject: str, binding: Binding) -> FollowUpL
             unassigned=tuple(lost.values())[:LIMIT],
             more=max(len(rows), len(lost)) > LIMIT,
         )
+
+
+_MOVES = """
+    SELECT b.booking_id AS original, f.replacement_id AS later, b.incident_id,
+           i.reason AS incident_reason, f.reason, f.actor_id, f.created_at
+    FROM public.follow_up f
+    JOIN public.incident_booking b ON (b.operator_id, b.site_id, b.entity_key, b.id)
+         = (f.operator_id, f.site_id, f.entity_key, f.link_id)
+    JOIN public.incident i ON (i.operator_id, i.site_id, i.entity_key, i.id)
+         = (b.operator_id, b.site_id, b.entity_key, b.incident_id)
+    WHERE f.state = 'rebooked'"""
+
+
+def read_history(
+    access: Access, subject: str, binding: Binding, session_id: UUID
+) -> BookingHistory:
+    """Follow the agreed changes in both directions, one booking at a time."""
+    access.read(subject, binding, "session.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        booking = _booking(conn, session_id)
+        if booking is None:
+            raise Refused(404, "not_found")
+        seen, waiting = {booking}, [booking]
+        moves: dict[UUID, Any] = {}
+        while waiting:
+            rows = conn.execute(
+                text(
+                    f"""{_MOVES} AND f.replacement_id = :booking
+                        UNION ALL {_MOVES} AND b.booking_id = :booking"""
+                ),
+                {"booking": waiting.pop()},
+            )
+            for row in rows:
+                # A booking replaces at most one other.
+                moves[row.later] = row
+                for found in (row.original, row.later):
+                    if found not in seen:
+                        seen.add(found)
+                        waiting.append(found)
+        sessions = _sessions(conn, " WHERE s.booking_id = ANY(:ids)", ids=list(seen))
+    return BookingHistory(
+        bookings=tuple(
+            sorted(
+                sessions.values(),
+                key=lambda s: (s.service_date, s.shift_code, s.session_id),
+            )
+        ),
+        moves=tuple(
+            Moved(
+                from_session_id=sessions[row.original].session_id,
+                to_session_id=sessions[row.later].session_id,
+                incident_id=row.incident_id,
+                incident_reason=row.incident_reason,
+                reason=row.reason,
+                decided_by=row.actor_id,
+                decided_at=row.created_at,
+            )
+            for row in sorted(moves.values(), key=lambda row: row.created_at)
+        ),
+    )
 
 
 def read_incident(

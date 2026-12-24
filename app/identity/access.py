@@ -57,6 +57,8 @@ _CHAIRSIDE = frozenset(
         "handover.record",
         "job.run",
         "loop.contact",
+        "hardware.read",
+        "hardware.report",
         "loop.hold",
         "loop.read",
         "reading.record",
@@ -156,6 +158,10 @@ _ROLES = {
             "context.select",
             "events.read",
             "events.submit",
+            # Keeps the spare devices, and answers for all centres.
+            "hardware.read",
+            "hardware.register",
+            "hardware.supply",
             "site.read",
             "stock.item.add",
             "stock.opening.read",
@@ -212,6 +218,9 @@ _ROLES = {
             # Compares treatments from paper, and enters none.
             "downtime.read",
             "downtime.review",
+            "hardware.read",
+            "hardware.register",
+            "hardware.report",
             "sync.read",
             "job.run",
             # A clinical follow-up stays with the care team.

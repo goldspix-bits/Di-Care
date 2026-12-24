@@ -117,6 +117,12 @@
         "where": "tools/ci/browser-moves.mjs"
       },
       {
+        "needs": "A broken scanner is replaced from the depot, and the spare counts only after its test",
+        "suite": "browser",
+        "shows": "Reported one broken scanner once, replaced it from the depot and locked the old one away.",
+        "where": "tools/ci/browser-devices.mjs"
+      },
+      {
         "needs": "A shortage for the booked day is seen before the day starts",
         "suite": "integration",
         "shows": "Verified the stock that a day needs, and what is set aside.",

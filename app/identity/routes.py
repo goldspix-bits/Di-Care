@@ -27,6 +27,7 @@ from app.events import reads
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
 from app.followup.routes import followup_router
+from app.hardware.routes import hardware_router
 from app.identity.access import (
     Access,
     Authorizer,
@@ -86,6 +87,10 @@ PROFILE_ACTIONS = (
     "roster.walk_in",
     "downtime.read",
     "downtime.review",
+    "hardware.read",
+    "hardware.register",
+    "hardware.report",
+    "hardware.supply",
     "session.read",
     "session.start",
     "session.terminate",
@@ -279,6 +284,7 @@ def create_identity_app(
     app.include_router(planning_router(access, reader))
     app.include_router(walk_ins_router(access, reader, writer))
     app.include_router(downtime_router(access, reader, writer))
+    app.include_router(hardware_router(access, reader, writer))
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
     app.include_router(place_router(access, reader, writer))

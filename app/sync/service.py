@@ -96,18 +96,19 @@ _COPIED_METERS = text("""
     ORDER BY m.kind, m.id LIMIT :limit
 """)
 _DEVICES = text("""
-    SELECT d.device_id, c.accepted_at AS enrolled_at, d.actor_id AS enrolled_by,
+    SELECT d.device_id, o.received_at AS enrolled_at, d.actor_id AS enrolled_by,
            d.revoked_at, e.last_received_at, e.quarantined
     FROM public.sync_device d
-    JOIN public.command_receipt c
-      ON (c.operator_id, c.event_id) = (d.operator_id, d.enrolled_event_id)
+    -- A receipt is only for its author, but every manager has to find a lost tablet.
+    JOIN public.observation o
+      ON (o.operator_id, o.event_id) = (d.operator_id, d.enrolled_event_id)
     CROSS JOIN LATERAL (
         SELECT max(received_at) AS last_received_at,
                count(*) FILTER (WHERE status = 'quarantined') AS quarantined
         FROM public.sync_result r
         WHERE (r.operator_id, r.device_id) = (d.operator_id, d.device_id)
     ) e
-    ORDER BY d.revoked_at IS NOT NULL, c.accepted_at DESC, d.device_id LIMIT :limit
+    ORDER BY d.revoked_at IS NOT NULL, o.received_at DESC, d.device_id LIMIT :limit
 """)
 _DEVICE = "SELECT revoked_at FROM public.sync_device WHERE device_id = :device"
 _ENROL = text("""
