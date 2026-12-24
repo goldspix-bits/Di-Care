@@ -6,6 +6,7 @@ import {
   normalizeCode,
   serialHardStopReason,
 } from "./contract.js";
+import { watchTyping } from "./typing.js";
 import type {
   KitComponent,
   KitRecipe,
@@ -147,6 +148,8 @@ type ScanState = {
   serial: SerialView | null;
   capture: "barcode" | "manual";
   captureReason: string;
+  // The code on screen was typed or pasted.
+  typed: boolean;
   byoSerialMatches: boolean;
   byoModelMatches: boolean;
   byoNotExpired: boolean;
@@ -196,6 +199,7 @@ export function mountScan(
     serial: null,
     capture: "barcode",
     captureReason: "",
+    typed: false,
     byoSerialMatches: false,
     byoModelMatches: false,
     byoNotExpired: false,
@@ -294,10 +298,20 @@ export function mountScan(
     return !selectedRecipe()?.components.some((c) => c.item_id === lot.item_id);
   }
 
+  const typing = watchTyping();
+
   async function lookupSerial(code: string): Promise<void> {
     const trimmed = code.trim();
     if (!trimmed || disposed || state.busy) return;
     const mySeq = ++seq;
+    const typed = typing.byHand();
+    typing.changed("");
+    if (typed) state.capture = "manual";
+    else if (state.typed) {
+      state.capture = "barcode";
+      state.captureReason = "";
+    }
+    state.typed = typed;
     state.busy = true;
     state.serialQuery = "";
     state.lastError = null;
@@ -587,9 +601,14 @@ export function mountScan(
     sInput.type = "text";
     sInput.value = state.serialQuery;
     sInput.setAttribute("data-scan-serial-input", "true");
-    sInput.addEventListener("input", () => (state.serialQuery = sInput.value), {
-      signal,
-    });
+    sInput.addEventListener(
+      "input",
+      (event) => {
+        state.serialQuery = sInput.value;
+        typing.changed(sInput.value, (event as InputEvent).inputType);
+      },
+      { signal },
+    );
     sInput.addEventListener(
       "keydown",
       (ev) => {
@@ -695,6 +714,8 @@ export function mountScan(
       const opt = el("option", undefined, text);
       opt.value = val;
       if (val === state.capture) opt.selected = true;
+      // A typed code can never count as a scan.
+      if (val === "barcode" && state.typed) opt.disabled = true;
       capSelect.appendChild(opt);
     }
     capSelect.addEventListener(
@@ -708,6 +729,16 @@ export function mountScan(
     );
     capLabel.appendChild(capSelect);
     capRow.appendChild(capLabel);
+
+    if (state.typed) {
+      const note = el(
+        "span",
+        undefined,
+        "This code was typed, not scanned. Say why.",
+      );
+      note.setAttribute("data-scan-typed", "true");
+      capRow.appendChild(note);
+    }
 
     if (state.capture === "manual") {
       const rInput = el("input");

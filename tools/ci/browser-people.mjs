@@ -1,7 +1,7 @@
 // Give a newcomer access with the real second factor, then end it. The server reads
 // access from the database here. The rows are checked in tests/components/people-ui.
 import assert from "node:assert/strict";
-import { control, oneTimeCode, open, run } from "./browser-open.mjs";
+import { control, open, run, secondFactor } from "./browser-open.mjs";
 
 await run(async () => {
   const { entity, newcomer } = JSON.parse(await control("/people/prepare"));
@@ -37,19 +37,7 @@ await run(async () => {
     page.waitForEvent("popup"),
     at("approve", newcomer).click(),
   ]);
-  await popup.waitForURL("http://oidc:8080/**");
-  const code = popup.locator("#otp");
-  const password = popup.locator("#password");
-  await code.or(password).first().waitFor();
-  if (await password.count()) {
-    if (await popup.locator("#username").isVisible())
-      await popup.locator("#username").fill("avery.demo");
-    await password.fill("demo-login-avery");
-    await popup.locator("#kc-login").click();
-    await code.waitFor();
-  }
-  await code.fill(oneTimeCode(Math.floor(Date.now() / 30000)));
-  await popup.locator("#kc-login").click();
+  await secondFactor(popup);
   await at("saved", "requests").waitFor();
   await at("grant", `${newcomer}/capture/active`).waitFor();
   await page.screenshot({ path: "/browser/people.png", fullPage: true });

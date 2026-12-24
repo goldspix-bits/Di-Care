@@ -73,6 +73,18 @@
         "suite": "browser",
         "shows": "Made a centre with two people, chose it by name, and took back its look.",
         "where": "tools/ci/browser-places.mjs"
+      },
+      {
+        "needs": "A dialyzer is used once, unless its reuse is approved and its test has passed",
+        "suite": "integration",
+        "shows": "Verified approved reuse, tests after cleaning, and discards.",
+        "where": "tests/components/reuse/verify_postgres.py"
+      },
+      {
+        "needs": "Staff find a wrong dialyzer before the start, and can discard one at any time",
+        "suite": "browser",
+        "shows": "Approved reuse, stopped an untested dialyzer before the start, and discarded one.",
+        "where": "tools/ci/browser-reuse.mjs"
       }
     ],
     "pending": []

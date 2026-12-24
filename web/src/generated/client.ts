@@ -21,6 +21,7 @@ export type AccessRequest = {
     | "checker"
     | "approver"
     | "manager"
+    | "medical"
     | "admin";
   starts_at: string;
   expires_at: string;
@@ -291,6 +292,13 @@ export type DeviceView = {
   last_received_at: string | null;
   quarantined: number;
 };
+export type DialyzerCheck = {
+  serial: SerialView;
+  problem: string | null;
+  day: string;
+};
+export type DialyzerItem = { item_id: string; code: string };
+export type DialyzerResult = { receipt: CommandReceipt; serial: SerialView };
 export type Digest = {
   digest_id: string;
   week_start: string;
@@ -319,6 +327,7 @@ export type DigestEntry = {
 };
 export type DigestList = { digests: Array<DigestEntry> };
 export type DigestResult = { receipt: CommandReceipt; digest: Digest };
+export type DiscardRequest = { discarded_at: string; reason: string };
 export type Disposition = {
   revision: number;
   status: "review" | "confirmed";
@@ -752,6 +761,7 @@ export type PlannedComponent = {
   base_unit: string;
   quantity: string;
 };
+export type PolicyResult = { receipt: CommandReceipt; policy: ReusePolicy };
 export type PooledValue = {
   metric: "verified_coverage" | "unverified_capture" | "no_recorded_use";
   numerator: number | null;
@@ -844,6 +854,14 @@ export type ReleaseResult = {
   loop_version: number;
   valid_until: string;
 };
+export type ReleaseTest = {
+  tested_at: string;
+  volume_pct: number;
+  leak_passed: boolean;
+  disinfectant_clear: boolean;
+  label_readable: boolean;
+  evidence_ref: string;
+};
 export type ReserveRequest = {
   reserved_at: string;
   lot_id: string;
@@ -865,6 +883,39 @@ export type Resource = {
   short: number;
 };
 export type ReturnRequest = { returned_at: string };
+export type ReuseDecision = {
+  decided_at: string;
+  verdict: "approve" | "reject";
+  reason: string;
+  proof_id: string;
+};
+export type ReuseEnd = { ended_at: string; reason: string };
+export type ReusePolicies = {
+  policies: Array<ReusePolicy>;
+  items: Array<DialyzerItem>;
+};
+export type ReusePolicy = {
+  policy_id: string;
+  item_id: string | null;
+  item_code: string | null;
+  max_uses: number;
+  min_volume_pct: number;
+  evidence_ref: string;
+  reason: string;
+  state: "open" | "in_force" | "rejected" | "ended" | "replaced";
+  requested_by: string;
+  requested_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+};
+export type ReusePolicyRequest = {
+  requested_at: string;
+  item_id: string | null;
+  max_uses: number;
+  min_volume_pct?: number;
+  evidence_ref: string;
+  reason: string;
+};
 export type ReversalRequest = {
   requested_at: string;
   cause: string;
@@ -958,7 +1009,7 @@ export type SerialView = {
   serial_id: string;
   serial: string;
   owner: "OPERATOR" | "BYO";
-  state: "AVAILABLE" | "EXHAUSTED" | "DISCARDED" | "HELD";
+  state: "AVAILABLE" | "EXHAUSTED" | "DISCARDED" | "HELD" | "UNTESTED";
   version: number;
   uses: number;
   max_uses: number;
@@ -1964,6 +2015,58 @@ export function cancelReservation(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function readReusePolicies(input: {
+  signal?: AbortSignal;
+}): Promise<ReusePolicies> {
+  return apiGet<ReusePolicies>(`/api/v1/reuse-policies`, input.signal);
+}
+export function requestReusePolicy(input: {
+  key: string;
+  csrf: string;
+  body: ReusePolicyRequest;
+  signal?: AbortSignal;
+}): Promise<PolicyResult> {
+  return apiPost<PolicyResult>(
+    `/api/v1/reuse-policies`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function decideReusePolicy(input: {
+  policy_id: string;
+  key: string;
+  csrf: string;
+  body: ReuseDecision;
+  signal?: AbortSignal;
+}): Promise<PolicyResult> {
+  return apiPost<PolicyResult>(
+    `/api/v1/reuse-policies/${encodeURIComponent(input.policy_id)}/decision`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function endReusePolicy(input: {
+  policy_id: string;
+  key: string;
+  csrf: string;
+  body: ReuseEnd;
+  signal?: AbortSignal;
+}): Promise<PolicyResult> {
+  return apiPost<PolicyResult>(
+    `/api/v1/reuse-policies/${encodeURIComponent(input.policy_id)}/end`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function readRoster(input: {
   service_date: string;
   shift_code?: string | null;
@@ -2016,6 +2119,38 @@ export function readSerial(input: {
     input.signal,
   );
 }
+export function discardDialyzer(input: {
+  serial: string;
+  key: string;
+  csrf: string;
+  body: DiscardRequest;
+  signal?: AbortSignal;
+}): Promise<DialyzerResult> {
+  return apiPost<DialyzerResult>(
+    `/api/v1/serials/${encodeURIComponent(input.serial)}/discard`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function recordReleaseTest(input: {
+  serial: string;
+  key: string;
+  csrf: string;
+  body: ReleaseTest;
+  signal?: AbortSignal;
+}): Promise<DialyzerResult> {
+  return apiPost<DialyzerResult>(
+    `/api/v1/serials/${encodeURIComponent(input.serial)}/release-tests`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function readSession(input: {
   session_id: string;
   signal?: AbortSignal;
@@ -2039,6 +2174,17 @@ export function submitUseClaim(input: {
     "application/json",
     input.signal,
     { "Idempotency-Key": String(input.key) },
+  );
+}
+export function checkDialyzer(input: {
+  session_id: string;
+  serial: string;
+  signal?: AbortSignal;
+}): Promise<DialyzerCheck> {
+  return apiGet<DialyzerCheck>(
+    `/api/v1/sessions/${encodeURIComponent(input.session_id)}/dialyzer-check` +
+      queryString({ serial: input.serial }),
+    input.signal,
   );
 }
 export function finishSession(input: {

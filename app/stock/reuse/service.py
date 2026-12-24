@@ -31,6 +31,8 @@ from app.stock.reuse.contracts import (
 
 DECIDE = "reuse.decide"
 _REFUSED: dict[str, tuple[int, str, Literal["never", "after_refresh"]]] = {
+    # One discard for each unit.
+    "23505": (409, "already_discarded", "after_refresh"),
     "DC016": (403, "step_up_required", "never"),
     "DC080": (404, "not_found", "never"),
     "DC081": (409, "already_decided", "after_refresh"),

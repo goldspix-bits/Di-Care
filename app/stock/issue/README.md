@@ -29,7 +29,7 @@ A patient-owned dialyzer needs `byo_check`, in which staff confirm the serial, t
 | Status and code | Meaning |
 | --- | --- |
 | 409 `wrong_patient` | The dialyzer belongs to another patient. Stop and take another one |
-| 409 `uses_exhausted`, `serial_unavailable` | The unit may not be used again |
+| 409 `uses_exhausted`, `serial_unavailable`, `release_missing`, `reuse_not_approved` | The unit may not be used again. See [reuse](../reuse/README.md) |
 | 409 `serial_in_use` | Another running session holds the unit |
 | 409 `serial_changed`, `stale_version` | Read the serial or the session again |
 | 409 `lot_expired`, `lot_expiry_unknown` | `fields` names the serial or the component line |

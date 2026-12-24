@@ -1,7 +1,7 @@
 // Approve a new centre with the real second factor, choose it by its name, change how
 // it looks and take that back. The rows are checked in tests/components/places-ui.
 import assert from "node:assert/strict";
-import { control, oneTimeCode, open, run } from "./browser-open.mjs";
+import { control, open, run, secondFactor } from "./browser-open.mjs";
 
 await run(async () => {
   await control("/places/prepare");
@@ -22,19 +22,7 @@ await run(async () => {
     page.waitForEvent("popup"),
     at("place-approve", "South Centre").click(),
   ]);
-  await popup.waitForURL("http://oidc:8080/**");
-  const code = popup.locator("#otp");
-  const password = popup.locator("#password");
-  await code.or(password).first().waitFor();
-  if (await password.count()) {
-    if (await popup.locator("#username").isVisible())
-      await popup.locator("#username").fill("avery.demo");
-    await password.fill("demo-login-avery");
-    await popup.locator("#kc-login").click();
-    await code.waitFor();
-  }
-  await code.fill(oneTimeCode(Math.floor(Date.now() / 30000)));
-  await popup.locator("#kc-login").click();
+  await secondFactor(popup);
   await at("saved", "requests").waitFor();
 
   // The new centre can be chosen by its name at once.

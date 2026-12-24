@@ -1,3 +1,5 @@
+import { sayCheck } from "../reuse/problems.js";
+import { refusal } from "../shell/words.js";
 import {
   formatApiFailure,
   isLoopReleased,
@@ -1253,6 +1255,8 @@ export function mountRoster(
         card.appendChild(loopBadge);
       }
 
+      if (operations.checkDialyzer) drawDialyzerCheck(card, session);
+
       const confirmWrap = el("div", "dc-row");
       confirmWrap.style.marginTop = "12px";
       const confirmLabel = el("label");
@@ -1425,6 +1429,79 @@ export function mountRoster(
     }
 
     return card;
+  }
+
+  // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
+  let checked: { session: string; ok: boolean; text: string } | null = null;
+  let checking = 0;
+
+  async function runDialyzerCheck(
+    session: SessionView,
+    code: string,
+  ): Promise<void> {
+    const serial = code.trim();
+    if (!serial || !operations.checkDialyzer) return;
+    const mine = ++checking;
+    let ok = false;
+    let text: string;
+    try {
+      const found = await operations.checkDialyzer({
+        session_id: session.session_id,
+        serial,
+      });
+      ok = found.problem === null;
+      text = sayCheck(found);
+    } catch (error) {
+      text =
+        refusal(error, { not_found: `${serial} is not known here.` }) ??
+        "No answer. This dialyzer was not checked.";
+    }
+    if (disposed || mine !== checking) return;
+    checked = { session: session.session_id, ok, text };
+    render();
+  }
+
+  function drawDialyzerCheck(card: HTMLElement, session: SessionView): void {
+    const label = el(
+      "label",
+      undefined,
+      "Check the dialyzer before the start: ",
+    );
+    const input = el("input");
+    input.type = "text";
+    input.setAttribute("data-roster-dialyzer", "true");
+    const check = () => void runDialyzerCheck(session, input.value);
+    input.addEventListener(
+      "keydown",
+      (event) => {
+        if ((event as KeyboardEvent).key !== "Enter") return;
+        event.preventDefault();
+        check();
+      },
+      { signal },
+    );
+    label.appendChild(input);
+    const button = el("button", "dc-btn", "Check");
+    button.type = "button";
+    button.setAttribute("data-roster-dialyzer-check", "true");
+    button.addEventListener("click", check, { signal });
+    const row = el("div", "dc-row");
+    row.style.marginTop = "12px";
+    row.appendChild(label);
+    row.appendChild(button);
+    card.appendChild(row);
+    if (checked?.session !== session.session_id) return;
+    const note = el(
+      "p",
+      `dc-banner dc-banner-${checked.ok ? "ok" : "error"}`,
+      checked.text,
+    );
+    note.setAttribute("role", checked.ok ? "status" : "alert");
+    note.setAttribute(
+      "data-roster-dialyzer-answer",
+      checked.ok ? "ok" : "stop",
+    );
+    card.appendChild(note);
   }
 
   function render(): void {

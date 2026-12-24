@@ -75,18 +75,20 @@ def verify(admin: Engine, runtime: Engine) -> None:
         return Binding(subject=str(person), role=role, scope=scope)
 
     nurse = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
-    manager, director, self_director = (
+    manager, stores, director, self_director = (
         held("manager"),
+        held("warehouse"),
         held("medical", other_person),
         held("medical"),
     )
     with admin.begin() as conn:
         conn.exec_driver_sql(GRANTS)
         conn.exec_driver_sql(
-            "INSERT INTO principal (operator_id, id) VALUES (%s,%s)",
-            (PRIMARY.operator_id, other_person),
+            "INSERT INTO principal (operator_id, id, issuer, subject)"
+            " VALUES (%s,%s,'demo',%s)",
+            (PRIMARY.operator_id, other_person, str(other_person)),
         )
-        for binding in (manager, director, self_director):
+        for binding in (manager, stores, director, self_director):
             scope = binding.scope
             conn.exec_driver_sql(
                 """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,%s,'v1',
@@ -99,9 +101,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
         place = (PRIMARY.operator_id, SITE, X)
         conn.exec_driver_sql(
             """INSERT INTO centre_loop (operator_id, site_id, entity_id, loop_id, status,
-                version, confirmed_version, confirmed_at, confirmed_until)
-               VALUES (%s,%s,%s,%s,'released',1,1,now(),now()+interval '1 hour')""",
-            (*place, loop),
+                version, policy_id, released_at, release_until, confirmed_version,
+                confirmed_at, confirmed_until)
+               VALUES (%s,%s,%s,%s,'released',1,%s,now(),now()+interval '1 hour',1,
+                now(),now()+interval '1 hour')""",
+            (*place, loop, uuid4()),
         )
         conn.exec_driver_sql(
             """INSERT INTO centre_station (operator_id, site_id, entity_id, station_id,
@@ -134,7 +138,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def label(name: str, uses: int = 1) -> str:
         serial = f"{run}-{name}"
         catalogue.issue_label(
-            PRIMARY, uuid4(), serial, "OPERATOR", uses, "WAREHOUSE", lots[item],
+            stores.scope, uuid4(), serial, "OPERATOR", uses, "WAREHOUSE", lots[item],
             receipts[item],
         )  # fmt: skip
         return serial
@@ -352,6 +356,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     for table in ("reuse_policy", "reuse_decision", "reuse_release", "serial_discard"):
         with admin.connect() as conn, denied("55000"):
             conn.exec_driver_sql(f"DELETE FROM {table}")
-    with scoped_transaction(runtime, director.scope) as conn, denied():
-        conn.exec_driver_sql("INSERT INTO reuse_decision SELECT * FROM reuse_decision")
+    with scoped_transaction(runtime, director.scope) as conn, denied("42501"):
+        conn.exec_driver_sql(
+            """INSERT INTO reuse_decision (operator_id, site_id, entity_id, id, policy_id,
+                   verdict, reason, actor_id)
+               SELECT operator_id, site_id, entity_id, id, policy_id, 'end', reason, actor_id
+               FROM reuse_decision LIMIT 1"""
+        )
     print("Verified approved reuse, tests after cleaning, and discards.")

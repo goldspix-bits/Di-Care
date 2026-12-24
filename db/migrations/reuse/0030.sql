@@ -243,7 +243,7 @@ BEGIN
         NEW.state := 'UNTESTED';
     END IF;
     IF NEW.version <> OLD.version + 1
-       OR NOT CASE
+       OR NOT (CASE
            WHEN OLD.state = 'AVAILABLE' THEN true
            WHEN NEW.state = 'HELD' THEN OLD.state IN ('EXHAUSTED', 'UNTESTED')
            WHEN NEW.state = 'DISCARDED' THEN OLD.state <> 'DISCARDED' AND EXISTS (
@@ -258,7 +258,7 @@ BEGIN
                      SELECT count(*) FROM public.serial_use u
                      WHERE (u.operator_id, u.site_id, u.entity_key, u.serial_id)
                            = (OLD.operator_id, OLD.site_id, OLD.entity_key, OLD.id)))
-           ELSE false END
+           ELSE false END)
        OR (to_jsonb(OLD) - ARRAY['state', 'version', 'entity_key', 'normalized_serial'])
           IS DISTINCT FROM
           (to_jsonb(NEW) - ARRAY['state', 'version', 'entity_key', 'normalized_serial'])

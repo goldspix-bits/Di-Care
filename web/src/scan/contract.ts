@@ -27,7 +27,10 @@ export function isByoComplete(check: {
 }
 
 export function serialHardStopReason(serial: SerialView): string | null {
-  if (serial.state !== "AVAILABLE") {
+  if (serial.state === "UNTESTED" && !serial.in_use) {
+    return "This dialyzer was used and is not released yet. It needs its test after the cleaning.";
+  }
+  if (serial.state !== "AVAILABLE" && serial.state !== "UNTESTED") {
     return `Serial is ${serial.state} — cannot be used.`;
   }
   if (serial.in_use) {
@@ -43,6 +46,8 @@ const HARD_STOP_CODES = new Set([
   "wrong_patient",
   "uses_exhausted",
   "serial_unavailable",
+  "release_missing",
+  "reuse_not_approved",
   "serial_in_use",
   "lot_expired",
   "lot_expiry_unknown",
@@ -90,6 +95,17 @@ export function formatStockError(err: unknown): {
     if (code === "uses_exhausted" || code === "serial_unavailable") {
       return {
         message: `HARD STOP: ${code}. This unit may not be used again.`,
+        retryable: "never",
+        code,
+        hardStop: true,
+      };
+    }
+    if (code === "release_missing" || code === "reuse_not_approved") {
+      return {
+        message:
+          code === "release_missing"
+            ? "HARD STOP: This dialyzer was used and its test after the cleaning is missing. Take a different unit."
+            : "HARD STOP: The reuse of this dialyzer is not approved. Take a different unit.",
         retryable: "never",
         code,
         hardStop: true,

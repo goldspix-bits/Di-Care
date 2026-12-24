@@ -282,3 +282,18 @@ test("a code typed while the screen still loads is kept, and then cleared", asyn
   await scan("data-scan-serial-input", "DZ-404");
   assert.equal(find("data-scan-serial-input").value, "");
 });
+
+test("a pasted code cannot count as a scan", async () => {
+  const { find, scan, page } = setup();
+  await settle();
+  const input = find("data-scan-serial-input");
+  input.value = "DZ-1";
+  input.dispatchEvent({ type: "input", inputType: "insertFromPaste" } as never);
+  await scan("data-scan-serial-input", "DZ-1");
+  find("data-scan-typed");
+  find("data-scan-capture-reason");
+  // The next one comes from the scanner.
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(page.querySelector("[data-scan-typed]"), null);
+  assert.equal(page.querySelector("[data-scan-capture-reason]"), null);
+});

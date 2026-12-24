@@ -55,9 +55,10 @@ weekly = report["DigestDrill"](admin, runtime, "browser_app", "browser_store", p
 tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day)
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
+again = second["ReuseDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day)
 staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
 centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
-bindings += audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+bindings += again.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -102,6 +103,10 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/audit/prepare", "/audit/verify"):
                 step = self.path.removeprefix("/audit/")
                 self.reply(200, json.dumps(getattr(audits, step)()))
+                return
+            if self.path in ("/reuse/prepare", "/reuse/treat", "/reuse/verify"):
+                step = self.path.removeprefix("/reuse/")
+                self.reply(200, json.dumps(getattr(again, step)()))
                 return
             if self.path in ("/places/prepare", "/places/verify"):
                 step = self.path.removeprefix("/places/")
@@ -202,6 +207,9 @@ def main() -> None:
         arrivals = (
             ROOT / "tests/components/receiving-ui/receiving_drill.py"
         ).read_text(encoding="utf-8")
+        second = (ROOT / "tests/components/reuse-ui/reuse_drill.py").read_text(
+            encoding="utf-8"
+        )
         joiners = (ROOT / "tests/components/people-ui/people_drill.py").read_text(
             encoding="utf-8"
         )
@@ -223,6 +231,7 @@ def main() -> None:
             ("missed", missed),
             ("report", report),
             ("offline", offline),
+            ("second", second),
         ):
             source += f'{name} = {{"__name__": "{name}"}}\n'
             source += f'exec(compile({code!r}, "{name}.py", "exec"), {name})\n'
@@ -280,6 +289,7 @@ def main() -> None:
                 "browser-stock.mjs",
                 "browser-receiving.mjs",
                 "browser-audit.mjs",
+                "browser-reuse.mjs",
                 "browser-follow.mjs",
                 "browser-digest.mjs",
                 "browser-offline.mjs",
@@ -309,7 +319,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-people.mjs && node browser-places.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -333,6 +343,7 @@ def main() -> None:
                     "stock.png",
                     "deliveries.png",
                     "audit.png",
+                    "dialyzers.png",
                     "people.png",
                     "setup.png",
                     "follow-up.png",

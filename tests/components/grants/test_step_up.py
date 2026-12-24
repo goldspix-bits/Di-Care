@@ -245,8 +245,10 @@ def test_the_accepted_actions_are_exactly_the_privileged_ones() -> None:
         "approver": {"finance.expense.decide"},
         # It also asks. The database refuses to let one person do both.
         "admin": {"access.decide"},
+        "medical": {"reuse.decide"},
     }
     assert not _ROLES["release"] & {"reading.record", "loop.hold", "loop.contact"}
     assert not _ROLES["checker"] & {"stock.count", "stock.adjustment.request"}
+    assert not _ROLES["medical"] & {"reuse.request", "reuse.test"}
     entered = {"finance.expense.request", "finance.expense.export"}
     assert not _ROLES["approver"] & entered

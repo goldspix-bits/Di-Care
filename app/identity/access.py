@@ -78,6 +78,7 @@ _CHAIRSIDE = frozenset(
 )
 _STOCK_KEEPING = frozenset(
     {
+        "reuse.read",
         "stock.adjustment.read",
         "stock.adjustment.request",
         "stock.count",

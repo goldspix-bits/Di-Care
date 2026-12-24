@@ -87,6 +87,10 @@ for table in (
     "place_request",
     "place_decision",
     "place_setting",
+    "reuse_policy",
+    "reuse_decision",
+    "reuse_release",
+    "serial_discard",
 ):
     assert original[table][0] > 0, table
 print(f"Verified {len(original)} restored tables against their source.")
