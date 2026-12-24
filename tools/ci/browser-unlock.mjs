@@ -101,7 +101,7 @@ await run(async () => {
   const local = (hours) =>
     page.evaluate((ago) => {
       const at = new Date(Date.now() - ago * 3_600_000);
-      return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+      return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace(/:00$/, "");
     }, hours);
   await at("field-outage-meter").selectOption({ index: 1 });
   await at("field-outage-value").fill("12");
