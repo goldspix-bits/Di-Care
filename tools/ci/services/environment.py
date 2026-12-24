@@ -246,6 +246,9 @@ def main() -> None:
         shipment_checks = (
             ROOT / "tests/components/shipments/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        planning_checks = (
+            ROOT / "tests/components/planning/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         warehouse_checks = (
             ROOT / "tests/components/warehouse/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -350,6 +353,8 @@ warehouse = {{"__name__": "warehouse_check"}}
 exec(compile({warehouse_checks!r}, "warehouse_postgres.py", "exec"), warehouse)
 shipments = {{"__name__": "shipment_check"}}
 exec(compile({shipment_checks!r}, "shipment_postgres.py", "exec"), shipments)
+planning = {{"__name__": "planning_check"}}
+exec(compile({planning_checks!r}, "planning_postgres.py", "exec"), planning)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -807,6 +812,7 @@ command.downgrade(cfg, "0033")
 command.upgrade(cfg, "0034")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 shipments["verify"](admin, runtime)
+planning["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0033")
