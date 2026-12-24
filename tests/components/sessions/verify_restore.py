@@ -82,6 +82,7 @@ for table in (
     "briefing",
     "briefing_decision",
     "camera_image",
+    "asset_name",
     "rate_change",
     "rate_decision",
     "expense",

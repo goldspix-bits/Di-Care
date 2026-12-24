@@ -1,4 +1,5 @@
 import type { BotBoard, PhoneRequest } from "../generated/client.ts";
+import { people } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
 import { refusal } from "../shell/words.js";
 
@@ -42,7 +43,7 @@ export function mountPhones(
       not_enrolled: "This phone was ended before.",
     },
   });
-  const { el, mark, button, input, part } = work;
+  const { el, mark, button, input, part, pick } = work;
   work.add("enrol", "dc-work-card");
   work.add("phones", "dc-work-card");
   const at = (): string =>
@@ -97,12 +98,14 @@ export function mountPhones(
         ),
       );
       card.appendChild(
-        input(
+        pick(
           "Person",
+          "person ID",
           "person",
           draft.person,
+          people(),
           (value) => (draft.person = value),
-          { disabled: saving },
+          saving,
         ),
       );
       card.appendChild(button("Enrol", "enrol", "true", enrol, saving));

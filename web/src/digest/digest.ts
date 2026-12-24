@@ -432,7 +432,7 @@ export function mountDigests(
             el(
               "p",
               "dc-work-item",
-              `Booking ${item.source_booking_id}: ${item.state === "overdue" ? `invoice was due ${item.due_on ?? "earlier"}` : item.reasons.map((reason) => BILLING_REASONS[reason]).join(", ")}. Expected ${item.reasons.includes("not_delivered") ? "no charge" : money(item.expected_amount_minor, item.expected_currency)}. Invoiced ${money(item.invoiced_amount_minor, item.invoiced_currency)}.`,
+              `Booking ${item.source_booking_id}: ${item.state === "overdue" ? `invoice was due ${item.due_on ?? "earlier"}.` : item.reasons.map((reason) => BILLING_REASONS[reason]).join(" ")} Expected ${item.reasons.includes("not_delivered") ? "no charge" : money(item.expected_amount_minor, item.expected_currency)}. Invoiced ${money(item.invoiced_amount_minor, item.invoiced_currency)}.`,
             ),
           );
 

@@ -69,7 +69,9 @@ GRANT SELECT, INSERT, UPDATE (consumed_event) ON step_up_proof TO {role};
 GRANT EXECUTE ON FUNCTION public.release_loop(uuid, uuid, bigint, integer, uuid[], uuid,
     text) TO {role};
 
--- People, places and the search of the audit.
+-- People, places, names and the search of the audit.
+GRANT SELECT ON asset_name TO {role};
+GRANT EXECUTE ON FUNCTION public.colleagues() TO {role};
 GRANT EXECUTE ON FUNCTION public.account_assignments(text, text),
     public.request_access(uuid, text, text, text, text, timestamptz, timestamptz, text),
     public.decide_access(uuid, uuid, text, uuid, text),

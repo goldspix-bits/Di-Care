@@ -26,6 +26,10 @@ class Person:
         return made(f"person/{self.login}")
 
     @property
+    def name(self) -> str:
+        return f"{self.login.capitalize()} Demo"
+
+    @property
     def password(self) -> str:
         return f"demo-login-{self.login}"
 

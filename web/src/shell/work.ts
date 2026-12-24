@@ -1,4 +1,5 @@
 import { keepFocus } from "./focus.js";
+import { named, people } from "./names.js";
 import { refusal } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
 
@@ -44,7 +45,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   ): HTMLElementTagNameMap[K] {
     const node = doc.createElement(tag);
     if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
+    if (text !== undefined) node.textContent = named(text);
     return node;
   }
   function mark(node: HTMLElement, name: string, value = "true"): void {
@@ -105,6 +106,26 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     label.appendChild(node);
     return label;
   }
+  // One of the known names. Where nothing has a name, its number is typed.
+  function pick(
+    text: string,
+    typed: string,
+    name: string,
+    value: string,
+    known: [string, string][],
+    keep: (value: string) => void,
+    disabled = false,
+  ): HTMLElement {
+    return known.length
+      ? choice(text, name, value, [["", "Choose"], ...known], keep, disabled)
+      : input(
+          `${text} (${typed})`,
+          name,
+          value,
+          (value) => keep(value.trim()),
+          { disabled },
+        );
+  }
   function ownerFields(
     name: string,
     held: { owner: string; due: string },
@@ -112,14 +133,16 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   ): HTMLElement {
     const row = el("div", "dc-work-row");
     row.appendChild(
-      input(
-        "Owner (person ID)",
+      pick(
+        "Owner",
+        "person ID",
         `owner-${name}`,
         held.owner,
+        people(),
         (value) => {
-          held.owner = value.trim();
+          held.owner = value;
         },
-        { disabled },
+        disabled,
       ),
     );
     row.appendChild(
@@ -257,6 +280,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     input,
     choice,
     ownerFields,
+    pick,
     part,
     add,
     submit,

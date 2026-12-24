@@ -47,6 +47,8 @@ from app.hardware.contracts import CONTRACT_VERSION as HARDWARE_VERSION
 from app.hardware.routes import hardware_router
 from app.identity.access import Access, Binding, FixedRoles
 from app.main import app
+from app.names.contracts import CONTRACT_VERSION as NAMES_VERSION
+from app.names.routes import name_router
 from app.people.contracts import CONTRACT_VERSION as PEOPLE_VERSION
 from app.people.routes import people_router
 from app.places.contracts import CONTRACT_VERSION as PLACES_VERSION
@@ -135,6 +137,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(bot_router(access, unavailable, unavailable))
     described.include_router(briefing_router(access, unavailable, unavailable))
     described.include_router(question_router(access, unavailable))
+    described.include_router(name_router(access, unavailable))
     described.include_router(camera_router(access, unavailable, unavailable))
     described.include_router(scheme_router(access, unavailable, unavailable))
     described.include_router(followup_router(access, unavailable, unavailable))
@@ -183,6 +186,7 @@ def document() -> dict[str, Any]:
         "bot": BOT_VERSION,
         "briefings": BRIEFINGS_VERSION,
         "questions": QUESTIONS_VERSION,
+        "names": NAMES_VERSION,
         "camera_trial": CAMERA_VERSION,
         "followup": FOLLOWUP_VERSION,
         "digests": DIGEST_VERSION,

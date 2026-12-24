@@ -52,6 +52,7 @@ from app.identity.relationships import RelationshipPolicy
 from app.identity.scope import Scope, scoped_transaction
 from app.identity.seats import SHIFT, Seats, too_simple
 from app.identity.sessions import Session, Sessions, StepUpRequest
+from app.names.routes import name_router
 from app.patients.keys import PatientKeys
 from app.people.routes import people_router
 from app.places.contracts import NamedPlace
@@ -320,6 +321,7 @@ def create_identity_app(
     app.include_router(reuse_router(access, reader, writer))
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
+    app.include_router(name_router(access, reader))
     app.include_router(summary_router(access, reader, settings.local_demo))
     app.include_router(digest_router(access, reader, writer, settings.local_demo))
     app.include_router(comparison_router(access, reader, writer, settings.billing))

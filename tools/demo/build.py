@@ -100,7 +100,6 @@ from tools.demo.people import (
 
 OPERATOR = made("operator")
 ZONE = "Asia/Kolkata"
-WEEKS = 3
 STATIONS = 6
 SHIFTS = ("AM", "PM")
 MAX_USES = 4
@@ -161,6 +160,8 @@ class Work:
     # The dialyzer that each patient uses now, with its version and its uses.
     using: dict[str, tuple[str, int]] = field(default_factory=dict)
     labels: int = 0
+    # The number of the open week. The past ones count from 0.
+    weeks: int = 3
 
     def __getitem__(self, login: str) -> tuple[Access, str, Binding]:
         found = self.bindings[login]
@@ -186,8 +187,8 @@ def _places(admin: Engine) -> None:
         run("INSERT INTO region VALUES (%s,%s,'made-up')", (OPERATOR, region))
         for person in PEOPLE:
             run(
-                "INSERT INTO principal VALUES (%s,%s,%s,%s)",
-                (OPERATOR, person.id, ISSUER, str(person.id)),
+                "INSERT INTO principal VALUES (%s,%s,%s,%s,%s)",
+                (OPERATOR, person.id, ISSUER, str(person.id), person.name),
             )
         for centre in CENTRES:
             code = centre.code
@@ -243,6 +244,21 @@ def _places(admin: Engine) -> None:
                 " (%s,%s,%s,DEFAULT,%s,1,'tds','ppm',50,1440)",
                 (*place, loop),
             )
+            for asset, kind, name in (
+                (loop, "loop", "Water loop A"),
+                (made(f"tds/{code}"), "meter", "Water quality, loop A"),
+                (made(f"power/{code}"), "meter", "Electricity meter"),
+                (made(f"power-meter/{code}"), "machine", "Main switchboard"),
+                *(
+                    (made(f"station/{code}/{n}"), "station", f"Station {n + 1}")
+                    for n in range(STATIONS)
+                ),
+            ):
+                run(
+                    """INSERT INTO asset_name (operator_id,site_id,entity_id,asset_id,
+                           kind,name) VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (*place, asset, kind, name),
+                )
             looks = made(f"look/{code}")
             run(
                 """INSERT INTO observation (operator_id,event_id,site_id,entity_id,actor_id,
@@ -514,7 +530,7 @@ def _invoices(work: Work, days: list[date]) -> None:
 
 
 def _reports(work: Work, monday: date) -> None:
-    for back in range(WEEKS, 0, -1):
+    for back in range(work.weeks, 0, -1):
         made_now = revise_digest(
             *work["manager"], uuid4(), monday - timedelta(days=7 * back),
             RevisionRequest(requested_at=now(), previous_revision=0,
@@ -537,7 +553,7 @@ def _reports(work: Work, monday: date) -> None:
 
 def _today(work: Work, day: date) -> None:
     """An open day: some sessions are over, some run, and some are still to come."""
-    week = WEEKS
+    week = work.weeks
     code, nurse, manager = work.centre.code, work["nurse"], work["manager"]
     _read(work, "24", 8900)
     _roster(work, day)
@@ -592,12 +608,12 @@ def _extras(works: dict[str, Work], day: date) -> None:
                      due_at=now() + timedelta(hours=6)),
     )  # fmt: skip
     hold_lot(
-        *second["nurse"], uuid4(), _lot(second, 1, "SALINE"),
+        *second["nurse"], uuid4(), _lot(second, 0, "SALINE"),
         StockHoldRequest(held_at=now(), reason="box_wet"),
     )  # fmt: skip
     send_transfer(
         *first["nurse"], uuid4(),
-        SendRequest(sent_at=now(), lot_id=_lot(first, WEEKS, "TUBING"), quantity="20",
+        SendRequest(sent_at=now(), lot_id=_lot(first, first.weeks, "TUBING"), quantity="20",
                     to_site_id=third.centre.id, to_entity_id=third.centre.entity),
     )  # fmt: skip
     cases = read_cases(*third["manager"]).cases
@@ -712,7 +728,11 @@ def _move(admin: Engine, first: int, since: datetime, days: int) -> None:
 
 
 def build(
-    admin: Engine, runtime: Engine, role: str, say: Callable[[str], None]
+    admin: Engine,
+    runtime: Engine,
+    role: str,
+    say: Callable[[str], None],
+    weeks: int = 3,
 ) -> None:
     with admin.begin() as conn:
         if conn.exec_driver_sql("SELECT EXISTS (SELECT FROM operator)").scalar_one():
@@ -734,10 +754,11 @@ def build(
         works[centre.code] = Work(
             centre, access, store, bindings, random.Random(centre.code),
             tuple(f"SYN-{centre.code[-1]}-P{n:02d}" for n in range(1, 25)),
+            weeks=weeks,
         )  # fmt: skip
     today = now().astimezone(ZoneInfo(ZONE)).date()
     monday = today - timedelta(days=today.weekday())
-    start = monday - timedelta(days=7 * WEEKS)
+    start = monday - timedelta(days=7 * weeks)
     days = [start + timedelta(days=n) for n in range((today - start).days)]
     with ThreadPoolExecutor(len(works)) as pool:
 
@@ -761,10 +782,11 @@ def build(
             if day.weekday() == 6:
                 say(f"Week of {day - timedelta(days=6)} is ready.")
         if today.weekday() == 0:
-            everywhere(lambda work: _supplies(work, WEEKS, today))
+            everywhere(lambda work: _supplies(work, weeks, today))
         everywhere(lambda work: _invoices(work, days))
         everywhere(lambda work: _reports(work, monday))
         everywhere(lambda work: _today(work, today))
+        everywhere(lambda work: _roster(work, today + timedelta(days=1)))
     _extras(works, today)
     with admin.begin() as conn:
         conn.exec_driver_sql(

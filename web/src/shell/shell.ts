@@ -1,9 +1,16 @@
 import { linkedReport } from "../digest/link.js";
-import { apiGet, apiPost, cutOff, type Context } from "../generated/client.js";
+import {
+  apiGet,
+  apiPost,
+  cutOff,
+  readNames,
+  type Context,
+} from "../generated/client.js";
 import { dress } from "../places/look.js";
 import { keepPage } from "../offline/page.js";
 import { withPeople, type Kept, type Profile } from "../offline/people.js";
 import { openShelf } from "../offline/shelf.js";
+import { keepNames } from "./names.js";
 import { mountCode, mountUnlock, type Person } from "./unlock.js";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -170,6 +177,7 @@ function clear(): number {
   openLinked = undefined;
   pending?.abort();
   pending = new AbortController();
+  keepNames(null);
   root!.replaceChildren();
   return generation;
 }
@@ -560,8 +568,13 @@ async function workspace(context: Context): Promise<void> {
       `/api/v1/sites/${encodeURIComponent(context.site_id)}?${query}`,
       pending?.signal,
     );
+    // Without names, the screens show the numbers.
+    const names = await readNames({ signal: pending?.signal }).catch(
+      () => null,
+    );
     if (token !== generation) return;
     const workToken = clear();
+    keepNames(names);
     working = true;
     stillHere();
     const named = nameOf(context);

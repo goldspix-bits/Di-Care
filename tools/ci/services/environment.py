@@ -252,6 +252,9 @@ def main() -> None:
         walk_in_checks = (
             ROOT / "tests/components/walkins/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        name_checks = (ROOT / "tests/components/names/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         camera_checks = (ROOT / "tests/components/camera/verify_postgres.py").read_text(
             encoding="utf-8"
         )
@@ -400,6 +403,8 @@ briefings = {{"__name__": "briefing_check"}}
 exec(compile({briefing_checks!r}, "briefing_postgres.py", "exec"), briefings)
 cameras = {{"__name__": "camera_check"}}
 exec(compile({camera_checks!r}, "camera_postgres.py", "exec"), cameras)
+names = {{"__name__": "name_check"}}
+exec(compile({name_checks!r}, "name_postgres.py", "exec"), names)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -979,6 +984,18 @@ except Exception as error:
     assert "Camera images exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased camera images")
+command.upgrade(cfg, "0044")
+command.downgrade(cfg, "0043")
+command.upgrade(cfg, "0044")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+names["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0043")
+except Exception as error:
+    assert "Names exist" in str(error), error
+else:
+    raise AssertionError("Downgrade erased names")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
