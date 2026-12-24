@@ -3,6 +3,7 @@ import { mountBillingFromShell } from "./billing/shell-adapter.js";
 import { mountCentreFromShell } from "./centre/shell-adapter.js";
 import { mountCountsFromShell } from "./counts/shell-adapter.js";
 import { mountDigestsFromShell } from "./digest/shell-adapter.js";
+import { mountPaperFromShell } from "./downtime/shell-adapter.js";
 import { mountFollowUpsFromShell } from "./followup/shell-adapter.js";
 import { mountMovesFromShell } from "./moves/shell-adapter.js";
 import { mountOpeningFromShell } from "./opening/shell-adapter.js";
@@ -29,6 +30,7 @@ registerShellViews({
   mountWarehouse: mountWarehouseFromShell,
   mountMoves: mountMovesFromShell,
   mountWalkIns: mountWalkInsFromShell,
+  mountPaper: mountPaperFromShell,
   mountAudit: mountAuditFromShell,
   mountPeople: mountPeopleFromShell,
   mountReuse: mountReuseFromShell,

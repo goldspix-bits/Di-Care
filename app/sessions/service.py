@@ -543,7 +543,7 @@ _ADD_DISPOSITION = text("""
 """)
 
 
-def _advance(
+def advance(
     conn: Connection,
     scope: Scope,
     session_id: UUID,
@@ -553,7 +553,9 @@ def _advance(
     occurred_at: datetime,
     reason: str | None = None,
     station: Start | None = None,
+    observed_at: datetime | None = None,
 ) -> None:
+    """`observed_at` is for a start that was over before anybody could record it."""
     row = conn.execute(_LOCK_SESSION, {"session": session_id}).one_or_none()
     if row is None:
         raise Refused(404, "not_found")
@@ -571,7 +573,7 @@ def _advance(
         ordinal=facts.ordinal + 1,
         event=event_id,
         # The guard checked the release at this instant, not at the caller's.
-        observed=facts.now if target is State.STARTED else occurred_at,
+        observed=observed_at or (facts.now if target is State.STARTED else occurred_at),
         reason=reason,
     )
     if conn.execute(_ADVANCE, params).rowcount != 1:
@@ -620,7 +622,7 @@ def start_session(
             conn,
             binding.scope,
             station,
-            lambda current: _advance(
+            lambda current: advance(
                 current,
                 binding.scope,
                 session_id,
@@ -667,7 +669,7 @@ def finish_session(
     target = State(request.outcome)
 
     def write(conn: Connection) -> None:
-        _advance(
+        advance(
             conn,
             binding.scope,
             session_id,
@@ -730,7 +732,7 @@ def record_undelivered(
     target = State(request.outcome)
 
     def write(conn: Connection) -> None:
-        _advance(
+        advance(
             conn,
             binding.scope,
             session_id,

@@ -135,6 +135,7 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
                 "roster.preview",
                 "roster.commit",
                 "roster.read",
+                "downtime.read",
                 "session.read",
                 "session.start",
                 "session.terminate",
@@ -172,6 +173,7 @@ def exercise(admin: Engine, client: httpx.Client) -> None:
             for action in (
                 "loop.release",
                 "roster.walk_in",
+                "downtime.review",
                 "reuse.request",
                 "reuse.decide",
                 "stock.adjustment.decide",

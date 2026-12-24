@@ -23,9 +23,12 @@ from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
+from app.stock.availability.service import exact
 from app.stock.conflicts.service import submit_claim
 from app.stock.issue.service import load_kits, load_lots, load_serials
 from app.sync.contracts import (
+    CopiedBooking,
+    CopiedMeter,
     DeviceEvent,
     DeviceList,
     DeviceRequest,
@@ -56,10 +59,41 @@ _RUNNING = text("""
     FROM public.care_session s
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
          = (s.operator_id, s.batch_id, s.line)
-    WHERE s.state = 'started' AND NOT EXISTS (
+    WHERE s.state = 'started' AND CAST(:scanned AS boolean) = EXISTS (
         SELECT FROM public.serial_use u
         WHERE (u.operator_id, u.session_id) = (s.operator_id, s.id))
     ORDER BY r.payload->>'source_booking_id' COLLATE "C", s.id LIMIT :limit
+""")
+_BOOKED = text("""
+    SELECT s.id AS session_id, r.payload->>'source_booking_id' AS source_booking_id,
+           r.payload->>'service_date' AS service_date,
+           r.payload->>'shift_code' AS shift_code,
+           r.payload->>'patient_ref' AS patient_ref, s.patient_ref AS patient_id,
+           s.operator_id, s.batch_id, s.line
+    FROM public.care_session s
+    JOIN public.site p ON (p.operator_id, p.id) = (s.operator_id, s.site_id)
+    JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+         = (s.operator_id, s.batch_id, s.line)
+    WHERE s.state = 'draft'
+      AND CAST(r.payload->>'service_date' AS date)
+          BETWEEN timezone(p.timezone, now())::date - 1
+              AND timezone(p.timezone, now())::date + 2
+    ORDER BY r.payload->>'service_date', r.payload->>'shift_code' COLLATE "C",
+             r.payload->>'source_booking_id' COLLATE "C", s.id LIMIT :limit
+""")
+_COPIED_METERS = text("""
+    SELECT m.id AS meter_id, m.kind, m.unit, m.loop_id, c.maximum
+    FROM public.asset_meter m
+    LEFT JOIN LATERAL (
+        SELECT p.revision FROM public.loop_policy p
+        WHERE (p.operator_id, p.site_id, p.entity_key, p.loop_id)
+              = (m.operator_id, m.site_id, m.entity_key, m.loop_id)
+        ORDER BY p.revision DESC LIMIT 1
+    ) p ON true
+    LEFT JOIN public.loop_check c
+      ON (c.operator_id, c.site_id, c.entity_key, c.loop_id, c.revision, c.kind)
+         = (m.operator_id, m.site_id, m.entity_key, m.loop_id, p.revision, m.kind)
+    ORDER BY m.kind, m.id LIMIT :limit
 """)
 _DEVICES = text("""
     SELECT d.device_id, c.accepted_at AS enrolled_at, d.actor_id AS enrolled_by,
@@ -369,7 +403,7 @@ def read_quarantine(access: Access, subject: str, binding: Binding) -> Quarantin
     )
 
 
-def _running(row: Mapping[Any, Any], access: Access) -> RunningSession:
+def _opened(row: Mapping[Any, Any], access: Access) -> dict[str, Any]:
     found = dict(row)
     operator, batch, line = (
         found.pop(name) for name in ("operator_id", "batch_id", "line")
@@ -377,7 +411,7 @@ def _running(row: Mapping[Any, Any], access: Access) -> RunningSession:
     found["patient_ref"] = access.patients.open(
         operator, batch, line, found["patient_ref"]
     )
-    return RunningSession(**found)
+    return found
 
 
 def read_copy(
@@ -395,7 +429,7 @@ def read_copy(
             raise Refused(409, "device_revoked")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
-        sessions = conn.execute(_RUNNING, limit).mappings().all()
+        sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()
         serials = load_serials(
             conn,
             """WHERE s.state = 'AVAILABLE' AND h.uses < s.max_uses
@@ -409,13 +443,36 @@ def read_copy(
             limit,
         )
         kits = load_kits(conn).kits
+        scanned = conn.execute(_RUNNING, limit | {"scanned": True}).mappings().all()
+        booked = conn.execute(_BOOKED, limit).mappings().all()
+        stations = conn.scalars(
+            text("SELECT station_id FROM public.centre_station ORDER BY station_id")
+        ).all()
+        meters = conn.execute(_COPIED_METERS, limit).mappings().all()
     return WorkingCopy(
         taken_at=taken_at,
-        sessions=tuple(_running(row, access) for row in sessions[:MAX_COPY]),
+        sessions=tuple(
+            RunningSession(**_opened(row, access)) for row in sessions[:MAX_COPY]
+        ),
         kits=kits,
         serials=serials[:MAX_COPY],
         lots=lots[:MAX_COPY],
-        complete=max(len(sessions), len(serials), len(lots)) <= MAX_COPY,
+        complete=max(len(x) for x in (sessions, serials, lots, booked, meters, scanned))
+        <= MAX_COPY,
+        booked=tuple(
+            CopiedBooking(**_opened(row, access)) for row in booked[:MAX_COPY]
+        ),
+        stations=tuple(stations),
+        scanned=tuple(
+            RunningSession(**_opened(row, access)) for row in scanned[:MAX_COPY]
+        ),
+        meters=tuple(
+            CopiedMeter(
+                **{k: v for k, v in row.items() if k != "maximum"},
+                maximum=None if row["maximum"] is None else exact(row["maximum"]),
+            )
+            for row in meters[:MAX_COPY]
+        ),
     )
 
 

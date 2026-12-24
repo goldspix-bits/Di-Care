@@ -231,6 +231,21 @@ export type ContactResult = {
   lease_until: string;
   released: Array<string>;
 };
+export type CopiedBooking = {
+  session_id: string;
+  source_booking_id: string;
+  service_date: string;
+  shift_code: string;
+  patient_ref: string;
+  patient_id: string;
+};
+export type CopiedMeter = {
+  meter_id: string;
+  kind: string;
+  unit: string;
+  loop_id: string | null;
+  maximum: string | null;
+};
 export type CountLine = {
   line_id: string;
   item_id: string;
@@ -797,6 +812,31 @@ export type OpeningSignature = {
   proof_id: string;
 };
 export type PackUnit = { name: string; factor: string };
+export type PaperEntry = {
+  session_id: string;
+  source_booking_id: string;
+  service_date: string;
+  shift_code: string;
+  paper_ref: string;
+  station_id: string;
+  started_at: string;
+  ended_at: string;
+  state: string;
+  entered_at: string;
+  entered_by: string;
+  verdict: "confirmed" | "disputed" | null;
+  reason: string | null;
+};
+export type PaperList = { entries: Array<PaperEntry> };
+export type PaperRequest = {
+  paper_ref: string;
+  station_id: string;
+  started_at: string;
+  ended_at: string;
+  outcome: "completed" | "shortened";
+  reason?: string | null;
+};
+export type PaperResult = { receipt: CommandReceipt; session: SessionView };
 export type PastComparison = {
   revision: number;
   state: "pending" | "matched" | "mismatch" | "unavailable";
@@ -1099,6 +1139,12 @@ export type ReviewPage = {
   reviews: Array<Review>;
   next_cursor: string | null;
 };
+export type ReviewRequest = {
+  reviewed_at: string;
+  verdict: "confirmed" | "disputed";
+  reason: string;
+};
+export type ReviewResult = { receipt: CommandReceipt };
 export type RevisionRequest = {
   requested_at: string;
   previous_revision: number;
@@ -1512,6 +1558,10 @@ export type WorkingCopy = {
   serials: Array<SerialView>;
   lots: Array<LotView>;
   complete: boolean;
+  booked?: Array<CopiedBooking>;
+  stations?: Array<string>;
+  meters?: Array<CopiedMeter>;
+  scanned?: Array<RunningSession>;
 };
 export type Workload = { open: number; past_due: number };
 export function endAccess(input: {
@@ -1819,6 +1869,43 @@ export function readDisputes(input: {
   signal?: AbortSignal;
 }): Promise<DisputeList> {
   return apiGet<DisputeList>(`/api/v1/disputes`, input.signal);
+}
+export function readPaperEntries(input: {
+  signal?: AbortSignal;
+}): Promise<PaperList> {
+  return apiGet<PaperList>(`/api/v1/downtime`, input.signal);
+}
+export function enterFromPaper(input: {
+  session_id: string;
+  key: string;
+  csrf: string;
+  body: PaperRequest;
+  signal?: AbortSignal;
+}): Promise<PaperResult> {
+  return apiPost<PaperResult>(
+    `/api/v1/downtime/${encodeURIComponent(input.session_id)}`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function reviewPaperEntry(input: {
+  session_id: string;
+  key: string;
+  csrf: string;
+  body: ReviewRequest;
+  signal?: AbortSignal;
+}): Promise<ReviewResult> {
+  return apiPost<ReviewResult>(
+    `/api/v1/downtime/${encodeURIComponent(input.session_id)}/review`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
 }
 export function listExpenses(input: {
   signal?: AbortSignal;
@@ -2927,10 +3014,19 @@ function queryString(
     if (value !== undefined && value !== null) query.set(name, String(value));
   return `?${query}`;
 }
+// While somebody works without a connection, no call may use an older session.
+let cut = false;
+export function cutOff(value: boolean): void {
+  cut = value;
+}
+function connected(): void {
+  if (cut) throw new TypeError("Working without a connection");
+}
 export async function apiGet<T>(
   path: string,
   signal?: AbortSignal,
 ): Promise<T> {
+  connected();
   const response = await fetch(path, {
     credentials: "same-origin",
     signal,
@@ -2940,6 +3036,7 @@ export async function apiGet<T>(
   return response.json() as Promise<T>;
 }
 async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  connected();
   const response = await fetch(path, {
     credentials: "same-origin",
     signal,
@@ -2956,6 +3053,7 @@ export async function apiPost<T>(
   signal?: AbortSignal,
   headers: Record<string, string> = {},
 ): Promise<T> {
+  connected();
   const response = await fetch(path, {
     method: "POST",
     credentials: "same-origin",

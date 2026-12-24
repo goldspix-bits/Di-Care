@@ -11,7 +11,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Connection, Engine, event, text
+from sqlalchemy import Connection, Engine, create_engine, event, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
@@ -19,7 +19,12 @@ from app.sessions.lifecycle import Refused
 from app.stock.catalogue.service import Catalogue
 from app.stock.counts.contracts import CountLine, CountRequest, VarianceCase
 from app.stock.counts.rules import VariancePolicy
-from app.stock.counts.service import Counted, read_cases, read_count, record_count
+from app.stock.counts.service import (
+    Counted,
+    read_cases,
+    read_count,
+    record_count,
+)
 from tools.ci.services.identity import COVER, PRIMARY, SECOND, SITE_ONLY, X, denied
 
 # The fixture's threshold is 2,000 rupees in paise.
@@ -356,6 +361,73 @@ def verify(admin: Engine, runtime: Engine) -> None:
     print(
         "Verified stock counts, frozen cutoffs, variance reasons, races and isolation."
     )
+    many_cases(admin, runtime, access, primary)
+
+
+def many_cases(
+    admin: Engine, runtime: Engine, access: Access, primary: Binding
+) -> None:
+    """The list stays far below the time limit of the service, without statistics too."""
+    limited = create_engine(
+        runtime.url, connect_args={"options": "-c statement_timeout=3000"}
+    )
+    tables = {
+        "count_snapshot": "'id', n.new_head, 'event_id', n.new_event",
+        "count_line": "'id', n.new_line, 'snapshot_id', n.new_head",
+        "variance_case": "'id', n.new_case, 'line_id', n.new_line",
+        "variance_reason": "'case_id', n.new_case",
+    }
+    before = read_cases(access, primary.subject, primary).open_cases
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run("SET LOCAL session_replication_role = replica")
+        run("""CREATE TABLE copied AS SELECT gen_random_uuid() AS new_head,
+                gen_random_uuid() AS new_line, gen_random_uuid() AS new_case,
+                gen_random_uuid() AS new_event FROM generate_series(1, 800)""")
+        model = """SELECT c.id, c.line_id, l.snapshot_id FROM variance_case c
+            JOIN count_line l ON l.id = c.line_id
+            JOIN variance_reason r ON r.case_id = c.id
+            WHERE c.state = 'open' AND c.entity_id = %s ORDER BY c.id LIMIT 1"""
+        case, line, head = run(model, (X,)).one()
+        for table, changed in tables.items():
+            columns = ", ".join(
+                run(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_schema = 'public' AND table_name = %s
+                         AND is_generated = 'NEVER' ORDER BY ordinal_position""",
+                    (table,),
+                ).scalars()
+            )
+            key, value = {
+                "count_snapshot": ("id", head),
+                "count_line": ("id", line),
+                "variance_case": ("id", case),
+                "variance_reason": ("case_id", case),
+            }[table]
+            run(
+                f"""INSERT INTO {table} ({columns}) SELECT {columns}
+                    FROM copied n, LATERAL (SELECT p.* FROM jsonb_populate_record(
+                        NULL::{table}, (SELECT to_jsonb(t) FROM {table} t
+                            WHERE {key} = %s LIMIT 1)
+                        || jsonb_build_object({changed})) p) made""",
+                (value,),
+            )
+    try:
+        crowded = Access(limited, "demo", access.bindings, FixedRoles())
+        page = read_cases(crowded, primary.subject, primary)
+        assert (page.open_cases, len(page.cases)) == (before + 800, 100)
+    finally:
+        limited.dispose()
+        with admin.begin() as conn:
+            run = conn.exec_driver_sql
+            run("SET LOCAL session_replication_role = replica")
+            run(
+                "DELETE FROM variance_reason t USING copied n WHERE t.case_id = n.new_case"
+            )
+            run("DELETE FROM variance_case t USING copied n WHERE t.id = n.new_case")
+            run("DELETE FROM count_line t USING copied n WHERE t.id = n.new_line")
+            run("DELETE FROM count_snapshot t USING copied n WHERE t.id = n.new_head")
+            run("DROP TABLE copied")
 
 
 def post_late(runtime: Engine, quantity: str, base: int) -> None:

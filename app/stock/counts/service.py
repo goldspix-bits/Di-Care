@@ -341,23 +341,28 @@ def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         raise Refused(422, "invalid_cursor", ("cursor",)) from exc
 
 
-_CASES = """
+# The page is chosen first, and each detail is looked up by its key. As one join of
+# many tables, this took minutes when the database expected a single row.
+_DETAILS = """
     SELECT c.*, l.snapshot_id, l.lot_id, t.lot_code, i.code AS item_code,
            i.base_unit, l.unit_cost_minor, l.currency, s.cutoff,
            ARRAY(SELECT r.code FROM public.variance_reason r
                  WHERE (r.operator_id, r.site_id, r.entity_key, r.case_id)
                        = (c.operator_id, c.site_id, c.entity_key, c.id)
                  ORDER BY r.code COLLATE "C") AS reasons
-    FROM public.variance_case c
-    JOIN public.count_line l ON (l.operator_id, l.site_id, l.entity_key, l.id)
-         = (c.operator_id, c.site_id, c.entity_key, c.line_id)
-    JOIN public.count_snapshot s
-      ON (s.operator_id, s.site_id, s.entity_key, s.id)
-         = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id)
-    JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
-         = (l.operator_id, l.site_id, l.entity_key, l.item_id)
-    JOIN public.stock_lot t ON (t.operator_id, t.site_id, t.entity_key, t.id)
-         = (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+    FROM chosen c
+    CROSS JOIN LATERAL (SELECT * FROM public.count_line l
+        WHERE (l.operator_id, l.site_id, l.entity_key, l.id)
+              = (c.operator_id, c.site_id, c.entity_key, c.line_id) LIMIT 1) l
+    CROSS JOIN LATERAL (SELECT * FROM public.count_snapshot s
+        WHERE (s.operator_id, s.site_id, s.entity_key, s.id)
+              = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id) LIMIT 1) s
+    CROSS JOIN LATERAL (SELECT * FROM public.stock_item i
+        WHERE (i.operator_id, i.site_id, i.entity_key, i.id)
+              = (l.operator_id, l.site_id, l.entity_key, l.item_id) LIMIT 1) i
+    CROSS JOIN LATERAL (SELECT * FROM public.stock_lot t
+        WHERE (t.operator_id, t.site_id, t.entity_key, t.id)
+              = (l.operator_id, l.site_id, l.entity_key, l.lot_id) LIMIT 1) t
 """
 
 
@@ -393,7 +398,9 @@ def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
         _case(row)
         for row in conn.execute(
             text(
-                f"""{_CASES} WHERE c.created_at <= :cutoff AND coalesce((
+                f"""WITH chosen AS MATERIALIZED (
+                    SELECT c.* FROM public.variance_case c
+                    WHERE c.created_at <= :cutoff AND coalesce((
                         SELECT a.reverses_id IS NOT NULL
                         FROM public.adjustment_decision d
                         JOIN public.adjustment a
@@ -403,7 +410,7 @@ def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
                               = (c.operator_id, c.site_id, c.entity_key, c.id)
                           AND d.verdict = 'approve' AND d.created_at <= :cutoff
                         ORDER BY d.created_at DESC LIMIT 1), true)
-                    ORDER BY c.due_at, c.id"""
+                    ) {_DETAILS} ORDER BY c.due_at, c.id"""
             ),
             {"cutoff": cutoff},
         )
@@ -433,13 +440,13 @@ def read_cases(
         found: list[Any] = list(
             conn.execute(
                 text(
-                    f"""
-                    WITH page AS (
-                    {_CASES}
+                    """
+                    WITH chosen AS MATERIALIZED (
+                    SELECT c.* FROM public.variance_case c
                     WHERE c.state = 'open'"""
                     + after
-                    + """ ORDER BY c.due_at, c.id LIMIT :limit
-                    )
+                    + f""" ORDER BY c.due_at, c.id LIMIT :limit
+                    ), page AS ({_DETAILS})
                     SELECT (SELECT count(*) FROM public.variance_case
                             WHERE state = 'open') AS total, page.*
                     FROM (SELECT) AS one LEFT JOIN page ON true

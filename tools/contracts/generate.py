@@ -40,6 +40,8 @@ from app.reporting.summary.routes import summary_router
 from app.roster.walkins.contracts import CONTRACT_VERSION as WALK_INS_VERSION
 from app.roster.walkins.routes import walk_ins_router
 from app.sessions.contracts import CONTRACT_VERSION as SESSIONS_VERSION
+from app.sessions.downtime.contracts import CONTRACT_VERSION as DOWNTIME_VERSION
+from app.sessions.downtime.routes import downtime_router
 from app.sessions.routes import session_router
 from app.stock.availability.contracts import CONTRACT_VERSION as AVAILABILITY_VERSION
 from app.stock.availability.routes import availability_router
@@ -95,6 +97,7 @@ def session_document() -> dict[str, Any]:
     described.include_router(shipments_router(access, unavailable, unavailable))
     described.include_router(planning_router(access, unavailable))
     described.include_router(walk_ins_router(access, unavailable, unavailable))
+    described.include_router(downtime_router(access, unavailable, unavailable))
     described.include_router(reuse_router(access, unavailable, unavailable))
     described.include_router(audit_router(access, unavailable))
     described.include_router(people_router(access, unavailable, unavailable))
@@ -133,6 +136,7 @@ def document() -> dict[str, Any]:
         "shipments": SHIPMENTS_VERSION,
         "planning": PLANNING_VERSION,
         "walk-ins": WALK_INS_VERSION,
+        "downtime": DOWNTIME_VERSION,
         "receiving": RECEIVING_VERSION,
         "reuse": REUSE_VERSION,
         "conflicts": CONFLICTS_VERSION,
@@ -314,15 +318,22 @@ def outputs() -> dict[Path, str]:
             "  for (const [name, value] of Object.entries(values)) if (value !== undefined && value !== null) query.set(name, String(value));",
             "  return `?${query}`;",
             "}",
+            "// While somebody works without a connection, no call may use an older session.",
+            "let cut = false;",
+            "export function cutOff(value: boolean): void { cut = value; }",
+            'function connected(): void { if (cut) throw new TypeError("Working without a connection"); }',
             "export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {",
+            "  connected();",
             '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.json() as Promise<T>;",
             "}",
             "async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {",
+            "  connected();",
             '  const response = await fetch(path, { credentials: "same-origin", signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.blob();",
             "}",
             'export async function apiPost<T>(path: string, csrf: string, body?: string, contentType = "application/json", signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {',
+            "  connected();",
             '  const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: { ...headers, "x-csrf-token": csrf, "content-type": contentType }, body, signal, cache: "no-store" });',
             "  if (!response.ok) throw await failure(response); return response.status === 204 ? undefined as T : response.json() as Promise<T>;",
             "}",

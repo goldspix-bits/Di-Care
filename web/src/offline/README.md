@@ -2,12 +2,16 @@
 
 A tablet keeps readings and dialyzer uses when the server does not answer, and sends them later. For synthetic data only.
 
-| Without a connection                                        |                                                          |
-| ----------------------------------------------------------- | -------------------------------------------------------- |
-| A reading of a meter                                        | Saved on the tablet                                      |
-| A dialyzer use in a session that has started                | Scanned against the list of the tablet, then saved there |
-| Start or end of a session, release, approval, count, import | Not possible. Use paper                                  |
-| Signing in, or opening the page again                       | Not possible. Use paper                                  |
+| Without a connection                                     |                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Opening the page again, on a tablet that was set up      | Works. The page itself is kept on the tablet                                                     |
+| Unlocking with a short code                              | Works for people who set their code on this tablet in the last 72 hours                          |
+| A reading of a meter                                     | Saved on the tablet, with a warning above the limit                                              |
+| A dialyzer use in a session that has started             | Scanned against the list of the tablet, then saved there                                         |
+| The end of a running session                             | Saved on the tablet                                                                              |
+| A finished treatment from a numbered paper sheet         | Saved on the tablet, and [compared by a manager](../../../app/sessions/downtime/README.md) later |
+| **Start of a session**, release, approval, count, import | Not possible. Use paper                                                                          |
+| The first sign-in with name and password                 | Not possible                                                                                     |
 
 ## Rules
 
@@ -19,7 +23,11 @@ A tablet keeps readings and dialyzer uses when the server does not answer, and s
 - Nothing is removed before a final answer. An entry that does not count stays visible until its author has dealt with it.
 - Without an answer, the tablet waits longer after each attempt, for at most five minutes. It also tries when the connection returns, and on "Send now".
 
-- The list for scanning has the running sessions, kits, lots and usable dialyzers. The tablet gets a new one every five minutes and deletes it after twelve hours. It is encrypted too, and shows the patient reference of the site. An unknown code is refused.
+- Entries leave in the order in which they were saved, so a paper sheet arrives before its dialyzer.
+- After 24 hours without contact, the tablet says to call the regional duty lead. After 60 hours, or with less than 50 MB of storage, it says to use paper. It never deletes an unsent entry.
+- While somebody works without a connection, the page makes no call to the server at all. Once the server answers again, the person unlocks once more, and the tablet sends.
+- Five wrong codes remove the person from the tablet. So does signing out, or a manager who stops the tablet.
+- The list for scanning has the running and booked sessions, kits, lots, meters and usable dialyzers. The tablet gets a new one every five minutes and deletes it after 72 hours. It is encrypted too, and shows the patient reference of the site. An unknown code is refused.
 - A dialyzer that waits on this tablet cannot be used on it again. What other tablets did in the meantime is unknown, so the server decides about each use when it arrives.
 
 ## Setup
@@ -32,7 +40,9 @@ Write the code of the tablet, shown at its bottom line, on its back. If it is lo
 
 ## Known gaps
 
-- Whoever has the unlocked tablet and its browser profile can use the key. A stopped tablet without a connection keeps its list until the page is opened again after twelve hours.
+- The short code keeps colleagues apart. It does not protect a stolen tablet, because six digits can be guessed by whoever reads its storage. Turn on the disk encryption and the screen lock of the tablet.
+- The regional duty lead gets no message. The tablet tells the person who uses it.
+- Whoever has the unlocked tablet and its browser profile can use the key. A stopped tablet without a connection keeps its list until the page is opened again after 72 hours.
 - A session that started after the last list is not on it.
 - A browser may delete website data when its disk is full. The tablet asks for protection from that, but the browser decides.
 - Other tablets cannot see an unsent hold, reading or use.

@@ -230,7 +230,10 @@ test("a stopped tablet forgets its copy, and so does an old one", async () => {
   }
   const { tablet, store, seen } = await setup();
   await tablet.refresh();
-  seen.time += 12 * 3_600_000;
+  seen.time += 71 * 3_600_000;
+  await tablet.load();
+  assert.ok(tablet.copy());
+  seen.time += 3_600_000;
   await tablet.load();
   assert.equal(tablet.copy(), null);
   assert.equal(store.held.copy, null);

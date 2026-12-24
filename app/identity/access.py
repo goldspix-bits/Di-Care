@@ -44,6 +44,7 @@ _CHAIRSIDE = frozenset(
     {
         "context.select",
         "device.sync",
+        "downtime.read",
         "events.read",
         "events.submit",
         "fault.open",
@@ -208,6 +209,9 @@ _ROLES = {
             "events.submit",
             "device.enrol",
             "device.revoke",
+            # Compares treatments from paper, and enters none.
+            "downtime.read",
+            "downtime.review",
             "sync.read",
             "job.run",
             # A clinical follow-up stays with the care team.

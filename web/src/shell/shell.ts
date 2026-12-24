@@ -1,6 +1,8 @@
 import { linkedReport } from "../digest/link.js";
-import { apiGet, apiPost, type Context } from "../generated/client.js";
+import { apiGet, apiPost, cutOff, type Context } from "../generated/client.js";
 import { dress } from "../places/look.js";
+import { keepPage } from "../offline/page.js";
+import { withPeople, type Kept, type Profile } from "../offline/people.js";
 import { openShelf } from "../offline/shelf.js";
 import { mountCode, mountUnlock, type Person } from "./unlock.js";
 
@@ -27,6 +29,9 @@ const nameOf = (context: Context): NamedPlace | undefined =>
       (place.entity_id ?? null) === (context.entity_id ?? null),
   );
 let expiryTimer: number | undefined;
+// The end of a session that the server has not heard of yet.
+let unclosed = "";
+let watchTimer: number | undefined;
 // A tablet that nobody touches locks itself.
 const IDLE = 5 * 60_000;
 let idleTimer: number | undefined;
@@ -91,6 +96,7 @@ export type ShellViews = {
   mountWarehouse?: WorkView;
   mountMoves?: WorkView;
   mountWalkIns?: WorkView;
+  mountPaper?: WorkView;
   mountAudit?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
@@ -102,6 +108,8 @@ export type ShellViews = {
     root: HTMLElement,
     operations: Parameters<WorkView>[1] & {
       context: Context;
+      outage?: boolean;
+      stopped?: () => void;
       openScan?: (session: {
         session_id: string;
         version: number;
@@ -116,6 +124,8 @@ let views: ShellViews | undefined;
 let dispose: Dispose | undefined;
 let disposeTablet: Dispose | undefined;
 let disposeCode: Dispose | undefined;
+// Removes the code of whoever is signed in from this tablet.
+let forgetHere: (() => Promise<unknown>) | undefined;
 // Opens the report that the address names, while a site is selected.
 let openLinked: Dispose | undefined;
 window.addEventListener("hashchange", () => {
@@ -131,6 +141,8 @@ export function registerShellViews(value: ShellViews): void {
 
 function clear(): number {
   generation++;
+  cutOff(false);
+  window.clearInterval(watchTimer);
   working = false;
   window.clearTimeout(idleTimer);
   disposeCode?.();
@@ -188,7 +200,8 @@ function signedOut(
   status.setAttribute("role", "status");
   main.append(status);
   // Without an answer, everybody can still sign in.
-  void apiGet<Person[]>("/api/v1/auth/unlock", pending?.signal)
+  void closeEarlier()
+    .then(() => apiGet<Person[]>("/api/v1/auth/unlock", pending?.signal))
     .then((people) => {
       if (token !== generation || !people.length) return;
       disposeCode = mountUnlock(quick, {
@@ -205,7 +218,133 @@ function signedOut(
         },
       });
     })
-    .catch(() => {});
+    .catch((error: unknown) => {
+      if (token === generation && noAnswer(error)) void offerOutage(quick);
+    });
+}
+const noAnswer = (error: unknown): boolean => {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status !== "number" || status >= 500;
+};
+async function closeEarlier(): Promise<void> {
+  if (!unclosed) return;
+  try {
+    await apiPost<void>("/api/v1/auth/logout", unclosed);
+  } catch (error) {
+    // The session may have ended by itself in the meantime.
+    if (noAnswer(error)) throw error;
+  }
+  unclosed = "";
+}
+/** Is anybody there? It uses no session and changes nothing. */
+async function answers(): Promise<boolean> {
+  try {
+    const found = await fetch("/api/v1/auth/unlock", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
+    return found.status < 500;
+  } catch {
+    return false;
+  }
+}
+/** Calls `act` once, when the server answers again. */
+function onceBack(act: () => void): void {
+  const token = generation;
+  window.clearInterval(watchTimer);
+  let asking = false;
+  const timer = window.setInterval(() => {
+    if (asking) return;
+    asking = true;
+    void answers().then((yes) => {
+      asking = false;
+      if (!yes || token !== generation) return;
+      window.clearInterval(timer);
+      act();
+    });
+  }, 5_000);
+  watchTimer = timer;
+}
+/** People who set a code on this tablet can go on with what it holds. */
+async function offerOutage(root: HTMLElement): Promise<void> {
+  const token = generation;
+  const kept = (await withPeople((people) => people.list())) ?? [];
+  if (token !== generation) return;
+  onceBack(() => signedOut());
+  if (!kept.length) return;
+  const place = (person: Kept): string =>
+    new Set(kept.map((one) => one.place)).size > 1 ? `, ${person.place}` : "";
+  message("No connection. You can go on with your code on this tablet.");
+  disposeCode = mountUnlock(root, {
+    people: kept.map((person) => ({
+      id: person.id,
+      name: `${person.name}${place(person)}`,
+    })),
+    unlock: async (id, code) => {
+      const person = await withPeople((people) => people.open(id, code));
+      if (token !== generation) return;
+      if (!person)
+        throw Object.assign(new Error("Wrong code"), { status: 401 });
+      outageWorkspace(person);
+    },
+  });
+}
+/** Only what this tablet holds. Nothing is sent before the next sign-in. */
+function outageWorkspace(person: Kept): void {
+  clear();
+  cutOff(true);
+  working = true;
+  stillHere();
+  const main = frame("Working without a connection", person.place);
+  main.append(element("p", person.name));
+  const back = element("section", "");
+  const strip = element("section", "");
+  strip.setAttribute("aria-label", "This tablet");
+  const area = element("section", "");
+  main.append(back, strip, area);
+  const can = (action: string): boolean => person.actions[action] === true;
+  disposeTablet = views?.mountTablet?.(strip, {
+    context: person.context,
+    outage: true,
+    csrf: () => "",
+    can,
+    me: person.me,
+    openScan: can("session.record_use")
+      ? (session) => {
+          dispose?.();
+          const title = element(
+            "h2",
+            `Scan for ${session.source_booking_id}, patient ${session.patient_ref}`,
+          );
+          title.tabIndex = -1;
+          const view = element("div", "");
+          area.replaceChildren(title, view);
+          const unavailable = async (): Promise<never> => {
+            throw new Error("Operation unavailable");
+          };
+          dispose = views!.mountScan(view, {
+            submit: unavailable,
+            receipt: unavailable,
+            csrf: () => "",
+            sessionId: session.session_id,
+            sessionVersion: session.version,
+          });
+          title.focus();
+        }
+      : undefined,
+  });
+  main.append(button("Lock", () => signedOut()));
+  onceBack(() => {
+    const note = element(
+      "p",
+      "The connection is back. Unlock again to send your entries.",
+    );
+    note.setAttribute("role", "alert");
+    back.replaceChildren(
+      note,
+      button("Unlock and send", () => signedOut()),
+    );
+  });
 }
 /** Back to the same place after a short code. */
 async function resume(context: Context): Promise<void> {
@@ -435,22 +574,44 @@ async function workspace(context: Context): Promise<void> {
     const strip = element("section", "");
     strip.setAttribute("aria-label", "This tablet");
     main.append(strip, tabs, area);
+    const kept: Profile = {
+      name: profile.name ?? "",
+      context,
+      place: named?.place_name
+        ? `${named.place_name} · Site ${site.local_key}`
+        : `Site ${site.local_key}`,
+      account_id: profile.account_id,
+      me: profile.person_id ?? "",
+      actions: profile.actions,
+    };
+    forgetHere = () =>
+      withPeople((people) => people.forget(context, profile.account_id));
+    void withPeople((people) =>
+      profile.actions["device.sync"] === true
+        ? people.update(kept)
+        : people.forget(context, profile.account_id),
+    ).catch(() => {});
     if (profile.actions["device.sync"] === true)
       void tabletHere(context)
         .then((device_id) => {
           if (!device_id || workToken !== generation) return;
+          void keepPage().catch(() => {});
           const codeCsrf = csrf;
           const place = element("section", "");
           place.setAttribute("aria-label", "Code for this tablet");
           area.after(place);
           disposeCode = mountCode(place, {
             name: profile.name ?? null,
-            setCode: (name, code) =>
-              apiPost<void>(
+            setCode: async (name, code) => {
+              await apiPost<void>(
                 "/api/v1/auth/unlock-code",
                 codeCsrf,
                 JSON.stringify({ device_id, name, code }),
-              ),
+              );
+              await withPeople((people) =>
+                people.remember({ ...kept, name }, code),
+              );
+            },
           });
         })
         .catch(() => {});
@@ -461,6 +622,10 @@ async function workspace(context: Context): Promise<void> {
       csrf: () => tabletCsrf,
       can: (action) => profile.actions[action] === true,
       me: profile.person_id ?? "",
+      stopped: () =>
+        void withPeople((people) => people.forgetPlace(context)).catch(
+          () => {},
+        ),
       openScan:
         profile.actions["session.record_use"] === true
           ? (session) =>
@@ -590,6 +755,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("loop.read") || can("handover.read"))
       workTab("Centre", views?.mountCentre);
     if (can("roster.walk_in")) workTab("Walk-ins", views?.mountWalkIns);
+    if (can("downtime.read")) workTab("Paper sheets", views?.mountPaper);
     if (can("followup.read")) workTab("Follow-up", views?.mountFollowUps);
     if (can("variance.read")) workTab("Stock", views?.mountCounts);
     if (can("stock.transfer") || can("stock.hold"))
@@ -627,6 +793,7 @@ async function workspace(context: Context): Promise<void> {
         forgetLink();
         // Whoever signs out leaves no code behind on this tablet.
         const leaving = generation;
+        void forgetHere?.().catch(() => {});
         void apiPost<void>("/api/v1/auth/unlock-code/forget", csrf)
           .catch(() => {})
           .then(() => {
@@ -652,15 +819,23 @@ function logout(note = "Session closed. Sign in to continue."): void {
   places = [];
   frame("Closing session", "Please wait while your session is closed.");
   if (!prior) {
-    signedOut();
+    signedOut(note);
     return;
   }
   void apiPost<void>("/api/v1/auth/logout", prior)
     .then(() => {
       if (token === generation) signedOut(note);
     })
-    .catch(() => {
-      if (token === generation) {
+    .catch(async (error: unknown) => {
+      const kept = noAnswer(error)
+        ? await withPeople((people) => people.list()).catch(() => null)
+        : null;
+      if (token !== generation) return;
+      if (kept?.length) {
+        // The next person gets a page that cannot use this session.
+        unclosed = prior;
+        signedOut(note);
+      } else {
         clear();
         frame(
           "Session could not be closed",

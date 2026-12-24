@@ -351,6 +351,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert (mine["Y3"].session_id, mine["Y3"].patient_ref) == (sessions["Y3"], "Y")
     assert LOTS[TUBING] in {lot.lot_id for lot in copy.lots}
     assert RECIPE in {kit.recipe_id for kit in copy.kits} and copy.complete
+    assert sessions["Y2"] in {s.session_id for s in copy.scanned}
+    assert STATION in copy.stations
+    assert METER in {meter.meter_id for meter in copy.meters}
+    assert not {b.session_id for b in copy.booked} & {
+        s.session_id for s in copy.sessions
+    }
     with admin.begin() as conn:
         conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
         conn.exec_driver_sql(

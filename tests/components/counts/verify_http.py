@@ -31,7 +31,9 @@ def exercise(
         )
 
     def open_cases() -> int:
-        return int(client.get("/api/v1/variance-cases").json()["open_cases"])
+        answer = client.get("/api/v1/variance-cases")
+        assert answer.status_code == 200, answer.text
+        return int(answer.json()["open_cases"])
 
     assert client.get("/api/v1/variance-cases").status_code == 401
     choose("avery", FIRST)

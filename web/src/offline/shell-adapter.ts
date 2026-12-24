@@ -1,6 +1,8 @@
 import {
   ApiFailure,
   enrolDevice,
+  enterFromPaper,
+  finishSession,
   readReceipt,
   readWorkingCopy,
   syncDevice,
@@ -8,6 +10,7 @@ import {
   type WorkingCopy,
 } from "../generated/client.js";
 import { tabletChanged, useTablet } from "./offline.js";
+import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
@@ -21,6 +24,9 @@ export function mountTabletFromShell(
     csrf: () => string;
     can: (action: string) => boolean;
     me: string;
+    outage?: boolean;
+    // The server says that this tablet or person may not go on here.
+    stopped?: () => void;
     openScan?: (session: WorkingCopy["sessions"][number]) => void;
   },
 ): () => void {
@@ -29,6 +35,7 @@ export function mountTabletFromShell(
   const { signal } = controller;
   let tablet: Tablet | undefined;
   let strip: ReturnType<typeof mountStrip> | undefined;
+  let outage: ReturnType<typeof mountOutage> | undefined;
   const patient = () => AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
 
   async function open(): Promise<void> {
@@ -49,14 +56,31 @@ export function mountTabletFromShell(
     const store = createTablet({
       shelf,
       me,
+      outage: options.outage,
       changed: () => {
         strip?.render();
+        outage?.render();
         tabletChanged();
+      },
+      free: async () => {
+        const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
+        return quota === undefined ? null : Math.max(0, quota - (usage ?? 0));
       },
       copies: options.openScan && {
         copy: shelf.copy,
         keepCopy: shelf.keepCopy,
-        fetch: (device_id) => readWorkingCopy({ device_id, signal: patient() }),
+        fetch: async (device_id) => {
+          try {
+            return await readWorkingCopy({ device_id, signal: patient() });
+          } catch (error) {
+            if (
+              error instanceof ApiFailure &&
+              [403, 404, 409].includes(error.status)
+            )
+              options.stopped?.();
+            throw error;
+          }
+        },
       },
       server: {
         sync: (device_id, events) =>
@@ -66,6 +90,17 @@ export function mountTabletFromShell(
             body: { events },
             signal: patient(),
           }),
+        own: (key, body) => {
+          const { session_id } = body;
+          const base = { session_id, key, csrf: csrf(), signal: patient() };
+          return body.kind === "paper"
+            ? enterFromPaper({ ...base, body: body.request })
+            : finishSession({
+                ...base,
+                version: body.version,
+                body: body.request,
+              });
+        },
         known: async (key) => {
           try {
             await readReceipt({ key, signal: patient() });
@@ -98,7 +133,12 @@ export function mountTabletFromShell(
       return;
     }
     useTablet(store);
-    strip = mountStrip(root, {
+    const stripRoot = document.createElement("div");
+    const outageRoot = document.createElement("div");
+    root.replaceChildren(stripRoot, outageRoot);
+    if (can("device.sync"))
+      outage = mountOutage(outageRoot, { tablet: store, can, me });
+    strip = mountStrip(stripRoot, {
       tablet: store,
       canSetUp: can("device.enrol"),
       me,
@@ -127,6 +167,7 @@ export function mountTabletFromShell(
     controller.abort();
     useTablet(undefined);
     strip?.close();
+    outage?.close();
     tablet?.close();
     root.replaceChildren();
   };
