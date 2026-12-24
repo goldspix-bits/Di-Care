@@ -15,7 +15,7 @@ from app.assist.gateway import (
 )
 
 
-class Says:
+class Says(Off):
     model = "test"
 
     def __init__(self, answer: object) -> None:

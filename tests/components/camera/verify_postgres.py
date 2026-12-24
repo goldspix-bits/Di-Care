@@ -11,6 +11,8 @@ from sqlalchemy.exc import DBAPIError
 from app.assist.camera.policy import Camera
 from app.assist.camera.service import read_trials, take_image
 from app.assist.gateway import Kind, StandIn, dot, hide
+from app.centre.readings.contracts import ReadingRequest
+from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
 from app.sessions.lifecycle import Refused
@@ -49,7 +51,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with admin.begin() as conn:
         run = conn.exec_driver_sql
         run("""GRANT SELECT, INSERT ON public.camera_image TO scope_reader;
-               GRANT SELECT ON public.asset_meter, public.asset_reading
+               GRANT SELECT ON public.asset_meter, public.asset_reading,
+                   public.loop_policy, public.loop_check
                    TO scope_reader""")
         run(
             """INSERT INTO asset_meter (operator_id,site_id,entity_id,id,asset_id,
@@ -135,16 +138,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # The nearest reading of a person stands beside it, and the camera adds none.
     assert readings() == before
-    with admin.begin() as conn:
-        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
-        for value, minutes in (("40", 25), ("42.50", 3)):
-            conn.exec_driver_sql(
-                """INSERT INTO asset_reading (operator_id,site_id,entity_id,id,meter_id,
-                       value,unit,captured_at,actor_id)
-                   VALUES (%s,%s,%s,%s,%s,%s,'ppm',%s,%s)""",
-                (*owner, uuid4(), METER, value, moment - timedelta(minutes=minutes),
-                 PRIMARY.principal_id),
-            )  # fmt: skip
+    for value, minutes in (("40", 25), ("42.50", 3)):
+        at = moment - timedelta(minutes=minutes)
+        record_reading(
+            access, nurse.subject, nurse, uuid4(),
+            ReadingRequest(meter_id=METER, value=value, unit="ppm", captured_at=at),
+        )  # fmt: skip
     (trial,) = read_trials(access, manager.subject, manager, cameras).trials
     seen = {image.image_id: image for image in trial.images}[key]
     assert (seen.value, seen.by_hand, seen.same) == ("42.5", "42.5", True)

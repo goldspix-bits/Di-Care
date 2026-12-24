@@ -31,6 +31,7 @@ from tools.ci.services.identity import AVERY, BLAIR, PRIMARY
 
 OPERATOR = PRIMARY.operator_id
 ONE, TWO = UUID(int=142_001), UUID(int=142_002)
+LOOP, STATION = UUID(int=142_003), UUID(int=142_004)
 HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 
 
@@ -59,6 +60,16 @@ def seed(admin: Engine) -> dict[str, Binding]:
             run(
                 "INSERT INTO site VALUES (%s,%s,%s,%s,'UTC')",
                 (OPERATOR, place, region, f"BRIEF-{place.int % 10}"),
+            )
+            run(
+                """INSERT INTO centre_loop (operator_id,site_id,loop_id,version,status,
+                       policy_id) VALUES (%s,%s,%s,1,'held',%s)""",
+                (OPERATOR, place, LOOP, uuid4()),
+            )
+            run(
+                """INSERT INTO centre_station (operator_id,site_id,station_id,loop_id)
+                   VALUES (%s,%s,%s,%s)""",
+                (OPERATOR, place, STATION, LOOP),
             )
         for n, (name, person, role, place) in enumerate(
             (
@@ -113,6 +124,27 @@ def verify(admin: Engine, runtime: Engine) -> None:
         with admin.begin() as conn:
             run = conn.exec_driver_sql
             run("SET LOCAL session_replication_role = replica")
+
+            def event() -> UUID:
+                """What happened then, as the commands would have kept it."""
+                made = uuid4()
+                run(
+                    """INSERT INTO observation (operator_id,event_id,site_id,actor_id,
+                           event_type,schema_version,correlation_id,occurred_at,
+                           business_date,site_timezone,payload)
+                       VALUES (%s,%s,%s,%s,'synthetic.history',1,%s,%s,%s,'UTC','{}')""",
+                    (
+                        OPERATOR,
+                        made,
+                        site,
+                        BLAIR,
+                        made,
+                        datetime.combine(day, time(9), UTC),
+                        day,
+                    ),
+                )
+                return made
+
             for n, letter in enumerate(captures):
                 session, patient = run(
                     """UPDATE care_session s SET state='completed', station_id=%s,
@@ -122,24 +154,38 @@ def verify(admin: Engine, runtime: Engine) -> None:
                              = (s.operator_id, s.batch_id, s.line)
                          AND s.site_id = %s AND r.payload->>'source_booking_id' = %s
                        RETURNING s.id, s.patient_ref""",
-                    (uuid4(), site, f"Q{start:%m%d}-{n}"),
+                    (STATION, site, f"Q{start:%m%d}-{n}"),
                 ).one()
                 for ordinal, kind in ((2, "started"), (3, "completed")):
                     run(
                         """INSERT INTO session_event (operator_id,site_id,session_id,
                                ordinal,kind,event_id,observed_at,actor_id)
                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
-                        (OPERATOR, site, session, ordinal, kind, uuid4(),
+                        (OPERATOR, site, session, ordinal, kind, event(),
                          datetime.combine(day, time(6 + ordinal), UTC), BLAIR),
                     )  # fmt: skip
                 if letter != "-":
+                    serial = uuid4()
+                    run(
+                        """INSERT INTO serial_unit (operator_id,site_id,id,serial,owner,
+                               max_uses,issued_location,patient_ref,provenance_ref,actor_id)
+                           VALUES (%s,%s,%s,%s,'BYO',5,'CHAIRSIDE',%s,'synthetic',%s)""",
+                        (
+                            OPERATOR,
+                            site,
+                            serial,
+                            f"B-{serial.hex[:12]}".upper(),
+                            patient,
+                            BLAIR,
+                        ),
+                    )
                     run(
                         """INSERT INTO serial_use (operator_id,site_id,session_id,
                                serial_id,use_no,patient_ref,capture,verification_kind,
                                verified_by,event_id,actor_id)
                            VALUES (%s,%s,%s,%s,1,%s,%s,'operator_lot',%s,%s,%s)""",
-                        (OPERATOR, site, session, uuid4(), patient,
-                         "barcode" if letter == "b" else "manual", BLAIR, uuid4(),
+                        (OPERATOR, site, session, serial, patient,
+                         "barcode" if letter == "b" else "manual", BLAIR, event(),
                          BLAIR),
                     )  # fmt: skip
 
