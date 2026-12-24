@@ -71,6 +71,11 @@ export type ApiError = {
   retry: "never" | "after_refresh" | "later";
   fields: Array<string>;
 };
+export type ArrivalRequest = {
+  quantity?: string | null;
+  serials?: Array<string>;
+  received_at: string;
+};
 export type AuditPage = {
   since: string;
   until: string;
@@ -602,7 +607,8 @@ export type LabelView = {
     | "DISCARDED"
     | "HELD"
     | "UNTESTED"
-    | "RETURNED";
+    | "RETURNED"
+    | "SENT";
   source: string;
   external_ref: string;
   labelled_at: string;
@@ -777,6 +783,7 @@ export type People = {
   grants: Array<Grant>;
   more: boolean;
 };
+export type Place = { site_id: string; entity_id: string | null; name: string };
 export type PlaceDecision = {
   decided_at: string;
   verdict: "approve" | "reject";
@@ -1094,7 +1101,7 @@ export type SerialView = {
   item_code: string | null;
   lot_code: string | null;
   expiry: string | null;
-  detail?: "UNTESTED" | "RETURNED" | null;
+  detail?: "UNTESTED" | "RETURNED" | "SENT" | null;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };
@@ -1138,6 +1145,13 @@ export type SettingsRevision = {
   changed_by: string;
   changed_at: string;
 };
+export type SettlementRequest = {
+  quantity?: string | null;
+  serials?: Array<string>;
+  settled_at: string;
+  outcome: "back" | "lost";
+  reason: string;
+};
 export type ShiftReadiness = {
   service_date: string;
   shift_code: string;
@@ -1162,6 +1176,32 @@ export type ShiftReadiness = {
     | "readings_missing"
   >;
   tasks: Array<Task>;
+};
+export type Shipment = {
+  transfer_id: string;
+  direction: "sent" | "incoming";
+  other: Place;
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  expiry: string | null;
+  sent_at: string;
+  sent: string;
+  received: string | null;
+  open: string;
+  open_serials: Array<string>;
+};
+export type ShipmentBoard = {
+  shipments: Array<Shipment>;
+  places: Array<Place>;
+};
+export type ShipmentRequest = {
+  quantity?: string | null;
+  serials?: Array<string>;
+  sent_at: string;
+  lot_id: string;
+  to_site_id: string;
+  to_entity_id: string | null;
 };
 export type Source = {
   kind: "roster" | "sessions" | "uses" | "readings" | "billing";
@@ -2473,6 +2513,58 @@ export function readShift(input: {
     `/api/v1/shifts/${encodeURIComponent(input.service_date)}/${encodeURIComponent(input.shift_code)}/readiness` +
       queryString({ recipe_id: input.recipe_id }),
     input.signal,
+  );
+}
+export function readShipments(input: {
+  signal?: AbortSignal;
+}): Promise<ShipmentBoard> {
+  return apiGet<ShipmentBoard>(`/api/v1/shipments`, input.signal);
+}
+export function sendShipment(input: {
+  key: string;
+  csrf: string;
+  body: ShipmentRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/shipments`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function receiveShipment(input: {
+  transfer_id: string;
+  key: string;
+  csrf: string;
+  body: ArrivalRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/shipments/${encodeURIComponent(input.transfer_id)}/arrival`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function settleShipment(input: {
+  transfer_id: string;
+  key: string;
+  csrf: string;
+  body: SettlementRequest;
+  signal?: AbortSignal;
+}): Promise<StockResult> {
+  return apiPost<StockResult>(
+    `/api/v1/shipments/${encodeURIComponent(input.transfer_id)}/settlement`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
   );
 }
 export function readStations(input: {

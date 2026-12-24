@@ -243,6 +243,9 @@ def main() -> None:
         replacement_checks = (
             ROOT / "tests/components/replacement/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        shipment_checks = (
+            ROOT / "tests/components/shipments/verify_postgres.py"
+        ).read_text(encoding="utf-8")
         warehouse_checks = (
             ROOT / "tests/components/warehouse/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -345,6 +348,8 @@ replacement = {{"__name__": "replacement_check"}}
 exec(compile({replacement_checks!r}, "replacement_postgres.py", "exec"), replacement)
 warehouse = {{"__name__": "warehouse_check"}}
 exec(compile({warehouse_checks!r}, "warehouse_postgres.py", "exec"), warehouse)
+shipments = {{"__name__": "shipment_check"}}
+exec(compile({shipment_checks!r}, "shipment_postgres.py", "exec"), shipments)
 receiving = {{"__name__": "receiving_check"}}
 exec(compile({receiving_checks!r}, "receiving_postgres.py", "exec"), receiving)
 claims = {{"__name__": "claim_check"}}
@@ -797,6 +802,18 @@ except Exception as error:
     assert "goods were returned" in str(error), error
 else:
     raise AssertionError("Downgrade erased a return")
+command.upgrade(cfg, "0034")
+command.downgrade(cfg, "0033")
+command.upgrade(cfg, "0034")
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+shipments["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0033")
+except Exception as error:
+    assert "Labelled units were sent" in str(error), error
+else:
+    raise AssertionError("Downgrade erased a labelled transfer")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

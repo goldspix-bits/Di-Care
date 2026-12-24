@@ -161,6 +161,8 @@ _ROLES = {
             "stock.read",
             "stock.receipt.read",
             "stock.receive",
+            # Sends labelled units on to the centres.
+            "stock.transfer",
         }
     ),
     # Decides on corrections of the stock. Neither counts nor asks for them.

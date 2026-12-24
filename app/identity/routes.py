@@ -68,6 +68,7 @@ from app.stock.issue.routes import issue_router
 from app.stock.opening.routes import opening_router
 from app.stock.receiving.routes import receiving_router
 from app.stock.reuse.routes import reuse_router
+from app.stock.shipments.routes import shipments_router
 from app.stock.warehouse.routes import warehouse_router
 from app.sync.routes import sync_router
 
@@ -265,6 +266,7 @@ def create_identity_app(
     app.include_router(receiving_router(access, reader, writer))
     app.include_router(opening_router(access, reader, writer))
     app.include_router(warehouse_router(access, reader, writer))
+    app.include_router(shipments_router(access, reader, writer))
     app.include_router(audit_router(access, reader))
     app.include_router(people_router(access, reader, writer))
     app.include_router(place_router(access, reader, writer))

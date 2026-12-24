@@ -50,6 +50,7 @@ const STATES: Record<LabelView["state"], string> = {
   EXHAUSTED: "Used up",
   DISCARDED: "Discarded",
   RETURNED: "Returned to the supplier",
+  SENT: "Sent to another place",
 };
 const emptyReturn = () => ({
   supplier: "",

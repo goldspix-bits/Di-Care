@@ -21,9 +21,14 @@ CONTRACT_VERSION = "1.2.0"
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
 SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
 # UNTESTED: used, and waiting for the test after its cleaning.
-SerialDetail = Literal["UNTESTED", "RETURNED"]
+# SENT: on its way to another place, or used there.
+SerialDetail = Literal["UNTESTED", "RETURNED", "SENT"]
 # A published state never gets new values, so an older client still stops here.
-PUBLISHED: dict[str, SerialState] = {"UNTESTED": "HELD", "RETURNED": "DISCARDED"}
+PUBLISHED: dict[str, SerialState] = {
+    "UNTESTED": "HELD",
+    "RETURNED": "DISCARDED",
+    "SENT": "DISCARDED",
+}
 
 
 class ByoCheck(Model):
