@@ -163,6 +163,14 @@ export type CountedLine = {
   unit_cost?: UnitCost | null;
   reported_cause?: string | null;
 };
+export type DeviceEvent = {
+  sequence: number;
+  event_id: string;
+  recorded_by: string;
+  body: UseEvent | ReadingEvent | HoldEvent;
+};
+export type DeviceRequest = { occurred_at: string; key_ref: string };
+export type DeviceResult = { receipt: CommandReceipt; device_id: string };
 export type Disposition = {
   revision: number;
   status: "review" | "confirmed";
@@ -193,6 +201,12 @@ export type EventEnvelope = {
   site_timezone: string;
   origin: "synthetic" | "operational";
 };
+export type EventResult = {
+  sequence: number;
+  event_id: string;
+  status: "accepted" | "contested" | "quarantined" | "conflict" | "retry";
+  reason: string | null;
+};
 export type Exposure = { currency: string; minor: string };
 export type Fault = {
   fault_id: string;
@@ -218,6 +232,7 @@ export type FinishRequest = {
   reason?: string | null;
 };
 export type HealthResponse = { status: "ok" };
+export type HoldEvent = { kind: "hold"; loop_id: string; request: HoldRequest };
 export type HoldRequest = {
   device_id: string;
   observed_at: string;
@@ -399,6 +414,23 @@ export type PlannedComponent = {
   base_unit: string;
   quantity: string;
 };
+export type Quarantine = {
+  events: Array<QuarantinedEvent>;
+  total: number;
+  waiting: number;
+  oldest_received_at: string | null;
+};
+export type QuarantinedEvent = {
+  device_id: string;
+  sequence: number;
+  event_id: string;
+  kind: string;
+  recorded_by: string;
+  occurred_at: string;
+  received_at: string;
+  reason: string;
+};
+export type ReadingEvent = { kind: "reading"; request: ReadingRequest };
 export type ReadingRequest = {
   meter_id: string;
   value: string;
@@ -488,6 +520,7 @@ export type ReviewPage = {
   reviews: Array<Review>;
   next_cursor: string | null;
 };
+export type RevokeRequest = { occurred_at: string; reason: string };
 export type RosterPage = {
   service_date: string;
   counts: Record<string, number>;
@@ -602,6 +635,8 @@ export type Summary = {
   billing: Billing;
 };
 export type SummaryResult = { digest: string; summary: Summary };
+export type SyncRequest = { events: Array<DeviceEvent> };
+export type SyncResult = { results: Array<EventResult> };
 export type Task = {
   task_id: string;
   kind: "gap" | "action" | "clinical";
@@ -643,6 +678,7 @@ export type UndeliveredRequest = {
   opened?: Array<OpenedSupply>;
 };
 export type UnitCost = { minor: number; currency: string };
+export type UseEvent = { kind: "use"; session_id: string; request: UseRequest };
 export type UseRequest = {
   occurred_at: string;
   serial: string;
@@ -833,6 +869,53 @@ export function readCount(input: {
   return apiGet<CountView>(
     `/api/v1/counts/${encodeURIComponent(input.count_id)}`,
     input.signal,
+  );
+}
+export function enrolDevice(input: {
+  device_id: string;
+  key: string;
+  csrf: string;
+  body: DeviceRequest;
+  signal?: AbortSignal;
+}): Promise<DeviceResult> {
+  return apiPost<DeviceResult>(
+    `/api/v1/devices/${encodeURIComponent(input.device_id)}/enrol`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function revokeDevice(input: {
+  device_id: string;
+  key: string;
+  csrf: string;
+  body: RevokeRequest;
+  signal?: AbortSignal;
+}): Promise<DeviceResult> {
+  return apiPost<DeviceResult>(
+    `/api/v1/devices/${encodeURIComponent(input.device_id)}/revoke`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function syncDevice(input: {
+  device_id: string;
+  csrf: string;
+  body: SyncRequest;
+  signal?: AbortSignal;
+}): Promise<SyncResult> {
+  return apiPost<SyncResult>(
+    `/api/v1/devices/${encodeURIComponent(input.device_id)}/sync`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    {},
   );
 }
 export function readDisputes(input: {
@@ -1273,6 +1356,11 @@ export function readSummaryPdf(input: {
     `/api/v1/summaries/${encodeURIComponent(input.run_id)}/pdf`,
     input.signal,
   );
+}
+export function readQuarantine(input: {
+  signal?: AbortSignal;
+}): Promise<Quarantine> {
+  return apiGet<Quarantine>(`/api/v1/sync/quarantine`, input.signal);
 }
 export function readTransfers(input: {
   signal?: AbortSignal;

@@ -1223,6 +1223,99 @@
         "title": "CountedLine",
         "type": "object"
       },
+      "DeviceEvent": {
+        "additionalProperties": false,
+        "description": "`event_id` was made on the device and never changes. A release is no event.",
+        "properties": {
+          "body": {
+            "discriminator": {
+              "mapping": {
+                "hold": "#/components/schemas/HoldEvent",
+                "reading": "#/components/schemas/ReadingEvent",
+                "use": "#/components/schemas/UseEvent"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UseEvent"
+              },
+              {
+                "$ref": "#/components/schemas/ReadingEvent"
+              },
+              {
+                "$ref": "#/components/schemas/HoldEvent"
+              }
+            ],
+            "title": "Body"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "recorded_by": {
+            "format": "uuid",
+            "title": "Recorded By",
+            "type": "string"
+          },
+          "sequence": {
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequence",
+          "event_id",
+          "recorded_by",
+          "body"
+        ],
+        "title": "DeviceEvent",
+        "type": "object"
+      },
+      "DeviceRequest": {
+        "additionalProperties": false,
+        "description": "`key_ref` says where the key is kept. Never send the key.",
+        "properties": {
+          "key_ref": {
+            "pattern": "^[A-Za-z0-9/_.:-]{1,128}$",
+            "title": "Key Ref",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "key_ref"
+        ],
+        "title": "DeviceRequest",
+        "type": "object"
+      },
+      "DeviceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "device_id"
+        ],
+        "title": "DeviceResult",
+        "type": "object"
+      },
       "Disposition": {
         "additionalProperties": false,
         "description": "`status` is review while any reason remains.",
@@ -1439,6 +1532,51 @@
         "title": "EventEnvelope",
         "type": "object"
       },
+      "EventResult": {
+        "additionalProperties": false,
+        "description": "Final, except `retry`. After `conflict` the device still has its event.",
+        "properties": {
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "contested",
+              "quarantined",
+              "conflict",
+              "retry"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "event_id",
+          "status",
+          "reason"
+        ],
+        "title": "EventResult",
+        "type": "object"
+      },
       "Exposure": {
         "additionalProperties": false,
         "description": "An estimate in the smallest currency unit, never a loss or a saving.",
@@ -1648,6 +1786,31 @@
           "status"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HoldEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "hold",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop_id": {
+            "format": "uuid",
+            "title": "Loop Id",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/HoldRequest"
+          }
+        },
+        "required": [
+          "kind",
+          "loop_id",
+          "request"
+        ],
+        "title": "HoldEvent",
         "type": "object"
       },
       "HoldRequest": {
@@ -2835,6 +2998,120 @@
         "title": "PlannedComponent",
         "type": "object"
       },
+      "Quarantine": {
+        "additionalProperties": false,
+        "description": "`waiting` counts events that were saved but not yet carried out.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/QuarantinedEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "oldest_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Received At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events",
+          "total",
+          "waiting",
+          "oldest_received_at"
+        ],
+        "title": "Quarantine",
+        "type": "object"
+      },
+      "QuarantinedEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "event_id": {
+            "format": "uuid",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "format": "uuid",
+            "title": "Recorded By",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device_id",
+          "sequence",
+          "event_id",
+          "kind",
+          "recorded_by",
+          "occurred_at",
+          "received_at",
+          "reason"
+        ],
+        "title": "QuarantinedEvent",
+        "type": "object"
+      },
+      "ReadingEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "reading",
+            "title": "Kind",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/ReadingRequest"
+          }
+        },
+        "required": [
+          "kind",
+          "request"
+        ],
+        "title": "ReadingEvent",
+        "type": "object"
+      },
       "ReadingRequest": {
         "additionalProperties": false,
         "description": "The value as it was shown, in the unit that was shown. Never convert it.",
@@ -3384,6 +3661,27 @@
           "next_cursor"
         ],
         "title": "ReviewPage",
+        "type": "object"
+      },
+      "RevokeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "reason"
+        ],
+        "title": "RevokeRequest",
         "type": "object"
       },
       "RosterPage": {
@@ -4174,6 +4472,42 @@
         "title": "SummaryResult",
         "type": "object"
       },
+      "SyncRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceEvent"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "SyncRequest",
+        "type": "object"
+      },
+      "SyncResult": {
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/EventResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "SyncResult",
+        "type": "object"
+      },
       "Task": {
         "additionalProperties": false,
         "properties": {
@@ -4474,6 +4808,31 @@
           "currency"
         ],
         "title": "UnitCost",
+        "type": "object"
+      },
+      "UseEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "use",
+            "title": "Kind",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/UseRequest"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "session_id",
+          "request"
+        ],
+        "title": "UseEvent",
         "type": "object"
       },
       "UseRequest": {
@@ -5615,6 +5974,251 @@
         "summary": "Count",
         "tags": [
           "counts"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/enrol": {
+      "post": {
+        "operationId": "enrolDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Enrol",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/revoke": {
+      "post": {
+        "operationId": "revokeDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Revoke",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}/sync": {
+      "post": {
+        "operationId": "syncDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Sync",
+        "tags": [
+          "sync"
         ]
       }
     },
@@ -8213,6 +8817,51 @@
         ]
       }
     },
+    "/api/v1/sync/quarantine": {
+      "get": {
+        "operationId": "readQuarantine",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quarantine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Quarantine",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/api/v1/transfers": {
       "get": {
         "operationId": "readTransfers",
@@ -8530,7 +9179,8 @@
     "readings": "1.0.0",
     "sessions": "1.2.0",
     "stock": "1.0.0",
-    "summaries": "1.1.0"
+    "summaries": "1.1.0",
+    "sync": "1.0.0"
   },
   "x-planned-operations": []
 }

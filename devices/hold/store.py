@@ -1,23 +1,29 @@
-"""Encrypted record of readings and holds on one device, for the offline lab.
+"""Encrypted record of readings, holds and unsent events on one device.
 
 A reading over its limit latches a hold on its loop, in the same transaction.
 Nothing on the device can clear that hold. Only a release that the server names
 does. Every doubt, such as a missing policy or answer, means no start.
+
+An event keeps its number and identifier until the server has given a final
+answer, however often it is sent.
 """
 
 import importlib
+import json
 import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+MOST_EVENTS = 50  # As the server allows in one batch.
+LONGEST_WAIT = 300
 Judgement = Literal["normal", "over", "unjudged"]
 
 _SCHEMA = """
@@ -71,6 +77,30 @@ _SCHEMA = """
         BEGIN SELECT RAISE(ABORT, 'A hold cannot change this way'); END;
 """
 
+# Added in version 2. Its numbers continue after those of the readings.
+_OUTBOX = """
+    CREATE TABLE outbox (
+        sequence integer PRIMARY KEY AUTOINCREMENT,
+        event_id text NOT NULL UNIQUE,
+        recorded_by text NOT NULL,
+        body text NOT NULL,
+        status text NOT NULL DEFAULT 'pending' CHECK (status IN
+            ('pending', 'accepted', 'contested', 'quarantined', 'conflict', 'rejected')),
+        reason text,
+        attempts integer NOT NULL DEFAULT 0,
+        next_try text NOT NULL DEFAULT ''
+    );
+    INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'outbox', coalesce(max(sequence), 0) FROM reading;
+    CREATE TRIGGER event_kept BEFORE DELETE ON outbox
+        BEGIN SELECT RAISE(ABORT, 'An event cannot be removed'); END;
+    CREATE TRIGGER event_fixed BEFORE UPDATE ON outbox
+        WHEN OLD.status <> 'pending' OR NEW.sequence IS NOT OLD.sequence
+            OR NEW.event_id IS NOT OLD.event_id OR NEW.body IS NOT OLD.body
+            OR NEW.recorded_by IS NOT OLD.recorded_by
+        BEGIN SELECT RAISE(ABORT, 'An event cannot change this way'); END;
+"""
+
 _VALUE = re.compile(r"[0-9]{1,14}(\.[0-9]{1,6})?")
 # The latest reading of a kind on a loop could not be judged.
 _UNJUDGED = """
@@ -111,6 +141,31 @@ class Hold:
     value: str
     unit: str
     maximum: str
+
+
+@dataclass(frozen=True)
+class Meter:
+    """Which meter was read, and who read it, so that the reading can be sent."""
+
+    meter_id: UUID
+    recorded_by: UUID
+
+
+@dataclass(frozen=True)
+class Event:
+    sequence: int
+    event_id: UUID
+    body: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Problem:
+    """An event with a final answer that a person has to look at."""
+
+    sequence: int
+    event_id: UUID
+    status: str
+    reason: str | None
 
 
 @dataclass(frozen=True)
@@ -190,7 +245,7 @@ class Store:
             raise
         # One script, so that an interrupted setup is never a usable store.
         connection.executescript(
-            f"BEGIN IMMEDIATE; {_SCHEMA}"
+            f"BEGIN IMMEDIATE; {_SCHEMA} {_OUTBOX}"
             f"INSERT INTO device (one, id) VALUES (1, '{device_id}');"
             f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
         )
@@ -203,6 +258,16 @@ class Store:
             raise StoreUnavailable("The encrypted file is missing")
         connection = _connect(path, key)
         (version,) = connection.execute("PRAGMA user_version").fetchone()
+        if version == 1:
+            # All or nothing. The version is part of the same transaction.
+            try:
+                connection.executescript(
+                    f"BEGIN IMMEDIATE; {_OUTBOX} PRAGMA user_version = 2; COMMIT;"
+                )
+            except Exception as exc:
+                connection.close()
+                raise StoreUnavailable("The file could not be upgraded") from exc
+            version = 2
         if version != SCHEMA_VERSION:
             connection.close()
             raise StoreUnavailable(f"Unsupported file version {version}")
@@ -248,9 +313,19 @@ class Store:
             )
 
     def record(
-        self, loop_id: UUID, kind: str, value: str, unit: str, observed_at: datetime
+        self,
+        loop_id: UUID,
+        kind: str,
+        value: str,
+        unit: str,
+        observed_at: datetime,
+        meter: Meter | None = None,
     ) -> Recorded:
-        """Save a reading and any hold it causes. Confirm only after this returns."""
+        """Save a reading and any hold it causes. Confirm only after this returns.
+
+        With a meter, the reading is also queued. One over its limit is sent as
+        its hold instead.
+        """
         number, observed, reading = _number(value), _instant(observed_at), uuid4()
         with self._write():
             row = self.connection.execute(
@@ -274,7 +349,72 @@ class Store:
                     "INSERT INTO hold (reading_id, loop_id) VALUES (?, ?)",
                     (str(reading), str(loop_id)),
                 )
+            elif meter is not None:
+                request = dict(
+                    meter_id=str(meter.meter_id),
+                    value=value,
+                    unit=unit,
+                    captured_at=observed,
+                )
+                self._add(meter.recorded_by, dict(kind="reading", request=request))
         return Recorded(reading, judgement)
+
+    def _add(self, recorded_by: UUID, body: dict[str, Any]) -> Event:
+        event_id = uuid4()
+        added = self.connection.execute(
+            "INSERT INTO outbox (event_id, recorded_by, body) VALUES (?, ?, ?)",
+            (str(event_id), str(recorded_by), json.dumps(body)),
+        )
+        return Event(int(added.lastrowid), event_id, body)
+
+    def queue(self, recorded_by: UUID, body: dict[str, Any]) -> Event:
+        """Save an event to send. Confirm only after this returns."""
+        with self._write():
+            return self._add(recorded_by, body)
+
+    def waiting(self, recorded_by: UUID, now: datetime) -> tuple[Event, ...]:
+        """The next batch of one person's events, oldest first."""
+        rows = self.connection.execute(
+            """SELECT sequence, event_id, body FROM outbox
+               WHERE status = 'pending' AND recorded_by = ? AND next_try <= ?
+               ORDER BY sequence LIMIT ?""",
+            (str(recorded_by), _instant(now), MOST_EVENTS),
+        ).fetchall()
+        return tuple(Event(n, UUID(event), json.loads(body)) for n, event, body in rows)
+
+    def settle(self, event_id: UUID, status: str, reason: str | None) -> None:
+        """Note the server's final answer. A later one changes nothing."""
+        with self._write():
+            self.connection.execute(
+                """UPDATE outbox SET status = ?, reason = ?
+                   WHERE event_id = ? AND status = 'pending'""",
+                (status, reason, str(event_id)),
+            )
+
+    def postpone(self, events: Iterable[Event], now: datetime) -> None:
+        """Wait longer after every attempt without a final answer."""
+        with self._write():
+            for event in events:
+                row = self.connection.execute(
+                    """SELECT attempts FROM outbox
+                       WHERE event_id = ? AND status = 'pending'""",
+                    (str(event.event_id),),
+                ).fetchone()
+                if row is None:
+                    continue
+                wait = min(2 ** min(row[0] + 1, 16), LONGEST_WAIT)
+                self.connection.execute(
+                    """UPDATE outbox SET attempts = attempts + 1, next_try = ?
+                       WHERE event_id = ?""",
+                    (_instant(now + timedelta(seconds=wait)), str(event.event_id)),
+                )
+
+    def problems(self) -> tuple[Problem, ...]:
+        rows = self.connection.execute(
+            """SELECT sequence, event_id, status, reason FROM outbox
+               WHERE status NOT IN ('pending', 'accepted') ORDER BY sequence"""
+        ).fetchall()
+        return tuple(Problem(n, UUID(event), *rest) for n, event, *rest in rows)
 
     def may_start(
         self, loop_id: UUID, answer: Answer | None, *, now: datetime, clock: float

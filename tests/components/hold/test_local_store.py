@@ -167,7 +167,7 @@ def test_open_never_starts_afresh(path: Path, tmp_path: Path) -> None:
     with pytest.raises(StoreUnavailable):
         Store.open(empty, KEY)
     with Store.open(path, KEY) as store:
-        store.connection.execute("PRAGMA user_version = 2")
+        store.connection.execute("PRAGMA user_version = 99")
     with pytest.raises(StoreUnavailable, match="version"):
         Store.open(path, KEY)
 
