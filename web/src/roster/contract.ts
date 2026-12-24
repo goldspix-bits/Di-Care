@@ -189,14 +189,15 @@ export function formatApiFailure(err: unknown): {
     if (code === "readings_unsent") {
       return {
         message:
-          "A water reading is saved on this tablet only. It has to be sent before a start.",
+          "A water reading is saved on this tablet only. The person who took it has to send it before a start.",
         retryable: "refresh",
         code,
       };
     }
     if (code === "release_stale") {
       return {
-        message: "Loop release or version is stale — refresh stations first.",
+        message:
+          "The loop release has ended, or a water check is old, missing, unusable or above the limit. Look at Centre, then refresh stations.",
         retryable: "refresh",
         code,
       };

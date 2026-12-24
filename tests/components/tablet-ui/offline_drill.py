@@ -42,6 +42,8 @@ class OfflineDrill:
         ]  # fmt: skip
 
     def prepare(self) -> dict[str, Any]:
+        from app.centre.readings.contracts import ReadingRequest
+        from app.centre.readings.service import record_reading
         from app.identity.access import Access, Binding, FixedRoles
         from app.identity.scope import Scope
         from app.sessions.contracts import StartRequest
@@ -106,6 +108,10 @@ class OfflineDrill:
                 "SELECT id, version FROM care_session WHERE entity_id=%s ORDER BY id",
                 (x,),
             ).all()
+        reading = ReadingRequest(
+            meter_id=METER, value="10", unit="ppm", captured_at=datetime.now(UTC)
+        )
+        record_reading(access, nurse.subject, nurse, uuid4(), reading)
         for n, (session, version) in enumerate(sessions, 1):
             start = StartRequest(
                 occurred_at=datetime.now(UTC),

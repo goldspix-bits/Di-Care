@@ -552,6 +552,7 @@ export type LoopView = {
   checked_at: string;
   holds: Array<OpenHold>;
   checks: Array<Check>;
+  running?: Array<OnLoop> | null;
 };
 export type LotList = { lots: Array<LotView> };
 export type LotStock = {
@@ -605,6 +606,12 @@ export type Movement = {
   kind: "issue" | "use";
   lot_id: string;
   quantity: string;
+};
+export type OnLoop = {
+  session_id: string;
+  station_id: string;
+  source_booking_id: string;
+  patient_ref: string;
 };
 export type OpenHold = {
   hold_id: string;

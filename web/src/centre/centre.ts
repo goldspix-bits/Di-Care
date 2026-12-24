@@ -63,6 +63,8 @@ export function mountCentre(
   const staff = { present: "", needed: "" };
   const owners = new Map<string, { owner: string; due: string }>();
   const outcomes = new Map<string, string>();
+  const release = { reason: "" };
+  let confirming = false;
 
   const iso = (): string => new Date(now()).toISOString();
   const clock = (value: string | number): string =>
@@ -118,6 +120,8 @@ export function mountCentre(
   // What stops a new session on this station, or null. The server decides again.
   function blocked(station: StationView): string | null {
     if (!fresh() || !seen) return "Unknown";
+    if (operations.readingsWait?.())
+      return "A water reading waits on this tablet. Send it first";
     if (station.out_of_service) return "Out of service";
     if (station.readiness !== "released") return READINESS[station.readiness];
     const loop = seen.loops.get(station.loop_id);
@@ -171,9 +175,30 @@ export function mountCentre(
             `${since ? `Since ${clock(since)}. ` : ""}No new session can start on it. Running sessions can be ended. Only a release ends the hold.`,
           ),
         );
+        drawRunning(node, loop);
         card.appendChild(node);
       }
     });
+  }
+
+  // Whom to go to. A hold does not end their treatment, a person decides that.
+  function drawRunning(node: HTMLElement, loop: LoopView): void {
+    if (!loop.running) return;
+    const list = el("ul", "dc-work-list");
+    for (const one of loop.running) {
+      const item = el(
+        "li",
+        undefined,
+        `Running now: patient ${one.patient_ref}, booking ${one.source_booking_id}, station ${one.station_id}`,
+      );
+      mark(item, "on-loop", one.source_booking_id);
+      list.appendChild(item);
+    }
+    node.appendChild(
+      loop.running.length
+        ? list
+        : el("p", undefined, "Nobody is running on this loop."),
+    );
   }
 
   function drawStations(): void {
@@ -212,8 +237,9 @@ export function mountCentre(
       checked_at: "",
     }));
     const known = fresh();
-    part("loops", [loops, known], (card) => {
+    part("loops", [loops, known, confirming], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
+      result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
         const state = known ? loop.readiness : "unknown";
@@ -236,9 +262,11 @@ export function mountCentre(
               : `${plain(check.value)} ${check.reading_unit ?? ""}, read ${clock(check.captured_at)}`;
           const flaw = check.review
             ? `Cannot be used, because ${REVIEWS[check.review]}.`
-            : late
-              ? "Too old."
-              : "";
+            : over(check)
+              ? "Above the limit."
+              : late
+                ? "Too old."
+                : "";
           const line = el(
             "p",
             undefined,
@@ -247,12 +275,96 @@ export function mountCentre(
           mark(
             line,
             "check",
-            `${check.kind}/${check.value === null ? "missing" : check.review ? "review" : late ? "old" : "read"}`,
+            `${check.kind}/${check.value === null ? "missing" : check.review ? "review" : over(check) ? "over" : late ? "old" : "read"}`,
           );
           item.appendChild(line);
         }
+        // The banner names them for a loop on hold.
+        if (known && state !== "released" && state !== "held")
+          drawRunning(item, loop);
+        if (known && can("loop.release")) drawRelease(item, loop);
         card.appendChild(item);
       }
+    });
+  }
+
+  const over = (check: LoopView["checks"][number]): boolean =>
+    check.value !== null && Number(check.value) > Number(check.maximum);
+
+  function drawRelease(item: HTMLElement, loop: LoopView): void {
+    const busy = waiting("loops") || confirming;
+    if (confirming) {
+      const node = el("p", undefined, "Confirm it in the window that opened.");
+      node.setAttribute("role", "status");
+      item.appendChild(node);
+    }
+    item.appendChild(
+      input(
+        "Reason for the release, for example lab check",
+        "release-reason",
+        release.reason,
+        (value) => (release.reason = value),
+        { disabled: busy },
+      ),
+    );
+    item.appendChild(
+      button(
+        `Release loop ${loop.loop_id}`,
+        "release",
+        loop.loop_id,
+        () => void decide(loop),
+        busy,
+      ),
+    );
+  }
+
+  async function decide(loop: LoopView): Promise<void> {
+    const reason = toCode(release.reason);
+    const readings = loop.checks.flatMap((check) => check.reading_id ?? []);
+    if (loop.policy_revision === null) {
+      invalid("loops", REFUSALS.policy_missing!);
+      return;
+    }
+    if (!readings.length || readings.length < loop.checks.length) {
+      invalid("loops", REFUSALS.evidence_incomplete!);
+      return;
+    }
+    if (!reason) {
+      invalid("loops", "Enter the reason for the release.");
+      return;
+    }
+    const { loop_id, loop_version: version, policy_revision } = loop;
+    confirming = true;
+    work.forget("loops");
+    // The provider's window opens here, while the click still counts.
+    const asked = operations.confirm("loop.release", `loop/${loop_id}`);
+    render();
+    let proof_id: string;
+    try {
+      proof_id = await asked;
+    } catch {
+      if (work.closed()) return;
+      confirming = false;
+      invalid(
+        "loops",
+        "The second factor was not confirmed. Nothing was sent.",
+      );
+      return;
+    }
+    if (work.closed()) return;
+    confirming = false;
+    // Exactly the readings that were on the screen when the person decided.
+    const body = {
+      released_at: iso(),
+      policy_revision,
+      readings,
+      proof_id,
+      reason,
+    };
+    void submit("loops", async (key) => {
+      await operations.releaseLoop({ loop_id, version, key, body });
+      release.reason = "";
+      return `Water loop ${loop_id} is released.`;
     });
   }
 

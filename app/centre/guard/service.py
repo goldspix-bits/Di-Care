@@ -88,8 +88,8 @@ class LoopState:
 
 
 def combine(loop: Readiness, blocked: Readiness | None) -> Readiness:
-    """A hold or lost contact only ever takes readiness away."""
-    if blocked is None or loop == "held":
+    """A hold, lost contact or a bad check only ever takes readiness away."""
+    if blocked is None or loop == "held" or (blocked == "stale" and loop != "released"):
         return loop
     return blocked
 
@@ -115,7 +115,11 @@ _LOCK = text("""
 """)
 
 
-_BLOCKED: dict[str, Readiness] = {"DC001": "held", "DC002": "unknown"}
+_BLOCKED: dict[str, Readiness] = {
+    "DC001": "held",
+    "DC002": "unknown",
+    "DC004": "stale",
+}
 
 
 def _verify(conn: Connection, state: LoopState, request: Start) -> None:
@@ -151,7 +155,7 @@ def start_within(
     try:
         result = write(conn)
     except DBAPIError as exc:
-        # The database checks holds and writer contact itself.
+        # The database checks holds, writer contact and readings itself.
         code = getattr(exc.orig, "sqlstate", None)
         if code == "DC003":
             raise StationOut from exc

@@ -84,6 +84,8 @@ function setup(changes: Changes = {}, denied: string[] = []) {
     returnAsset: async () => ({}),
     recordShiftCheck: async () => ({}),
     closeHandoverTask: async () => ({}),
+    releaseLoop: async () => ({}),
+    confirm: async () => "proof-1",
     ...changes,
   } as unknown as CentreOperations;
   const { root, page } = createPage();
@@ -586,4 +588,147 @@ test("a reason becomes a code that the server accepts", () => {
   assert.equal(toCode("  Pump leaks! "), "pump_leaks");
   assert.equal(toCode("2nd pump"), "nr_2nd_pump");
   assert.equal(toCode("???"), "");
+});
+
+const CHECKED = {
+  kind: "tds",
+  unit: "ppm",
+  maximum: "50.000000",
+  max_age_minutes: 30,
+  reading_id: "reading-1",
+  value: "12.000000",
+  reading_unit: "ppm",
+  captured_at: new Date(START).toISOString(),
+  review: null,
+};
+const RUNNING = [
+  {
+    session_id: "session-1",
+    station_id: "station-1",
+    source_booking_id: "B-1",
+    patient_ref: "PAT-7",
+  },
+];
+
+test("a hold names the patients who are running on its loop", async () => {
+  const on = (running: unknown) =>
+    setup({
+      readLoop: async () => loop({ ...HELD, running } as Partial<LoopView>),
+    });
+  const busy = on(RUNNING);
+  await settle();
+  assert.ok(busy.at("on-loop", "B-1"));
+  assert.match(busy.page.textContent, /patient PAT-7.*station station-1/);
+  const empty = on([]);
+  await settle();
+  assert.match(empty.page.textContent, /Nobody is running on this loop/);
+  // Unknown is never shown as nobody.
+  const hidden = on(null);
+  await settle();
+  assert.doesNotMatch(hidden.page.textContent, /running on this loop/);
+});
+
+test("a check that is not in order names the patients too", async () => {
+  const { at, page } = setup({
+    readLoop: async () =>
+      loop({
+        readiness: "stale",
+        running: RUNNING,
+        checks: [{ ...CHECKED, maximum: "5.000000" }],
+      }),
+  });
+  await settle();
+  assert.ok(at("on-loop", "B-1"));
+  assert.ok(at("check", "tds/over"));
+  assert.match(page.textContent, /Above the limit/);
+  assert.ok(at("start", "blocked"));
+});
+
+test("a reading that waits on this tablet blocks its starts", async () => {
+  let waits = true;
+  const { at, pass, page } = setup({ readingsWait: () => waits });
+  await settle();
+  assert.equal(at("start", "allowed"), null);
+  assert.match(page.textContent, /waits on this tablet/);
+  waits = false;
+  await pass(10);
+  assert.ok(at("start", "allowed"));
+});
+
+test("a release sends the readings that were on the screen, with a proof", async () => {
+  const sent: unknown[] = [];
+  const asked: string[] = [];
+  const { at, click, page } = setup({
+    readLoop: async () =>
+      loop({
+        ...HELD,
+        policy_revision: 2,
+        checks: [CHECKED],
+      } as Partial<LoopView>),
+    confirm: async (action: string, object: string) => {
+      asked.push(`${action} ${object}`);
+      return "proof-1";
+    },
+    releaseLoop: async (input: unknown) => {
+      sent.push(input);
+    },
+  });
+  await settle();
+  await click("release", "loop-1");
+  assert.deepEqual([asked, sent], [[], []]);
+  assert.match(page.textContent, /Enter the reason/);
+  const field = at("field-release-reason")!;
+  field.value = "Lab check";
+  field.dispatchEvent({ type: "input" } as never);
+  await click("release", "loop-1");
+  assert.deepEqual(asked, ["loop.release loop/loop-1"]);
+  assert.deepEqual(sent, [
+    {
+      loop_id: "loop-1",
+      version: loop().loop_version,
+      key: "key-1",
+      body: {
+        released_at: new Date(START).toISOString(),
+        policy_revision: 2,
+        readings: ["reading-1"],
+        proof_id: "proof-1",
+        reason: "lab_check",
+      },
+    },
+  ]);
+  assert.match(page.textContent, /is released/);
+});
+
+test("nothing is released without a proof, a policy or every reading", async () => {
+  for (const [change, words] of [
+    [{ policy_revision: null }, /has not approved/],
+    [
+      { checks: [{ ...CHECKED, reading_id: null, value: null }] },
+      /no acceptable/,
+    ],
+    [{}, /was not confirmed/],
+  ] as const) {
+    let sent = 0;
+    const { at, click, page } = setup({
+      readLoop: async () =>
+        loop({
+          ...{ policy_revision: 2, checks: [CHECKED] },
+          ...change,
+        } as Partial<LoopView>),
+      confirm: () => Promise.reject(new Error("closed")),
+      releaseLoop: async () => {
+        sent++;
+      },
+    });
+    await settle();
+    const field = at("field-release-reason")!;
+    field.value = "x";
+    field.dispatchEvent({ type: "input" } as never);
+    await click("release", "loop-1");
+    assert.equal(sent, 0);
+    assert.match(page.textContent, words);
+  }
+  const nurse = setup({}, ["loop.release"]);
+  await settle();
+  assert.equal(nurse.at("release"), null);
 });

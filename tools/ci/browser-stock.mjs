@@ -1,16 +1,8 @@
 // Count a lot, ask for its correction and let somebody else approve it with the
 // real second factor. The rows are checked in tests/components/variance-ui.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
 import { control, open, run } from "./browser-open.mjs";
-
-const oneTimeCode = (step) => {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const digest = createHmac("sha1", "synthetic-otp-avery").update(counter).digest();
-  const number = digest.readUInt32BE(digest[19] & 15) & 0x7fffffff;
-  return String(number % 1000000).padStart(6, "0");
-};
+import { confirmAsAvery } from "./browser-factor.mjs";
 
 await run(async () => {
   const { entity, lot } = JSON.parse(await control("/stock/prepare"));
@@ -69,19 +61,7 @@ await run(async () => {
   await checker.at("adjustment", "1/open").waitFor();
 
   const popup = await approve();
-  await popup.waitForURL("http://oidc:8080/**");
-  const code = popup.locator("#otp");
-  const password = popup.locator("#password");
-  await code.or(password).first().waitFor();
-  if (await password.count()) {
-    if (await popup.locator("#username").isVisible())
-      await popup.locator("#username").fill("avery.demo");
-    await password.fill("demo-login-avery");
-    await popup.locator("#kc-login").click();
-    await code.waitFor();
-  }
-  await code.fill(oneTimeCode(Math.floor(Date.now() / 30000)));
-  await popup.locator("#kc-login").click();
+  await confirmAsAvery(popup);
   await checker.at("saved", "case").waitFor();
   await checker.at("adjustment", "1/posted").waitFor();
   await checker.at("case-count", "0/0").waitFor();
