@@ -685,9 +685,9 @@ command.upgrade(cfg, "0026")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 audits["verify"](admin, runtime)
 runtime.dispose()
-command.upgrade(cfg, "0027")
+command.upgrade(cfg, "0028")
 command.downgrade(cfg, "0026")
-command.upgrade(cfg, "0027")
+command.upgrade(cfg, "0028")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 people["verify"](admin, runtime)
 runtime.dispose()
@@ -697,14 +697,14 @@ except Exception as error:
     assert "Access was given or ended here" in str(error), error
 else:
     raise AssertionError("Downgrade erased who gave access")
-command.upgrade(cfg, "0028")
-command.downgrade(cfg, "0027")
-command.upgrade(cfg, "0028")
+command.upgrade(cfg, "0029")
+command.downgrade(cfg, "0028")
+command.upgrade(cfg, "0029")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 places["verify"](admin, runtime)
 runtime.dispose()
 try:
-    command.downgrade(cfg, "0027")
+    command.downgrade(cfg, "0028")
 except Exception as error:
     assert "Places were set up here" in str(error), error
 else:

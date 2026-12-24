@@ -4,8 +4,8 @@ from pathlib import Path
 
 from alembic import op
 
-revision = "0028"
-down_revision = "0027"
+revision = "0029"
+down_revision = "0028"
 
 FOLDER = Path(__file__).parents[1]
 NEW = ("place_request", "place_decision", "place_setting")
@@ -20,7 +20,7 @@ MADE = ("region", "site", "billing_entity", "site_entity", *NEW)
 
 
 def upgrade() -> None:
-    op.execute((FOLDER / "places" / "0028.sql").read_text(encoding="utf-8"))
+    op.execute((FOLDER / "places" / "0029.sql").read_text(encoding="utf-8"))
     for table in NEW:
         op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")

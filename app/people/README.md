@@ -23,7 +23,7 @@ Nothing is ever changed or removed. Requests, decisions and ends keep who and wh
 
 ## Setup
 
-1. Apply migration 0027. Its functions run as the owner of the tables.
+1. Apply migration 0028. Its functions run as the owner of the tables.
 2. Give the runtime login EXECUTE on `account_assignments`, `request_access`, `decide_access`, `end_access` and `list_access`. It gets no right on the tables.
 3. Set `"assignments": "database"` in the server file and leave `bindings` out. Each assignment then counts with its `relation` as the role. Without this setting, the file still decides who gets in, and access that is given on the screen does nothing.
 4. Name at least two administrators for each place, with the database login that provisions assignments. This works only while the place has none.

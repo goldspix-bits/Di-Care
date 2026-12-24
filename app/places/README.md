@@ -21,7 +21,7 @@ An administrator names the own place, chooses how its header looks and asks for 
 
 ## Setup
 
-1. Apply migration 0028. Its functions run as the owner of the tables.
+1. Apply migration 0029. Its functions run as the owner of the tables.
 2. Give the runtime login SELECT on `place_request`, `place_decision` and `place_setting`, and EXECUTE on `save_place_setting`, `request_place`, `decide_place` and `account_places`.
 3. Without `account_places`, people choose their place by its IDs, as before.
 
