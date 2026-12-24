@@ -92,7 +92,11 @@ def exercise(
     (saline,) = get("lots", code="USE-sl")["lots"]
     serial = get("serials/use-2")
     # The manual entry in the database proof was its first use, for patient PA.
-    assert (serial["uses"], serial["state"]) == (1, "UNTESTED")
+    assert (serial["uses"], serial["state"], serial["detail"]) == (
+        1,
+        "HELD",
+        "UNTESTED",
+    )
 
     def scan(serial: str, version: int, **changes: Any) -> dict[str, Any]:
         lines = ((tubing, "1"), (saline, "0.5"))

@@ -4,6 +4,7 @@ import {
   formatAmountOrUnknown,
   formatBillingError,
   NOTES,
+  REPLACED,
   REASONS,
   STATES,
 } from "./contract.js";
@@ -504,8 +505,13 @@ export function mountBilling(
       text.setAttribute("data-review-reason", reason);
       card.appendChild(text);
     }
-    for (const note of review.notes) {
-      const text = el("p", "dc-bil-banner dc-bil-banner-info", NOTES[note]);
+    const notes: [string, string][] = review.notes.map((note) => [
+      note,
+      NOTES[note],
+    ]);
+    if (review.dialyzer_replaced) notes.push(["dialyzer_replaced", REPLACED]);
+    for (const [note, shown] of notes) {
+      const text = el("p", "dc-bil-banner dc-bil-banner-info", shown);
       text.setAttribute("data-billing-note", note);
       card.appendChild(text);
     }

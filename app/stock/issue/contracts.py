@@ -19,10 +19,11 @@ from app.sessions.contracts import (
 CONTRACT_VERSION = "1.2.0"
 
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
+SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
 # UNTESTED: used, and waiting for the test after its cleaning.
-SerialState = Literal[
-    "AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD", "UNTESTED", "RETURNED"
-]
+SerialDetail = Literal["UNTESTED", "RETURNED"]
+# A published state never gets new values, so an older client still stops here.
+PUBLISHED: dict[str, SerialState] = {"UNTESTED": "HELD", "RETURNED": "DISCARDED"}
 
 
 class ByoCheck(Model):
@@ -172,6 +173,8 @@ class SerialView(Model):
     item_code: str | None
     lot_code: str | None
     expiry: date | None
+    # Why the unit is HELD or DISCARDED, where that is known.
+    detail: SerialDetail | None = None
 
 
 class LotView(Model):

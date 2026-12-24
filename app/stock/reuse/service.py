@@ -311,7 +311,7 @@ def check_dialyzer(
         check_unit(
             Unit(
                 owner=unit.owner,
-                state=unit.state,
+                state=unit.detail or unit.state,
                 version=unit.version,
                 max_uses=unit.max_uses,
                 uses=unit.uses,

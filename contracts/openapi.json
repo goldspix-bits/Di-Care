@@ -4431,16 +4431,25 @@
             "type": "string"
           },
           "state": {
-            "enum": [
-              "AVAILABLE",
-              "EXHAUSTED",
-              "DISCARDED",
-              "HELD",
-              "UNTESTED",
-              "RETURNED"
+            "anyOf": [
+              {
+                "enum": [
+                  "AVAILABLE",
+                  "EXHAUSTED",
+                  "DISCARDED",
+                  "HELD"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "UNTESTED",
+                  "RETURNED"
+                ],
+                "type": "string"
+              }
             ],
-            "title": "State",
-            "type": "string"
+            "title": "State"
           }
         },
         "required": [
@@ -7172,6 +7181,11 @@
             ],
             "title": "Delivered On"
           },
+          "dialyzer_replaced": {
+            "default": false,
+            "title": "Dialyzer Replaced",
+            "type": "boolean"
+          },
           "due_on": {
             "anyOf": [
               {
@@ -7229,10 +7243,7 @@
           },
           "notes": {
             "items": {
-              "enum": [
-                "booking_date",
-                "dialyzer_replaced"
-              ],
+              "const": "booking_date",
               "type": "string"
             },
             "title": "Notes",
@@ -7729,6 +7740,21 @@
         "additionalProperties": false,
         "description": "`patient_id` is null until the unit is associated with a patient.",
         "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "UNTESTED",
+                  "RETURNED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "expiry": {
             "anyOf": [
               {
@@ -7805,9 +7831,7 @@
               "AVAILABLE",
               "EXHAUSTED",
               "DISCARDED",
-              "HELD",
-              "UNTESTED",
-              "RETURNED"
+              "HELD"
             ],
             "title": "State",
             "type": "string"

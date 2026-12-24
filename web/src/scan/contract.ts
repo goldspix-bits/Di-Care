@@ -27,11 +27,11 @@ export function isByoComplete(check: {
 }
 
 export function serialHardStopReason(serial: SerialView): string | null {
-  if (serial.state === "UNTESTED" && !serial.in_use) {
+  if (serial.detail === "UNTESTED" && !serial.in_use) {
     return "This dialyzer was used and is not released yet. It needs its test after the cleaning.";
   }
-  if (serial.state !== "AVAILABLE" && serial.state !== "UNTESTED") {
-    return `Serial is ${serial.state} — cannot be used.`;
+  if (serial.state !== "AVAILABLE" && serial.detail !== "UNTESTED") {
+    return `Serial is ${serial.detail ?? serial.state} — cannot be used.`;
   }
   if (serial.in_use) {
     return "Serial is currently in use by another running session.";

@@ -260,7 +260,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     treat(once)
     assert (look(once).state, problem(once)) == ("EXHAUSTED", "uses_exhausted")
     treat(loose)
-    assert (look(loose).state, problem(loose)) == ("UNTESTED", "release_missing")
+    assert (look(loose).detail, problem(loose)) == ("UNTESTED", "release_missing")
     refused("reuse_not_approved", lambda: tested(loose))
 
     # Two people approve reuse, and the second one is the medical director.
@@ -298,7 +298,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert problem(many, stranger) == "wrong_patient"
     refused("no_test_due", lambda: tested(many))
     end(use(many, waiting))
-    assert (look(many).state, on_hand()) == ("UNTESTED", before)
+    assert (look(many).detail, on_hand()) == ("UNTESTED", before)
 
     # The server judges the test. A failed one discards the dialyzer for good.
     assert tested(many, 79).state == "DISCARDED"

@@ -26,9 +26,9 @@ export const REASONS: Record<Review["reasons"][number], string> = {
 export const NOTES: Record<Review["notes"][number], string> = {
   booking_date:
     "The booking was for another day. That alone needs no correction.",
-  dialyzer_replaced:
-    "The dialyzer was replaced during the session. This compares the first one.",
 };
+export const REPLACED =
+  "The dialyzer was replaced during the session. This compares the first one.";
 
 function isApiFailureLike(
   value: unknown,

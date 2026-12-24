@@ -1022,7 +1022,7 @@ export type Review = {
     | "missing_amount"
     | "missing_currency"
   >;
-  notes: Array<"booking_date" | "dialyzer_replaced">;
+  notes: Array<"booking_date">;
   due_on: string | null;
   expected_code: string | null;
   expected_amount_minor: number | null;
@@ -1030,6 +1030,7 @@ export type Review = {
   rate_revision: string | null;
   invoice: InvoiceView | null;
   compared_at: string;
+  dialyzer_replaced?: boolean;
 };
 export type ReviewDetail = {
   review: Review;
@@ -1084,13 +1085,7 @@ export type SerialView = {
   serial_id: string;
   serial: string;
   owner: "OPERATOR" | "BYO";
-  state:
-    | "AVAILABLE"
-    | "EXHAUSTED"
-    | "DISCARDED"
-    | "HELD"
-    | "UNTESTED"
-    | "RETURNED";
+  state: "AVAILABLE" | "EXHAUSTED" | "DISCARDED" | "HELD";
   version: number;
   uses: number;
   max_uses: number;
@@ -1099,6 +1094,7 @@ export type SerialView = {
   item_code: string | null;
   lot_code: string | null;
   expiry: string | null;
+  detail?: "UNTESTED" | "RETURNED" | null;
 };
 export type ServiceDisposition = "FIRST" | "REPEAT" | "BYO";
 export type SessionResult = { receipt: CommandReceipt; session: SessionView };

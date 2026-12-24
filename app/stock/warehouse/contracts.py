@@ -14,7 +14,7 @@ from app.sessions.contracts import (
     Reason,
     Serial,
 )
-from app.stock.issue.contracts import SerialState
+from app.stock.issue.contracts import SerialDetail, SerialState
 from app.stock.receiving.contracts import Printed
 
 CONTRACT_VERSION = "1.0.0"
@@ -38,7 +38,7 @@ class LabelView(Model):
     item_code: str
     lot_code: str
     expiry: date | None
-    state: SerialState
+    state: SerialState | SerialDetail
     source: str
     external_ref: str
     labelled_at: datetime

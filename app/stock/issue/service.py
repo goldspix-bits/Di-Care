@@ -18,6 +18,7 @@ from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused, State, require_time
 from app.sessions.service import add_disposition, load_session, run_command, to_receipt
 from app.stock.issue.contracts import (
+    PUBLISHED,
     Kit,
     KitList,
     KitRecipe,
@@ -448,7 +449,18 @@ def load_serials(
         ),
         params,
     ).all()
-    return tuple(SerialView.model_validate(dict(row._mapping)) for row in rows)
+    return tuple(
+        SerialView.model_validate(
+            dict(row._mapping)
+            if row.state not in PUBLISHED
+            else {
+                **row._mapping,
+                "state": PUBLISHED[row.state],
+                "detail": row.state,
+            }
+        )
+        for row in rows
+    )
 
 
 def read_serial(
