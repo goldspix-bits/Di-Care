@@ -1,4 +1,4 @@
-"""Run the device drill from the checkout, on a disposable PostgreSQL."""
+"""Run the device drills from the checkout, on a disposable PostgreSQL."""
 
 import re
 import secrets
@@ -11,6 +11,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.exc import OperationalError
 
 from tests.components.hold.verify_device import verify
+from tests.components.sync.verify_device import verify as verify_replay
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -54,7 +55,11 @@ def main() -> None:
                     raise
                 time.sleep(0.5)
         engine.dispose()
+        with create_engine(url, isolation_level="AUTOCOMMIT").connect() as conn:
+            conn.exec_driver_sql("CREATE DATABASE replay")
+        # The first one creates the shared role of the test logins.
         verify(url)
+        verify_replay(url.set(database="replay"))
     finally:
         docker("stop", "--time", "2", name)
 

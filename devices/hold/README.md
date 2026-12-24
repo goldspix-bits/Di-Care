@@ -20,4 +20,4 @@ This is a test client for synthetic data. It proves that a hold survives a crash
 
 The driver is a development dependency. The API image contains neither the driver nor this client.
 
-Run the drill with `python -m tools.ci.services.device`. It needs Docker and takes about 40 seconds, because it waits for a real lease to end.
+Run both drills with `python -m tools.ci.services.device`. It needs Docker and takes about a minute, because one of them waits for a real lease to end. The other one crashes two devices with uses of the same dialyzer, and reconnects them in both orders.
