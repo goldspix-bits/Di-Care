@@ -22,7 +22,7 @@ from app.sessions.service import (
 )
 from app.stock.availability.service import read_availability
 from app.stock.catalogue.service import Catalogue
-from app.stock.conflicts.service import submit_claim
+from app.stock.conflicts.service import read_disputes, submit_claim
 from app.stock.issue.contracts import SerialView, UseRequest
 from app.stock.issue.ledger import LedgerStock
 from app.stock.issue.service import read_serial, record_use
@@ -332,7 +332,14 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert look(strict).state == "HELD"
 
     # Anybody in the care team discards at any time. Unused stock leaves the count once.
+    def disputed() -> list[bool]:
+        found = read_disputes(*who).disputes
+        return [d.discarded for d in found if d.dispute_id == claimed.dispute_id]
+
+    assert disputed() == [False]
     assert (drop(strict).state, drop(once).state) == ("DISCARDED", "DISCARDED")
+    # The reports still compete, so the dispute stays on record.
+    assert disputed() == [True]
     before = on_hand()
     assert before is not None
     assert drop(early).state == "DISCARDED"

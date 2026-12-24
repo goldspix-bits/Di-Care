@@ -354,6 +354,7 @@ export type Dispute = {
   expected_version: number;
   opened_at: string;
   claims: Array<Claim>;
+  discarded?: boolean;
 };
 export type DisputeList = { disputes: Array<Dispute> };
 export type EventEnvelope = {

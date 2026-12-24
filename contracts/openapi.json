@@ -2546,6 +2546,11 @@
             "title": "Claims",
             "type": "array"
           },
+          "discarded": {
+            "default": false,
+            "title": "Discarded",
+            "type": "boolean"
+          },
           "dispute_id": {
             "format": "uuid",
             "title": "Dispute Id",

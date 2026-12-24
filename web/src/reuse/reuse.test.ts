@@ -61,6 +61,7 @@ async function setup(
       policies,
       items: [{ item_id: "item-1", code: "DZ" }],
     }),
+    readDisputes: async () => ({ disputes: [] }),
     request: note("request", {}),
     decide: note("decide", {}),
     end: note("end", {}),
@@ -216,4 +217,55 @@ test("the check before the start says what to do", () => {
   assert.match(say(null, { uses: 0, owner: "BYO" }), /new.*Compare its serial/);
   assert.match(say("release_missing"), /Do not use DZ-1.*no passed test/);
   assert.match(say("something_new"), /Reason: something_new/);
+});
+
+test("reports that compete are shown, and the unit can be discarded", async () => {
+  const claim = {
+    claim_id: "c1",
+    session_id: "s1",
+    patient_id: "patient-1",
+    decision: "accepted",
+    reason: null,
+    occurred_at: AT,
+    received_at: AT,
+    recorded_by: "me",
+  };
+  const dispute = {
+    dispute_id: "d1",
+    serial_id: "unit-1",
+    serial: "DZ-1",
+    expected_version: 2,
+    opened_at: AT,
+    discarded: false,
+    claims: [
+      claim,
+      { ...claim, decision: "contested", reason: "serial_changed" },
+    ],
+  };
+  const gone = { ...dispute, serial: "DZ-2", discarded: true };
+  const page = await setup(["stock.read", "stock.discard"], {
+    readDisputes: async () => ({ disputes: [dispute, gone] }),
+  });
+  assert.match(page.text(), /DZ-1 is on hold/);
+  assert.match(page.text(), /somebody else used the dialyzer meanwhile/);
+  assert.equal(page.at('[data-pick="DZ-2"]'), null);
+  await page.click('[data-pick="DZ-1"]');
+  await page.click("[data-discard]");
+  assert.deepEqual(page.sent, [
+    [
+      "discard",
+      {
+        serial: "DZ-1",
+        key: "key-1",
+        body: { discarded_at: AT, reason: "reports_do_not_fit_together" },
+      },
+    ],
+  ]);
+});
+
+test("disputes stay hidden from people who may not read stock", async () => {
+  const page = await setup(["reuse.test"], {
+    readDisputes: async () => assert.fail("not asked"),
+  });
+  assert.doesNotMatch(page.text(), /do not fit together/);
 });
