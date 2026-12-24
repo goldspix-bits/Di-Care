@@ -798,6 +798,9 @@ else:
 command.upgrade(cfg, "0033")
 command.downgrade(cfg, "0032")
 command.upgrade(cfg, "0033")
+command.upgrade(cfg, "0034")
+command.downgrade(cfg, "0033")
+command.upgrade(cfg, "0034")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 warehouse["verify"](admin, runtime)
 runtime.dispose()
@@ -807,9 +810,6 @@ except Exception as error:
     assert "goods were returned" in str(error), error
 else:
     raise AssertionError("Downgrade erased a return")
-command.upgrade(cfg, "0034")
-command.downgrade(cfg, "0033")
-command.upgrade(cfg, "0034")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 shipments["verify"](admin, runtime)
 planning["verify"](admin, runtime)
