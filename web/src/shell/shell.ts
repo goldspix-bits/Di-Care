@@ -53,6 +53,8 @@ export type SelectedSession = {
   version: number;
   service_date: string;
   label: string;
+  // Confirmed from a photo, so it counts as entered by hand.
+  serial?: string;
 };
 type WorkView = (
   root: HTMLElement,
@@ -60,6 +62,7 @@ type WorkView = (
     csrf: () => string;
     can: (action: string) => boolean;
     me: string;
+    openScan?: (session: SelectedSession) => void;
   },
 ) => Dispose;
 export type ShellViews = {
@@ -83,6 +86,7 @@ export type ShellViews = {
       csrf?: () => string;
       sessionId?: string;
       sessionVersion?: number;
+      serial?: string;
     },
   ) => Dispose;
   mountBilling?: (
@@ -101,6 +105,8 @@ export type ShellViews = {
   mountRates?: WorkView;
   mountInvoices?: WorkView;
   mountExpenses?: WorkView;
+  mountPhotos?: WorkView;
+  mountPhones?: WorkView;
   mountScheme?: WorkView;
   mountRehearsal?: WorkView;
   mountAudit?: WorkView;
@@ -112,7 +118,7 @@ export type ShellViews = {
   mountTablets?: WorkView;
   mountTablet?: (
     root: HTMLElement,
-    operations: Parameters<WorkView>[1] & {
+    operations: Omit<Parameters<WorkView>[1], "openScan"> & {
       context: Context;
       outage?: boolean;
       stopped?: () => void;
@@ -717,6 +723,7 @@ async function workspace(context: Context): Promise<void> {
           csrf: () => (active && viewGeneration === generation ? viewCsrf : ""),
           sessionId: session.session_id,
           sessionVersion: session.version,
+          ...(session.serial ? { serial: session.serial } : {}),
         });
         dispose = () => {
           active = false;
@@ -756,10 +763,21 @@ async function workspace(context: Context): Promise<void> {
       mount: WorkView | undefined,
     ): Dispose | undefined =>
       mount &&
-      tab(label, (view, token) => mount(view, { csrf: token, can, me }));
+      tab(label, (view, token) =>
+        mount(view, {
+          csrf: token,
+          can,
+          me,
+          ...(can("session.record_use") && scanFromTablet
+            ? { openScan: scanFromTablet }
+            : {}),
+        }),
+      );
     const mountBilling = views?.mountBilling;
     if (can("loop.read") || can("handover.read"))
       workTab("Centre", views?.mountCentre);
+    if (can("assist.photo.read")) workTab("Photos", views?.mountPhotos);
+    if (can("assist.phone.manage")) workTab("Phones", views?.mountPhones);
     if (can("roster.walk_in")) workTab("Walk-ins", views?.mountWalkIns);
     if (can("downtime.read")) workTab("Paper sheets", views?.mountPaper);
     if (can("followup.read")) workTab("Follow-up", views?.mountFollowUps);

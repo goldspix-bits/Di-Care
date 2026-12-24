@@ -62,6 +62,20 @@ async function setup(
     },
     show: async (id: string) => `blob:${id}`,
     hide: (url: string) => sent.push(["hide", url]),
+    propose: async () => ({
+      photo: {
+        photo_id: "p-1",
+        outcome: "proposed",
+        fields: [
+          { name: "source_ref", value: "REC-7" },
+          { name: "supplier", value: null },
+          { name: "billed_on", value: "2026-12-20" },
+          { name: "amount", value: "1250.00" },
+          { name: "currency", value: "INR" },
+        ],
+      },
+    }),
+    confirmed: note("confirmed"),
     request: note("request"),
     undo: note("undo"),
     decide: note("decide"),
@@ -194,4 +208,35 @@ test("nobody decides on their own bill, and only an accepted one is undone", asy
       },
     ],
   ]);
+});
+
+test("proposed values fill the form, and a person completes and sends them", async () => {
+  const page = await setup(["finance.expense.request"]);
+  const file = page.at("[data-field-photo]")! as unknown as {
+    files: unknown[];
+    dispatchEvent: (event: unknown) => void;
+  };
+  file.files = ["photo"];
+  file.dispatchEvent({ type: "change" });
+  await settle();
+  await page.click("[data-propose]");
+  assert.match(page.text(), /Proposed only. Compare each value/);
+  await page.click("[data-enter]");
+  // The bill does not say who it is from, so the person has to.
+  assert.match(page.text(), /Enter the bill number, the supplier/);
+  page.fill("supplier", "Service Co");
+  await page.click("[data-enter]");
+  const names = page.sent.map(([name]) => name);
+  assert.ok(names.indexOf("request") < names.indexOf("confirmed"));
+  const { body } = page.sent.find(([name]) => name === "confirmed")![1] as {
+    body: { fields: unknown };
+  };
+  assert.deepEqual(body.fields, {
+    source_ref: "REC-7",
+    supplier: "Service Co",
+    billed_on: "2026-12-20",
+    amount: "1250.00",
+    currency: "INR",
+    asset: null,
+  });
 });

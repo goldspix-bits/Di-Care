@@ -3,9 +3,11 @@ import {
   keepEvidence,
   listExpenseDetails,
   listExpenses,
+  readBillPhoto,
   readEvidence,
   requestExpense,
   requestExpenseReversal,
+  reviewPhoto,
 } from "../generated/client.js";
 import { stepUp } from "../shell/step-up.js";
 import { mountExpenses } from "./expenses.js";
@@ -33,6 +35,8 @@ export function mountExpensesFromShell(
     keep: (input) => keepEvidence({ ...input, csrf: csrf(), signal }),
     show: async (evidence_id) =>
       URL.createObjectURL(await readEvidence({ evidence_id, signal })),
+    propose: (input) => readBillPhoto({ ...input, csrf: csrf(), signal }),
+    confirmed: (input) => reviewPhoto({ ...input, csrf: csrf(), signal }),
     hide: (url) => URL.revokeObjectURL(url),
     request: (input) => requestExpense({ ...input, csrf: csrf(), signal }),
     undo: (input) => requestExpenseReversal({ ...input, csrf: csrf(), signal }),

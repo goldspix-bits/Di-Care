@@ -32,6 +32,8 @@ export type {
 export type ScanOperations = {
   sessionId: string;
   sessionVersion: number;
+  // Confirmed from a photo. Whoever records it still looks it up.
+  serial?: string;
   readKits: () => Promise<KitList>;
   readSerial: (input: { serial: string }) => Promise<SerialView>;
   findLots: (input: { code: string }) => Promise<LotList>;
