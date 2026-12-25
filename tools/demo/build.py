@@ -171,6 +171,8 @@ class Work:
     # The dialyzer that each patient uses now, with its version and its uses.
     using: dict[str, tuple[str, int]] = field(default_factory=dict)
     labels: int = 0
+    # What is left of each delivery, by item and week.
+    left: dict[tuple[str, int], int] = field(default_factory=dict)
     # The number of the open week. The past ones count from 0.
     weeks: int = 3
 
@@ -320,9 +322,15 @@ def _supplies(work: Work, week: int, day: date) -> None:
             work.store.add_item(scope, item, f"DEMO-{name}", "each")
             work.store.add_conversion(scope, unit, item, 1, "each", "1")
         lot = work.id(f"lot/{name}/{week}")
+        quantity, shelf = 90, work.centre.saline_days if name == "SALINE" else 500
+        if name == "TUBING" and work.centre.tubing_up_to is not None:
+            there = sum(n for (of, _), n in work.left.items() if of == name)
+            quantity = max(work.centre.tubing_up_to - there, 1)
+        work.left[name, week] = quantity
         work.store.receive(
             scope, uuid4(), "Made-up supplier", f"GRN-{name}-{day:%m%d}", uuid4(),
-            item, unit, "90", lot, f"L{week}-{name}", day + timedelta(days=500),
+            item, unit, str(quantity), lot, f"L{week}-{name}",
+            day + timedelta(days=shelf),
             work.id(f"receipt/{name}/{week}"),
         )  # fmt: skip
     if week == 0:
@@ -358,6 +366,14 @@ def _reuse(work: Work) -> None:
 
 def _lot(work: Work, week: int, name: str) -> UUID:
     return work.id(f"lot/{name}/{week}")
+
+
+def _take(work: Work, week: int, name: str) -> UUID:
+    """From this week's delivery. Once that is empty, from an older one."""
+    if not work.left[name, week]:
+        week = next(w for (of, w), n in work.left.items() if of == name and n)
+    work.left[name, week] -= 1
+    return _lot(work, week, name)
 
 
 def _label(work: Work, week: int) -> str:
@@ -423,7 +439,7 @@ def _treat(
                 kit=Kit(
                     recipe_id=work.id("kit"),
                     components=tuple(
-                        KitComponent(line_id=uuid4(), lot_id=_lot(work, week, name),
+                        KitComponent(line_id=uuid4(), lot_id=_take(work, week, name),
                                      quantity="1")
                         for name in ("TUBING", "SALINE")
                     ),

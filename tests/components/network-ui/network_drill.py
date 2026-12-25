@@ -12,6 +12,9 @@ GRANTS = """
     GRANT SELECT ON asset_fault, asset_meter, asset_reading, care_session, follow_up,
         import_row, incident_booking, loop_check, loop_hold, loop_policy, observation,
         reuse_release, serial_use, session_event, shift_check TO {role};
+    GRANT SELECT ON count_line, kit_recipe, lot_availability, recipe_component,
+        serial_unit, stock_hold, stock_item, stock_lot, stock_movement,
+        stock_reservation, variance_case TO {role};
     GRANT SELECT, INSERT ON month_total TO {role};
     GRANT EXECUTE ON FUNCTION public.colleagues() TO {role};
 """

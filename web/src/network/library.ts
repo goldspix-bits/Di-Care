@@ -1,10 +1,16 @@
 import type {
   CareFigures,
   Figures,
+  MoneyCentre,
+  MoneyFigures,
   MonthTotals,
   Network,
   NetworkCare,
+  NetworkMoney,
+  NetworkSupply,
   Period,
+  SupplyCentre,
+  SupplyFigures,
 } from "../generated/client.ts";
 import type { Span } from "./figures.js";
 
@@ -13,16 +19,23 @@ export type Numbers = {
   figures: Figures;
   care: CareFigures;
   typed: MonthTotals | null;
+  supply: SupplyFigures;
+  // Only on the pages that ask for it.
+  money: MoneyFigures | null;
 };
 export type Place = {
   id: string;
   name: string;
+  // As things are now, without a period.
+  supply: SupplyCentre;
+  money: MoneyCentre | null;
   weeks: Numbers[];
   months: Numbers[];
 };
 export type Both = {
   network: Network;
   care: NetworkCare;
+  supply: NetworkSupply;
   places: Place[];
   // The one currency of all centres. Null if there are none or several.
   currency: string | null;
@@ -64,6 +77,8 @@ export type Kpi = {
   scale?: number;
   show?: (value: number) => string;
   top?: number;
+  // The page that shows it as of today. It has no figure for a week or a month.
+  page?: string;
   // For what is not measured: why it matters, and the first thing to do.
   gap?: { urgency: 1 | 2 | 3; why: string; first: string };
 };
@@ -596,6 +611,26 @@ export function library(currency: string | null): Kpi[] {
       show: hours,
     },
     {
+      code: "repairs_in_time",
+      area: "safety",
+      state: "counted",
+      name: "Repairs finished in time",
+      what: "Before the time that was set when the fault was reported.",
+      formula: "Repairs finished in time ÷ finished repairs of stations",
+      owner: "Biomedical engineer",
+      review: "Every month",
+      from: "Faults and returns of the stations",
+      monthly: true,
+      better: "more",
+      parts: (one) =>
+        one.supply.repairs
+          ? [one.supply.repairs_in_time, one.supply.repairs]
+          : null,
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
       code: "release",
       area: "safety",
       state: "counted",
@@ -644,50 +679,45 @@ export function library(currency: string | null): Kpi[] {
     {
       code: "stock_short",
       area: "supply",
-      state: "partly",
+      state: "counted",
       name: "Days short of an essential item",
-      what: "Days on which the stock did not cover the booked sessions.",
-      formula: "Days short ÷ days with care, for each essential item",
+      what: "The stock at the start of the day did not cover its bookings. Essential is what every kit contains. A delivery on the same day does not count.",
+      formula: "Days short ÷ days with a booking and a known stock",
       owner: "Purchasing lead",
       review: "Every week",
-      from: "Stock and bookings are recorded. Only the shortage of one chosen day is shown",
-      gap: {
-        urgency: 1,
-        why: "A missing item can stop or shorten a session.",
-        first: "Name the essential items, then keep the result of each day.",
-      },
+      from: "Deliveries, use, corrections, kits and bookings",
+      monthly: true,
+      better: "less",
+      parts: (one) =>
+        one.supply.stock_days
+          ? [one.supply.short_days, one.supply.stock_days]
+          : null,
+      scale: 100,
+      show: percent,
     },
     {
       code: "expiry",
       area: "supply",
-      state: "partly",
+      state: "counted",
       name: "Stock that expires soon",
-      what: "Amount and value for each month until the expiry.",
-      formula: "Units and value that expire within 90 days",
+      what: "While there is time, stock can move to a busier centre.",
+      formula: "Units and value that expire within 90 days, or already did",
       owner: "Purchasing lead",
       review: "Every month",
-      from: "Each delivery has its expiry date. No list adds it up",
-      gap: {
-        urgency: 3,
-        why: "Stock can move to a busier centre while there is time.",
-        first: "Show what expires within 90 days at each centre.",
-      },
+      from: "The expiry of each delivery, and the cost from the last count",
+      page: "Stock and machines",
     },
     {
       code: "recall",
       area: "supply",
-      state: "partly",
+      state: "counted",
       name: "Sessions that used a recalled delivery",
-      what: "Find every session for one lot number within minutes.",
-      formula: "Sessions found ÷ sessions that used the lot, in a drill",
+      what: "A maker can recall a lot while patients still use it. The centre then looks up who they are.",
+      formula: "Sessions whose kit or dialyzer came from the lot",
       owner: "Purchasing lead",
       review: "Every three months, as a drill",
-      from: "The records link lot, dialyzer and session. No screen looks it up",
-      gap: {
-        urgency: 2,
-        why: "A maker can recall a lot while patients still use it.",
-        first: "Build the lookup, then try it with one real lot number.",
-      },
+      from: "The records link lot, dialyzer and session",
+      page: "Stock and machines",
     },
     {
       code: "purchase",
@@ -738,6 +768,22 @@ export function library(currency: string | null): Kpi[] {
       show: percent,
     },
     {
+      code: "over_value",
+      area: "money",
+      state: "counted",
+      name: "Value invoiced too much",
+      what: "Invoices above the agreed rate. A payer can ask for it back.",
+      formula: "Sum of what is too much ÷ value of the care",
+      owner: "Finance lead",
+      review: "Every month",
+      from: "Sessions, agreed rates and invoices",
+      monthly: true,
+      better: "less",
+      parts: cash("over_minor", currency),
+      scale: 100,
+      show: percent,
+    },
+    {
       code: "expense_session",
       area: "money",
       state: "partly",
@@ -772,36 +818,52 @@ export function library(currency: string | null): Kpi[] {
   ];
 }
 
-const placeId = (one: { site_id: string; entity_id: string | null }): string =>
-  `${one.site_id}/${one.entity_id ?? ""}`;
+export const placeId = (one: {
+  site_id: string;
+  entity_id: string | null;
+}): string => `${one.site_id}/${one.entity_id ?? ""}`;
 
-/** Put the two answers together. A centre that is only in one of them is left out. */
-export function combine(network: Network, care: NetworkCare): Both {
-  const others = new Map(care.centres.map((one) => [placeId(one), one]));
+/** Put the answers together. A centre that is missing in one of them is left out. */
+export function combine(
+  network: Network,
+  care: NetworkCare,
+  supply: NetworkSupply,
+  money: NetworkMoney | null = null,
+): Both {
   const places = network.centres.flatMap((one): Place[] => {
-    const other = others.get(placeId(one));
-    if (!other) return [];
+    const id = placeId(one);
+    const other = care.centres.find((same) => placeId(same) === id);
+    const stock = supply.centres.find((same) => placeId(same) === id);
+    const paid = money?.centres.find((same) => placeId(same) === id) ?? null;
+    if (!other || !stock || (money && !paid)) return [];
     const at = (which: Span): Numbers[] =>
       network[which].flatMap((period, n): Numbers[] => {
         // The day can change between the two answers.
-        const m = care[which].findIndex((same) => same.start === period.start);
+        const at = (periods: Period[] | undefined): number =>
+          periods?.findIndex((same) => same.start === period.start) ?? -1;
+        const m = at(care[which]);
         const figures = one.trend[which][n];
         const own = other.trend[which][m];
-        return figures && own
+        const stored = stock.trend[which][at(supply[which])];
+        return figures && own && stored
           ? [
               {
                 figures,
                 care: own,
                 typed:
                   which === "months" ? (other.typed[m]?.totals ?? null) : null,
+                supply: stored,
+                money: paid?.trend[which][at(money?.[which])] ?? null,
               },
             ]
           : [];
       });
     return [
       {
-        id: placeId(one),
+        id,
         name: one.name,
+        supply: stock,
+        money: paid,
         weeks: at("weeks"),
         months: at("months"),
       },
@@ -815,6 +877,7 @@ export function combine(network: Network, care: NetworkCare): Both {
   return {
     network,
     care,
+    supply,
     places,
     currency: currencies.size === 1 ? [...currencies][0]! : null,
   };

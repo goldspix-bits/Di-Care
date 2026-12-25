@@ -102,6 +102,7 @@ const libraryCard: Card = {
       add("What it says", kpi.what);
       add("How it is worked out", kpi.formula);
       add("Where it comes from", kpi.from);
+      if (kpi.page) add("Where to see it", `${kpi.page}, as of today`);
       add("Who should answer for it", kpi.owner);
       add("How often to look", kpi.review);
       const reference = REFERENCES.find((one) => one.kpi === kpi.code);

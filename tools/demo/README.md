@@ -49,15 +49,16 @@ docker compose -f tools/demo/compose.yaml exec demo python -m tools.demo code ap
 
 1. **For the chief executive.** Sign in as `headoffice` at any centre and open CEO view. It says how care went in the last full week, what needs a decision and what nobody can tell yet.
 2. **Quality and strategy.** Patients and journey shows why Fern loses sessions. Clinical and workforce shows its short shifts and the infection at Dune. Strategy and gaps, KPI library and Benchmarks say what is measured, how, and what is published elsewhere.
-3. **The totals of a month.** Fern has not typed the last month yet. As `manager` at Fern, open Monthly totals and save some numbers. The head office sees them after Refresh.
-4. **All centres at once.** Open All centres. The list says what waits, who has to act and how much money is in it. Coral scans less each week, Fern loses many patients, and Ember cannot start a session.
-5. **What is wrong this week?** Sign in as `manager` at any centre and open Questions. Ask where scan coverage fell last week. Coral has scanned less each week. The Weekly report shows each session behind the figure. A machine drafted the text above it, and the manager approves or rejects it.
-6. **Missing stock.** As `manager`, ask for the largest stock difference of last week. It is at Dune, where tubing is missing at each count. Open Stock there: one correction waits for the `checker`.
-7. **A water loop on hold.** At Ember, the water was over its limit. As `nurse`, open Centre: no session can start. Record a good reading, then release the loop as `water`, with a second factor.
-8. **A shift.** As `nurse` at Banyan, open the Roster. Two sessions are over, two run, one patient did not come, and Follow-up shows who calls. Pick a session, start it and scan. `SYN-1-0001` and the numbers after it are labels.
-9. **Money.** As `billing` at Banyan, open Billing for invoices that differ or are late. A bill with its photo and a new rate wait for the `approver`.
-10. **Photos.** As `nurse` at Banyan, open Photos. A label that is hard to read waits for a person.
-11. **Devices, transfers, access.** A broken scanner waits for the `warehouse`, tubing is on its way to Dune, and `admin` finds a newcomer and a sixth centre that wait for approval.
+3. **Money, stock and one centre.** Finance shows what is not invoiced, how late it is and who pays. On Stock and machines, Coral starts each week with too little tubing, and saline expires soon at Fern. Look up lot `L3-SALINE` there, as for a recall. One centre shows Ember, where repairs take long.
+4. **The totals of a month.** Fern has not typed the last month yet. As `manager` at Fern, open Monthly totals and save some numbers. The head office sees them after Refresh.
+5. **All centres at once.** Open All centres. The list says what waits, who has to act and how much money is in it. Coral scans less each week, Fern loses many patients, and Ember cannot start a session.
+6. **What is wrong this week?** Sign in as `manager` at any centre and open Questions. Ask where scan coverage fell last week. Coral has scanned less each week. The Weekly report shows each session behind the figure. A machine drafted the text above it, and the manager approves or rejects it.
+7. **Missing stock.** As `manager`, ask for the largest stock difference of last week. It is at Dune, where tubing is missing at each count. Open Stock there: one correction waits for the `checker`.
+8. **A water loop on hold.** At Ember, the water was over its limit. As `nurse`, open Centre: no session can start. Record a good reading, then release the loop as `water`, with a second factor.
+9. **A shift.** As `nurse` at Banyan, open the Roster. Two sessions are over, two run, one patient did not come, and Follow-up shows who calls. Pick a session, start it and scan. `SYN-1-0001` and the numbers after it are labels.
+10. **Money.** As `billing` at Banyan, open Billing for invoices that differ or are late. A bill with its photo and a new rate wait for the `approver`.
+11. **Photos.** As `nurse` at Banyan, open Photos. A label that is hard to read waits for a person.
+12. **Devices, transfers, access.** A broken scanner waits for the `warehouse`, tubing is on its way to Dune, and `admin` finds a newcomer and a sixth centre that wait for approval.
 
 The reading of photos, the drafted text and the questions come from a stand-in that only knows made-up pictures and four questions. No WhatsApp account is connected. The monthly totals are made up as well. Only the published figures on Benchmarks are real, and each has a link to its source.
 

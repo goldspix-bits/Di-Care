@@ -111,6 +111,10 @@ class Centre:
     infected: bool = False
     lab_tests: int = 2
     typed_last: bool = True
+    # Tubing is only filled up to this number each week. None means a full delivery.
+    tubing_up_to: int | None = None
+    # Days until its saline expires.
+    saline_days: int = 500
 
     @property
     def id(self) -> UUID:
@@ -125,7 +129,7 @@ CENTRES = (
     Centre("DEMO-1", "Banyan (made up)", "#103d39", "Runs well"),
     Centre(
         "DEMO-2", "Coral (made up)", "#7a2e1f", "Scans less from week to week",
-        typed=5, unrecorded=4, declines=True, trained=71,
+        typed=5, unrecorded=4, declines=True, trained=71, tubing_up_to=76,
     ),
     Centre(
         "DEMO-3", "Dune (made up)", "#5a4310", "Tubing is missing at each count",
@@ -139,6 +143,6 @@ CENTRES = (
     Centre(
         "DEMO-5", "Fern (made up)", "#1f4e79", "Many patients do not come",
         missed=16, reuse=False, power=128, shortened=11, short_staffed=30,
-        adequate=66, typed_last=False,
+        adequate=66, typed_last=False, saline_days=75,
     ),
 )  # fmt: skip

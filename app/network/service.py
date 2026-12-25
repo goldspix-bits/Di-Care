@@ -238,7 +238,7 @@ def _days(
         tally.station_days = stations if tally.delivered else 0
     for review in reviews:
         tally = days[review.delivered_on or review.booked_date]
-        _bill(tally, review)
+        bill(tally, review)
     for row in conn.execute(_EXPENSES, {"first": first}):
         days[row.day].money[row.currency, "expenses_minor"] += row.amount
     for row in conn.execute(_USED, {"first": first}):
@@ -248,7 +248,7 @@ def _days(
     return days
 
 
-def _bill(tally: Tally, review: Any) -> None:
+def bill(tally: Tally, review: Any) -> None:
     match review.state:
         case "matched":
             tally.billing_matched += 1
@@ -348,7 +348,7 @@ def _money_actions(
         amounts: defaultdict[str, int] = defaultdict(int)
         for review in chosen:
             tally = Tally()
-            _bill(tally, review)
+            bill(tally, review)
             for (currency, column), value in tally.money.items():
                 if column in ("late_minor", "under_minor", "over_minor"):
                     amounts[currency] += value

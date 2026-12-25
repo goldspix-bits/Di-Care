@@ -1,13 +1,22 @@
-import type { CauseCount, Network, NetworkCare } from "../generated/client.ts";
+import type {
+  Action,
+  CauseCount,
+  LotSearch,
+  Network,
+  NetworkCare,
+  NetworkMoney,
+  NetworkSupply,
+} from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
 import { createWork } from "../shell/work.js";
-import type { Span } from "./figures.js";
+import { money, toDo, type Span } from "./figures.js";
 import {
   AREAS,
   combine,
   figure,
   lastFull,
   library,
+  placeId,
   shown,
   STATES,
   type Both,
@@ -25,6 +34,10 @@ import {
 export type PageOperations = {
   read: () => Promise<Network>;
   care: () => Promise<NetworkCare>;
+  supply: () => Promise<NetworkSupply>;
+  // For the pages that show payers and lots.
+  money?: (() => Promise<NetworkMoney>) | undefined;
+  lot?: ((code: string) => Promise<LotSearch>) | undefined;
   // Opens another page of the head office. False if there is none.
   open?: ((label: string) => boolean) | undefined;
 };
@@ -36,6 +49,7 @@ export type Page = {
   // The choices of this page. They survive a refresh.
   picked: Map<string, string>;
   open: (label: string) => void;
+  lot: PageOperations["lot"];
 };
 type Card = {
   name: string;
@@ -61,6 +75,7 @@ export function mountPage(
     render,
     picked,
     open: (label) => void operations.open?.(label),
+    lot: operations.lot,
   };
   work.view.className += " dc-net";
   work.view.appendChild(el("style", undefined, STYLES));
@@ -70,12 +85,14 @@ export function mountPage(
   async function look(): Promise<void> {
     const mine = ++latest;
     try {
-      const [network, care] = await Promise.all([
+      const [network, care, supply, paid] = await Promise.all([
         operations.read(),
         operations.care(),
+        operations.supply(),
+        operations.money?.(),
       ]);
       if (work.closed() || mine !== latest) return;
-      both = combine(network, care);
+      both = combine(network, care, supply, paid);
       trouble = null;
     } catch (error) {
       if (work.closed() || mine !== latest) return;
@@ -247,6 +264,47 @@ export const CAUSES: Record<CauseCount["cause"], string> = {
   did_not_come: "Did not come, no reason known",
   other: "Another reason",
 };
+
+/** Everything of this list that waits, each with who has to act. */
+export function drawActions(
+  { work }: Page,
+  card: HTMLElement,
+  both: Both,
+  actions: Action[],
+): void {
+  const { el, mark } = work;
+  if (!actions.length) {
+    card.appendChild(el("p", undefined, "Nothing waits for anybody."));
+    return;
+  }
+  const list = el("ol", "dc-net-tasks");
+  actions.forEach((action, n) => {
+    const item = el("li", "dc-net-task");
+    mark(item, "waits", action.kind);
+    item.appendChild(el("span", "dc-net-rank", `${n + 1}.`));
+    const body = el("div");
+    const place = both.places.find((one) => one.id === placeId(action));
+    const head = el("p");
+    head.appendChild(el("strong", undefined, place?.name ?? action.site_id));
+    head.appendChild(el("span", undefined, ` · ${toDo(action)}`));
+    body.appendChild(head);
+    body.appendChild(
+      el(
+        "p",
+        "dc-work-small",
+        [
+          ...action.amounts.map((one) => money(one.amount_minor, one.currency)),
+          action.owners.length
+            ? `${action.owner_by === "task" ? "Owner" : "To act"}: ${action.owners.join(", ")}`
+            : "Nobody there has the role to act",
+        ].join(" · "),
+      ),
+    );
+    item.appendChild(body);
+    list.appendChild(item);
+  });
+  card.appendChild(list);
+}
 
 /** What a centre typed is shown apart from what was counted. */
 export function typedCard(kpis: Kpi[]): Card {

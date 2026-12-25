@@ -4,6 +4,7 @@
 
 - The new role `headoffice` compares all centres side by side, by week and by month, and sees what waits for whom. It sees no patient. Migration 0047.
 - The head office also has a CEO view and pages for patients, clinical quality, gaps, measures and benchmarks. Their definitions are a proposal, and a clinician has to approve them before real use.
+- The head office has a page for finance, one for stock and machines, and one for each centre. It finds how many sessions used a lot. No migration.
 - The manager of a centre types totals once a month, such as infections and complaints. Migration 0048.
 - The demonstration has made-up names, and can use the free tier of Gemini for made-up pictures and the Monday text. Nothing else can use it.
 
