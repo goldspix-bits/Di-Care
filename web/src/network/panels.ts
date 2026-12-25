@@ -11,6 +11,7 @@ export const STYLES = `
 .dc-net table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 .dc-net th, .dc-net td { padding: 8px 10px; border-bottom: 1px solid var(--dc-line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dc-net th { font-weight: 600; }
+.dc-net th[scope="col"] { white-space: normal; min-width: 84px; vertical-align: bottom; }
 .dc-net th[scope="row"] { text-align: left; white-space: normal; min-width: 180px; font-weight: 500; }
 .dc-net tr:first-child th:first-child { text-align: left; }
 .dc-net-low { font-weight: 700; }
