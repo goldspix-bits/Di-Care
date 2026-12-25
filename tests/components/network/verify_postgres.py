@@ -1,12 +1,17 @@
 """The view over all centres, against the figures that each centre froze itself."""
 
-from datetime import timedelta
-from uuid import UUID
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
 
 from app.identity.access import Access, FixedRoles
+from app.identity.proof import Evidence, issue_proof
+from app.identity.scope import scoped_transaction
 from app.network.service import read_network
+from app.people.contracts import AccessDecision, HeadOfficeRequest
+from app.people.service import decide_access, request_access
+from app.sessions.lifecycle import Refused
 from tools.demo.people import BY_LOGIN, CENTRES, ISSUER
 
 
@@ -105,4 +110,43 @@ def verify(admin: Engine, runtime: Engine) -> None:
         )
     assert isinstance(ended.scope.site_id, UUID)
     assert network.as_of - timedelta(days=1) < left.as_of
+
+    # Two administrators give the role at one centre. The view then has that centre only.
+    newcomer = f"hana-{uuid4().hex[:8]}"
+    first, second = (
+        next(b for b in access.held(str(BY_LOGIN[login].id)) if b.scope.site_id == site)
+        for login in ("admin", "admin2")
+    )
+    now = datetime.now(UTC)
+    wanted = request_access(
+        access, first.subject, first, uuid4(),
+        HeadOfficeRequest(
+            requested_at=now, account=newcomer, person_name="Made-up head office",
+            starts_at=now, expires_at=now + timedelta(days=30), reason="compares",
+        ),
+    ).result.id  # fmt: skip
+    for by in (first, second):
+        assert access.held(newcomer) == ()
+        with scoped_transaction(runtime, by.scope) as conn:
+            proof = issue_proof(
+                conn,
+                by.scope,
+                "access.decide",
+                f"access/{wanted}",
+                Evidence("mfa", now),
+            )
+        decision = AccessDecision(
+            decided_at=datetime.now(UTC), verdict="approve", reason="checked",
+            proof_id=proof.proof_id,
+        )  # fmt: skip
+        try:
+            decide_access(access, by.subject, by, uuid4(), wanted, decision)
+        except Refused as error:
+            assert (by, error.code) == (first, "not_independent")
+        else:
+            assert by == second
+    (given,) = access.held(newcomer)
+    assert given.role == "headoffice"
+    alone = read_network(access, newcomer, given)
+    assert [one.site_id for one in alone.centres] == [site]
     print("Verified one view over five centres, with sums, owners and no patient.")
