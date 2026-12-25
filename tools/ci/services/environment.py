@@ -1033,6 +1033,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         demo_checks = (ROOT / "tests/components/demo/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        view_checks = (ROOT / "tests/components/network/verify_postgres.py").read_text(
+            encoding="utf-8"
+        )
         demo_runner = f"""
 import os, secrets, sys
 sys.path.insert(0, "/srv/di-care")
@@ -1053,6 +1056,9 @@ checks = {{"__name__": "demo_check"}}
 exec(compile({demo_checks!r}, "demo_postgres.py", "exec"), checks)
 runtime = create_engine(url.set(username="demo_app", password=password), pool_size=8)
 checks["verify"](create_engine(url), runtime, "demo_app")
+view = {{"__name__": "network_check"}}
+exec(compile({view_checks!r}, "network_postgres.py", "exec"), view)
+view["verify"](create_engine(url), runtime)
 """
         compose("exec", "-T", "api", "python", "-", input_text=demo_runner)
         # An empty database, set up with the commands of the install guide.

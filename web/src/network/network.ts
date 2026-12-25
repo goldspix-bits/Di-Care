@@ -20,6 +20,7 @@ const STYLES = `
 .dc-net th, .dc-net td { padding: 8px 10px; border-bottom: 1px solid var(--dc-line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dc-net th { font-weight: 600; }
 .dc-net th[scope="row"] { text-align: left; white-space: normal; min-width: 180px; font-weight: 500; }
+.dc-net tr:first-child th:first-child { text-align: left; }
 .dc-net-low { font-weight: 700; }
 .dc-net-low::before { content: "▼ "; }
 .dc-net-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -38,6 +39,8 @@ const STYLES = `
 `;
 const PRIORITIES = { safety: "Safety", money: "Money", routine: "Routine" };
 const ALL = "All centres";
+// Enough to begin with. The comparison follows below.
+const FIRST = 6;
 
 /** For the head office: every centre side by side. It changes nothing. */
 export function mountNetwork(
@@ -51,6 +54,7 @@ export function mountNetwork(
   let measured = "scans";
   let span: Span = "weeks";
   let centre = "";
+  let whole = false;
   const work = createWork(root, { render, look, refusals: {}, me: "" });
   const { el, mark, button, part } = work;
   work.view.className += " dc-net";
@@ -137,7 +141,8 @@ export function mountNetwork(
     if (!shown.length)
       card.appendChild(el("p", undefined, "Nothing waits for anybody."));
     const list = el("ol", "dc-net-tasks");
-    shown.forEach((action, n) => {
+    const first = whole ? shown : shown.slice(0, FIRST);
+    first.forEach((action, n) => {
       const item = el("li", "dc-net-task");
       mark(item, "action", action.kind);
       item.appendChild(el("span", "dc-net-rank", `${n + 1}.`));
@@ -167,6 +172,18 @@ export function mountNetwork(
       list.appendChild(item);
     });
     card.appendChild(list);
+    if (shown.length > FIRST)
+      card.appendChild(
+        button(
+          whole ? `Show the first ${FIRST}` : `Show all ${shown.length}`,
+          "whole",
+          "true",
+          () => {
+            whole = !whole;
+            render();
+          },
+        ),
+      );
   }
 
   const low = (network: Network, measure: Measure, value: number | null) =>
@@ -228,13 +245,14 @@ export function mountNetwork(
       row.appendChild(label);
       for (const [, one] of columns) {
         const value = one ? measure.value(one) : null;
-        row.appendChild(
-          el(
-            "td",
-            low(network, measure, value) ? "dc-net-low" : undefined,
-            value === null ? "Unknown" : measure.show(value),
-          ),
+        const missed = low(network, measure, value);
+        const cell = el(
+          "td",
+          missed ? "dc-net-low" : undefined,
+          value === null ? "Unknown" : measure.show(value),
         );
+        if (missed) mark(cell, "low");
+        row.appendChild(cell);
       }
       table.appendChild(row);
     }
@@ -349,10 +367,16 @@ export function mountNetwork(
             period.complete ? "dc-net-bar" : "dc-net-bar dc-net-open",
           );
           bar.style.height = height;
+          mark(bar, "bar", period.complete ? "full" : "open");
           slot.appendChild(bar);
           if (n === newest) {
             const cap = el("span", "dc-net-cap", measure.show(value));
-            cap.style.bottom = `calc(${height} + 3px)`;
+            // Above the line of the target as well.
+            const over =
+              measure.code === "scans"
+                ? `max(${height}, ${network.scan_target}%)`
+                : height;
+            cap.style.bottom = `calc(${over} + 3px)`;
             slot.appendChild(cap);
           }
         }
@@ -390,7 +414,7 @@ export function mountNetwork(
     const network = found;
     part("top", [found, trouble], drawTop);
     if (!network) return;
-    part("actions", [network.actions, centre], (card) =>
+    part("actions", [network.actions, centre, whole], (card) =>
       drawActions(card, network),
     );
     part("compare", [network, chosen], (card) => drawCompare(card, network));

@@ -10,7 +10,7 @@ You need Docker with about 6 GB of memory, and the ports 8080 and 8765 of this c
 docker compose -f tools/demo/compose.yaml up --build --wait --wait-timeout 1200
 ```
 
-The first start makes three weeks of work and takes some minutes. Then open <http://127.0.0.1:8765>.
+The first start makes eight weeks of work and takes about five minutes. Then open <http://127.0.0.1:8765>.
 
 The data is made for the day of the first start. To start anew for today, remove it first:
 
@@ -34,6 +34,7 @@ The password is `demo-login-` and the login, such as `demo-login-nurse`. Each lo
 | medical | Decides on the reuse of dialyzers |
 | water | Releases a water loop |
 | auditor | Searches who did what |
+| headoffice | Compares all centres, without any patient |
 | admin, admin2 | Give access, and name centres |
 
 Some decisions ask for a second factor. This command shows the code of one person:
@@ -44,12 +45,13 @@ docker compose -f tools/demo/compose.yaml exec demo python -m tools.demo code ap
 
 ## A tour
 
-1. **What is wrong this week?** Sign in as `manager` at any centre and open Questions. Ask where scan coverage fell last week. Coral has scanned less each week. The Weekly report shows each session behind the figure. A machine drafted the text above it, and the manager approves or rejects it.
-2. **Missing stock.** As `manager`, ask for the largest stock difference of last week. It is at Dune, where tubing is missing at each count. Open Stock there: one correction waits for the `checker`.
-3. **A water loop on hold.** At Ember, the water was over its limit. As `nurse`, open Centre: no session can start. Record a good reading, then release the loop as `water`, with a second factor.
-4. **A shift.** As `nurse` at Banyan, open the Roster. Two sessions are over, two run, one patient did not come, and Follow-up shows who calls. Pick a session, start it and scan. `SYN-1-0001` and the numbers after it are labels.
-5. **Money.** As `billing` at Banyan, open Billing for invoices that differ or are late. A bill with its photo and a new rate wait for the `approver`.
-6. **Photos.** As `nurse` at Banyan, open Photos. A label that is hard to read waits for a person.
-7. **Devices, transfers, access.** A broken scanner waits for the `warehouse`, tubing is on its way to Dune, and `admin` finds a newcomer and a sixth centre that wait for approval.
+1. **All centres at once.** Sign in as `headoffice` at any centre and open All centres. The list says what waits, who has to act and how much money is in it. Coral scans less each week, Fern loses many patients, and Ember cannot start a session.
+2. **What is wrong this week?** Sign in as `manager` at any centre and open Questions. Ask where scan coverage fell last week. Coral has scanned less each week. The Weekly report shows each session behind the figure. A machine drafted the text above it, and the manager approves or rejects it.
+3. **Missing stock.** As `manager`, ask for the largest stock difference of last week. It is at Dune, where tubing is missing at each count. Open Stock there: one correction waits for the `checker`.
+4. **A water loop on hold.** At Ember, the water was over its limit. As `nurse`, open Centre: no session can start. Record a good reading, then release the loop as `water`, with a second factor.
+5. **A shift.** As `nurse` at Banyan, open the Roster. Two sessions are over, two run, one patient did not come, and Follow-up shows who calls. Pick a session, start it and scan. `SYN-1-0001` and the numbers after it are labels.
+6. **Money.** As `billing` at Banyan, open Billing for invoices that differ or are late. A bill with its photo and a new rate wait for the `approver`.
+7. **Photos.** As `nurse` at Banyan, open Photos. A label that is hard to read waits for a person.
+8. **Devices, transfers, access.** A broken scanner waits for the `warehouse`, tubing is on its way to Dune, and `admin` finds a newcomer and a sixth centre that wait for approval.
 
 The reading of photos, the drafted text and the questions come from a stand-in that only knows made-up pictures and four questions. No AI service and no WhatsApp account is connected.

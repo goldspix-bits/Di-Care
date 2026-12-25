@@ -69,6 +69,8 @@ class Centre:
     unrecorded: int = 1
     missed: int = 4
     reuse: bool = True
+    # It scans less each week.
+    declines: bool = False
     # What the main meter counts on a day, in kWh.
     power: int = 110
 
@@ -85,7 +87,7 @@ CENTRES = (
     Centre("DEMO-1", "Banyan (made up)", "#103d39", "Runs well"),
     Centre(
         "DEMO-2", "Coral (made up)", "#7a2e1f", "Scans less from week to week",
-        typed=18, unrecorded=6,
+        typed=5, unrecorded=4, declines=True,
     ),
     Centre(
         "DEMO-3", "Dune (made up)", "#5a4310", "Tubing is missing at each count",

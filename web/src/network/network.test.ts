@@ -149,7 +149,7 @@ test("centres stand side by side, and nothing recorded is not zero", async () =>
   const page = await setup(async () => network());
   assert.deepEqual(page.row("delivered").slice(1), ["40", "20", "20"]);
   assert.deepEqual(page.row("scans").slice(1), ["75%", "100%", "50%"]);
-  assert.equal(page.all(".dc-net-low").length, 2);
+  assert.equal(page.all("[data-low]").length, 2);
   assert.deepEqual(page.row("station_use").slice(1), ["4", "2", "2"]);
   await page.choose("period", "weeks/2026-12-07");
   assert.deepEqual(page.row("scans").slice(1), ["97.5%", "100%", "95%"]);
@@ -168,10 +168,10 @@ test("each centre has a chart on the same scale", async () => {
     /Birch: .* 95%; .* 50%; .*so far unknown$/,
   );
   await page.choose("measure", "delivered");
-  const heights = page.all(".dc-net-bar").map((bar) => bar.style.height);
+  const heights = page.all("[data-bar]").map((bar) => bar.style.height);
   assert.deepEqual(heights, ["100%", "100%", "100%", "100%"]);
   await page.choose("span", "months");
-  assert.equal(page.all(".dc-net-open").length, 2);
+  assert.equal(page.all('[data-bar="open"]').length, 2);
 });
 
 test("every kind of action has a sentence", () => {

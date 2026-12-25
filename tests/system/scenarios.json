@@ -51,6 +51,18 @@
         "where": "tools/ci/browser-audit.mjs"
       },
       {
+        "needs": "The head office compares its centres and can open nothing else",
+        "suite": "browser",
+        "shows": "Compared two places as the head office, which can open nothing else.",
+        "where": "tools/ci/browser-network.mjs"
+      },
+      {
+        "needs": "Its sums agree with the weekly report of each centre and name no patient",
+        "suite": "integration",
+        "shows": "Verified one view over five centres, with sums, owners and no patient.",
+        "where": "tests/components/network/verify_postgres.py"
+      },
+      {
         "needs": "Access needs two people and a second factor, and its end counts at once",
         "suite": "integration",
         "shows": "Verified access by two people, its end at once, races and isolation.",

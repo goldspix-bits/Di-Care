@@ -394,7 +394,7 @@ def _treat(work: Work, week: int, view: Any, n: int, finish: bool = True) -> Non
         serial, used = work.using.get(view.patient_ref, ("", MAX_USES))
         if used >= (MAX_USES if work.centre.reuse else 1):
             serial, used = _label(work, week), 0
-        worse = week if work.centre.typed > 10 else 1
+        worse = week if work.centre.declines else 1
         typed = chance(work, work.centre.typed * worse)
         done = record_use(
             *nurse, uuid4(), view.session_id, version,
