@@ -229,6 +229,27 @@
       ]
     },
     {
+      "id": "2ad10965-3976-5012-9f8d-732089af8518",
+      "username": "headoffice",
+      "firstName": "Headoffice",
+      "lastName": "Demo",
+      "email": "headoffice@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-login-headoffice",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "secretData": "{\"value\": \"synthetic-otp-headoffice\"}",
+          "credentialData": "{\"subType\": \"totp\", \"digits\": 6, \"period\": 30, \"algorithm\": \"HmacSHA1\", \"counter\": 0}"
+        }
+      ]
+    },
+    {
       "id": "dcf0a02b-ecfe-5cf7-8575-cf4c285b0d4d",
       "username": "admin",
       "firstName": "Admin",

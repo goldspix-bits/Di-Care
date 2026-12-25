@@ -1020,6 +1020,9 @@ else:
 command.upgrade(cfg, "0046")
 command.downgrade(cfg, "0045")
 command.upgrade(cfg, "0046")
+command.upgrade(cfg, "0047")
+command.downgrade(cfg, "0046")
+command.upgrade(cfg, "0047")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

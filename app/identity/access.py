@@ -163,6 +163,8 @@ _ROLES = {
     ),
     # Looks up who read or did what. Sees no record of care, stock or money.
     "auditor": frozenset({"audit.search", "context.select", "site.read"}),
+    # Compares all centres. Sees sums and who has to act, but no patient or session.
+    "headoffice": frozenset({"context.select", "network.read", "site.read"}),
     # Receives goods and labels them. Chairside staff only scan these labels.
     "warehouse": frozenset(
         {

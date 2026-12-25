@@ -121,6 +121,7 @@ export type ShellViews = {
   mountScheme?: WorkView;
   mountRehearsal?: WorkView;
   mountAudit?: WorkView;
+  mountNetwork?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
   mountPlaces?: WorkView;
@@ -822,6 +823,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("stock.opening.read"))
       workTab("Opening stock", views?.mountOpening);
     if (can("audit.search")) workTab("Audit", views?.mountAudit);
+    if (can("network.read")) workTab("All centres", views?.mountNetwork);
     if (can("access.read")) workTab("People", views?.mountPeople);
     if (can("place.read")) workTab("Setup", views?.mountPlaces);
     if (mountBilling && can("finance.review.read"))

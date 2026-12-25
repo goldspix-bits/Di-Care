@@ -18,6 +18,7 @@ Role = Literal[
     "billing",
     "release",
     "auditor",
+    "headoffice",
     "warehouse",
     "checker",
     "approver",

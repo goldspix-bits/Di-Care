@@ -49,6 +49,7 @@ PEOPLE = (
     Person("medical", "medical", "Decides on the reuse of dialyzers"),
     Person("water", "release", "Releases a water loop"),
     Person("auditor", "auditor", "Searches who did what"),
+    Person("headoffice", "headoffice", "Compares all centres"),
     Person("admin", "admin", "Gives access, and names centres"),
     Person("admin2", "admin", "The second administrator"),
 )
@@ -68,6 +69,8 @@ class Centre:
     unrecorded: int = 1
     missed: int = 4
     reuse: bool = True
+    # What the main meter counts on a day, in kWh.
+    power: int = 110
 
     @property
     def id(self) -> UUID:
@@ -91,6 +94,6 @@ CENTRES = (
     Centre("DEMO-4", "Ember (made up)", "#5b2a86", "One water loop is on hold"),
     Centre(
         "DEMO-5", "Fern (made up)", "#1f4e79", "Many patients do not come",
-        missed=16, reuse=False,
+        missed=16, reuse=False, power=128,
     ),
 )  # fmt: skip

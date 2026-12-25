@@ -45,6 +45,7 @@ export const ROLES: [Role, string][] = [
   ["billing", "Billing: invoices and expenses"],
   ["approver", "Expense approver: decides on expenses"],
   ["auditor", "Auditor: looks up who read or did what"],
+  ["headoffice", "Head office: compares all centres, without patients"],
   ["admin", "Administrator: gives and ends access"],
 ];
 const STATES: Record<Grant["state"], string> = {

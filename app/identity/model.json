@@ -42,6 +42,9 @@
         },
         "medical": {
           "this": {}
+        },
+        "headoffice": {
+          "this": {}
         }
       },
       "metadata": {
@@ -124,6 +127,13 @@
             ]
           },
           "medical": {
+            "directly_related_user_types": [
+              {
+                "type": "user"
+              }
+            ]
+          },
+          "headoffice": {
             "directly_related_user_types": [
               {
                 "type": "user"
