@@ -2,7 +2,7 @@
 
 An installation can tell the project that it exists, which version it runs, and whether it scans dialyzers. This helps the project to see which versions need support. An administrator decides, on the Setup screen.
 
-**This version has no address, so it sends nothing.**
+**This version has no address, so it sends nothing.** [What the project would keep](../collector/README.md)
 
 ## What is sent
 
