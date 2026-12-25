@@ -6,11 +6,17 @@ from uuid import UUID
 from sqlalchemy import Engine
 
 PLACES = (UUID(int=41), UUID(int=42))
+# The names of the places and people, which an installation always gives.
+GRANTS = """
+    GRANT SELECT ON place_setting, asset_name TO {role};
+    GRANT EXECUTE ON FUNCTION public.colleagues() TO {role};
+"""
 
 
 class NetworkDrill:
-    def __init__(self, admin: Engine, shift: Any) -> None:
-        self.admin, self.at = admin, (shift["A"], shift["SITE"])
+    def __init__(self, admin: Engine, role: str, shift: Any) -> None:
+        self.admin, self.role = admin, role
+        self.at = (shift["A"], shift["SITE"])
         self.people = (
             (shift["BLAIR"], "headoffice", PLACES[0], UUID(int=2_986)),
             (shift["BLAIR"], "headoffice", PLACES[1], UUID(int=2_987)),
@@ -33,6 +39,7 @@ class NetworkDrill:
         operator, site = self.at
         with self.admin.begin() as conn:
             run = conn.exec_driver_sql
+            run(GRANTS.format(role=self.role))
             for entity in PLACES:
                 run(
                     "INSERT INTO billing_entity VALUES (%s,%s,%s)",
