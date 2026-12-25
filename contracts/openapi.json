@@ -1783,6 +1783,301 @@
         "title": "CancelRequest",
         "type": "object"
       },
+      "CareCentre": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "stations": {
+            "title": "Stations",
+            "type": "integer"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/CareTrend"
+          },
+          "typed": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MonthRecord"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Typed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_id",
+          "entity_id",
+          "name",
+          "stations",
+          "trend",
+          "typed"
+        ],
+        "title": "CareCentre",
+        "type": "object"
+      },
+      "CareFigures": {
+        "additionalProperties": false,
+        "description": "Care, people and safety of one centre, or of all, in one period.",
+        "properties": {
+          "booked": {
+            "title": "Booked",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "care_days": {
+            "title": "Care Days",
+            "type": "integer"
+          },
+          "causes": {
+            "items": {
+              "$ref": "#/components/schemas/CauseCount"
+            },
+            "title": "Causes",
+            "type": "array"
+          },
+          "centres": {
+            "title": "Centres",
+            "type": "integer"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "closed_in_time": {
+            "title": "Closed In Time",
+            "type": "integer"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "integer"
+          },
+          "fault_hours": {
+            "title": "Fault Hours",
+            "type": "string"
+          },
+          "followed": {
+            "title": "Followed",
+            "type": "integer"
+          },
+          "four_hours": {
+            "title": "Four Hours",
+            "type": "integer"
+          },
+          "hold_hours": {
+            "title": "Hold Hours",
+            "type": "string"
+          },
+          "holds": {
+            "title": "Holds",
+            "type": "integer"
+          },
+          "holds_released": {
+            "title": "Holds Released",
+            "type": "integer"
+          },
+          "lost": {
+            "title": "Lost",
+            "type": "integer"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "missed": {
+            "title": "Missed",
+            "type": "integer"
+          },
+          "patient_weeks": {
+            "title": "Patient Weeks",
+            "type": "integer"
+          },
+          "patient_weeks_three": {
+            "title": "Patient Weeks Three",
+            "type": "integer"
+          },
+          "patients": {
+            "title": "Patients",
+            "type": "integer"
+          },
+          "patients_missed": {
+            "title": "Patients Missed",
+            "type": "integer"
+          },
+          "rebooked": {
+            "title": "Rebooked",
+            "type": "integer"
+          },
+          "repair_hours": {
+            "title": "Repair Hours",
+            "type": "string"
+          },
+          "repairs": {
+            "title": "Repairs",
+            "type": "integer"
+          },
+          "reuse_tests": {
+            "title": "Reuse Tests",
+            "type": "integer"
+          },
+          "reuse_tests_failed": {
+            "title": "Reuse Tests Failed",
+            "type": "integer"
+          },
+          "reuses": {
+            "title": "Reuses",
+            "type": "integer"
+          },
+          "shifts": {
+            "title": "Shifts",
+            "type": "integer"
+          },
+          "shifts_counted": {
+            "title": "Shifts Counted",
+            "type": "integer"
+          },
+          "shifts_short": {
+            "title": "Shifts Short",
+            "type": "integer"
+          },
+          "shortened": {
+            "title": "Shortened",
+            "type": "integer"
+          },
+          "staff_needed": {
+            "title": "Staff Needed",
+            "type": "integer"
+          },
+          "staff_present": {
+            "title": "Staff Present",
+            "type": "integer"
+          },
+          "station_hours": {
+            "title": "Station Hours",
+            "type": "string"
+          },
+          "timed": {
+            "title": "Timed",
+            "type": "integer"
+          },
+          "uses": {
+            "title": "Uses",
+            "type": "integer"
+          },
+          "uses_over_five": {
+            "title": "Uses Over Five",
+            "type": "integer"
+          },
+          "water_days": {
+            "title": "Water Days",
+            "type": "integer"
+          },
+          "water_over": {
+            "title": "Water Over",
+            "type": "integer"
+          },
+          "water_readings": {
+            "title": "Water Readings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "centres",
+          "booked",
+          "delivered",
+          "shortened",
+          "missed",
+          "cancelled",
+          "timed",
+          "four_hours",
+          "minutes",
+          "causes",
+          "patients",
+          "patients_missed",
+          "patient_weeks",
+          "patient_weeks_three",
+          "lost",
+          "followed",
+          "closed",
+          "closed_in_time",
+          "rebooked",
+          "shifts",
+          "shifts_counted",
+          "shifts_short",
+          "staff_present",
+          "staff_needed",
+          "care_days",
+          "water_days",
+          "water_readings",
+          "water_over",
+          "holds",
+          "holds_released",
+          "hold_hours",
+          "station_hours",
+          "fault_hours",
+          "repairs",
+          "repair_hours",
+          "uses",
+          "reuses",
+          "uses_over_five",
+          "reuse_tests",
+          "reuse_tests_failed"
+        ],
+        "title": "CareFigures",
+        "type": "object"
+      },
+      "CareTrend": {
+        "additionalProperties": false,
+        "properties": {
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/CareFigures"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/CareFigures"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weeks",
+          "months"
+        ],
+        "title": "CareTrend",
+        "type": "object"
+      },
       "CasePage": {
         "additionalProperties": false,
         "description": "`open_cases` counts every open case in the scope, not only this page.",
@@ -1816,6 +2111,51 @@
           "next_cursor"
         ],
         "title": "CasePage",
+        "type": "object"
+      },
+      "CauseCount": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "travel",
+              "unwell",
+              "hospital",
+              "cost",
+              "family_or_work",
+              "low_pressure",
+              "access",
+              "clotted",
+              "machine",
+              "water",
+              "staff",
+              "asked",
+              "did_not_come",
+              "other"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "missed",
+              "shortened",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "cause",
+          "count"
+        ],
+        "title": "CauseCount",
         "type": "object"
       },
       "Centre": {
@@ -7061,6 +7401,352 @@
         "title": "Money",
         "type": "object"
       },
+      "MonthList": {
+        "additionalProperties": false,
+        "description": "The full months that can be typed, the newest first, and what is there.",
+        "properties": {
+          "definitions": {
+            "enum": [
+              "awaiting_approval",
+              "approved"
+            ],
+            "title": "Definitions",
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/MonthRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          }
+        },
+        "required": [
+          "definitions",
+          "months",
+          "records"
+        ],
+        "title": "MonthList",
+        "type": "object"
+      },
+      "MonthRecord": {
+        "additionalProperties": false,
+        "description": "The latest revision. Earlier ones are kept in the database.",
+        "properties": {
+          "month": {
+            "format": "date",
+            "title": "Month",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "format": "uuid",
+            "title": "Recorded By",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/MonthTotals"
+          }
+        },
+        "required": [
+          "month",
+          "revision",
+          "totals",
+          "recorded_at",
+          "recorded_by"
+        ],
+        "title": "MonthRecord",
+        "type": "object"
+      },
+      "MonthRequest": {
+        "additionalProperties": false,
+        "description": "`previous_revision` is the revision that the person saw, or 0.",
+        "properties": {
+          "previous_revision": {
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 0.0,
+            "title": "Previous Revision",
+            "type": "integer"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/MonthTotals"
+          }
+        },
+        "required": [
+          "recorded_at",
+          "previous_revision",
+          "totals"
+        ],
+        "title": "MonthRequest",
+        "type": "object"
+      },
+      "MonthResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/CommandReceipt"
+          },
+          "record": {
+            "$ref": "#/components/schemas/MonthRecord"
+          }
+        },
+        "required": [
+          "receipt",
+          "record"
+        ],
+        "title": "MonthResult",
+        "type": "object"
+      },
+      "MonthTotals": {
+        "additionalProperties": false,
+        "description": "Null means that nobody counted. It is never taken as zero.",
+        "properties": {
+          "adequacy_met": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adequacy Met"
+          },
+          "adequacy_tested": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adequacy Tested"
+          },
+          "admissions": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admissions"
+          },
+          "catheter_days": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catheter Days"
+          },
+          "catheter_patients": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catheter Patients"
+          },
+          "complaints": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complaints"
+          },
+          "complaints_closed": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complaints Closed"
+          },
+          "complications": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complications"
+          },
+          "deaths": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deaths"
+          },
+          "haemoglobin_met": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haemoglobin Met"
+          },
+          "haemoglobin_tested": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haemoglobin Tested"
+          },
+          "infections": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Infections"
+          },
+          "lab_water_passed": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lab Water Passed"
+          },
+          "lab_water_tests": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lab Water Tests"
+          },
+          "patients": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patients"
+          },
+          "staff": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff"
+          },
+          "staff_trained": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff Trained"
+          }
+        },
+        "title": "MonthTotals",
+        "type": "object"
+      },
       "Moved": {
         "additionalProperties": false,
         "description": "One agreed change to a later booking. `reason` is what the care team wrote.",
@@ -7330,6 +8016,59 @@
           "actions"
         ],
         "title": "Network",
+        "type": "object"
+      },
+      "NetworkCare": {
+        "additionalProperties": false,
+        "description": "The same centres and periods as in `Network`. `typed` follows `months`.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "centres": {
+            "items": {
+              "$ref": "#/components/schemas/CareCentre"
+            },
+            "title": "Centres",
+            "type": "array"
+          },
+          "definitions": {
+            "enum": [
+              "awaiting_approval",
+              "approved"
+            ],
+            "title": "Definitions",
+            "type": "string"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/CareTrend"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "definitions",
+          "weeks",
+          "months",
+          "total",
+          "centres"
+        ],
+        "title": "NetworkCare",
         "type": "object"
       },
       "NewSite": {
@@ -20785,6 +21524,140 @@
         ]
       }
     },
+    "/api/v1/monthly-totals": {
+      "get": {
+        "operationId": "readMonthlyTotals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Listed",
+        "tags": [
+          "monthly"
+        ]
+      }
+    },
+    "/api/v1/monthly-totals/{month}": {
+      "post": {
+        "operationId": "recordMonthlyTotals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonthRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Record",
+        "tags": [
+          "monthly"
+        ]
+      }
+    },
     "/api/v1/names": {
       "get": {
         "operationId": "readNames",
@@ -20870,6 +21743,51 @@
           }
         },
         "summary": "Network",
+        "tags": [
+          "network"
+        ]
+      }
+    },
+    "/api/v1/network/care": {
+      "get": {
+        "operationId": "readNetworkCare",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkCare"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Care",
         "tags": [
           "network"
         ]
@@ -26568,6 +27486,7 @@
     "hardware": "1.0.0",
     "loops": "1.0.0",
     "metrics": "1.0.0",
+    "monthly": "1.0.0",
     "names": "1.0.0",
     "network": "1.0.0",
     "opening": "1.0.0",

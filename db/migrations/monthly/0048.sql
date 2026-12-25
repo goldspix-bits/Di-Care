@@ -1,0 +1,46 @@
+-- Totals that a centre types once a month. They hold counts, and no text at all, so
+-- that nobody can write a name into them. A correction is a new revision.
+CREATE TABLE public.month_total (
+    operator_id uuid NOT NULL,
+    site_id uuid NOT NULL,
+    entity_id uuid,
+    entity_key text GENERATED ALWAYS AS (coalesce(entity_id::text, 'site')) STORED,
+    id uuid NOT NULL,
+    month date NOT NULL CHECK (extract(day FROM month) = 1),
+    revision integer NOT NULL CHECK (revision > 0),
+    patients integer CHECK (patients BETWEEN 0 AND 1000000),
+    catheter_patients integer CHECK (catheter_patients BETWEEN 0 AND 1000000),
+    adequacy_tested integer CHECK (adequacy_tested BETWEEN 0 AND 1000000),
+    adequacy_met integer CHECK (adequacy_met BETWEEN 0 AND 1000000),
+    haemoglobin_tested integer CHECK (haemoglobin_tested BETWEEN 0 AND 1000000),
+    haemoglobin_met integer CHECK (haemoglobin_met BETWEEN 0 AND 1000000),
+    catheter_days integer CHECK (catheter_days BETWEEN 0 AND 1000000),
+    infections integer CHECK (infections BETWEEN 0 AND 1000000),
+    complications integer CHECK (complications BETWEEN 0 AND 1000000),
+    admissions integer CHECK (admissions BETWEEN 0 AND 1000000),
+    deaths integer CHECK (deaths BETWEEN 0 AND 1000000),
+    lab_water_tests integer CHECK (lab_water_tests BETWEEN 0 AND 1000000),
+    lab_water_passed integer CHECK (lab_water_passed BETWEEN 0 AND 1000000),
+    staff integer CHECK (staff BETWEEN 0 AND 1000000),
+    staff_trained integer CHECK (staff_trained BETWEEN 0 AND 1000000),
+    complaints integer CHECK (complaints BETWEEN 0 AND 1000000),
+    complaints_closed integer CHECK (complaints_closed BETWEEN 0 AND 1000000),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor_id uuid NOT NULL,
+    PRIMARY KEY (operator_id, site_id, entity_key, id),
+    UNIQUE (operator_id, site_id, entity_key, month, revision),
+    CHECK ((adequacy_tested IS NULL) = (adequacy_met IS NULL) AND (adequacy_met IS NULL OR adequacy_met <= adequacy_tested)),
+    CHECK ((haemoglobin_tested IS NULL) = (haemoglobin_met IS NULL) AND (haemoglobin_met IS NULL OR haemoglobin_met <= haemoglobin_tested)),
+    CHECK ((lab_water_tests IS NULL) = (lab_water_passed IS NULL) AND (lab_water_passed IS NULL OR lab_water_passed <= lab_water_tests)),
+    CHECK ((staff IS NULL) = (staff_trained IS NULL) AND (staff_trained IS NULL OR staff_trained <= staff)),
+    CHECK ((complaints IS NULL) = (complaints_closed IS NULL) AND (complaints_closed IS NULL OR complaints_closed <= complaints)),
+    CHECK (catheter_patients IS NULL
+           OR (patients IS NOT NULL AND catheter_patients <= patients)),
+    CHECK ((catheter_days IS NULL) = (infections IS NULL)),
+    FOREIGN KEY (operator_id, id) REFERENCES public.observation,
+    FOREIGN KEY (operator_id, actor_id) REFERENCES public.principal,
+    FOREIGN KEY (operator_id, site_id) REFERENCES public.site,
+    FOREIGN KEY (operator_id, site_id, entity_id) REFERENCES public.site_entity
+);
+CREATE TRIGGER month_total_kept BEFORE UPDATE OR DELETE OR TRUNCATE ON public.month_total
+    FOR EACH STATEMENT EXECUTE FUNCTION public.reject_event_mutation();

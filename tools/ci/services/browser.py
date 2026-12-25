@@ -411,6 +411,8 @@ def main() -> None:
                     "deliveries.png",
                     "audit.png",
                     "network.png",
+                    "monthly.png",
+                    "ceo.png",
                     "dialyzers.png",
                     "people.png",
                     "setup.png",

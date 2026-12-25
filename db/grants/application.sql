@@ -43,6 +43,7 @@ GRANT SELECT ON expense_decision, export_line TO {role};
 GRANT EXECUTE ON FUNCTION
     public.decide_expense(uuid, uuid, text, uuid, text),
     public.decide_rate(uuid, uuid, text, uuid, text) TO {role};
+GRANT SELECT, INSERT ON month_total TO {role};
 GRANT SELECT, INSERT ON incident, incident_booking, follow_up TO {role};
 GRANT EXECUTE ON FUNCTION public.holds_relation(text) TO {role};
 GRANT SELECT, INSERT ON walk_in, booking_match, match_decision, downtime_entry,

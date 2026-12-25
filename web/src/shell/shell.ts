@@ -122,6 +122,13 @@ export type ShellViews = {
   mountRehearsal?: WorkView;
   mountAudit?: WorkView;
   mountNetwork?: WorkView;
+  mountExecutive?: WorkView;
+  mountJourney?: WorkView;
+  mountClinical?: WorkView;
+  mountGaps?: WorkView;
+  mountLibrary?: WorkView;
+  mountBenchmarks?: WorkView;
+  mountMonthly?: WorkView;
   mountPeople?: WorkView;
   mountReuse?: WorkView;
   mountPlaces?: WorkView;
@@ -823,7 +830,15 @@ async function workspace(context: Context): Promise<void> {
     if (can("stock.opening.read"))
       workTab("Opening stock", views?.mountOpening);
     if (can("audit.search")) workTab("Audit", views?.mountAudit);
-    if (can("network.read")) workTab("All centres", views?.mountNetwork);
+    if (can("network.read")) {
+      workTab("CEO view", views?.mountExecutive);
+      workTab("All centres", views?.mountNetwork);
+      workTab("Patients and journey", views?.mountJourney);
+      workTab("Clinical and workforce", views?.mountClinical);
+      workTab("Strategy and gaps", views?.mountGaps);
+      workTab("KPI library", views?.mountLibrary);
+      workTab("Benchmarks", views?.mountBenchmarks);
+    }
     if (can("access.read")) workTab("People", views?.mountPeople);
     if (can("place.read")) workTab("Setup", views?.mountPlaces);
     if (mountBilling && can("finance.review.read"))
@@ -843,6 +858,7 @@ async function workspace(context: Context): Promise<void> {
     if (can("device.revoke")) workTab("Tablets", views?.mountTablets);
     if (can("digest.read"))
       openLinked = workTab("Weekly report", views?.mountDigests);
+    if (can("monthly.read")) workTab("Monthly totals", views?.mountMonthly);
     if (can("assist.camera.read")) workTab("Camera trial", views?.mountCameras);
     if (can("assist.ask")) workTab("Questions", views?.mountQuestions);
     if (linkedReport(location.hash)) openLinked?.();

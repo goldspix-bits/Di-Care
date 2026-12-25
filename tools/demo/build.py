@@ -29,9 +29,9 @@ from app.assist.camera.service import take_image
 from app.assist.gateway import StandIn, dot, hide
 from app.assist.photos.service import read_photo
 from app.centre.handover.contracts import CheckRequest, StaffCount, TaskRequest
-from app.centre.handover.service import record_check
-from app.centre.outages.contracts import FaultRequest
-from app.centre.outages.service import open_fault
+from app.centre.handover.service import read_shift, record_check
+from app.centre.outages.contracts import FaultRequest, ReturnRequest
+from app.centre.outages.service import open_fault, return_asset
 from app.centre.readings.contracts import ReadingRequest
 from app.centre.readings.service import record_reading
 from app.finance.comparison.contracts import (
@@ -56,6 +56,8 @@ from app.hardware.service import change as change_hardware
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
+from app.monthly.contracts import MonthRequest, MonthTotals
+from app.monthly.service import read_months, record_month
 from app.people.contracts import AccessRequest
 from app.people.service import request_access
 from app.places.contracts import NewSite, PlaceRequest
@@ -118,6 +120,15 @@ TERMS = tuple(
     for payer in PAYERS
     for ownership in OWNERSHIPS
 )  # fmt: skip
+# How often each reason is given, out of 100.
+STAYED_AWAY = {
+    "no_transport": 34, "unwell_at_home": 22, "did_not_come": 20, "family_event": 14,
+    "in_hospital": 10,
+}  # fmt: skip
+ENDED_EARLY = {
+    "low_blood_pressure": 40, "patient_asked": 30, "access_problem": 16,
+    "machine_alarm": 14,
+}  # fmt: skip
 ITEMS = {"DIALYZER": 45_000, "TUBING": 18_000, "SALINE": 4_000}
 # Not moved. These say how things are now, or who may work.
 STILL = {
@@ -177,6 +188,10 @@ def now() -> datetime:
 
 def chance(work: Work, percent: float) -> bool:
     return work.random.random() * 100 < percent
+
+
+def _one_of(work: Work, reasons: dict[str, int]) -> str:
+    return work.random.choices(list(reasons), list(reasons.values()))[0]
 
 
 def _places(admin: Engine) -> None:
@@ -379,7 +394,9 @@ def _roster(work: Work, day: date) -> None:
     )
 
 
-def _treat(work: Work, week: int, view: Any, n: int, finish: bool = True) -> None:
+def _treat(
+    work: Work, week: int, view: Any, n: int, finish: bool = True, early: int = 0
+) -> None:
     """Start, scan, end and clean, as on the ward."""
     nurse = work["nurse"]
     station = made(f"station/{work.centre.code}/{n % STATIONS}")
@@ -417,10 +434,15 @@ def _treat(work: Work, week: int, view: Any, n: int, finish: bool = True) -> Non
         work.using[view.patient_ref] = serial, used + 1
     if not finish:
         return
+    reason = _one_of(work, ENDED_EARLY) if chance(work, early) else None
     finish_session(
         *nurse, uuid4(), view.session_id, version,
-        FinishRequest(occurred_at=now(), outcome="completed"), LedgerStock(),
+        FinishRequest(occurred_at=now(), reason=reason,
+                      outcome="shortened" if reason else "completed"),
+        LedgerStock(),
     )  # fmt: skip
+    if reason:
+        _call(work, view, True, reason)
     if serial and work.centre.reuse and work.using[view.patient_ref][1] < MAX_USES:
         record_test(
             *nurse, uuid4(), serial,
@@ -430,20 +452,20 @@ def _treat(work: Work, week: int, view: Any, n: int, finish: bool = True) -> Non
         )  # fmt: skip
 
 
-def _miss(work: Work, view: Any) -> None:
+def _miss(work: Work, view: Any, reason: str = "did_not_come") -> None:
     record_undelivered(
         *work["nurse"], uuid4(), view.booking_id, 1,
-        UndeliveredRequest(occurred_at=now(), outcome="missed", reason="did_not_come"),
+        UndeliveredRequest(occurred_at=now(), outcome="missed", reason=reason),
         LedgerStock(),
     )  # fmt: skip
 
 
-def _call(work: Work, view: Any, done: bool) -> None:
+def _call(work: Work, view: Any, done: bool, reason: str = "did_not_come") -> None:
     nurse = work["nurse"]
     opened = open_incident(
         *nurse, uuid4(),
         IncidentRequest(
-            opened_at=now(), reason="did_not_come",
+            opened_at=now(), reason=reason,
             sessions=(
                 AffectedSession(
                     session_id=view.session_id, owner_id=nurse[2].scope.principal_id,
@@ -475,6 +497,49 @@ def _read(work: Work, tds: str, power: int) -> None:
         )  # fmt: skip
 
 
+def _staff(work: Work, day: date, shift: str) -> None:
+    """Who came, counted before the shift. Each gap gets an owner."""
+    needed = 4
+    present = needed - (
+        work.random.randint(1, 2) if chance(work, work.centre.short_staffed) else 0
+    )
+    seen = read_shift(*work["nurse"], day, shift, work.id("kit"))
+    gaps = {gap for gap in seen.gaps if not gap.startswith("staff")}
+    if present < needed:
+        gaps.add("staff_short")
+    record_check(
+        *work["nurse"], uuid4(), day, shift,
+        CheckRequest(
+            checked_at=now(), previous_revision=seen.revision, recipe_id=work.id("kit"),
+            staff=StaffCount(present=present, needed=needed),
+            tasks=tuple(
+                TaskRequest(kind="gap", reason=gap,
+                            owner_id=work.bindings["manager"].scope.principal_id,
+                            due_at=now() + timedelta(hours=2))
+                for gap in sorted(gaps)
+            ),
+        ),
+    )  # fmt: skip
+
+
+def _break(work: Work) -> None:
+    """A station breaks and comes back. `_stretch` gives the repair its hours."""
+    technician = work["technician"]
+    station = made(f"station/{work.centre.code}/{work.random.randrange(STATIONS)}")
+    opened = open_fault(
+        *technician, uuid4(), station,
+        FaultRequest(
+            observed_at=now(), station_id=station,
+            reason=work.random.choice(("blood_pump_stops", "alarm_stays_on")),
+            owner_id=technician[2].scope.principal_id,
+            due_at=now() + timedelta(hours=6),
+        ),
+    )  # fmt: skip
+    return_asset(
+        *technician, uuid4(), opened.result.fault_id, ReturnRequest(returned_at=now())
+    )
+
+
 def _count(work: Work, week: int) -> None:
     """Saturday's count. At one centre some tubing is always missing."""
     access, _, binding = work["nurse"]
@@ -491,7 +556,7 @@ def _count(work: Work, week: int) -> None:
         lot = _lot(work, week, name)
         there = Decimal(held[lot])
         if name == "TUBING" and work.centre.code == "DEMO-3":
-            there -= 7 + 2 * week
+            there = max(there - 7 - 2 * week, Decimal(0))
         lines.append(
             dict(item_id=work.id(f"item/{name}"), lot_id=lot, observed=f"{there:f}",
                  unit_cost=dict(minor=cost, currency="INR"))
@@ -508,13 +573,18 @@ def _past_day(work: Work, week: int, day: date) -> None:
     # Nobody starts before the water was read.
     _read(work, str(work.random.randint(18, 34)), _counter(work, day))
     _roster(work, day)
+    for shift in SHIFTS:
+        _staff(work, day, shift)
+    if chance(work, work.centre.breaks):
+        _break(work)
     for n, view in enumerate(read_roster(*work["nurse"], day).sessions):
         if chance(work, work.centre.missed):
-            _miss(work, view)
+            reason = _one_of(work, STAYED_AWAY)
+            _miss(work, view, reason)
             # At a centre that loses many patients, not everybody is called.
-            _call(work, view, work.centre.missed < 10 or chance(work, 80))
+            _call(work, view, work.centre.missed < 10 or chance(work, 80), reason)
         else:
-            _treat(work, week, view, n)
+            _treat(work, week, view, n, early=work.centre.shortened)
     if day.weekday() == 5:
         _count(work, week)
 
@@ -530,7 +600,7 @@ def _invoices(work: Work, days: list[date]) -> None:
                     FROM care_session s
                     JOIN import_row r ON r.batch_id = s.batch_id AND r.line = s.line
                     JOIN service_disposition d ON d.session_id = s.id
-                    WHERE s.state = 'completed'
+                    WHERE s.state IN ('completed', 'shortened')
                     ORDER BY 2, 1""")
         ).all()
     lines = []
@@ -580,6 +650,43 @@ def _reports(work: Work, monday: date) -> None:
                 BriefingDecisionRequest(decided_at=now(), verdict="approve",
                                         reason="compared_with_the_report"),
             )  # fmt: skip
+
+
+def _months(work: Work) -> None:
+    """The totals that the manager types. All are made up, like everything here."""
+    centre, some = work.centre, work.random
+    access, subject, binding = work["manager"]
+    people = len(work.patients)
+    for back, month in enumerate(read_months(access, subject, binding).months[:4]):
+        if back == 0 and not centre.typed_last:
+            continue
+        catheters = round(people * centre.catheters / 100)
+        tested, staff, complaints = people - some.randint(0, 3), 14, some.randint(1, 5)
+        lab = centre.lab_tests
+        record_month(
+            access, subject, binding, uuid4(), month,
+            MonthRequest(
+                recorded_at=now(), previous_revision=0,
+                totals=MonthTotals(
+                    patients=people, catheter_patients=catheters,
+                    adequacy_tested=tested,
+                    adequacy_met=min(
+                        tested,
+                        round(tested * (centre.adequate + some.randint(-5, 5)) / 100),
+                    ),
+                    haemoglobin_tested=tested,
+                    haemoglobin_met=round(tested * some.randint(52, 74) / 100),
+                    catheter_days=catheters * 30,
+                    infections=int(centre.infected and back < 2),
+                    complications=some.randint(1, 6), admissions=some.randint(0, 3),
+                    deaths=int(some.random() < 0.15),
+                    lab_water_tests=lab, lab_water_passed=lab, staff=staff,
+                    staff_trained=round(staff * centre.trained / 100),
+                    complaints=complaints,
+                    complaints_closed=complaints - (some.random() < 0.4),
+                ),
+            ),
+        )  # fmt: skip
 
 
 def _today(work: Work, day: date) -> None:
@@ -747,6 +854,100 @@ def _move(admin: Engine, first: int, since: datetime, days: int) -> None:
             )
 
 
+def _stretch(admin: Engine, day: date) -> None:
+    """Give the sessions and repairs of a past day the hours that they take.
+
+    All of it was written within seconds. The times stay on the same day, apart
+    from a long repair.
+    """
+    repairs = {centre.id: centre.repair for centre in CENTRES}
+    morning = datetime.combine(day, datetime.min.time(), ZoneInfo(ZONE))
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run("SET LOCAL session_replication_role = replica")
+        run("SET LOCAL row_security = off")
+        events: Any = run(
+            """SELECT e.id, e.event_id, e.session_id, e.kind, r.payload->>'shift_code' AS shift,
+                      u.event_id AS used
+               FROM session_event e
+               JOIN care_session s ON (s.operator_id, s.id) = (e.operator_id, e.session_id)
+               JOIN import_row r ON (r.operator_id, r.batch_id, r.line)
+                    = (s.operator_id, s.batch_id, s.line)
+               LEFT JOIN serial_use u ON (u.operator_id, u.session_id)
+                    = (s.operator_id, s.id)
+               WHERE r.payload->>'service_date' = %s
+                 AND e.kind IN ('started', 'completed', 'shortened')
+               ORDER BY e.session_id, e.ordinal""",
+            (day.isoformat(),),
+        ).all()
+        moved: list[tuple[datetime, UUID]] = []
+        begins: dict[UUID, datetime] = {}
+        for event in events:
+            chosen = random.Random(str(event.session_id))
+            start = morning + timedelta(
+                hours=7 if event.shift == SHIFTS[0] else 13,
+                minutes=chosen.randint(0, 40),
+            )
+            if event.kind == "started":
+                at = begins[event.session_id] = start
+                if event.used:
+                    moved.append((at + timedelta(minutes=8), event.used))
+            else:
+                # Some full sessions still end some minutes too soon.
+                full = chosen.choices((245, 232), (92, 8))[0] + chosen.randint(-4, 5)
+                early = chosen.randint(120, 215)
+                at = start + timedelta(
+                    minutes=early if event.kind == "shortened" else full
+                )
+            run(
+                "UPDATE session_event SET observed_at = %s WHERE id = %s",
+                (at, event.id),
+            )
+            moved.append((at, event.event_id))
+        faults: Any = run(
+            """SELECT id, site_id, return_event_id FROM asset_fault
+               WHERE return_event_id IS NOT NULL
+                 AND timezone(%s, opened_at)::date = %s""",
+            (ZONE, day),
+        ).all()
+        for fault in faults:
+            chosen = random.Random(str(fault.id))
+            opened = morning + timedelta(hours=8, minutes=chosen.randint(0, 90))
+            most = repairs[fault.site_id]
+            back = opened + timedelta(minutes=60 * chosen.uniform(most / 5, most))
+            run(
+                "UPDATE asset_fault SET opened_at = %s, due_at = %s WHERE id = %s",
+                (opened, opened + timedelta(hours=6), fault.id),
+            )
+            moved.append((opened, fault.id))
+            moved.append(
+                (min(back, now() - timedelta(minutes=5)), fault.return_event_id)
+            )
+        for at, event_id in moved:
+            run(
+                """UPDATE observation SET occurred_at = %(at)s,
+                       business_date = timezone(site_timezone, %(at)s)::date
+                   WHERE event_id = %(event)s""",
+                {"at": at, "event": event_id},
+            )
+        # Not every call is made in time.
+        run(
+            """UPDATE follow_up SET created_at = due_at + interval '1 hour' * (1 + n %% 9)
+               FROM (SELECT f.link_id AS link, f.revision AS last,
+                            abs(hashtext(f.link_id::text)) AS n FROM follow_up f) x
+               WHERE (link_id, revision) = (x.link, x.last) AND state = 'done'
+                 AND x.n %% 7 = 0 AND created_at <= due_at
+                 AND timezone(%s, created_at)::date = %s""",
+            (ZONE, day),
+        )
+        # The shift is over, so somebody dealt with its gaps.
+        run(
+            """UPDATE handover_task SET closed_event_id = check_id, outcome = 'covered'
+               WHERE service_date = %s AND closed_event_id IS NULL""",
+            (day,),
+        )
+
+
 def build(
     admin: Engine,
     runtime: Engine,
@@ -794,6 +995,7 @@ def build(
             since = now() - timedelta(seconds=2)
             everywhere(step)
             _move(admin, first, since, (today - day).days)
+            _stretch(admin, day)
 
         for day in days:
             week = (day - start).days // 7
@@ -805,6 +1007,7 @@ def build(
             everywhere(lambda work: _supplies(work, weeks, today))
         everywhere(lambda work: _invoices(work, days))
         everywhere(lambda work: _reports(work, monday))
+        everywhere(_months)
         everywhere(lambda work: _today(work, today))
         everywhere(lambda work: _roster(work, today + timedelta(days=1)))
     _extras(works, today)

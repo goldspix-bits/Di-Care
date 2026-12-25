@@ -83,6 +83,7 @@ for table in (
     "briefing_decision",
     "camera_image",
     "asset_name",
+    "month_total",
     "installation",
     "usage_choice",
     "usage_report",

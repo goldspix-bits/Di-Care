@@ -1,12 +1,28 @@
-# View over all centres
+# Pages of the head office
 
-The head office opens "All centres" and sees every centre side by side. It can change nothing, and it sees no patient, booking or session.
+The head office sees every centre side by side. It can change nothing, and it sees no patient, booking or session.
 
 ## Who can use it
 
 Give a person the role `headoffice` at each centre that they should compare, on the People screen or as an [assignment](../identity/README.md). A centre is left out as soon as that access ends there. Nobody else can open this view, also not a manager. With an access service, publish the relationship model again before you sync these assignments.
 
-## What it shows
+## Pages
+
+| Page | Content |
+| --- | --- |
+| CEO view | Six signals, the first task of each kind, each centre at a glance, money in short, and what nobody can tell yet |
+| All centres | All tasks and the figures of sessions, scans, invoices, stations and use. See below |
+| Patients and journey | From the booking to the next step, the reasons of missed sessions, and how lost sessions are followed up |
+| Clinical and workforce | Length of sessions, staff, water, stations and dialyzers, with the totals that each centre types |
+| Strategy and gaps | What has a figure and what does not, where centres fall short, and what to do first |
+| KPI library | What each measure says, how it is worked out, where it comes from, and the role that should answer for it |
+| Benchmarks | Our best centre, and published figures with their source and limits |
+
+The measures are in `web/src/network/library.ts` and the published figures in `references.ts` beside it. Both are proposals. The medical director, nursing, finance and operations have to approve the definitions before real use, and no page sets a target. Read a source again before you change a published figure.
+
+A measure that is not recorded is named as a gap, and never shown as zero. "Counted" and "typed" are always marked, because nobody checks typed totals against records. See the [monthly totals](../monthly/README.md).
+
+## What "All centres" shows
 
 | Part | Content |
 | --- | --- |
@@ -23,10 +39,14 @@ Give a person the role `headoffice` at each centre that they should compare, on 
 - Money comes from the [comparison of invoices](../finance/comparison/README.md) and from approved expenses. Each currency has rows of its own. Too little and too much are never set off against each other.
 - Machine use is the number of sessions for each station on a day with care, and the hours with a station out of use.
 - A counter such as electricity adds what it gained since the reading before. A counter that went back adds nothing.
+- The reason that a nurse typed stays at the centre. `causes.py` sorts it into a few fixed groups by its words, and "other" is for the rest.
+- A session counts as four hours from 240 minutes between the recorded start and end.
+- Three sessions a week is what was booked, over full weeks only. The product does not know what a doctor prescribed.
+- A day of care has every water check if each check of each loop in use has a reading on that day.
 - An action names the owner of the task. If nobody owns it, or the owner left, it names those who hold the role that has to act.
 
-## Route
+## Routes
 
-`GET /api/v1/network` needs `network.read`. It reads one centre after the other, each under its own assignment, and stores nothing. Five centres take less than a second. For hundreds of centres, the figures should be prepared in advance.
+`GET /api/v1/network` and `GET /api/v1/network/care` need `network.read`. Each reads one centre after the other, each under its own assignment, and stores nothing. Five centres take less than a second. For hundreds of centres, the figures should be prepared in advance.
 
 Migration 0047 lets administrators give the role on the screen. No other setup is needed.

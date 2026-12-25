@@ -8,6 +8,7 @@ from sqlalchemy import Engine, text
 from app.identity.access import Access, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
+from app.network.care import read_care
 from app.network.service import read_network
 from app.people.contracts import AccessDecision, HeadOfficeRequest
 from app.people.service import decide_access, request_access
@@ -73,8 +74,54 @@ def verify(admin: Engine, runtime: Engine) -> None:
     late = [a for a in network.actions if a.kind == "follow_up_late"]
     assert all(a.due_at and a.due_at < network.as_of for a in late)
 
+    # The care view counts the same sessions, and it agrees with the records.
+    care = read_care(access, me, mine[0])
+    assert [(o.site_id, o.name) for o in care.centres] == [
+        (o.site_id, o.name) for o in network.centres
+    ]
+    for periods in ("weeks", "months"):
+        assert getattr(care, periods) == getattr(network, periods)
+        rows = [(network.total, care.total)] + [
+            (a.trend, b.trend)
+            for a, b in zip(network.centres, care.centres, strict=True)
+        ]
+        for a, b in rows:
+            for x, y in zip(getattr(a, periods), getattr(b, periods), strict=True):
+                assert (x.booked, x.delivered, x.missed, x.cancelled, x.fault_hours) == (
+                    y.booked, y.delivered, y.missed, y.cancelled, y.fault_hours,
+                )  # fmt: skip
+                assert y.lost == y.missed + y.shortened + y.cancelled
+                assert y.lost == sum(one.count for one in y.causes)
+                assert y.lost >= y.followed >= y.closed >= y.closed_in_time
+                assert y.delivered >= y.timed >= y.four_hours
+                assert y.patients >= y.patients_missed
+                assert y.shifts >= y.shifts_counted >= y.shifts_short
+                assert y.care_days >= y.water_days
+                assert y.uses >= y.reuses >= y.uses_over_five == 0
+    # What a centre typed is only at that centre, and a missing month stays unknown.
+    for one in care.centres:
+        assert len(one.typed) == len(care.months) and one.typed[-1] is None
+        (known,) = (c for c in CENTRES if c.id == one.site_id)
+        assert (one.typed[-2] is not None) == known.typed_last
+        assert one.typed[-3] and one.typed[-3].month == care.months[-3].start
+    done = care.total.weeks[-2]
+    assert done.shortened and done.four_hours and done.staff_needed and done.water_days
+    assert done.patients == len(CENTRES) * 24 and done.patient_weeks == done.patients
+    with admin.connect() as conn:
+        reasons = set(
+            conn.scalars(
+                text(
+                    "SELECT DISTINCT reason FROM session_event WHERE reason IS NOT NULL"
+                )
+            )
+        )
+    assert "no_transport" in reasons
+    # What somebody typed as a reason stays at the centre.
+    sent = care.model_dump_json()
+    assert not any(f'"{reason}"' in sent for reason in reasons - {"did_not_come"})
+
     # No patient, booking or session is in it.
-    body = network.model_dump_json()
+    body = network.model_dump_json() + sent
     with admin.connect() as conn:
         for sql in (
             "SELECT DISTINCT payload->>'patient_ref' FROM import_row",
@@ -97,12 +144,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert len(left.centres) == len(CENTRES) - 1
     boss = str(BY_LOGIN["manager"].id)
     for subject, binding in ((boss, access.held(boss)[0]), (boss, mine[0])):
-        try:
-            read_network(access, subject, binding)
-        except PermissionError:
-            pass
-        else:
-            raise AssertionError("Somebody without the role saw all centres")
+        for read in (read_network, read_care):
+            try:
+                read(access, subject, binding)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("Somebody without the role saw all centres")
     with admin.begin() as conn:
         conn.execute(
             text("UPDATE assignment SET revoked_at = NULL WHERE id = :id"),

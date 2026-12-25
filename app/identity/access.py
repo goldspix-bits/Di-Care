@@ -243,6 +243,9 @@ _ROLES = {
             "hardware.report",
             "sync.read",
             "job.run",
+            # Types the totals of a month. They name no patient.
+            "monthly.read",
+            "monthly.record",
             # A clinical follow-up stays with the care team.
             "followup.read",
             "followup.record",

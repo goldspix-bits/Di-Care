@@ -1,0 +1,861 @@
+import type {
+  CareFigures,
+  Figures,
+  MonthTotals,
+  Network,
+  NetworkCare,
+  Period,
+} from "../generated/client.ts";
+import type { Span } from "./figures.js";
+
+/** Everything known about one centre in one week or month. */
+export type Numbers = {
+  figures: Figures;
+  care: CareFigures;
+  typed: MonthTotals | null;
+};
+export type Place = {
+  id: string;
+  name: string;
+  weeks: Numbers[];
+  months: Numbers[];
+};
+export type Both = {
+  network: Network;
+  care: NetworkCare;
+  places: Place[];
+  // The one currency of all centres. Null if there are none or several.
+  currency: string | null;
+};
+
+export const AREAS = {
+  journey: "Patients and journey",
+  clinical: "Clinical quality",
+  people: "People at work",
+  safety: "Water and machines",
+  supply: "Supplies",
+  money: "Money",
+} as const;
+export const STATES = {
+  counted: "Counted from the records",
+  typed: "Typed once a month",
+  partly: "Data there, no figure yet",
+  none: "Not measured yet",
+} as const;
+
+/** A part and its whole. A sum over centres adds both, and never takes a mean. */
+type Parts = [part: number, whole: number] | null;
+export type Kpi = {
+  code: string;
+  area: keyof typeof AREAS;
+  state: keyof typeof STATES;
+  name: string;
+  what: string;
+  formula: string;
+  // The role that should answer for it. Nobody is named in the product yet.
+  owner: string;
+  review: string;
+  from: string;
+  better?: "more" | "less";
+  // A week says too little about it, so its last full month is shown first.
+  monthly?: true;
+  parts?: (one: Numbers) => Parts;
+  // Without a whole, the part itself is the figure.
+  scale?: number;
+  show?: (value: number) => string;
+  top?: number;
+  // For what is not measured: why it matters, and the first thing to do.
+  gap?: { urgency: 1 | 2 | 3; why: string; first: string };
+};
+
+const digits = (value: number, most: number): string =>
+  value.toLocaleString(undefined, { maximumFractionDigits: most });
+const percent = (value: number): string => `${digits(value, 1)}%`;
+const whole = (value: number): string => digits(value, 0);
+const hours = (value: number): string => `${digits(value, 1)} h`;
+
+const seen = (one: Numbers, part: number, all: number): Parts =>
+  one.care.centres ? [part, all] : null;
+type Count = (care: CareFigures) => number;
+const rate = (part: Count, all: Count) => ({
+  parts: (one: Numbers): Parts => seen(one, part(one.care), all(one.care)),
+  scale: 100,
+  show: percent,
+});
+// Drawn against 100 percent. A small rate would be too flat for that.
+const share = (part: Count, all: Count) => ({ ...rate(part, all), top: 100 });
+const typed = (
+  part: keyof MonthTotals,
+  all?: keyof MonthTotals,
+): NonNullable<Kpi["parts"]> => {
+  return ({ typed: totals }) => {
+    const [a, b] = [totals?.[part], all ? totals?.[all] : 1];
+    return a == null || b == null ? null : [a, b];
+  };
+};
+const cash = (
+  column: "late_minor" | "under_minor" | "over_minor",
+  currency: string | null,
+): NonNullable<Kpi["parts"]> => {
+  return ({ figures }) => {
+    const found = figures.money.find((one) => one.currency === currency);
+    return found ? [found[column], found.expected_minor] : null;
+  };
+};
+const RECORDS = "The records of each session";
+const FORM = "The monthly form of the centre. Nobody checks it against records";
+
+/** Every measure, also those that nobody can answer today. */
+export function library(currency: string | null): Kpi[] {
+  return [
+    {
+      code: "came",
+      area: "journey",
+      state: "counted",
+      name: "Booked sessions that took place",
+      what: "How reliably a booked patient gets dialysis on that day.",
+      formula: "Sessions delivered ÷ sessions booked",
+      owner: "Centre manager",
+      review: "Every week",
+      from: RECORDS,
+      better: "more",
+      ...share(
+        (c) => c.delivered,
+        (c) => c.booked,
+      ),
+    },
+    {
+      code: "missed",
+      area: "journey",
+      state: "counted",
+      name: "Sessions that the patient missed",
+      what: "The nurse records it with a reason. Only the kind of reason is shown here.",
+      formula: "Sessions missed ÷ sessions booked",
+      owner: "Centre manager",
+      review: "Every week",
+      from: RECORDS,
+      better: "less",
+      ...rate(
+        (c) => c.missed,
+        (c) => c.booked,
+      ),
+    },
+    {
+      code: "people_missed",
+      area: "journey",
+      state: "counted",
+      name: "Patients who missed at least one session",
+      what: "Many patients who miss one need another answer than a few who miss many.",
+      formula:
+        "Patients with a missed session ÷ patients with a booking in the period",
+      owner: "Centre manager",
+      review: "Every month",
+      from: RECORDS,
+      monthly: true,
+      better: "less",
+      ...share(
+        (c) => c.patients_missed,
+        (c) => c.patients,
+      ),
+    },
+    {
+      code: "three_a_week",
+      area: "journey",
+      state: "counted",
+      name: "Patients booked three times a week or more",
+      what: "What was booked, and not what a doctor prescribed.",
+      formula:
+        "Patients with three or more bookings in a full week ÷ patients with a booking in it",
+      owner: "Medical director",
+      review: "Every month",
+      from: RECORDS,
+      ...share(
+        (c) => c.patient_weeks_three,
+        (c) => c.patient_weeks,
+      ),
+    },
+    {
+      code: "followed",
+      area: "journey",
+      state: "counted",
+      name: "Lost sessions with somebody to follow up",
+      what: "Lost means missed, shortened or cancelled.",
+      formula: "Lost sessions with a follow-up ÷ lost sessions",
+      owner: "Centre manager",
+      review: "Every week",
+      from: RECORDS,
+      better: "more",
+      ...share(
+        (c) => c.followed,
+        (c) => c.lost,
+      ),
+    },
+    {
+      code: "closed_in_time",
+      area: "journey",
+      state: "counted",
+      name: "Lost sessions settled in time",
+      what: "The follow-up was closed before the time that the centre set for it.",
+      formula: "Follow-ups closed in time ÷ lost sessions",
+      owner: "Centre manager",
+      review: "Every week",
+      from: RECORDS,
+      better: "more",
+      ...share(
+        (c) => c.closed_in_time,
+        (c) => c.lost,
+      ),
+    },
+    {
+      code: "complaints",
+      area: "journey",
+      state: "typed",
+      name: "Complaints of the month that are closed",
+      what: "A centre with no complaint at all may only lack a way to complain.",
+      formula: "Complaints closed ÷ complaints received in the month",
+      owner: "Centre manager",
+      review: "Every month",
+      from: FORM,
+      better: "more",
+      parts: typed("complaints_closed", "complaints"),
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
+      code: "wait",
+      area: "journey",
+      state: "none",
+      name: "Wait for the first session",
+      what: "Days from the referral of a new patient to the first session.",
+      formula: "Middle value of the days between the two dates",
+      owner: "Centre manager",
+      review: "Every month",
+      from: "Nothing records a referral",
+      gap: {
+        urgency: 2,
+        why: "Nobody sees patients who give up before they start.",
+        first:
+          "Record the date of each referral when a patient is first booked.",
+      },
+    },
+    {
+      code: "survey",
+      area: "journey",
+      state: "none",
+      name: "What patients say about their care",
+      what: "A short survey in the language of the patient, with the share that answered.",
+      formula: "Answers to each question, and answers ÷ surveys given",
+      owner: "Head of patient services",
+      review: "Every three months",
+      from: "There is no survey",
+      gap: {
+        urgency: 3,
+        why: "Complaints show only the patients who dare to complain.",
+        first: "Choose five questions and try them at one centre.",
+      },
+    },
+    {
+      code: "four_hours",
+      area: "clinical",
+      state: "counted",
+      name: "Sessions of at least four hours",
+      what: "From the recorded start to the recorded end.",
+      formula:
+        "Sessions of 240 minutes or more ÷ sessions with a start and an end",
+      owner: "Medical director",
+      review: "Every week",
+      from: RECORDS,
+      better: "more",
+      ...share(
+        (c) => c.four_hours,
+        (c) => c.timed,
+      ),
+    },
+    {
+      code: "shortened",
+      area: "clinical",
+      state: "counted",
+      name: "Sessions that ended early",
+      what: "The nurse ended the session as shortened, with a reason.",
+      formula: "Shortened sessions ÷ sessions delivered",
+      owner: "Medical director",
+      review: "Every week",
+      from: RECORDS,
+      better: "less",
+      ...rate(
+        (c) => c.shortened,
+        (c) => c.delivered,
+      ),
+    },
+    {
+      code: "adequacy",
+      area: "clinical",
+      state: "typed",
+      name: "Patients whose dialysis cleans well enough",
+      what: "Kt/V compares the cleaned blood with the size of the body.",
+      formula: "Patients with a Kt/V above 1.4 ÷ patients with a result",
+      owner: "Medical director",
+      review: "Every month",
+      from: FORM,
+      better: "more",
+      parts: typed("adequacy_met", "adequacy_tested"),
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
+      code: "haemoglobin",
+      area: "clinical",
+      state: "typed",
+      name: "Patients with haemoglobin in range",
+      what: "From 10 to 12 g/dL, as in the indicators of the national programme.",
+      formula: "Patients in range ÷ patients with a result",
+      owner: "Medical director",
+      review: "Every month",
+      from: FORM,
+      better: "more",
+      parts: typed("haemoglobin_met", "haemoglobin_tested"),
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
+      code: "catheters",
+      area: "clinical",
+      state: "typed",
+      name: "Patients who use a catheter",
+      what: "A fistula is safer for most patients on regular dialysis.",
+      formula: "Patients with a catheter ÷ patients on regular dialysis",
+      owner: "Medical director",
+      review: "Every month",
+      from: FORM,
+      better: "less",
+      parts: typed("catheter_patients", "patients"),
+      scale: 100,
+      show: percent,
+    },
+    {
+      code: "infections",
+      area: "clinical",
+      state: "typed",
+      name: "Bloodstream infections for 1,000 catheter days",
+      what: "Each day of each patient with a catheter is one catheter day.",
+      formula: "Infections from a catheter ÷ catheter days × 1,000",
+      owner: "Infection control lead",
+      review: "Every month, and each case at once",
+      from: FORM,
+      better: "less",
+      parts: typed("infections", "catheter_days"),
+      scale: 1000,
+      show: (value) => digits(value, 2),
+    },
+    {
+      code: "admissions",
+      area: "clinical",
+      state: "typed",
+      name: "Hospital stays for 100 patients",
+      what: "All admissions, planned or not. It is not adjusted for illness.",
+      formula: "Admissions in the month ÷ patients on regular dialysis × 100",
+      owner: "Medical director",
+      review: "Every month",
+      from: FORM,
+      better: "less",
+      parts: typed("admissions", "patients"),
+      scale: 100,
+      show: (value) => digits(value, 1),
+    },
+    {
+      code: "deaths",
+      area: "clinical",
+      state: "typed",
+      name: "Deaths",
+      what: "A number to review case by case. Small numbers cannot rank a centre.",
+      formula: "Patients who died in the month",
+      owner: "Medical director",
+      review: "Each case at once",
+      from: FORM,
+      parts: typed("deaths"),
+      show: whole,
+    },
+    {
+      code: "complications",
+      area: "clinical",
+      state: "typed",
+      name: "Sessions with a serious complication",
+      what: "Such as a large fall in blood pressure, bleeding or a transfer to hospital.",
+      formula: "Sessions with one, for 1,000 sessions delivered in the month",
+      owner: "Medical director",
+      review: "Every month",
+      from: FORM,
+      better: "less",
+      parts: ({ typed: totals, care }) =>
+        totals?.complications == null || !care.delivered
+          ? null
+          : [totals.complications, care.delivered],
+      scale: 1000,
+      show: (value) => digits(value, 1),
+    },
+    {
+      code: "prescribed",
+      area: "clinical",
+      state: "none",
+      name: "Care given as prescribed",
+      what: "Length and number of sessions against what the doctor ordered.",
+      formula: "Sessions as prescribed ÷ sessions prescribed",
+      owner: "Medical director",
+      review: "Every week",
+      from: "No prescription is recorded",
+      gap: {
+        urgency: 1,
+        why: "A booking is not an order. Too little care can look complete.",
+        first:
+          "Let the medical director decide which parts of a prescription to record.",
+      },
+    },
+    {
+      code: "laboratory",
+      area: "clinical",
+      state: "none",
+      name: "Laboratory results that arrive and are acted on",
+      what: "From the sample to the decision of a doctor.",
+      formula: "Results seen in time ÷ tests ordered",
+      owner: "Medical director",
+      review: "Every month",
+      from: "Laboratory results stay outside the system",
+      gap: {
+        urgency: 2,
+        why: "A critical result that nobody sees can harm a patient.",
+        first: "Agree which results are critical, and who is told.",
+      },
+    },
+    {
+      code: "staffing",
+      area: "people",
+      state: "counted",
+      name: "Staff who came, of those needed",
+      what: "The nurse counts people before the shift. Their roles are not recorded.",
+      formula: "People present ÷ people needed, over all counted shifts",
+      owner: "Head of nursing",
+      review: "Every week",
+      from: "The check before each shift",
+      better: "more",
+      ...share(
+        (c) => c.staff_present,
+        (c) => c.staff_needed,
+      ),
+    },
+    {
+      code: "shifts_short",
+      area: "people",
+      state: "counted",
+      name: "Shifts short of staff",
+      what: "Fewer people came than the shift needed.",
+      formula: "Shifts with too few people ÷ shifts that were counted",
+      owner: "Head of nursing",
+      review: "Every week",
+      from: "The check before each shift",
+      better: "less",
+      ...rate(
+        (c) => c.shifts_short,
+        (c) => c.shifts_counted,
+      ),
+    },
+    {
+      code: "shifts_counted",
+      area: "people",
+      state: "counted",
+      name: "Shifts with a staff count",
+      what: "Without a count, nobody knows whether the shift was short.",
+      formula: "Shifts with a count ÷ shifts with a booking",
+      owner: "Head of nursing",
+      review: "Every week",
+      from: "The check before each shift",
+      better: "more",
+      ...share(
+        (c) => c.shifts_counted,
+        (c) => c.shifts,
+      ),
+    },
+    {
+      code: "training",
+      area: "people",
+      state: "typed",
+      name: "Clinical staff with training up to date",
+      what: "Infection control, machines, emergencies and privacy.",
+      formula: "Staff with all required training ÷ clinical staff",
+      owner: "Head of nursing",
+      review: "Every month",
+      from: FORM,
+      better: "more",
+      parts: typed("staff_trained", "staff"),
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
+      code: "roles",
+      area: "people",
+      state: "none",
+      name: "The right roles in each shift",
+      what: "Technicians and nurses for the number of machines in use.",
+      formula: "Shifts with each required role ÷ shifts",
+      owner: "Head of nursing",
+      review: "Every week",
+      from: "A shift counts people without their role",
+      gap: {
+        urgency: 2,
+        why: "Enough people can still mean no trained technician.",
+        first:
+          "Count technicians and nurses apart in the check before a shift.",
+      },
+    },
+    {
+      code: "water_days",
+      area: "safety",
+      state: "counted",
+      name: "Days of care with every water check",
+      what: "Each check of each water loop has a reading on that day.",
+      formula: "Days with every reading ÷ days with a delivered session",
+      owner: "Water technician",
+      review: "Every day",
+      from: "Readings of the water loops",
+      better: "more",
+      ...share(
+        (c) => c.water_days,
+        (c) => c.care_days,
+      ),
+    },
+    {
+      code: "water_over",
+      area: "safety",
+      state: "counted",
+      name: "Water readings over the limit",
+      what: "Such a reading puts the loop on hold, and no session can start.",
+      formula: "Readings over the limit of the centre",
+      owner: "Water technician",
+      review: "Each case at once",
+      from: "Readings of the water loops",
+      better: "less",
+      parts: (one) => seen(one, one.care.water_over, 1),
+      show: whole,
+    },
+    {
+      code: "lab_water",
+      area: "safety",
+      state: "typed",
+      name: "Laboratory tests of the water that passed",
+      what: "For bacteria and for endotoxin, by the limits of the laboratory.",
+      formula: "Tests that passed in the month",
+      owner: "Water technician",
+      review: "Every month",
+      from: FORM,
+      better: "more",
+      parts: typed("lab_water_passed"),
+      show: whole,
+    },
+    {
+      code: "availability",
+      area: "safety",
+      state: "counted",
+      name: "Time in which stations work",
+      what: "On all hours of the calendar, not only while the centre is open.",
+      formula: "1 − hours with a fault ÷ hours of all stations",
+      owner: "Biomedical engineer",
+      review: "Every week",
+      from: "Faults and returns of the stations",
+      better: "more",
+      parts: ({ care }) =>
+        Number(care.station_hours)
+          ? [
+              Math.max(
+                0,
+                Number(care.station_hours) - Number(care.fault_hours),
+              ),
+              Number(care.station_hours),
+            ]
+          : null,
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
+      code: "repair",
+      area: "safety",
+      state: "counted",
+      name: "Hours until a station is repaired",
+      what: "From the fault until the station is back, for repairs that are finished.",
+      formula: "Hours of finished repairs ÷ finished repairs",
+      owner: "Biomedical engineer",
+      review: "Every week",
+      from: "Faults and returns of the stations",
+      monthly: true,
+      better: "less",
+      parts: (one) =>
+        seen(one, Number(one.care.repair_hours), one.care.repairs),
+      show: hours,
+    },
+    {
+      code: "release",
+      area: "safety",
+      state: "counted",
+      name: "Hours until a water loop is released",
+      what: "From the hold until somebody released the loop.",
+      formula: "Hours of finished holds ÷ finished holds",
+      owner: "Water technician",
+      review: "Every month",
+      from: "Holds and releases of the water loops",
+      monthly: true,
+      better: "less",
+      parts: (one) =>
+        seen(one, Number(one.care.hold_hours), one.care.holds_released),
+      show: hours,
+    },
+    {
+      code: "uses_over_five",
+      area: "safety",
+      state: "counted",
+      name: "Uses of a dialyzer after the fifth",
+      what: "Each dialyzer has a label that counts its uses.",
+      formula: "Uses with number 6 or higher",
+      owner: "Medical director",
+      review: "Every month",
+      from: "Scans of the labels",
+      better: "less",
+      parts: (one) => seen(one, one.care.uses_over_five, 1),
+      show: whole,
+    },
+    {
+      code: "scans",
+      area: "supply",
+      state: "counted",
+      name: "Sessions with each dialyzer scanned",
+      what: "A scan links the session to the dialyzer and its delivery.",
+      formula: "Sessions with each dialyzer scanned ÷ sessions delivered",
+      owner: "Centre manager",
+      review: "Every week",
+      from: "Scans of the labels",
+      better: "more",
+      parts: (one) => seen(one, one.figures.scanned, one.figures.delivered),
+      scale: 100,
+      show: percent,
+      top: 100,
+    },
+    {
+      code: "stock_short",
+      area: "supply",
+      state: "partly",
+      name: "Days short of an essential item",
+      what: "Days on which the stock did not cover the booked sessions.",
+      formula: "Days short ÷ days with care, for each essential item",
+      owner: "Purchasing lead",
+      review: "Every week",
+      from: "Stock and bookings are recorded. Only the shortage of one chosen day is shown",
+      gap: {
+        urgency: 1,
+        why: "A missing item can stop or shorten a session.",
+        first: "Name the essential items, then keep the result of each day.",
+      },
+    },
+    {
+      code: "expiry",
+      area: "supply",
+      state: "partly",
+      name: "Stock that expires soon",
+      what: "Amount and value for each month until the expiry.",
+      formula: "Units and value that expire within 90 days",
+      owner: "Purchasing lead",
+      review: "Every month",
+      from: "Each delivery has its expiry date. No list adds it up",
+      gap: {
+        urgency: 3,
+        why: "Stock can move to a busier centre while there is time.",
+        first: "Show what expires within 90 days at each centre.",
+      },
+    },
+    {
+      code: "recall",
+      area: "supply",
+      state: "partly",
+      name: "Sessions that used a recalled delivery",
+      what: "Find every session for one lot number within minutes.",
+      formula: "Sessions found ÷ sessions that used the lot, in a drill",
+      owner: "Purchasing lead",
+      review: "Every three months, as a drill",
+      from: "The records link lot, dialyzer and session. No screen looks it up",
+      gap: {
+        urgency: 2,
+        why: "A maker can recall a lot while patients still use it.",
+        first: "Build the lookup, then try it with one real lot number.",
+      },
+    },
+    {
+      code: "purchase",
+      area: "supply",
+      state: "none",
+      name: "Deliveries on time and in full",
+      what: "How well suppliers keep what was ordered.",
+      formula: "Orders on time and complete ÷ orders due",
+      owner: "Purchasing lead",
+      review: "Every month",
+      from: "Orders are not recorded, only deliveries",
+      gap: {
+        urgency: 3,
+        why: "Late suppliers cause the days without stock.",
+        first: "Record the date and amount of each order.",
+      },
+    },
+    {
+      code: "late_value",
+      area: "money",
+      state: "counted",
+      name: "Value of care not invoiced in time",
+      what: "Care at the agreed rates whose invoice is late.",
+      formula: "Value without an invoice after the due day ÷ value of the care",
+      owner: "Finance lead",
+      review: "Every month",
+      from: "Sessions, agreed rates and invoices",
+      monthly: true,
+      better: "less",
+      parts: cash("late_minor", currency),
+      scale: 100,
+      show: percent,
+    },
+    {
+      code: "under_value",
+      area: "money",
+      state: "counted",
+      name: "Value invoiced too little",
+      what: "Invoices below the agreed rate for the care that was given.",
+      formula: "Sum of what is missing ÷ value of the care",
+      owner: "Finance lead",
+      review: "Every month",
+      from: "Sessions, agreed rates and invoices",
+      monthly: true,
+      better: "less",
+      parts: cash("under_minor", currency),
+      scale: 100,
+      show: percent,
+    },
+    {
+      code: "expense_session",
+      area: "money",
+      state: "partly",
+      name: "Cost of one session",
+      what: "Staff, supplies, power and rent for each session.",
+      formula: "All costs ÷ sessions delivered",
+      owner: "Finance lead",
+      review: "Every month",
+      from: "Approved expenses are recorded. Pay and rent are not",
+      gap: {
+        urgency: 2,
+        why: "Without the full cost, no price or contract can be judged.",
+        first: "Agree which costs count, and type pay and rent once a month.",
+      },
+    },
+    {
+      code: "claims",
+      area: "money",
+      state: "none",
+      name: "Claims accepted the first time",
+      what: "Claims to a scheme or insurer, and the days until the money arrives.",
+      formula: "Claims accepted at once ÷ claims decided",
+      owner: "Finance lead",
+      review: "Every month",
+      from: "Files of a scheme can be read. They are not matched with claims",
+      gap: {
+        urgency: 2,
+        why: "Refused claims are care that nobody paid for.",
+        first: "Agree with one scheme which file shows its decisions.",
+      },
+    },
+  ];
+}
+
+const placeId = (one: { site_id: string; entity_id: string | null }): string =>
+  `${one.site_id}/${one.entity_id ?? ""}`;
+
+/** Put the two answers together. A centre that is only in one of them is left out. */
+export function combine(network: Network, care: NetworkCare): Both {
+  const others = new Map(care.centres.map((one) => [placeId(one), one]));
+  const places = network.centres.flatMap((one): Place[] => {
+    const other = others.get(placeId(one));
+    if (!other) return [];
+    const at = (which: Span): Numbers[] =>
+      network[which].flatMap((period, n): Numbers[] => {
+        // The day can change between the two answers.
+        const m = care[which].findIndex((same) => same.start === period.start);
+        const figures = one.trend[which][n];
+        const own = other.trend[which][m];
+        return figures && own
+          ? [
+              {
+                figures,
+                care: own,
+                typed:
+                  which === "months" ? (other.typed[m]?.totals ?? null) : null,
+              },
+            ]
+          : [];
+      });
+    return [
+      {
+        id: placeId(one),
+        name: one.name,
+        weeks: at("weeks"),
+        months: at("months"),
+      },
+    ];
+  });
+  const currencies = new Set(
+    network.total.months
+      .concat(network.total.weeks)
+      .flatMap((one) => one.money.map((cash) => cash.currency)),
+  );
+  return {
+    network,
+    care,
+    places,
+    currency: currencies.size === 1 ? [...currencies][0]! : null,
+  };
+}
+
+/** The figure of one centre, or of several. Null means that nobody knows. */
+export function figure(kpi: Kpi, of: (Numbers | undefined)[]): number | null {
+  const parts = of.flatMap((one) => {
+    const found = one && kpi.parts?.(one);
+    return found ? [found] : [];
+  });
+  if (!parts.length) return null;
+  const part = parts.reduce((sum, [a]) => sum + a, 0);
+  if (kpi.scale === undefined && kpi.show !== hours) return part;
+  const all = parts.reduce((sum, [, b]) => sum + b, 0);
+  return all ? ((kpi.scale ?? 1) * part) / all : null;
+}
+export const shown = (kpi: Kpi, value: number | null): string =>
+  value === null ? "Unknown" : (kpi.show ?? whole)(value);
+
+/** Typed totals exist only for months. Most of the rest is read by the week. */
+export const spanOf = (kpi: Kpi): Span =>
+  kpi.state === "typed" || kpi.monthly ? "months" : "weeks";
+
+export function lastFull(both: Both, which: Span): number {
+  const periods: Period[] = both.network[which];
+  for (let n = periods.length - 1; n >= 0; n--)
+    if (periods[n]!.complete) return n;
+  return -1;
+}
+/** Every centre in the last full week or month. */
+export function latest(both: Both, kpi: Kpi, back = 0): (number | null)[] {
+  const which = spanOf(kpi);
+  const n = lastFull(both, which) - back;
+  return both.places.map((one) => figure(kpi, [one[which][n]]));
+}
+export function latestOfAll(both: Both, kpi: Kpi, back = 0): number | null {
+  const which = spanOf(kpi);
+  const n = lastFull(both, which) - back;
+  return figure(
+    kpi,
+    both.places.map((one) => one[which][n]),
+  );
+}

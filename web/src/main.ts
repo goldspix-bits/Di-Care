@@ -1,5 +1,14 @@
 import { mountAuditFromShell } from "./audit/shell-adapter.js";
-import { mountNetworkFromShell } from "./network/shell-adapter.js";
+import { mountMonthlyFromShell } from "./monthly/shell-adapter.js";
+import {
+  mountBenchmarksFromShell,
+  mountClinicalFromShell,
+  mountExecutiveFromShell,
+  mountGapsFromShell,
+  mountJourneyFromShell,
+  mountLibraryFromShell,
+  mountNetworkFromShell,
+} from "./network/shell-adapter.js";
 import { mountBillingFromShell } from "./billing/shell-adapter.js";
 import { mountCentreFromShell } from "./centre/shell-adapter.js";
 import { mountCountsFromShell } from "./counts/shell-adapter.js";
@@ -56,6 +65,13 @@ registerShellViews({
   mountRehearsal: mountRehearsalFromShell,
   mountAudit: mountAuditFromShell,
   mountNetwork: mountNetworkFromShell,
+  mountExecutive: mountExecutiveFromShell,
+  mountJourney: mountJourneyFromShell,
+  mountClinical: mountClinicalFromShell,
+  mountGaps: mountGapsFromShell,
+  mountLibrary: mountLibraryFromShell,
+  mountBenchmarks: mountBenchmarksFromShell,
+  mountMonthly: mountMonthlyFromShell,
   mountPeople: mountPeopleFromShell,
   mountReuse: mountReuseFromShell,
   mountPlaces: mountPlacesFromShell,
