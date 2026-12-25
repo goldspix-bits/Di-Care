@@ -695,6 +695,15 @@ export type ExpenseReversalRequest = {
   reason: string;
   evidence_ref: string;
 };
+export type ExpiringLot = {
+  item_code: string;
+  base_unit: string;
+  lot_code: string;
+  expiry: string;
+  quantity: string;
+  value_minor: number | null;
+  currency: string | null;
+};
 export type Exposure = { currency: string; minor: string };
 export type Fault = {
   fault_id: string;
@@ -963,6 +972,12 @@ export type LabelView = {
   reprint_count: number;
   sent_away?: boolean;
 };
+export type LateMoney = {
+  days: "to_7" | "to_30" | "over_30";
+  currency: string;
+  sessions: number;
+  amount_minor: number;
+};
 export type LiftRequest = { lifted_at: string };
 export type Look = {
   place_name: string;
@@ -985,6 +1000,20 @@ export type LoopView = {
   checks: Array<Check>;
   running?: Array<OnLoop> | null;
 };
+export type LotAt = {
+  site_id: string;
+  entity_id: string | null;
+  name: string;
+  item_code: string;
+  base_unit: string;
+  expiry: string | null;
+  status: "usable" | "held" | "expired" | "unknown";
+  on_hand: string | null;
+  sessions: number;
+  patients: number;
+  first_day: string | null;
+  last_day: string | null;
+};
 export type LotHold = {
   hold_id: string;
   lot_id: string;
@@ -995,6 +1024,11 @@ export type LotHold = {
   held_by: string;
 };
 export type LotList = { lots: Array<LotView> };
+export type LotSearch = {
+  as_of: string;
+  lot_code: string;
+  found: Array<LotAt>;
+};
 export type LotStock = {
   lot_id: string;
   lot_code: string;
@@ -1012,6 +1046,14 @@ export type LotView = {
   base_unit: string;
   expiry: string | null;
   labelled: boolean;
+};
+export type Machine = {
+  name: string | null;
+  faults: number;
+  repairs: number;
+  repair_hours: string;
+  open_since: string | null;
+  due_at: string | null;
 };
 export type Match = {
   booking_id: string;
@@ -1064,6 +1106,22 @@ export type Money = {
   under_minor: number;
   over_minor: number;
   expenses_minor: number;
+};
+export type MoneyCentre = {
+  site_id: string;
+  entity_id: string | null;
+  name: string;
+  trend: MoneyTrend;
+  late: Array<LateMoney>;
+};
+export type MoneyFigures = {
+  payers: Array<PayerMoney>;
+  reasons: Array<ReasonCount>;
+  without_price: number;
+};
+export type MoneyTrend = {
+  weeks: Array<MoneyFigures>;
+  months: Array<MoneyFigures>;
 };
 export type MonthList = {
   definitions: "awaiting_approval" | "approved";
@@ -1146,6 +1204,19 @@ export type NetworkCare = {
   months: Array<Period>;
   total: CareTrend;
   centres: Array<CareCentre>;
+};
+export type NetworkMoney = {
+  as_of: string;
+  weeks: Array<Period>;
+  months: Array<Period>;
+  centres: Array<MoneyCentre>;
+};
+export type NetworkSupply = {
+  as_of: string;
+  weeks: Array<Period>;
+  months: Array<Period>;
+  total: SupplyTrend;
+  centres: Array<SupplyCentre>;
 };
 export type NewSite = { code: string; region_code: string; timezone: string };
 export type OnLoop = {
@@ -1293,6 +1364,15 @@ export type PastComparison = {
     | "missing_currency"
   >;
   compared_at: string;
+};
+export type PayerMoney = {
+  payer: string;
+  currency: string;
+  sessions: number;
+  expected_minor: number;
+  late_minor: number;
+  under_minor: number;
+  over_minor: number;
 };
 export type People = {
   requests: Array<OpenRequest>;
@@ -1513,6 +1593,24 @@ export type ReadingResult = {
   reading_id: string;
   review: "wrong_unit" | "counter_reset" | "future" | null;
   held: boolean;
+};
+export type ReasonCount = {
+  reason:
+    | "not_delivered"
+    | "not_finished"
+    | "multiple_invoices"
+    | "invoice_ownership"
+    | "invoice_code"
+    | "invoice_date"
+    | "invoice_amount"
+    | "invoice_currency"
+    | "missing_scan"
+    | "missing_terms"
+    | "missing_rate"
+    | "missing_invoice_ownership"
+    | "missing_amount"
+    | "missing_currency";
+  count: number;
 };
 export type ReceiptLine = {
   line: number;
@@ -2085,6 +2183,35 @@ export type SupplierReturnResult = {
   supplier_return: SupplierReturn;
 };
 export type SupplierReturns = { returns: Array<SupplierReturn>; more: boolean };
+export type SupplyCentre = {
+  site_id: string;
+  entity_id: string | null;
+  name: string;
+  today: string;
+  trend: SupplyTrend;
+  items: Array<SupplyItem>;
+  expiring: Array<ExpiringLot>;
+  machines: Array<Machine>;
+};
+export type SupplyFigures = {
+  stock_days: number;
+  short_days: number;
+  repairs: number;
+  repairs_in_time: number;
+};
+export type SupplyItem = {
+  code: string;
+  base_unit: string;
+  usable: string | null;
+  used: string;
+  care_days: number;
+  essential: boolean;
+  short_days: number;
+};
+export type SupplyTrend = {
+  weeks: Array<SupplyFigures>;
+  months: Array<SupplyFigures>;
+};
 export type SyncRequest = { events: Array<DeviceEvent> };
 export type SyncResult = { results: Array<EventResult> };
 export type Task = {
@@ -3268,6 +3395,25 @@ export function readNetworkCare(input: {
   signal?: AbortSignal;
 }): Promise<NetworkCare> {
   return apiGet<NetworkCare>(`/api/v1/network/care`, input.signal);
+}
+export function findNetworkLot(input: {
+  lot_code: string;
+  signal?: AbortSignal;
+}): Promise<LotSearch> {
+  return apiGet<LotSearch>(
+    `/api/v1/network/lots` + queryString({ lot_code: input.lot_code }),
+    input.signal,
+  );
+}
+export function readNetworkMoney(input: {
+  signal?: AbortSignal;
+}): Promise<NetworkMoney> {
+  return apiGet<NetworkMoney>(`/api/v1/network/money`, input.signal);
+}
+export function readNetworkSupply(input: {
+  signal?: AbortSignal;
+}): Promise<NetworkSupply> {
+  return apiGet<NetworkSupply>(`/api/v1/network/supply`, input.signal);
 }
 export function readOpeningCounts(input: {
   signal?: AbortSignal;

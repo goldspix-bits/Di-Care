@@ -5,15 +5,111 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
 
-from app.identity.access import Access, FixedRoles
+from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
 from app.network.care import read_care
+from app.network.contracts import LotSearch, Network
+from app.network.money import read_money
 from app.network.service import read_network
+from app.network.supply import find_lot, read_supply
 from app.people.contracts import AccessDecision, HeadOfficeRequest
 from app.people.service import decide_access, request_access
 from app.sessions.lifecycle import Refused
 from tools.demo.people import BY_LOGIN, CENTRES, ISSUER
+
+
+def _one_lot(access: Access, subject: str, binding: Binding) -> LotSearch:
+    return find_lot(access, subject, binding, "L0-SALINE")
+
+
+def _money(access: Access, me: str, binding: Binding, network: Network) -> str:
+    """The payers of a period add up to its money on the other pages."""
+    money = read_money(access, me, binding)
+    assert (money.weeks, money.months) == (network.weeks, network.months)
+    for paid, centre in zip(money.centres, network.centres, strict=True):
+        assert (paid.site_id, paid.name) == (centre.site_id, centre.name)
+        for periods in ("weeks", "months"):
+            for mine, all_of_it in zip(
+                getattr(paid.trend, periods),
+                getattr(centre.trend, periods),
+                strict=True,
+            ):
+                (total,) = all_of_it.money or (None,)
+                for column in (
+                    "expected_minor", "late_minor", "under_minor", "over_minor",
+                ):  # fmt: skip
+                    assert sum(getattr(one, column) for one in mine.payers) == (
+                        getattr(total, column) if total else 0
+                    )
+        # On some days of the week, nothing is late yet.
+        waits = [
+            one
+            for one in network.actions
+            if one.kind == "invoice_late" and one.site_id == centre.site_id
+        ]
+        assert sum(o.sessions for o in paid.late) == sum(o.count for o in waits)
+        assert sum(one.amount_minor for one in paid.late) == sum(
+            amount.amount_minor for one in waits for amount in one.amounts
+        )
+    assert {p.payer for c in money.centres for p in c.trend.weeks[-2].payers} == {
+        "SCHEME-A", "SELF",
+    }  # fmt: skip
+    return money.model_dump_json()
+
+
+def _supply(
+    admin: Engine, access: Access, me: str, binding: Binding, network: Network
+) -> str:
+    """Each made-up centre has its own story: one runs short, and at one, stock expires."""
+    supply = read_supply(access, me, binding)
+    assert (supply.weeks, supply.months) == (network.weeks, network.months)
+    assert [o.site_id for o in supply.centres] == [o.site_id for o in network.centres]
+    for one in supply.centres:
+        (known,) = (c for c in CENTRES if c.id == one.site_id)
+        short = sum(week.short_days for week in one.trend.weeks)
+        assert (short > 0) == (known.tubing_up_to is not None), known.code
+        assert bool(one.expiring) == (known.saline_days < 90), known.code
+        assert {i.code for i in one.items if i.essential} == {
+            "DEMO-SALINE", "DEMO-TUBING",
+        }  # fmt: skip
+        assert all(lot.value_minor for lot in one.expiring)
+        for week in one.trend.weeks:
+            assert week.stock_days >= week.short_days
+            assert week.repairs >= week.repairs_in_time
+    assert any(m.open_since for one in supply.centres for m in one.machines)
+
+    # A lot is found by its label, also after a dialyzer was used again.
+    sent = supply.model_dump_json()
+    for code in ("L0-SALINE", "L0-DIALYZER"):
+        found = find_lot(access, me, binding, f" {code} ")
+        assert [one.site_id for one in found.found] == [
+            one.site_id for one in network.centres
+        ]
+        with admin.connect() as conn:
+            used = {
+                row.site_id: (row.sessions, row.patients)
+                for row in conn.execute(
+                    text("""
+                        SELECT s.site_id, count(DISTINCT s.id) AS sessions,
+                               count(DISTINCT s.patient_ref) AS patients
+                        FROM care_session s
+                        WHERE s.id IN (
+                            SELECT u.session_id FROM actual_component c
+                            JOIN serial_use u ON u.id = c.use_id
+                            JOIN stock_lot l ON l.id = c.lot_id AND l.lot_code = :code
+                            UNION ALL
+                            SELECT u.session_id FROM serial_use u
+                            JOIN serial_unit x ON x.id = u.serial_id
+                            JOIN stock_lot l ON l.id = x.lot_id AND l.lot_code = :code)
+                        GROUP BY 1"""),
+                    {"code": code},
+                )
+            }
+        assert {o.site_id: (o.sessions, o.patients) for o in found.found} == used
+        sent += found.model_dump_json()
+    assert find_lot(access, me, binding, "NO-SUCH-LOT").found == ()
+    return sent
 
 
 def verify(admin: Engine, runtime: Engine) -> None:
@@ -120,6 +216,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
     sent = care.model_dump_json()
     assert not any(f'"{reason}"' in sent for reason in reasons - {"did_not_come"})
 
+    sent += _money(access, me, mine[0], network)
+    sent += _supply(admin, access, me, mine[0], network)
+
     # No patient, booking or session is in it.
     body = network.model_dump_json() + sent
     with admin.connect() as conn:
@@ -144,7 +243,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert len(left.centres) == len(CENTRES) - 1
     boss = str(BY_LOGIN["manager"].id)
     for subject, binding in ((boss, access.held(boss)[0]), (boss, mine[0])):
-        for read in (read_network, read_care):
+        for read in (
+            read_network,
+            read_care,
+            read_money,
+            read_supply,
+            _one_lot,
+        ):
             try:
                 read(access, subject, binding)
             except PermissionError:

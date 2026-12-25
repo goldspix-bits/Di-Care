@@ -12,8 +12,11 @@ Give a person the role `headoffice` at each centre that they should compare, on 
 | --- | --- |
 | CEO view | Six signals, the first task of each kind, each centre at a glance, money in short, and what nobody can tell yet |
 | All centres | All tasks and the figures of sessions, scans, invoices, stations and use. See below |
+| One centre | Every figure of one centre beside all centres and the best one, with its tasks, stock, machines and money |
+| Finance | Amounts of each centre, how late the missing invoices are, payers, and why invoices differ |
 | Patients and journey | From the booking to the next step, the reasons of missed sessions, and how lost sessions are followed up |
 | Clinical and workforce | Length of sessions, staff, water, stations and dialyzers, with the totals that each centre types |
+| Stock and machines | What is in stock and how long it lasts, what expires, the sessions that used a lot, and repairs |
 | Strategy and gaps | What has a figure and what does not, where centres fall short, and what to do first |
 | KPI library | What each measure says, how it is worked out, where it comes from, and the role that should answer for it |
 | Benchmarks | Our best centre, and published figures with their source and limits |
@@ -40,6 +43,10 @@ A measure that is not recorded is named as a gap, and never shown as zero. "Coun
 - Machine use is the number of sessions for each station on a day with care, and the hours with a station out of use.
 - A counter such as electricity adds what it gained since the reading before. A counter that went back adds nothing.
 - The reason that a nurse typed stays at the centre. `causes.py` sorts it into a few fixed groups by its words, and "other" is for the rest.
+- A day is short if the stock at its start did not cover the bookings of that day. Only items that every kit in use contains count. A delivery on the same day comes too late for it, and expired lots are left out. A lot on hold still counts, because the holds of the past are not looked at. Dialyzers are not in a kit, so they are not judged.
+- Usable stock lasts as many days as the sessions of the last 28 days would need. The value of a lot comes from the last count that gave a cost.
+- A session used a lot if its kit or its dialyzer came from it, also when the dialyzer was used again. Stock that was opened and thrown away is not counted. The answer has the number of patients and never who they are.
+- Late invoices are sorted by the days since the due day, as of today.
 - A session counts as four hours from 240 minutes between the recorded start and end.
 - Three sessions a week is what was booked, over full weeks only. The product does not know what a doctor prescribed.
 - A day of care has every water check if each check of each loop in use has a reading on that day.
@@ -47,6 +54,6 @@ A measure that is not recorded is named as a gap, and never shown as zero. "Coun
 
 ## Routes
 
-`GET /api/v1/network` and `GET /api/v1/network/care` need `network.read`. Each reads one centre after the other, each under its own assignment, and stores nothing. Five centres take less than a second. For hundreds of centres, the figures should be prepared in advance.
+`GET /api/v1/network` and the four below it, `/care`, `/money`, `/supply` and `/lots?lot_code=`, need `network.read`. Each reads one centre after the other, each under its own assignment, and stores nothing. Five centres take less than a second. For hundreds of centres, the figures should be prepared in advance.
 
 Migration 0047 lets administrators give the role on the screen. No other setup is needed.

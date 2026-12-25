@@ -20,8 +20,8 @@ await run(async () => {
   const nurse = await enter("avery");
   assert.equal(await nurse.getByRole("button", { name: "All centres" }).count(), 0);
   assert.deepEqual(
-    await statuses(nurse, "network", "network/care", "monthly-totals"),
-    [403, 403, 403],
+    await statuses(nurse, "network", "network/care", "network/money", "network/supply", "network/lots?lot_code=L1", "monthly-totals"),
+    [403, 403, 403, 403, 403, 403],
   );
 
   const manager = await enter("avery", places[1]);
@@ -46,8 +46,11 @@ await run(async () => {
   assert.deepEqual(await work.allInnerTexts(), [
     "CEO view",
     "All centres",
+    "One centre",
+    "Finance",
     "Patients and journey",
     "Clinical and workforce",
+    "Stock and machines",
     "Strategy and gaps",
     "KPI library",
     "Benchmarks",
@@ -66,6 +69,17 @@ await run(async () => {
   await page.getByText("A clinician still has to approve").waitFor();
   await tab("Patients and journey");
   await page.getByText("From the booking to the next step").waitFor();
+  await tab("One centre");
+  await page.locator("[data-field-centre]").selectOption({ index: 1 });
+  await page.getByRole("heading", { name: /^What waits: / }).waitFor();
+  await tab("Finance");
+  await page.getByText("No care with an agreed rate is recorded").waitFor();
+  await page.getByText("No invoice is late.").waitFor();
+  await tab("Stock and machines");
+  await page.getByText("No centre has kits, bookings and deliveries").waitFor();
+  await page.locator("[data-field-lot]").fill("NO-SUCH-LOT");
+  await page.locator("[data-find-lot]").click();
+  await page.getByText("No centre has a lot NO-SUCH-LOT.").waitFor();
   await tab("Strategy and gaps");
   await page.locator('[data-gap="prescribed"]').waitFor();
   await tab("KPI library");
@@ -81,8 +95,8 @@ await run(async () => {
   await tab("All centres");
   // Sums are all that this role can read.
   assert.deepEqual(
-    await statuses(page, "network", "network/care", "monthly-totals", "rosters?service_date=2026-01-01", "follow-ups", "digests", "audit"),
-    [200, 200, 403, 403, 403, 403, 403],
+    await statuses(page, "network", "network/care", "network/money", "network/supply", "network/lots?lot_code=L1", "monthly-totals", "rosters?service_date=2026-01-01", "follow-ups", "digests", "audit"),
+    [200, 200, 200, 200, 200, 403, 403, 403, 403, 403],
   );
   await page.screenshot({ path: "/browser/network.png", fullPage: true });
   console.log("Typed a month as a manager, and read it as the head office.");

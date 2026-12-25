@@ -1,0 +1,337 @@
+"""Read stock and machines at every centre, and find the sessions of one lot."""
+
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, fields
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import Connection, text
+
+from app.identity.access import Access, Binding
+from app.network import rules
+from app.network.contracts import (
+    ExpiringLot,
+    LotAt,
+    LotSearch,
+    Machine,
+    NetworkSupply,
+    Period,
+    SupplyCentre,
+    SupplyFigures,
+    SupplyItem,
+    SupplyTrend,
+)
+from app.network.service import PLACE, each_centre
+from app.stock.availability.service import stock_at
+from app.stock.issue.service import load_kits
+
+SOON_DAYS = 90
+USE_DAYS = 28
+MACHINE_DAYS = 90
+_BOOKED = text("""
+    SELECT (r.payload->>'service_date')::date AS day,
+           count(*) FILTER (WHERE s.state <> 'cancelled') AS sessions,
+           bool_or(s.state IN ('completed', 'shortened')) AS care
+    FROM public.care_session s
+    JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+         = (s.operator_id, s.batch_id, s.line)
+    WHERE (r.payload->>'service_date')::date BETWEEN :first AND :today
+    GROUP BY 1
+""")
+_MOVED = text("""
+    SELECT l.item_id, l.id AS lot_id, l.expiry,
+           timezone(w.timezone, m.created_at)::date AS day,
+           sum(m.qty_signed) AS moved,
+           coalesce(-sum(m.qty_signed) FILTER (WHERE m.session_id IS NOT NULL), 0) AS used
+    FROM public.stock_movement m
+    JOIN public.site w ON (w.operator_id, w.id) = (m.operator_id, m.site_id)
+    JOIN public.stock_lot l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+         = (m.operator_id, m.site_id, m.entity_key, m.lot_id)
+    GROUP BY 1, 2, 3, 4
+""")
+_COSTS = text("""
+    SELECT DISTINCT ON (l.item_id) l.item_id, c.unit_cost_minor AS cost, c.currency
+    FROM public.count_line c
+    JOIN public.stock_lot l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+         = (c.operator_id, c.site_id, c.entity_key, c.lot_id)
+    WHERE c.unit_cost_minor IS NOT NULL
+    ORDER BY l.item_id, c.created_at DESC, c.id DESC
+""")
+_REPAIRS = text("""
+    SELECT timezone(w.timezone, o.occurred_at)::date AS day, count(*) AS n,
+           count(*) FILTER (WHERE o.occurred_at <= f.due_at) AS in_time
+    FROM public.asset_fault f
+    JOIN public.site w ON (w.operator_id, w.id) = (f.operator_id, f.site_id)
+    JOIN public.observation o
+      ON (o.operator_id, o.event_id) = (f.operator_id, f.return_event_id)
+    WHERE f.station_id IS NOT NULL AND o.occurred_at >= f.opened_at
+      AND timezone(w.timezone, o.occurred_at)::date >= :first
+    GROUP BY 1
+""")
+_MACHINES = text("""
+    SELECT n.name, count(*) AS faults, count(o.event_id) AS repairs,
+           coalesce(sum(extract(epoch FROM o.occurred_at - f.opened_at)) / 3600, 0)
+               AS hours,
+           min(f.opened_at) FILTER (WHERE f.return_event_id IS NULL) AS open_since,
+           min(f.due_at) FILTER (WHERE f.return_event_id IS NULL) AS due_at
+    FROM public.asset_fault f
+    LEFT JOIN public.asset_name n
+      ON (n.operator_id, n.site_id, n.entity_key, n.asset_id)
+         = (f.operator_id, f.site_id, f.entity_key, f.asset_id)
+    LEFT JOIN public.observation o
+      ON (o.operator_id, o.event_id) = (f.operator_id, f.return_event_id)
+    WHERE f.opened_at >= :since OR f.return_event_id IS NULL
+    GROUP BY f.asset_id, n.name
+    ORDER BY min(f.opened_at) FILTER (WHERE f.return_event_id IS NULL) NULLS LAST,
+             4 DESC, 2 DESC, n.name
+""")
+# A session used the lot if the kit took from it, or if a dialyzer of it was used.
+# A dialyzer leaves the stock only once, so its later uses come from the scans.
+_LOT = text("""
+    SELECT i.code AS item_code, i.base_unit, a.expiry, a.status, a.on_hand,
+           u.sessions, u.patients, u.first_day, u.last_day
+    FROM public.lot_availability a
+    JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
+         = (a.operator_id, a.site_id, a.entity_key, a.item_id)
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS sessions, count(DISTINCT s.patient_ref) AS patients,
+               min(d.day) AS first_day, max(d.day) AS last_day
+        FROM (
+            SELECT m.session_id FROM public.stock_movement m
+            WHERE (m.operator_id, m.site_id, m.entity_key, m.lot_id)
+                  = (a.operator_id, a.site_id, a.entity_key, a.lot_id)
+              AND m.session_id IS NOT NULL AND m.kind <> 'waste'
+            UNION
+            SELECT x.session_id FROM public.serial_use x
+            JOIN public.serial_unit t ON (t.operator_id, t.site_id, t.entity_key, t.id)
+                 = (x.operator_id, x.site_id, x.entity_key, x.serial_id)
+            WHERE (t.operator_id, t.site_id, t.entity_key, t.lot_id)
+                  = (a.operator_id, a.site_id, a.entity_key, a.lot_id)
+        ) k
+        JOIN public.care_session s ON s.id = k.session_id
+        JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+             = (s.operator_id, s.batch_id, s.line)
+        JOIN public.site w ON (w.operator_id, w.id) = (s.operator_id, s.site_id)
+        LEFT JOIN public.session_event e
+          ON (e.operator_id, e.site_id, e.entity_key, e.session_id)
+             = (s.operator_id, s.site_id, s.entity_key, s.id) AND e.kind = 'started'
+        CROSS JOIN LATERAL (
+            SELECT coalesce(timezone(w.timezone, e.observed_at)::date,
+                            (r.payload->>'service_date')::date) AS day
+        ) d
+    ) u
+    WHERE a.lot_code = :code ORDER BY i.code
+""")
+
+
+@dataclass
+class Tally:
+    stock_days: int = 0
+    short_days: int = 0
+    repairs: int = 0
+    repairs_in_time: int = 0
+
+    def add(self, other: "Tally") -> None:
+        for one in fields(self):
+            setattr(self, one.name, getattr(self, one.name) + getattr(other, one.name))
+
+
+def _sum(tallies: Iterable[Tally]) -> SupplyFigures:
+    total = Tally()
+    for tally in tallies:
+        total.add(tally)
+    return SupplyFigures(**vars(total))
+
+
+def essential(kits: Iterable[Any]) -> dict[Any, Decimal]:
+    """The items of every kit, each with the least that a session needs."""
+    each = [
+        {line.item_id: Decimal(line.quantity) for line in kit.components}
+        for kit in kits
+    ]
+    if not each:
+        return {}
+    return {
+        item: min(kit[item] for kit in each)
+        for item in each[0]
+        if all(item in kit for kit in each)
+    }
+
+
+def short_on(
+    moves: Sequence[Any], needs: dict[date, int], each: Decimal
+) -> dict[date, bool]:
+    """Whether the stock at the start of a day covered its bookings.
+
+    A day counts from the one after the first delivery of the item. Lots that had
+    expired by then are left out.
+    """
+    began = min((move.day for move in moves), default=None)
+    found: dict[date, bool] = {}
+    for day, sessions in needs.items():
+        if began is None or day <= began or not sessions:
+            continue
+        there = sum(
+            (
+                move.moved
+                for move in moves
+                if move.day < day and (move.expiry is None or move.expiry >= day)
+            ),
+            Decimal(0),
+        )
+        found[day] = there < sessions * each
+    return found
+
+
+def read_supply(access: Access, subject: str, binding: Binding) -> NetworkSupply:
+    clock, scopes = each_centre(access, subject, binding)
+    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
+    found = [_centre(conn, other, clock, weeks, months) for conn, other in scopes]
+    found.sort(key=lambda one: one[0].name.casefold())
+
+    def total(which: int, periods: tuple[Period, ...]) -> tuple[SupplyFigures, ...]:
+        return tuple(
+            _sum(one[1][which][n] for one in found) for n in range(len(periods))
+        )
+
+    return NetworkSupply(
+        as_of=clock.now,
+        weeks=weeks,
+        months=months,
+        total=SupplyTrend(weeks=total(0, weeks), months=total(1, months)),
+        centres=tuple(one[0] for one in found),
+    )
+
+
+def _gather(days: dict[date, Tally], periods: Sequence[Period]) -> list[Tally]:
+    found = []
+    for period in periods:
+        total = Tally()
+        for day, tally in days.items():
+            if period.start <= day <= period.end:
+                total.add(tally)
+        found.append(total)
+    return found
+
+
+def _centre(
+    conn: Connection,
+    binding: Binding,
+    clock: Any,
+    weeks: tuple[Period, ...],
+    months: tuple[Period, ...],
+) -> tuple[SupplyCentre, tuple[list[Tally], list[Tally]]]:
+    today: date = clock.today
+    first = min(weeks[0].start, months[0].start)
+    booked = conn.execute(_BOOKED, {"first": first, "today": today}).all()
+    needs = {row.day: row.sessions for row in booked}
+    recent = today - timedelta(days=USE_DAYS)
+    care_days = sum(row.care for row in booked if recent <= row.day < today)
+    moves: defaultdict[Any, list[Any]] = defaultdict(list)
+    for row in conn.execute(_MOVED):
+        moves[row.item_id].append(row)
+    wanted = essential(load_kits(conn).kits)
+    short = {item: short_on(moves[item], needs, wanted[item]) for item in wanted}
+    days: defaultdict[date, Tally] = defaultdict(Tally)
+    for day in {day for one in short.values() for day in one}:
+        days[day].stock_days = 1
+        days[day].short_days = int(any(one.get(day, False) for one in short.values()))
+    for row in conn.execute(_REPAIRS, {"first": first}):
+        days[row.day].repairs, days[row.day].repairs_in_time = row.n, row.in_time
+    by_week, by_month = _gather(days, weeks), _gather(days, months)
+
+    costs = {row.item_id: row for row in conn.execute(_COSTS)}
+    items, expiring = [], []
+    for item in stock_at(conn, binding.scope.site_id).items:
+        items.append(
+            SupplyItem(
+                code=item.code,
+                base_unit=item.base_unit,
+                usable=None if item.usable is None else Decimal(item.usable),
+                used=sum(
+                    (m.used for m in moves[item.item_id] if recent <= m.day < today),
+                    Decimal(0),
+                ),
+                care_days=care_days,
+                essential=item.item_id in wanted,
+                short_days=sum(
+                    late
+                    for day, late in short.get(item.item_id, {}).items()
+                    if recent <= day < today
+                ),
+            )
+        )
+        cost = costs.get(item.item_id)
+        for lot in item.lots:
+            quantity = Decimal(lot.on_hand or 0)
+            if (
+                lot.expiry is None
+                or quantity <= 0
+                or lot.expiry > today + timedelta(days=SOON_DAYS)
+            ):
+                continue
+            expiring.append(
+                ExpiringLot(
+                    item_code=item.code,
+                    base_unit=item.base_unit,
+                    lot_code=lot.lot_code,
+                    expiry=lot.expiry,
+                    quantity=quantity,
+                    value_minor=None if cost is None else round(quantity * cost.cost),
+                    currency=None if cost is None else cost.currency,
+                )
+            )
+    place = conn.execute(PLACE).one()
+    centre = SupplyCentre(
+        site_id=binding.scope.site_id,
+        entity_id=binding.scope.entity_id,
+        name=place.name,
+        today=today,
+        trend=SupplyTrend(
+            weeks=tuple(_sum([one]) for one in by_week),
+            months=tuple(_sum([one]) for one in by_month),
+        ),
+        items=tuple(items),
+        expiring=tuple(
+            sorted(expiring, key=lambda one: (one.expiry, one.item_code, one.lot_code))
+        ),
+        machines=tuple(
+            Machine(
+                name=row.name,
+                faults=row.faults,
+                repairs=row.repairs,
+                repair_hours=round(row.hours, 1),
+                open_since=row.open_since,
+                due_at=row.due_at,
+            )
+            for row in conn.execute(
+                _MACHINES, {"since": clock.now - timedelta(days=MACHINE_DAYS)}
+            )
+        ),
+    )
+    return centre, (by_week, by_month)
+
+
+def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSearch:
+    """Each centre that has the lot, with the number of sessions that used it."""
+    clock, scopes = each_centre(access, subject, binding)
+    wanted = code.strip()
+    found = [
+        LotAt(
+            site_id=other.scope.site_id,
+            entity_id=other.scope.entity_id,
+            name=conn.execute(PLACE).one().name,
+            **row,
+        )
+        for conn, other in scopes
+        for row in conn.execute(_LOT, {"code": wanted}).mappings().all()
+    ]
+    return LotSearch(
+        as_of=clock.now,
+        lot_code=wanted,
+        found=tuple(
+            sorted(found, key=lambda one: (one.name.casefold(), one.item_code))
+        ),
+    )

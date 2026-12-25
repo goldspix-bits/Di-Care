@@ -4722,6 +4722,66 @@
         "title": "ExpenseReversalRequest",
         "type": "object"
       },
+      "ExpiringLot": {
+        "additionalProperties": false,
+        "description": "Stock that is there and expires within 90 days, or already did.",
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "expiry": {
+            "format": "date",
+            "title": "Expiry",
+            "type": "string"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "string"
+          },
+          "value_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Minor"
+          }
+        },
+        "required": [
+          "item_code",
+          "base_unit",
+          "lot_code",
+          "expiry",
+          "quantity",
+          "value_minor",
+          "currency"
+        ],
+        "title": "ExpiringLot",
+        "type": "object"
+      },
       "Exposure": {
         "additionalProperties": false,
         "description": "An estimate in the smallest currency unit, never a loss or a saving.",
@@ -6694,6 +6754,41 @@
         "title": "LabelView",
         "type": "object"
       },
+      "LateMoney": {
+        "additionalProperties": false,
+        "description": "What is not invoiced today, by the days since the invoice was due.",
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "days": {
+            "enum": [
+              "to_7",
+              "to_30",
+              "over_30"
+            ],
+            "title": "Days",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "currency",
+          "sessions",
+          "amount_minor"
+        ],
+        "title": "LateMoney",
+        "type": "object"
+      },
       "LiftRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6861,6 +6956,122 @@
         "title": "LoopView",
         "type": "object"
       },
+      "LotAt": {
+        "additionalProperties": false,
+        "description": "One item with this lot code at one centre. It counts, and names no patient.",
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "on_hand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Hand"
+          },
+          "patients": {
+            "title": "Patients",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "usable",
+              "held",
+              "expired",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "entity_id",
+          "name",
+          "item_code",
+          "base_unit",
+          "expiry",
+          "status",
+          "on_hand",
+          "sessions",
+          "patients",
+          "first_day",
+          "last_day"
+        ],
+        "title": "LotAt",
+        "type": "object"
+      },
       "LotHold": {
         "additionalProperties": false,
         "properties": {
@@ -6924,6 +7135,34 @@
           "lots"
         ],
         "title": "LotList",
+        "type": "object"
+      },
+      "LotSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "found": {
+            "items": {
+              "$ref": "#/components/schemas/LotAt"
+            },
+            "title": "Found",
+            "type": "array"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "lot_code",
+          "found"
+        ],
+        "title": "LotSearch",
         "type": "object"
       },
       "LotStock": {
@@ -7055,6 +7294,69 @@
           "labelled"
         ],
         "title": "LotView",
+        "type": "object"
+      },
+      "Machine": {
+        "additionalProperties": false,
+        "description": "A station or another device with a fault in the last 90 days, or one now.",
+        "properties": {
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "faults": {
+            "title": "Faults",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "open_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Since"
+          },
+          "repair_hours": {
+            "title": "Repair Hours",
+            "type": "string"
+          },
+          "repairs": {
+            "title": "Repairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "faults",
+          "repairs",
+          "repair_hours",
+          "open_since",
+          "due_at"
+        ],
+        "title": "Machine",
         "type": "object"
       },
       "Match": {
@@ -7399,6 +7701,106 @@
           "expenses_minor"
         ],
         "title": "Money",
+        "type": "object"
+      },
+      "MoneyCentre": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "late": {
+            "items": {
+              "$ref": "#/components/schemas/LateMoney"
+            },
+            "title": "Late",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/MoneyTrend"
+          }
+        },
+        "required": [
+          "site_id",
+          "entity_id",
+          "name",
+          "trend",
+          "late"
+        ],
+        "title": "MoneyCentre",
+        "type": "object"
+      },
+      "MoneyFigures": {
+        "additionalProperties": false,
+        "properties": {
+          "payers": {
+            "items": {
+              "$ref": "#/components/schemas/PayerMoney"
+            },
+            "title": "Payers",
+            "type": "array"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/ReasonCount"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "without_price": {
+            "title": "Without Price",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "payers",
+          "reasons",
+          "without_price"
+        ],
+        "title": "MoneyFigures",
+        "type": "object"
+      },
+      "MoneyTrend": {
+        "additionalProperties": false,
+        "properties": {
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyFigures"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyFigures"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weeks",
+          "months"
+        ],
+        "title": "MoneyTrend",
         "type": "object"
       },
       "MonthList": {
@@ -8069,6 +8471,90 @@
           "centres"
         ],
         "title": "NetworkCare",
+        "type": "object"
+      },
+      "NetworkMoney": {
+        "additionalProperties": false,
+        "description": "The same centres and periods as in `Network`. Add the centres for a total.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "centres": {
+            "items": {
+              "$ref": "#/components/schemas/MoneyCentre"
+            },
+            "title": "Centres",
+            "type": "array"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "weeks",
+          "months",
+          "centres"
+        ],
+        "title": "NetworkMoney",
+        "type": "object"
+      },
+      "NetworkSupply": {
+        "additionalProperties": false,
+        "description": "The same centres and periods as in `Network`.",
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "centres": {
+            "items": {
+              "$ref": "#/components/schemas/SupplyCentre"
+            },
+            "title": "Centres",
+            "type": "array"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/SupplyTrend"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "weeks",
+          "months",
+          "total",
+          "centres"
+        ],
+        "title": "NetworkSupply",
         "type": "object"
       },
       "NewSite": {
@@ -9010,6 +9496,51 @@
           "compared_at"
         ],
         "title": "PastComparison",
+        "type": "object"
+      },
+      "PayerMoney": {
+        "additionalProperties": false,
+        "description": "Delivered sessions of one payer that have an agreed rate, in one currency.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "expected_minor": {
+            "title": "Expected Minor",
+            "type": "integer"
+          },
+          "late_minor": {
+            "title": "Late Minor",
+            "type": "integer"
+          },
+          "over_minor": {
+            "title": "Over Minor",
+            "type": "integer"
+          },
+          "payer": {
+            "title": "Payer",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "under_minor": {
+            "title": "Under Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "payer",
+          "currency",
+          "sessions",
+          "expected_minor",
+          "late_minor",
+          "under_minor",
+          "over_minor"
+        ],
+        "title": "PayerMoney",
         "type": "object"
       },
       "People": {
@@ -10658,6 +11189,42 @@
           "held"
         ],
         "title": "ReadingResult",
+        "type": "object"
+      },
+      "ReasonCount": {
+        "additionalProperties": false,
+        "description": "Why an invoice differs from the care. One invoice can have several.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "not_delivered",
+              "not_finished",
+              "multiple_invoices",
+              "invoice_ownership",
+              "invoice_code",
+              "invoice_date",
+              "invoice_amount",
+              "invoice_currency",
+              "missing_scan",
+              "missing_terms",
+              "missing_rate",
+              "missing_invoice_ownership",
+              "missing_amount",
+              "missing_currency"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "count"
+        ],
+        "title": "ReasonCount",
         "type": "object"
       },
       "ReceiptLine": {
@@ -14565,6 +15132,180 @@
           "more"
         ],
         "title": "SupplierReturns",
+        "type": "object"
+      },
+      "SupplyCentre": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "expiring": {
+            "items": {
+              "$ref": "#/components/schemas/ExpiringLot"
+            },
+            "title": "Expiring",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SupplyItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "machines": {
+            "items": {
+              "$ref": "#/components/schemas/Machine"
+            },
+            "title": "Machines",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "today": {
+            "format": "date",
+            "title": "Today",
+            "type": "string"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/SupplyTrend"
+          }
+        },
+        "required": [
+          "site_id",
+          "entity_id",
+          "name",
+          "today",
+          "trend",
+          "items",
+          "expiring",
+          "machines"
+        ],
+        "title": "SupplyCentre",
+        "type": "object"
+      },
+      "SupplyFigures": {
+        "additionalProperties": false,
+        "description": "Stock and repairs of one centre, or of all, in one period.",
+        "properties": {
+          "repairs": {
+            "title": "Repairs",
+            "type": "integer"
+          },
+          "repairs_in_time": {
+            "title": "Repairs In Time",
+            "type": "integer"
+          },
+          "short_days": {
+            "title": "Short Days",
+            "type": "integer"
+          },
+          "stock_days": {
+            "title": "Stock Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stock_days",
+          "short_days",
+          "repairs",
+          "repairs_in_time"
+        ],
+        "title": "SupplyFigures",
+        "type": "object"
+      },
+      "SupplyItem": {
+        "additionalProperties": false,
+        "description": "`usable` is null when the stock is not known. That is never zero.",
+        "properties": {
+          "base_unit": {
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "care_days": {
+            "title": "Care Days",
+            "type": "integer"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "essential": {
+            "title": "Essential",
+            "type": "boolean"
+          },
+          "short_days": {
+            "title": "Short Days",
+            "type": "integer"
+          },
+          "usable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usable"
+          },
+          "used": {
+            "title": "Used",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "base_unit",
+          "usable",
+          "used",
+          "care_days",
+          "essential",
+          "short_days"
+        ],
+        "title": "SupplyItem",
+        "type": "object"
+      },
+      "SupplyTrend": {
+        "additionalProperties": false,
+        "properties": {
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/SupplyFigures"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/SupplyFigures"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weeks",
+          "months"
+        ],
+        "title": "SupplyTrend",
         "type": "object"
       },
       "SyncRequest": {
@@ -21788,6 +22529,154 @@
           }
         },
         "summary": "Care",
+        "tags": [
+          "network"
+        ]
+      }
+    },
+    "/api/v1/network/lots": {
+      "get": {
+        "operationId": "findNetworkLot",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "lot_code",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Lot Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LotSearch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Lots",
+        "tags": [
+          "network"
+        ]
+      }
+    },
+    "/api/v1/network/money": {
+      "get": {
+        "operationId": "readNetworkMoney",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkMoney"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Money",
+        "tags": [
+          "network"
+        ]
+      }
+    },
+    "/api/v1/network/supply": {
+      "get": {
+        "operationId": "readNetworkSupply",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkSupply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Supply",
         "tags": [
           "network"
         ]

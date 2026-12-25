@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
+from app.finance.comparison.rules import Reason
 from app.monthly.contracts import MonthRecord
 from app.sessions.contracts import Model
 
@@ -231,3 +232,161 @@ class NetworkCare(Model):
     months: tuple[Period, ...]
     total: CareTrend
     centres: tuple[CareCentre, ...]
+
+
+class PayerMoney(Model):
+    """Delivered sessions of one payer that have an agreed rate, in one currency."""
+
+    payer: str
+    currency: str
+    sessions: int
+    expected_minor: int
+    late_minor: int
+    under_minor: int
+    over_minor: int
+
+
+class ReasonCount(Model):
+    """Why an invoice differs from the care. One invoice can have several."""
+
+    reason: Reason
+    count: int
+
+
+class MoneyFigures(Model):
+    payers: tuple[PayerMoney, ...]
+    reasons: tuple[ReasonCount, ...]
+    # Sessions without an agreed rate or a scan. Nobody can say what they are worth.
+    without_price: int
+
+
+class MoneyTrend(Model):
+    weeks: tuple[MoneyFigures, ...]
+    months: tuple[MoneyFigures, ...]
+
+
+class LateMoney(Model):
+    """What is not invoiced today, by the days since the invoice was due."""
+
+    days: Literal["to_7", "to_30", "over_30"]
+    currency: str
+    sessions: int
+    amount_minor: int
+
+
+class MoneyCentre(Model):
+    site_id: UUID
+    entity_id: UUID | None
+    name: str
+    trend: MoneyTrend
+    late: tuple[LateMoney, ...]
+
+
+class NetworkMoney(Model):
+    """The same centres and periods as in `Network`. Add the centres for a total."""
+
+    as_of: datetime
+    weeks: tuple[Period, ...]
+    months: tuple[Period, ...]
+    centres: tuple[MoneyCentre, ...]
+
+
+class SupplyFigures(Model):
+    """Stock and repairs of one centre, or of all, in one period."""
+
+    # Days with a booking on which the stock at the start of the day is known, and
+    # those on which it did not cover the bookings.
+    stock_days: int
+    short_days: int
+    # Repairs that were finished, and those before the time that was set for them.
+    repairs: int
+    repairs_in_time: int
+
+
+class SupplyTrend(Model):
+    weeks: tuple[SupplyFigures, ...]
+    months: tuple[SupplyFigures, ...]
+
+
+class SupplyItem(Model):
+    """`usable` is null when the stock is not known. That is never zero."""
+
+    code: str
+    base_unit: str
+    usable: Decimal | None
+    # What sessions took in the last 28 full days, and the days with care in them.
+    used: Decimal
+    care_days: int
+    # Every kit in use contains it, so each session needs it.
+    essential: bool
+    # In the last 28 full days, as in `SupplyFigures`.
+    short_days: int
+
+
+class ExpiringLot(Model):
+    """Stock that is there and expires within 90 days, or already did."""
+
+    item_code: str
+    base_unit: str
+    lot_code: str
+    expiry: date
+    quantity: Decimal
+    # From the last count that gave a cost. Null means that none did.
+    value_minor: int | None
+    currency: str | None
+
+
+class Machine(Model):
+    """A station or another device with a fault in the last 90 days, or one now."""
+
+    name: str | None
+    faults: int
+    repairs: int
+    repair_hours: Decimal
+    # Set while it is out of use.
+    open_since: datetime | None
+    due_at: datetime | None
+
+
+class SupplyCentre(Model):
+    site_id: UUID
+    entity_id: UUID | None
+    name: str
+    today: date
+    trend: SupplyTrend
+    items: tuple[SupplyItem, ...]
+    expiring: tuple[ExpiringLot, ...]
+    machines: tuple[Machine, ...]
+
+
+class NetworkSupply(Model):
+    """The same centres and periods as in `Network`."""
+
+    as_of: datetime
+    weeks: tuple[Period, ...]
+    months: tuple[Period, ...]
+    total: SupplyTrend
+    centres: tuple[SupplyCentre, ...]
+
+
+class LotAt(Model):
+    """One item with this lot code at one centre. It counts, and names no patient."""
+
+    site_id: UUID
+    entity_id: UUID | None
+    name: str
+    item_code: str
+    base_unit: str
+    expiry: date | None
+    status: Literal["usable", "held", "expired", "unknown"]
+    on_hand: Decimal | None
+    sessions: int
+    patients: int
+    first_day: date | None
+    last_day: date | None
+
+
+class LotSearch(Model):
+    as_of: datetime
+    lot_code: str
+    found: tuple[LotAt, ...]

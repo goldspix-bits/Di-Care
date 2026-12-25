@@ -6,6 +6,9 @@ import type {
   MonthRecord,
   Network,
   NetworkCare,
+  NetworkMoney,
+  NetworkSupply,
+  SupplyFigures,
 } from "../generated/client.ts";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
@@ -13,6 +16,8 @@ const { combine, figure, latestOfAll, library, shown } = await import(
   "./library.ts"
 );
 const { behind } = await import("./page.ts");
+const { mountOneCentre } = await import("./centre.ts");
+const { byPayer, mountFinance } = await import("./finance.ts");
 const { mountClinical, mountJourney } = await import("./quality.ts");
 const { REFERENCES } = await import("./references.ts");
 const {
@@ -23,6 +28,7 @@ const {
   mountGaps,
   mountLibrary,
 } = await import("./strategy.ts");
+const { lasts, mountSupply, worth } = await import("./supply.ts");
 
 const AT = "2026-12-24T08:00:00Z";
 const none: CareFigures = {
@@ -167,6 +173,109 @@ const rows = [
     typed: [typed(8, 1000), null, null],
   },
 ];
+const stock = (short: number): SupplyFigures => ({
+  stock_days: 6,
+  short_days: short,
+  repairs: 2,
+  repairs_in_time: 1,
+});
+function supplies(): NetworkSupply {
+  const item = {
+    base_unit: "each",
+    used: "48",
+    care_days: 24,
+    essential: true,
+    short_days: 0,
+  };
+  return {
+    as_of: AT,
+    weeks,
+    months,
+    total: { weeks: [0, 1, 0].map(stock), months: [0, 1, 0].map(stock) },
+    centres: rows.map(({ name, site_id }) => ({
+      site_id,
+      entity_id: null,
+      name,
+      today: "2026-12-24",
+      trend: {
+        weeks: [0, site_id === "b" ? 1 : 0, 0].map(stock),
+        months: [0, site_id === "b" ? 1 : 0, 0].map(stock),
+      },
+      items: [
+        { ...item, code: "TUBE", usable: site_id === "b" ? "5" : "60" },
+        { ...item, code: "SALT", usable: null },
+      ],
+      expiring:
+        site_id === "b"
+          ? [
+              ["OLD", "2026-12-20", 100],
+              ["SOON", "2027-01-10", 200],
+              ["LATER", "2027-02-20", null],
+            ].map(([lot_code, expiry, value]) => ({
+              item_code: "TUBE",
+              base_unit: "each",
+              lot_code: lot_code as string,
+              expiry: expiry as string,
+              quantity: "3",
+              value_minor: value === null ? null : Number(value) * 100,
+              currency: value === null ? null : "INR",
+            }))
+          : [],
+      machines:
+        site_id === "b"
+          ? [
+              {
+                name: "Bay 1",
+                faults: 2,
+                repairs: 1,
+                repair_hours: "9.0",
+                open_since: "2026-12-23T08:00:00Z",
+                due_at: "2026-12-23T12:00:00Z",
+              },
+            ]
+          : [],
+    })),
+  };
+}
+function paidFor(): NetworkMoney {
+  const each = {
+    payers: [
+      {
+        payer: "SCHEME",
+        currency: "INR",
+        sessions: 4,
+        expected_minor: 100000,
+        late_minor: 10000,
+        under_minor: 0,
+        over_minor: 0,
+      },
+    ],
+    reasons: [{ reason: "invoice_amount" as const, count: 2 }],
+    without_price: 1,
+  };
+  return {
+    as_of: AT,
+    weeks,
+    months,
+    centres: rows.map(({ name, site_id }) => ({
+      site_id,
+      entity_id: null,
+      name,
+      trend: { weeks: [each, each, each], months: [each, each, each] },
+      late:
+        site_id === "a"
+          ? [
+              {
+                days: "over_30" as const,
+                currency: "INR",
+                sessions: 3,
+                amount_minor: 60000,
+              },
+            ]
+          : [],
+    })),
+  };
+}
 function data(): { network: Network; care: NetworkCare } {
   const total = [0, 1, 2].map((n) =>
     add(rows[0]!.weeks[n]!, rows[1]!.weeks[n]!),
@@ -215,13 +324,14 @@ function data(): { network: Network; care: NetworkCare } {
 }
 const both = () => {
   const { network, care } = data();
-  return combine(network, care);
+  return combine(network, care, supplies());
 };
 const kpi = (code: string) => library("INR").find((one) => one.code === code)!;
 
 async function setup(mount: typeof mountJourney) {
   const dom = createPage();
   const opened: string[] = [];
+  const asked: string[] = [];
   const all = data();
   let fails = false;
   const unmount = mount(dom.root as unknown as HTMLElement, {
@@ -230,6 +340,35 @@ async function setup(mount: typeof mountJourney) {
       return all.network;
     },
     care: async () => all.care,
+    supply: async () => supplies(),
+    money: async () => paidFor(),
+    lot: async (lot_code) => {
+      if (fails) throw new Error("offline");
+      asked.push(lot_code);
+      return {
+        as_of: AT,
+        lot_code,
+        found:
+          lot_code === "NONE"
+            ? []
+            : [
+                {
+                  site_id: "b",
+                  entity_id: null,
+                  name: "Birch",
+                  item_code: "TUBE",
+                  base_unit: "each",
+                  expiry: "2027-01-10",
+                  status: "usable",
+                  on_hand: "3",
+                  sessions: 7,
+                  patients: 5,
+                  first_day: "2026-12-01",
+                  last_day: "2026-12-06",
+                },
+              ],
+      };
+    },
     open: (label) => opened.push(label) > 0,
   });
   await settle();
@@ -239,6 +378,7 @@ async function setup(mount: typeof mountJourney) {
   return {
     find,
     opened,
+    asked,
     unmount,
     text: () => root.textContent ?? "",
     fail: () => {
@@ -249,6 +389,11 @@ async function setup(mount: typeof mountJourney) {
       node.value = value;
       node.dispatchEvent(new Event("change"));
       await settle();
+    },
+    type: (field: string, value: string) => {
+      const node = find(`[data-field-${field}]`)[0]!;
+      node.value = value;
+      node.dispatchEvent(new Event("input"));
     },
     row: (code: string) =>
       find(`[data-measure="${code}"]`)[0]!.children.map((c) => c.textContent),
@@ -265,7 +410,13 @@ test("a rate over all centres adds the parts, and does not average the rates", (
 });
 
 test("nothing recorded is unknown for every measure", () => {
-  const empty = { figures: paid(none), care: none, typed: null };
+  const empty = {
+    figures: paid(none),
+    care: none,
+    typed: null,
+    supply: { stock_days: 0, short_days: 0, repairs: 0, repairs_in_time: 0 },
+    money: null,
+  };
   for (const one of library("INR").filter((each) => each.parts))
     assert.equal(figure(one, [empty, undefined]), null, one.code);
   assert.equal(shown(kpi("came"), null), "Unknown");
@@ -296,7 +447,8 @@ test("each measure is either worked out or named as a gap", () => {
   assert.equal(new Set(all.map((one) => one.code)).size, all.length);
   for (const one of all) {
     const known = one.state === "counted" || one.state === "typed";
-    assert.equal(Boolean(one.parts), known, one.code);
+    // What is only true today has a page, and no figure for a week.
+    assert.equal(Boolean(one.parts ?? one.page), known, one.code);
     assert.equal(Boolean(one.gap), !known, one.code);
   }
   for (const one of REFERENCES) {
@@ -385,4 +537,86 @@ test("the CEO sees signals, one decision of each kind, money and unknowns", asyn
   assert.equal(page.find("[data-signal]").length, 6);
   page.unmount();
   assert.equal(page.text(), "");
+});
+
+test("finance shows amounts, the age of late invoices, payers and reasons", async () => {
+  const page = await setup(mountFinance);
+  assert.match(page.text(), /₹100 \(10%\) is not invoiced in time/);
+  assert.match(page.text(), /This is no profit/);
+  assert.match(page.row("late_minor/INR")[1]!, /₹100/);
+  assert.deepEqual(page.row("without_price").slice(1), ["2", "1", "1"]);
+  assert.deepEqual(page.row("over_30/INR").slice(1), [
+    "₹600 · 3",
+    "₹600 · 3",
+    "0",
+  ]);
+  // Two centres with one payer make one row.
+  assert.deepEqual(page.row("SCHEME/INR").slice(1, 4), ["8", "₹2,000", "₹250"]);
+  await page.choose("where", "a/");
+  assert.deepEqual(page.row("SCHEME/INR").slice(1, 3), ["4", "₹1,000"]);
+  assert.match(page.text(), /Another amount than the agreed rate2/);
+  assert.equal(page.find("[data-waits]").length, 2);
+  // The sum leaves the answer of the server as it was.
+  const figures = paidFor().centres[0]!.trend.weeks[0]!;
+  byPayer([figures, figures]);
+  assert.equal(figures.payers[0]!.sessions, 4);
+});
+
+test("stock says how long it lasts and what expires, and never guesses", async () => {
+  const [tube, salt] = supplies().centres[0]!.items;
+  assert.equal(lasts(tube!), 30);
+  assert.equal(lasts(salt!), null);
+  assert.equal(lasts({ ...tube!, used: "0" }), null);
+  assert.equal(worth([]), "0");
+  const page = await setup(mountSupply);
+  assert.match(page.text(), /Birch \(16\.7%\) did not have an essential item/);
+  assert.deepEqual(page.row("TUBE/each").slice(1), [
+    "60 · 30 days",
+    "5 · 2 days",
+  ]);
+  assert.deepEqual(page.row("SALT/each").slice(1), ["Unknown", "Unknown"]);
+  assert.deepEqual(page.row("expired").slice(1), ["0", "₹100 · 1 lot"]);
+  assert.deepEqual(page.row("to_90").slice(1), ["0", "1 lot"]);
+  assert.match(page.text(), /Expired on/);
+  assert.match(page.text(), /Out since .*, late/);
+  assert.deepEqual(page.row("stock_short").slice(1), ["8.3%", "0%", "16.7%"]);
+});
+
+test("a lot is looked up at every centre, and no answer is not a zero", async () => {
+  const page = await setup(mountSupply);
+  const find = async () => {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  };
+  await find();
+  assert.match(page.text(), /Type a lot number first/);
+  page.type("lot", " L7 ");
+  await find();
+  assert.deepEqual(page.asked, ["L7"]);
+  assert.match(
+    page.text(),
+    /Lot L7: 7 sessions used it\. It is not on hold at Birch/,
+  );
+  page.type("lot", "NONE");
+  await find();
+  assert.match(page.text(), /No centre has a lot NONE/);
+  assert.doesNotMatch(page.text(), /7 sessions/);
+  page.fail();
+  page.type("lot", "L8");
+  await find();
+  assert.match(page.text(), /Nobody knows yet who used this lot/);
+});
+
+test("one centre stands beside all centres, and another can be chosen", async () => {
+  const page = await setup(mountOneCentre);
+  assert.match(page.text(), /What waits: Aspen/);
+  assert.equal(page.find("[data-waits]").length, 1);
+  assert.deepEqual(page.row("came").slice(1), ["95%", "80%", "95%", "Week"]);
+  await page.choose("centre", "b/");
+  assert.match(page.text(), /What waits: Birch/);
+  assert.deepEqual(page.row("came").slice(1), ["50%", "80%", "95%", "Week"]);
+  assert.deepEqual(page.row("infections").slice(1, 3), ["Unknown", "1"]);
+  assert.deepEqual(page.row("TUBE/each").slice(1), ["5 · 2 days"]);
+  assert.equal(page.find('[data-chart="Aspen"]').length, 0);
+  assert.equal(page.find("[data-chart]").length, 2);
 });
