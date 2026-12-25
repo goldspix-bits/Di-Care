@@ -1,6 +1,7 @@
 """Read every centre where the caller works for the head office. Nothing here writes."""
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -28,7 +29,8 @@ from app.stock.counts.service import cases_at
 
 READ = "network.read"
 _NOW = text("""
-    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today
+    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
+           extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours
     FROM public.site
 """)
 # The same day and the same meaning of a scan as in the weekly figures. A session
@@ -81,7 +83,7 @@ _USED = text("""
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
 """)
-_FAULTS = text("""
+FAULTS = text("""
     SELECT d::date AS day, sum(extract(epoch FROM
                least(f.until, timezone(f.zone, (d + interval '1 day')::timestamp))
                - greatest(f.opened_at, timezone(f.zone, d::timestamp))) / 3600) AS hours
@@ -98,7 +100,7 @@ _FAULTS = text("""
         timezone(f.zone, f.until)::date::timestamp, interval '1 day') d
     WHERE f.until > f.opened_at GROUP BY 1
 """)
-_PLACE = text("""
+PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
                      ORDER BY revision DESC LIMIT 1), s.local_key) AS name,
            (SELECT count(*) FROM public.centre_station) AS stations,
@@ -143,28 +145,41 @@ class _Found:
     months: list[Tally]
 
 
+def each_centre(
+    access: Access, subject: str, binding: Binding
+) -> tuple[Any, Iterator[tuple[Connection, Binding]]]:
+    """The time at the selected centre, and a transaction in each centre in turn."""
+    access.read(subject, binding, READ)
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        clock = conn.execute(_NOW).one()
+
+    def walk() -> Iterator[tuple[Connection, Binding]]:
+        seen = set()
+        for other in access.held(subject):
+            scope = other.scope
+            place = scope.site_id, scope.entity_id
+            if scope.operator_id != binding.scope.operator_id or place in seen:
+                continue
+            try:
+                access.read(subject, other, READ)
+            except PermissionError:
+                continue
+            seen.add(place)
+            with scoped_transaction(access.engine, scope) as conn:
+                yield conn, other
+
+    return clock, walk()
+
+
 def read_network(access: Access, subject: str, binding: Binding) -> Network:
     """Each centre is read under its own assignment. One that refuses is left out.
 
     If the access service gives no answer, the whole request fails.
     """
-    access.read(subject, binding, READ)
-    with scoped_transaction(access.engine, binding.scope) as conn:
-        clock = conn.execute(_NOW).one()
+    clock, scopes = each_centre(access, subject, binding)
     weeks, months = rules.weeks(clock.today), rules.months(clock.today)
-    found: dict[tuple[str, str], _Found] = {}
-    for other in access.held(subject):
-        scope = other.scope
-        if scope.operator_id != binding.scope.operator_id:
-            continue
-        try:
-            access.read(subject, other, READ)
-        except PermissionError:
-            continue
-        with scoped_transaction(access.engine, scope) as conn:
-            one = _centre(conn, other, clock.now, weeks, months)
-        found[str(scope.site_id), str(scope.entity_id)] = one
-    centres = sorted(found.values(), key=lambda one: one.centre.name.casefold())
+    found = [_centre(conn, other, clock.now, weeks, months) for conn, other in scopes]
+    centres = sorted(found, key=lambda one: one.centre.name.casefold())
     return Network(
         as_of=clock.now,
         scan_target=rules.SCAN_TARGET,
@@ -193,7 +208,7 @@ def _centre(
     months: tuple[Period, ...],
 ) -> _Found:
     first, last = min(weeks[0].start, months[0].start), months[-1].end
-    place = conn.execute(_PLACE).one()
+    place = conn.execute(PLACE).one()
     reviews = reviews_at(conn, now)
     days = _days(conn, first, last, place.stations, reviews)
     by_week, by_month = rules.gather(days, weeks), rules.gather(days, months)
@@ -228,7 +243,7 @@ def _days(
         days[row.day].money[row.currency, "expenses_minor"] += row.amount
     for row in conn.execute(_USED, {"first": first}):
         days[row.day].used[row.kind, row.unit] += row.amount
-    for row in conn.execute(_FAULTS, {"first": first}):
+    for row in conn.execute(FAULTS, {"first": first}):
         days[row.day].fault_hours += row.hours
     return days
 

@@ -281,10 +281,83 @@ export type CameraTrial = {
 };
 export type CameraTrials = { trials: Array<CameraTrial> };
 export type CancelRequest = { cancelled_at: string };
+export type CareCentre = {
+  site_id: string;
+  entity_id: string | null;
+  name: string;
+  stations: number;
+  trend: CareTrend;
+  typed: Array<MonthRecord | null>;
+};
+export type CareFigures = {
+  centres: number;
+  booked: number;
+  delivered: number;
+  shortened: number;
+  missed: number;
+  cancelled: number;
+  timed: number;
+  four_hours: number;
+  minutes: number;
+  causes: Array<CauseCount>;
+  patients: number;
+  patients_missed: number;
+  patient_weeks: number;
+  patient_weeks_three: number;
+  lost: number;
+  followed: number;
+  closed: number;
+  closed_in_time: number;
+  rebooked: number;
+  shifts: number;
+  shifts_counted: number;
+  shifts_short: number;
+  staff_present: number;
+  staff_needed: number;
+  care_days: number;
+  water_days: number;
+  water_readings: number;
+  water_over: number;
+  holds: number;
+  holds_released: number;
+  hold_hours: string;
+  station_hours: string;
+  fault_hours: string;
+  repairs: number;
+  repair_hours: string;
+  uses: number;
+  reuses: number;
+  uses_over_five: number;
+  reuse_tests: number;
+  reuse_tests_failed: number;
+};
+export type CareTrend = {
+  weeks: Array<CareFigures>;
+  months: Array<CareFigures>;
+};
 export type CasePage = {
   open_cases: number;
   cases: Array<VarianceCase>;
   next_cursor: string | null;
+};
+export type CauseCount = {
+  state: "missed" | "shortened" | "cancelled";
+  cause:
+    | "travel"
+    | "unwell"
+    | "hospital"
+    | "cost"
+    | "family_or_work"
+    | "low_pressure"
+    | "access"
+    | "clotted"
+    | "machine"
+    | "water"
+    | "staff"
+    | "asked"
+    | "did_not_come"
+    | "other";
+  count: number;
 };
 export type Centre = {
   site_id: string;
@@ -992,6 +1065,43 @@ export type Money = {
   over_minor: number;
   expenses_minor: number;
 };
+export type MonthList = {
+  definitions: "awaiting_approval" | "approved";
+  months: Array<string>;
+  records: Array<MonthRecord>;
+};
+export type MonthRecord = {
+  month: string;
+  revision: number;
+  totals: MonthTotals;
+  recorded_at: string;
+  recorded_by: string;
+};
+export type MonthRequest = {
+  recorded_at: string;
+  previous_revision: number;
+  totals: MonthTotals;
+};
+export type MonthResult = { receipt: CommandReceipt; record: MonthRecord };
+export type MonthTotals = {
+  patients?: number | null;
+  catheter_patients?: number | null;
+  adequacy_tested?: number | null;
+  adequacy_met?: number | null;
+  haemoglobin_tested?: number | null;
+  haemoglobin_met?: number | null;
+  catheter_days?: number | null;
+  infections?: number | null;
+  complications?: number | null;
+  admissions?: number | null;
+  deaths?: number | null;
+  lab_water_tests?: number | null;
+  lab_water_passed?: number | null;
+  staff?: number | null;
+  staff_trained?: number | null;
+  complaints?: number | null;
+  complaints_closed?: number | null;
+};
 export type Moved = {
   from_session_id: string;
   to_session_id: string;
@@ -1028,6 +1138,14 @@ export type Network = {
   total: Trend;
   centres: Array<Centre>;
   actions: Array<Action>;
+};
+export type NetworkCare = {
+  as_of: string;
+  definitions: "awaiting_approval" | "approved";
+  weeks: Array<Period>;
+  months: Array<Period>;
+  total: CareTrend;
+  centres: Array<CareCentre>;
 };
 export type NewSite = { code: string; region_code: string; timezone: string };
 export type OnLoop = {
@@ -3119,11 +3237,37 @@ export function readMetricWeek(input: {
     input.signal,
   );
 }
+export function readMonthlyTotals(input: {
+  signal?: AbortSignal;
+}): Promise<MonthList> {
+  return apiGet<MonthList>(`/api/v1/monthly-totals`, input.signal);
+}
+export function recordMonthlyTotals(input: {
+  month: string;
+  key: string;
+  csrf: string;
+  body: MonthRequest;
+  signal?: AbortSignal;
+}): Promise<MonthResult> {
+  return apiPost<MonthResult>(
+    `/api/v1/monthly-totals/${encodeURIComponent(input.month)}`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function readNames(input: { signal?: AbortSignal }): Promise<Names> {
   return apiGet<Names>(`/api/v1/names`, input.signal);
 }
 export function readNetwork(input: { signal?: AbortSignal }): Promise<Network> {
   return apiGet<Network>(`/api/v1/network`, input.signal);
+}
+export function readNetworkCare(input: {
+  signal?: AbortSignal;
+}): Promise<NetworkCare> {
+  return apiGet<NetworkCare>(`/api/v1/network/care`, input.signal);
 }
 export function readOpeningCounts(input: {
   signal?: AbortSignal;

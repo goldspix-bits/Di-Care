@@ -8,7 +8,7 @@ from sqlalchemy import Engine
 PLACES = (UUID(int=41), UUID(int=42))
 # The names of the places and people, which an installation always gives.
 GRANTS = """
-    GRANT SELECT ON place_setting, asset_name TO {role};
+    GRANT SELECT ON place_setting, asset_name, month_total TO {role};
     GRANT EXECUTE ON FUNCTION public.colleagues() TO {role};
 """
 

@@ -63,6 +63,12 @@
         "where": "tests/components/network/verify_postgres.py"
       },
       {
+        "needs": "A centre types its totals of a month, corrects them, and nobody else reads them",
+        "suite": "integration",
+        "shows": "Verified monthly totals, their revisions, races and isolation.",
+        "where": "tests/components/monthly/verify_postgres.py"
+      },
+      {
         "needs": "Access needs two people and a second factor, and its end counts at once",
         "suite": "integration",
         "shows": "Verified access by two people, its end at once, races and isolation.",

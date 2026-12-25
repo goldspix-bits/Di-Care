@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
+from app.monthly.contracts import MonthRecord
 from app.sessions.contracts import Model
 
 CONTRACT_VERSION = "1.0.0"
@@ -127,3 +128,106 @@ class Network(Model):
     total: Trend
     centres: tuple[Centre, ...]
     actions: tuple[Action, ...]
+
+
+# A typed reason never leaves its centre, because it can name somebody.
+Cause = Literal[
+    "travel",
+    "unwell",
+    "hospital",
+    "cost",
+    "family_or_work",
+    "low_pressure",
+    "access",
+    "clotted",
+    "machine",
+    "water",
+    "staff",
+    "asked",
+    "did_not_come",
+    "other",
+]
+
+
+class CauseCount(Model):
+    state: Literal["missed", "shortened", "cancelled"]
+    cause: Cause
+    count: int
+
+
+class CareFigures(Model):
+    """Care, people and safety of one centre, or of all, in one period."""
+
+    centres: int
+    booked: int
+    delivered: int
+    shortened: int
+    missed: int
+    cancelled: int
+    # Delivered sessions with a start and an end, and those of at least four hours.
+    timed: int
+    four_hours: int
+    minutes: int
+    causes: tuple[CauseCount, ...]
+    # People with a booking, and those who missed at least one. No name and no ID.
+    patients: int
+    patients_missed: int
+    # One person in one full week, and those with three or more bookings in it.
+    patient_weeks: int
+    patient_weeks_three: int
+    # Missed, shortened and cancelled sessions, and what became of them.
+    lost: int
+    followed: int
+    closed: int
+    closed_in_time: int
+    rebooked: int
+    # Shifts with a booking, those that were checked, and those short of staff.
+    shifts: int
+    shifts_counted: int
+    shifts_short: int
+    staff_present: int
+    staff_needed: int
+    # Days with care, and those on which every water check was read.
+    care_days: int
+    water_days: int
+    water_readings: int
+    water_over: int
+    holds: int
+    holds_released: int
+    hold_hours: Decimal
+    station_hours: Decimal
+    fault_hours: Decimal
+    repairs: int
+    repair_hours: Decimal
+    # Uses of a dialyzer: all, those after the first, and those after the fifth.
+    uses: int
+    reuses: int
+    uses_over_five: int
+    reuse_tests: int
+    reuse_tests_failed: int
+
+
+class CareTrend(Model):
+    weeks: tuple[CareFigures, ...]
+    months: tuple[CareFigures, ...]
+
+
+class CareCentre(Model):
+    site_id: UUID
+    entity_id: UUID | None
+    name: str
+    stations: int
+    trend: CareTrend
+    # What the centre typed for a month. Null means that nothing was typed yet.
+    typed: tuple[MonthRecord | None, ...]
+
+
+class NetworkCare(Model):
+    """The same centres and periods as in `Network`. `typed` follows `months`."""
+
+    as_of: datetime
+    definitions: Literal["awaiting_approval", "approved"]
+    weeks: tuple[Period, ...]
+    months: tuple[Period, ...]
+    total: CareTrend
+    centres: tuple[CareCentre, ...]

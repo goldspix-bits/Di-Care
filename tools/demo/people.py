@@ -98,6 +98,20 @@ class Centre:
     declines: bool = False
     # What the main meter counts on a day, in kWh.
     power: int = 110
+    # Sessions that end early, shifts short of staff, and mornings without a water
+    # reading.
+    shortened: int = 4
+    short_staffed: int = 6
+    unread: int = 0
+    # How often one station breaks on a day, and the most hours until it is back.
+    breaks: int = 5
+    repair: int = 8
+    # What this centre types each month, as parts of 100, and whether it did last month.
+    adequate: int = 84
+    catheters: int = 6
+    trained: int = 92
+    infected: bool = False
+    typed_last: bool = True
 
     @property
     def id(self) -> UUID:
@@ -112,15 +126,20 @@ CENTRES = (
     Centre("DEMO-1", "Banyan (made up)", "#103d39", "Runs well"),
     Centre(
         "DEMO-2", "Coral (made up)", "#7a2e1f", "Scans less from week to week",
-        typed=5, unrecorded=4, declines=True,
+        typed=5, unrecorded=4, declines=True, trained=71,
     ),
     Centre(
         "DEMO-3", "Dune (made up)", "#5a4310", "Tubing is missing at each count",
-        reuse=False,
+        reuse=False, unread=9, catheters=21, infected=True,
     ),
-    Centre("DEMO-4", "Ember (made up)", "#5b2a86", "One water loop is on hold"),
+    Centre(
+        "DEMO-4", "Ember (made up)", "#5b2a86",
+        "One water loop is on hold, and repairs take long",
+        breaks=22, repair=70,
+    ),
     Centre(
         "DEMO-5", "Fern (made up)", "#1f4e79", "Many patients do not come",
-        missed=16, reuse=False, power=128,
+        missed=16, reuse=False, power=128, shortened=11, short_staffed=30,
+        adequate=66, typed_last=False,
     ),
 )  # fmt: skip
