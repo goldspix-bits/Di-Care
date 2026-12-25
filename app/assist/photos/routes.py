@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime
 from starlette.concurrency import run_in_threadpool
 
-from app.assist.gateway import gateway
+from app.assist.gateway import Reader, gateway
 from app.assist.photos import service
 from app.assist.photos.contracts import (
     EvidenceReadRequest,
@@ -39,10 +39,14 @@ PICTURE: dict[str, Any] = {
 
 
 def photo_router(
-    access: Access, reader: Caller, writer: Caller, route: service.Route = "off"
+    access: Access,
+    reader: Caller,
+    writer: Caller,
+    route: service.Route = "off",
+    instead: Reader | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/photos", tags=["photos"], responses=ERRORS)
-    service_of = gateway(route)
+    service_of = instead or gateway(route)
 
     # Authenticate again after the work, as the session routes do.
 

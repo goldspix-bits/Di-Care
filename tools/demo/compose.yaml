@@ -28,6 +28,9 @@ services:
     network_mode: service:oidc
     environment:
       DATABASE_URL: postgresql+psycopg://demo:demo@postgres:5432/di_care_demo
+    # A key for the free tier of Gemini, if you want it. It stays out of this folder.
+    volumes:
+      - ~/.di-care-demo:/run/di-care-demo:ro
     depends_on:
       postgres:
         condition: service_healthy

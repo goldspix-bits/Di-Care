@@ -19,6 +19,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from app.assist.bot.routes import bot_router
 from app.assist.briefing.routes import briefing_router
 from app.assist.camera.routes import camera_router
+from app.assist.gemini import Gemini
 from app.assist.photos.routes import photo_router
 from app.assist.questions.routes import question_router
 from app.audit.routes import audit_router
@@ -337,9 +338,12 @@ def create_identity_app(
     app.include_router(rate_router(access, reader, writer, settings.billing))
     app.include_router(receipt_router(access, reader, writer))
     app.include_router(exercise_router(access, writer))
-    app.include_router(photo_router(access, reader, writer, settings.assist))
-    app.include_router(bot_router(access, reader, writer, settings.assist))
-    app.include_router(briefing_router(access, reader, writer, settings.assist))
+    made_up = Gemini(settings.free_gemini) if settings.free_gemini else None
+    app.include_router(photo_router(access, reader, writer, settings.assist, made_up))
+    app.include_router(bot_router(access, reader, writer, settings.assist, made_up))
+    app.include_router(
+        briefing_router(access, reader, writer, settings.assist, made_up)
+    )
     app.include_router(question_router(access, writer, settings.assist))
     app.include_router(
         camera_router(access, reader, writer, settings.assist, settings.cameras)

@@ -3,6 +3,7 @@
 ## Next
 
 - The new role `headoffice` compares all centres side by side, by week and by month, and sees what waits for whom. It sees no patient. Migration 0047.
+- The demonstration has made-up names, and can use the free tier of Gemini for made-up pictures and the Monday text. Nothing else can use it.
 
 ## 0.2.0
 

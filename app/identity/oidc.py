@@ -14,6 +14,7 @@ import jwt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.assist.camera.policy import Camera
+from app.assist.gemini import FreeGemini
 from app.finance.comparison.terms import BillingTerm
 from app.finance.expenses.policy import ExpensePolicy
 from app.finance.scheme.policy import SchemeIntake
@@ -51,6 +52,8 @@ class Settings(BaseModel):
     scheme: SchemeIntake | None = None
     # Reads photos. The stand-in only knows made-up pictures.
     assist: Literal["off", "stand_in"] = "off"
+    # Reads made-up pictures in the place of the stand-in, and drafts the weekly text.
+    free_gemini: FreeGemini | None = None
     cameras: tuple[Camera, ...] = ()
     relationships: Relationships | None = None
     step_up: StepUp | None = None
@@ -58,6 +61,8 @@ class Settings(BaseModel):
     @model_validator(mode="after")
     def check_deployment(self) -> "Settings":
         origin, issuer = urlsplit(self.origin), urlsplit(self.issuer)
+        if self.free_gemini and not (self.local_demo and self.assist == "stand_in"):
+            raise ValueError("The free tier is only for the local demonstration")
         if self.local_demo:
             if self.origin != "http://127.0.0.1:8765" or self.issuer not in (
                 "http://oidc:8080/realms/di-care-demo",

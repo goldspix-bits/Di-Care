@@ -79,6 +79,7 @@ def serve() -> None:
                 billing=[term.model_dump(mode="json") for term in TERMS],
                 expenses=BILLS.model_dump(mode="json"),
                 scheme=scheme().model_dump(mode="json"), assist="stand_in",
+                free_gemini=dict(key_file="/run/di-care-demo/gemini-key.txt"),
                 cameras=[camera.model_dump(mode="json") for camera in cameras()],
             )
         ),

@@ -2,7 +2,7 @@
 
 A machine proposes. A person decides, and the usual rules still hold. Without a service every task goes on by hand.
 
-`gateway.py` is the only door to a service. It gives a picture, some facts or a question, and gets text back. It has no tool, no database and no way to act. `Settings.assist` is `off` by default. `stand_in` is for tests and demonstrations only: it reads an answer that was hidden in a made-up picture, and it is refused outside `local_demo`. **No real service is connected yet.**
+`gateway.py` is the only door to a service. It gives a picture, some facts or a question, and gets text back. It has no tool, no database and no way to act. `Settings.assist` is `off` by default. `stand_in` is for tests and demonstrations only: it reads an answer that was hidden in a made-up picture, and it is refused outside `local_demo`. `gemini.py` connects the free tier of Gemini to the demonstration, for marked pictures and counts only. `Settings` refuses it anywhere else, because people at Google may read what it gets and its terms rule out clinical use. **No service is connected for real work yet.**
 
 | Part | What it does | What it can never do |
 | --- | --- | --- |
