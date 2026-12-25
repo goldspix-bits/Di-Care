@@ -7,6 +7,7 @@ const { mountBriefing } = await import("./briefing.ts");
 const AT = "2026-12-24T12:00:00.000Z";
 const text = {
   briefing_id: "b-1",
+  model: "gemini-test",
   outcome: "drafted",
   facts: [
     {
@@ -45,6 +46,7 @@ async function setup(briefing: unknown, canDecide = true) {
 test("a drafted text names its sources, marks a guess, and waits", async () => {
   const page = await setup(text);
   assert.match(page.text(), /Nobody checked it yet/);
+  assert.match(page.text(), /Written by gemini-test\./);
   assert.match(page.text(), /Only a guess: Some may be missing/);
   assert.match(
     page.text(),

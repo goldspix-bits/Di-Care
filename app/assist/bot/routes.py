@@ -16,7 +16,7 @@ from app.assist.bot.contracts import (
     PhoneRequest,
     PhoneResult,
 )
-from app.assist.gateway import gateway
+from app.assist.gateway import Reader, gateway
 from app.assist.photos.routes import PICTURE
 from app.assist.photos.service import Route
 from app.finance.receipts.service import MAX_BYTES
@@ -33,10 +33,14 @@ COMMAND: dict[str, Any] = dict(
 
 
 def bot_router(
-    access: Access, reader: Caller, writer: Caller, route: Route = "off"
+    access: Access,
+    reader: Caller,
+    writer: Caller,
+    route: Route = "off",
+    instead: Reader | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/bot", tags=["bot"], responses=ERRORS)
-    service_of = gateway(route)
+    service_of = instead or gateway(route)
 
     # Authenticate again after the work, as the session routes do.
 

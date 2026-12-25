@@ -14,6 +14,7 @@ const field = (name: string, value: string, confidence = 0.95) => ({
 });
 const label = {
   photo_id: "p-1",
+  model: "gemini-test",
   kind: "label",
   origin: "bot",
   outcome: "proposed",
@@ -88,6 +89,7 @@ async function setup(photos: unknown[], route = "stand_in") {
 test("a serial is confirmed for a session, and then entered by hand", async () => {
   const page = await setup([label]);
   assert.match(page.text(), /hard to read, look closely/);
+  assert.match(page.text(), /Read by gemini-test\./);
   await page.click("[data-right]");
   assert.match(page.text(), /Choose the session/);
   page.fill("session", "s-1");

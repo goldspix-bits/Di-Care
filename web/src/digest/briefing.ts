@@ -123,6 +123,9 @@ export function mountBriefing(
         const note = el("p", "dc-work-note", state);
         mark(note, "briefing", found.decision?.verdict ?? "open");
         card.appendChild(note);
+        const by = el("small", undefined, `Written by ${found.model}.`);
+        mark(by, "written-by");
+        card.appendChild(by);
         const facts = new Map(found.facts.map((fact) => [fact.fact_id, fact]));
         for (const sentence of found.sentences) {
           const row = el("div", "dc-work-item");

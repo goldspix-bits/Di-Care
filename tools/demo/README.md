@@ -56,4 +56,18 @@ docker compose -f tools/demo/compose.yaml exec demo python -m tools.demo code ap
 7. **Photos.** As `nurse` at Banyan, open Photos. A label that is hard to read waits for a person.
 8. **Devices, transfers, access.** A broken scanner waits for the `warehouse`, tubing is on its way to Dune, and `admin` finds a newcomer and a sixth centre that wait for approval.
 
-The reading of photos, the drafted text and the questions come from a stand-in that only knows made-up pictures and four questions. No AI service and no WhatsApp account is connected.
+The reading of photos, the drafted text and the questions come from a stand-in that only knows made-up pictures and four questions. No WhatsApp account is connected.
+
+## With Gemini
+
+Google's Gemini can read the photos and draft the Monday text on its free tier. This works in this demonstration only. People at Google may read what the free tier gets, and its terms do not allow clinical use.
+
+1. Create a free key at <https://aistudio.google.com/apikey>.
+2. Save the key alone in a text file named `gemini-key.txt`, in a folder named `.di-care-demo` in your home folder. On Windows this is `C:\Users\YOU\.di-care-demo\gemini-key.txt`. Never put it in this repository.
+3. Sign in as `nurse`, open Photos and choose `label.png` or `meter.png` from `tools/demo/pictures`. For the text, sign in as `manager` and open the weekly report.
+
+The next photo uses the key, without a new start. Delete the file to go back to the stand-in.
+
+- Only pictures with a hidden mark are sent, and the two in that folder have it. A photo from your phone never leaves this computer.
+- The Monday text sends counts of the made-up centres, without names. Questions and the camera always use the stand-in.
+- If Gemini is slow, refuses or has reached its daily limit, the stand-in answers. Each result names who gave it.

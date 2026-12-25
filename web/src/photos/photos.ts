@@ -257,6 +257,9 @@ export function mountPhotos(
             `${KINDS[photo.kind as Kind]}${photo.origin === "bot" ? ", from your phone" : ""}`,
           ),
         );
+        const by = el("small", undefined, `Read by ${photo.model}.`);
+        mark(by, "read-by");
+        row.appendChild(by);
         const given = values(photo);
         for (const field of photo.fields)
           row.appendChild(
