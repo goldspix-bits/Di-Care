@@ -1,9 +1,9 @@
-import type { Figures, Network, Period } from "../generated/client.ts";
+import type { Figures, Network } from "../generated/client.ts";
 import { createWork } from "../shell/work.js";
 import { refusal } from "../shell/words.js";
+import { drawTable, drawTrends, STYLES, title } from "./panels.js";
 import {
   inShort,
-  lastIndex,
   measures,
   money,
   toDo,
@@ -13,30 +13,6 @@ import {
 
 export type NetworkOperations = { read: () => Promise<Network> };
 
-// One hue, because every small chart holds one centre. Text never wears it.
-const STYLES = `
-.dc-net-scroll { overflow-x: auto; }
-.dc-net table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-.dc-net th, .dc-net td { padding: 8px 10px; border-bottom: 1px solid var(--dc-line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dc-net th { font-weight: 600; }
-.dc-net th[scope="row"] { text-align: left; white-space: normal; min-width: 180px; font-weight: 500; }
-.dc-net tr:first-child th:first-child { text-align: left; }
-.dc-net-low { font-weight: 700; }
-.dc-net-low::before { content: "▼ "; }
-.dc-net-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.dc-net-task { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 4px 8px; border: 1px solid var(--dc-line); border-radius: 8px; padding: 10px 12px; }
-.dc-net-rank { font-weight: 700; }
-.dc-net-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
-.dc-net-chart { border: 1px solid var(--dc-line); border-radius: 8px; padding: 12px; min-width: 0; }
-.dc-net-plot { position: relative; display: flex; gap: 2px; align-items: flex-end; height: 110px; margin-top: 22px; border-bottom: 1px solid var(--dc-line); }
-.dc-net-slot { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
-.dc-net-slot:hover { background: #eef2f5; }
-.dc-net-bar { width: 100%; max-width: 24px; min-height: 1px; border-radius: 4px 4px 0 0; background: #2a78d6; }
-.dc-net-open { background: #b7d3f6; }
-.dc-net-cap { position: absolute; left: 50%; transform: translateX(-50%); font-size: 0.75rem; white-space: nowrap; }
-.dc-net-goal { position: absolute; left: 0; right: 0; border-top: 1.5px dashed #526375; z-index: 1; pointer-events: none; }
-.dc-net-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: #526375; margin-top: 4px; }
-`;
 const PRIORITIES = { safety: "Safety", money: "Money", routine: "Routine" };
 const ALL = "All centres";
 // Enough to begin with. The comparison follows below.
@@ -76,21 +52,6 @@ export function mountNetwork(
     render();
   }
 
-  // A date without a time. The zone of the browser must not move it.
-  const day = (date: string): string =>
-    new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
-      day: "numeric",
-      month: "short",
-      timeZone: "UTC",
-    });
-  const month = (date: string): string =>
-    new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  const title = (which: Span, period: Period): string =>
-    `${which === "weeks" ? `${day(period.start)} to ${day(period.end)}` : month(period.start)}${period.complete ? "" : ", so far"}`;
   const id = (one: { site_id: string; entity_id: string | null }): string =>
     `${one.site_id}/${one.entity_id ?? ""}`;
 
@@ -228,56 +189,37 @@ export function mountNetwork(
         one.trend[now.which][now.n],
       ]),
     ];
-    const table = el("table");
-    const head = el("tr");
-    head.appendChild(el("th", undefined, "Measure"));
-    for (const [name] of columns) {
-      const cell = el("th", undefined, name);
-      cell.setAttribute("scope", "col");
-      head.appendChild(cell);
-    }
-    table.appendChild(head);
-    for (const measure of measures(network)) {
-      const row = el("tr");
-      mark(row, "measure", measure.code);
-      const label = el("th", undefined, measure.label);
-      label.setAttribute("scope", "row");
-      row.appendChild(label);
-      for (const [, one] of columns) {
-        const value = one ? measure.value(one) : null;
-        const missed = low(network, measure, value);
-        const cell = el(
-          "td",
-          missed ? "dc-net-low" : undefined,
-          value === null ? "Unknown" : measure.show(value),
-        );
-        if (missed) mark(cell, "low");
-        row.appendChild(cell);
-      }
-      table.appendChild(row);
-    }
-    const seen = el("tr");
-    const label = el("th", undefined, "Last session recorded");
-    label.setAttribute("scope", "row");
-    seen.appendChild(label);
-    seen.appendChild(el("td", undefined, ""));
-    for (const one of network.centres)
-      seen.appendChild(
-        el(
-          "td",
-          undefined,
-          one.last_recorded_at
-            ? new Date(one.last_recorded_at).toLocaleDateString()
-            : "Never",
-        ),
-      );
-    table.appendChild(seen);
-    const box = el("div", "dc-net-scroll");
-    box.setAttribute("tabindex", "0");
-    box.setAttribute("role", "region");
-    box.setAttribute("aria-label", "Centres side by side");
-    box.appendChild(table);
-    card.appendChild(box);
+    drawTable(
+      work,
+      card,
+      "Centres side by side",
+      ["Measure", ...columns.map(([name]) => name)],
+      [
+        ...measures(network).map((measure) => ({
+          code: measure.code,
+          label: measure.label,
+          cells: columns.map(([, one]) => {
+            const value = one ? measure.value(one) : null;
+            return {
+              text: value === null ? null : measure.show(value),
+              low: low(network, measure, value),
+            };
+          }),
+        })),
+        {
+          code: "last_recorded",
+          label: "Last session recorded",
+          cells: [
+            { text: "" },
+            ...network.centres.map((one) => ({
+              text: one.last_recorded_at
+                ? new Date(one.last_recorded_at).toLocaleDateString()
+                : "Never",
+            })),
+          ],
+        },
+      ],
+    );
     card.appendChild(
       el(
         "p",
@@ -327,80 +269,18 @@ export function mountNetwork(
       network.total[which].findIndex((one) => one.centres),
     );
     const periods = network[which].slice(first);
-    const series = network.centres.map((one) => ({
-      name: one.name,
-      values: one.trend[which].slice(first).map((f) => measure.value(f)),
-    }));
-    const top =
-      measure.top ??
-      Math.max(1e-9, ...series.flatMap((one) => one.values.map((v) => v ?? 0)));
-    const charts = el("div", "dc-net-charts");
-    for (const { name, values } of series) {
-      const chart = el("div", "dc-net-chart");
-      mark(chart, "chart", name);
-      chart.appendChild(el("h3", undefined, name));
-      const plot = el("div", "dc-net-plot");
-      plot.setAttribute("role", "img");
-      plot.setAttribute(
-        "aria-label",
-        `${measure.label}, ${name}: ${periods
-          .map((period, n) => {
-            const value = values[n] ?? null;
-            return `${title(which, period)} ${value === null ? "unknown" : measure.show(value)}`;
-          })
-          .join("; ")}`,
-      );
-      const labelled = lastIndex(
-        values,
-        (value, n) => value !== null && periods[n]!.complete,
-      );
-      const newest =
-        labelled >= 0 ? labelled : lastIndex(values, (v) => v !== null);
-      periods.forEach((period, n) => {
-        const value = values[n] ?? null;
-        const slot = el("div", "dc-net-slot");
-        slot.title = `${title(which, period)}: ${value === null ? "unknown" : measure.show(value)}`;
-        if (value !== null) {
-          const height = `${Math.min(100, (100 * value) / top)}%`;
-          const bar = el(
-            "div",
-            period.complete ? "dc-net-bar" : "dc-net-bar dc-net-open",
-          );
-          bar.style.height = height;
-          mark(bar, "bar", period.complete ? "full" : "open");
-          slot.appendChild(bar);
-          if (n === newest) {
-            const cap = el("span", "dc-net-cap", measure.show(value));
-            // Above the line of the target as well.
-            const over =
-              measure.code === "scans"
-                ? `max(${height}, ${network.scan_target}%)`
-                : height;
-            cap.style.bottom = `calc(${over} + 3px)`;
-            slot.appendChild(cap);
-          }
-        }
-        plot.appendChild(slot);
-      });
-      if (measure.code === "scans") {
-        const goal = el("div", "dc-net-goal");
-        goal.style.bottom = `${network.scan_target}%`;
-        plot.appendChild(goal);
-      }
-      chart.appendChild(plot);
-      const ends = el("div", "dc-net-ends");
-      for (const period of [periods[0]!, periods[periods.length - 1]!])
-        ends.appendChild(
-          el(
-            "span",
-            undefined,
-            which === "weeks" ? day(period.start) : month(period.start),
-          ),
-        );
-      chart.appendChild(ends);
-      charts.appendChild(chart);
-    }
-    card.appendChild(charts);
+    drawTrends(work, card, {
+      label: measure.label,
+      which,
+      periods,
+      series: network.centres.map((one) => ({
+        name: one.name,
+        values: one.trend[which].slice(first).map((f) => measure.value(f)),
+      })),
+      show: measure.show,
+      top: measure.top,
+      goal: measure.code === "scans" ? network.scan_target : undefined,
+    });
     card.appendChild(
       el(
         "p",

@@ -40,7 +40,7 @@ class MonthTotals(Model):
     # One for each day and person with a catheter, and infections that came from it.
     catheter_days: Total | None = None
     infections: Total | None = None
-    # Sessions with a serious complication, nights in hospital excluded.
+    # Sessions with a serious complication, then admissions and deaths of patients.
     complications: Total | None = None
     admissions: Total | None = None
     deaths: Total | None = None

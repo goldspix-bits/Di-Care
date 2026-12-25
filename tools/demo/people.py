@@ -98,11 +98,9 @@ class Centre:
     declines: bool = False
     # What the main meter counts on a day, in kWh.
     power: int = 110
-    # Sessions that end early, shifts short of staff, and mornings without a water
-    # reading.
+    # Sessions that end early, and shifts short of staff.
     shortened: int = 4
     short_staffed: int = 6
-    unread: int = 0
     # How often one station breaks on a day, and the most hours until it is back.
     breaks: int = 5
     repair: int = 8
@@ -111,6 +109,7 @@ class Centre:
     catheters: int = 6
     trained: int = 92
     infected: bool = False
+    lab_tests: int = 2
     typed_last: bool = True
 
     @property
@@ -130,7 +129,7 @@ CENTRES = (
     ),
     Centre(
         "DEMO-3", "Dune (made up)", "#5a4310", "Tubing is missing at each count",
-        reuse=False, unread=9, catheters=21, infected=True,
+        reuse=False, lab_tests=1, catheters=21, infected=True,
     ),
     Centre(
         "DEMO-4", "Ember (made up)", "#5b2a86",

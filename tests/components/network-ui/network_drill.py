@@ -1,4 +1,4 @@
-"""The head office and a nurse at two places of their own, for the browser suite."""
+"""The head office, a nurse and a manager at two places of their own, for the browser suite."""
 
 from typing import Any
 from uuid import UUID
@@ -8,7 +8,8 @@ from sqlalchemy import Engine
 PLACES = (UUID(int=41), UUID(int=42))
 # The names of the places and people, which an installation always gives.
 GRANTS = """
-    GRANT SELECT ON place_setting, asset_name, month_total TO {role};
+    GRANT SELECT ON place_setting, asset_name TO {role};
+    GRANT SELECT, INSERT ON month_total TO {role};
     GRANT EXECUTE ON FUNCTION public.colleagues() TO {role};
 """
 
@@ -21,6 +22,7 @@ class NetworkDrill:
             (shift["BLAIR"], "headoffice", PLACES[0], UUID(int=2_986)),
             (shift["BLAIR"], "headoffice", PLACES[1], UUID(int=2_987)),
             (shift["AVERY"], "capture", PLACES[0], UUID(int=2_988)),
+            (shift["AVERY"], "manager", PLACES[1], UUID(int=2_989)),
         )
 
     def bindings(self) -> list[dict[str, Any]]:

@@ -69,6 +69,12 @@
         "where": "tests/components/monthly/verify_postgres.py"
       },
       {
+        "needs": "The manager types these totals on the screen, and the head office reads them",
+        "suite": "browser",
+        "shows": "Typed a month as a manager, and read it as the head office.",
+        "where": "tools/ci/browser-network.mjs"
+      },
+      {
         "needs": "Access needs two people and a second factor, and its end counts at once",
         "suite": "integration",
         "shows": "Verified access by two people, its end at once, races and isolation.",

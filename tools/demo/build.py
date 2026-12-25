@@ -488,10 +488,8 @@ def _counter(work: Work, day: date) -> int:
     return (day.toordinal() - 739_000) * work.centre.power
 
 
-def _read(work: Work, tds: str | None, power: int) -> None:
+def _read(work: Work, tds: str, power: int) -> None:
     for name, unit, value in (("tds", "ppm", tds), ("power", "kWh", str(power))):
-        if value is None:
-            continue
         record_reading(
             *work["technician"], uuid4(),
             ReadingRequest(meter_id=work.id(name), value=value, unit=unit,
@@ -558,7 +556,7 @@ def _count(work: Work, week: int) -> None:
         lot = _lot(work, week, name)
         there = Decimal(held[lot])
         if name == "TUBING" and work.centre.code == "DEMO-3":
-            there -= 7 + 2 * week
+            there = max(there - 7 - 2 * week, Decimal(0))
         lines.append(
             dict(item_id=work.id(f"item/{name}"), lot_id=lot, observed=f"{there:f}",
                  unit_cost=dict(minor=cost, currency="INR"))
@@ -572,9 +570,8 @@ def _past_day(work: Work, week: int, day: date) -> None:
         _supplies(work, week, day)
         if week == 0:
             _reuse(work)
-    # At one centre, the water is not read each morning.
-    tds = None if chance(work, work.centre.unread) else work.random.randint(18, 34)
-    _read(work, None if tds is None else str(tds), _counter(work, day))
+    # Nobody starts before the water was read.
+    _read(work, str(work.random.randint(18, 34)), _counter(work, day))
     _roster(work, day)
     for shift in SHIFTS:
         _staff(work, day, shift)
@@ -665,7 +662,7 @@ def _months(work: Work) -> None:
             continue
         catheters = round(people * centre.catheters / 100)
         tested, staff, complaints = people - some.randint(0, 3), 14, some.randint(1, 5)
-        lab = 2 if back or centre.unread == 0 else 1
+        lab = centre.lab_tests
         record_month(
             access, subject, binding, uuid4(), month,
             MonthRequest(
