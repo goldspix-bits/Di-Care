@@ -1,0 +1,357 @@
+"""Read every centre where the caller works for the head office. Nothing here writes."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, cast
+
+from sqlalchemy import Connection, text
+
+from app.centre.handover.service import missing_readings
+from app.finance.comparison.service import reviews_at
+from app.followup.service import count_unassigned
+from app.identity.access import Access, Binding
+from app.identity.scope import scoped_transaction
+from app.network import rules
+from app.network.contracts import (
+    Action,
+    ActionKind,
+    Amount,
+    Centre,
+    Network,
+    Period,
+    Trend,
+)
+from app.network.rules import ROLES, Tally
+from app.stock.counts.service import cases_at
+
+READ = "network.read"
+_NOW = text("""
+    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today
+    FROM public.site
+""")
+# The same day and the same meaning of a scan as in the weekly figures. A session
+# belongs to the day on which care started, or else to the day it was booked for.
+_SESSIONS = text("""
+    SELECT day, count(*) AS booked,
+           count(*) FILTER (WHERE delivered) AS delivered,
+           count(*) FILTER (WHERE state = 'missed') AS missed,
+           count(*) FILTER (WHERE state = 'cancelled') AS cancelled,
+           count(*) FILTER (WHERE delivered AND scanned) AS scanned,
+           count(*) FILTER (WHERE delivered AND scanned IS NULL) AS unrecorded
+    FROM (
+        SELECT s.state, s.state IN ('completed', 'shortened') AS delivered,
+               coalesce(timezone(w.timezone, e.observed_at)::date,
+                        (r.payload->>'service_date')::date) AS day,
+               (SELECT bool_and(u.capture = 'barcode') FROM public.serial_use u
+                WHERE (u.operator_id, u.site_id, u.entity_key, u.session_id)
+                      = (s.operator_id, s.site_id, s.entity_key, s.id)) AS scanned
+        FROM public.care_session s
+        JOIN public.site w ON (w.operator_id, w.id) = (s.operator_id, s.site_id)
+        JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+             = (s.operator_id, s.batch_id, s.line)
+        LEFT JOIN public.session_event e
+          ON (e.operator_id, e.site_id, e.entity_key, e.session_id)
+             = (s.operator_id, s.site_id, s.entity_key, s.id) AND e.kind = 'started'
+    ) f WHERE day BETWEEN :first AND :last GROUP BY day
+""")
+_EXPENSES = text("""
+    SELECT timezone(w.timezone, e.created_at)::date AS day, e.currency,
+           sum(e.amount_minor)::bigint AS amount
+    FROM public.expense e
+    JOIN public.site w ON (w.operator_id, w.id) = (e.operator_id, e.site_id)
+    WHERE e.state = 'approved' AND timezone(w.timezone, e.created_at)::date >= :first
+    GROUP BY 1, 2
+""")
+# A reading adds what the counter gained since the one before. A counter that went
+# back was replaced or misread, and adds nothing.
+_USED = text("""
+    SELECT timezone(w.timezone, x.captured_at)::date AS day, x.kind, x.unit,
+           sum(x.gained) AS amount
+    FROM (
+        SELECT r.operator_id, r.site_id, r.captured_at, m.kind, m.unit,
+               r.value - lag(r.value) OVER (
+                   PARTITION BY r.meter_id ORDER BY r.captured_at, r.id) AS gained
+        FROM public.asset_reading r
+        JOIN public.asset_meter m ON (m.operator_id, m.site_id, m.entity_key, m.id)
+             = (r.operator_id, r.site_id, r.entity_key, r.meter_id)
+        WHERE m.cumulative AND r.review IS NULL
+    ) x JOIN public.site w ON (w.operator_id, w.id) = (x.operator_id, x.site_id)
+    WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
+    GROUP BY 1, 2, 3
+""")
+_FAULTS = text("""
+    SELECT d::date AS day, sum(extract(epoch FROM
+               least(f.until, timezone(f.zone, (d + interval '1 day')::timestamp))
+               - greatest(f.opened_at, timezone(f.zone, d::timestamp))) / 3600) AS hours
+    FROM (
+        SELECT f.opened_at, coalesce(o.occurred_at, clock_timestamp()) AS until,
+               w.timezone AS zone
+        FROM public.asset_fault f
+        JOIN public.site w ON (w.operator_id, w.id) = (f.operator_id, f.site_id)
+        LEFT JOIN public.observation o
+          ON (o.operator_id, o.event_id) = (f.operator_id, f.return_event_id)
+        WHERE f.station_id IS NOT NULL
+    ) f CROSS JOIN LATERAL generate_series(
+        greatest(timezone(f.zone, f.opened_at)::date, CAST(:first AS date))::timestamp,
+        timezone(f.zone, f.until)::date::timestamp, interval '1 day') d
+    WHERE f.until > f.opened_at GROUP BY 1
+""")
+_PLACE = text("""
+    SELECT coalesce((SELECT place_name FROM public.place_setting
+                     ORDER BY revision DESC LIMIT 1), s.local_key) AS name,
+           (SELECT count(*) FROM public.centre_station) AS stations,
+           (SELECT max(created_at) FROM public.session_event
+            WHERE kind <> 'drafted') AS last_recorded_at
+    FROM public.site s
+""")
+# Tasks that name a person, one row for each person.
+_TASKS = text("""
+    SELECT 'fault_late' AS kind, owner_id, count(*) AS n, min(due_at) AS due_at
+    FROM public.asset_fault WHERE return_event_id IS NULL AND due_at < :now GROUP BY 2
+    UNION ALL
+    SELECT 'follow_up_late', f.owner_id, count(*), min(f.due_at)
+    FROM (SELECT DISTINCT ON (link_id) state, due_at, owner_id FROM public.follow_up
+          ORDER BY link_id, revision DESC) f
+    WHERE f.state IN ('open', 'proposed') AND f.due_at < :now GROUP BY 2
+    UNION ALL
+    SELECT 'handover_late', owner_id, count(*), min(due_at)
+    FROM public.handover_task
+    WHERE closed_event_id IS NULL AND due_at < :now GROUP BY 2
+""")
+_WAITING = text("""
+    SELECT 'loop_held' AS kind, count(DISTINCT loop_id) AS n,
+           min(opened_at) AS due_at
+    FROM public.loop_hold WHERE release_event_id IS NULL
+    UNION ALL
+    SELECT 'stock_correction_waits', count(*), min(created_at)
+    FROM public.adjustment WHERE state = 'open'
+""")
+_OPEN_EXPENSES = text("""
+    SELECT currency, count(*) AS n, sum(abs(amount_minor))::bigint AS amount,
+           min(created_at) AS due_at
+    FROM public.expense WHERE state = 'open' GROUP BY currency ORDER BY currency
+""")
+
+
+@dataclass
+class _Found:
+    centre: Centre
+    actions: list[Action]
+    weeks: list[Tally]
+    months: list[Tally]
+
+
+def read_network(access: Access, subject: str, binding: Binding) -> Network:
+    """Each centre is read under its own assignment. One that refuses is left out.
+
+    If the access service gives no answer, the whole request fails.
+    """
+    access.read(subject, binding, READ)
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        clock = conn.execute(_NOW).one()
+    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
+    found: dict[tuple[str, str], _Found] = {}
+    for other in access.held(subject):
+        scope = other.scope
+        if scope.operator_id != binding.scope.operator_id:
+            continue
+        try:
+            access.read(subject, other, READ)
+        except PermissionError:
+            continue
+        with scoped_transaction(access.engine, scope) as conn:
+            one = _centre(conn, other, clock.now, weeks, months)
+        found[str(scope.site_id), str(scope.entity_id)] = one
+    centres = sorted(found.values(), key=lambda one: one.centre.name.casefold())
+    return Network(
+        as_of=clock.now,
+        scan_target=rules.SCAN_TARGET,
+        weeks=weeks,
+        months=months,
+        total=Trend(
+            weeks=tuple(
+                rules.figures(one.weeks[n] for one in centres)
+                for n in range(len(weeks))
+            ),
+            months=tuple(
+                rules.figures(one.months[n] for one in centres)
+                for n in range(len(months))
+            ),
+        ),
+        centres=tuple(one.centre for one in centres),
+        actions=rules.in_order(a for one in centres for a in one.actions),
+    )
+
+
+def _centre(
+    conn: Connection,
+    binding: Binding,
+    now: datetime,
+    weeks: tuple[Period, ...],
+    months: tuple[Period, ...],
+) -> _Found:
+    first, last = min(weeks[0].start, months[0].start), months[-1].end
+    place = conn.execute(_PLACE).one()
+    reviews = reviews_at(conn, now)
+    days = _days(conn, first, last, place.stations, reviews)
+    by_week, by_month = rules.gather(days, weeks), rules.gather(days, months)
+    centre = Centre(
+        site_id=binding.scope.site_id,
+        entity_id=binding.scope.entity_id,
+        name=place.name,
+        trend=Trend(
+            weeks=tuple(rules.figures([one]) for one in by_week),
+            months=tuple(rules.figures([one]) for one in by_month),
+        ),
+        last_recorded_at=place.last_recorded_at,
+    )
+    actions = _actions(conn, binding, now, reviews, by_week)
+    return _Found(centre, actions, by_week, by_month)
+
+
+def _days(
+    conn: Connection, first: date, last: date, stations: int, reviews: list[Any]
+) -> dict[date, Tally]:
+    days: defaultdict[date, Tally] = defaultdict(Tally)
+    for facts in conn.execute(_SESSIONS, {"first": first, "last": last}).mappings():
+        tally = days[facts["day"]]
+        for name, value in facts.items():
+            if name != "day":
+                setattr(tally, name, value)
+        tally.station_days = stations if tally.delivered else 0
+    for review in reviews:
+        tally = days[review.delivered_on or review.booked_date]
+        _bill(tally, review)
+    for row in conn.execute(_EXPENSES, {"first": first}):
+        days[row.day].money[row.currency, "expenses_minor"] += row.amount
+    for row in conn.execute(_USED, {"first": first}):
+        days[row.day].used[row.kind, row.unit] += row.amount
+    for row in conn.execute(_FAULTS, {"first": first}):
+        days[row.day].fault_hours += row.hours
+    return days
+
+
+def _bill(tally: Tally, review: Any) -> None:
+    match review.state:
+        case "matched":
+            tally.billing_matched += 1
+        case "mismatch":
+            tally.billing_differs += 1
+        case "overdue":
+            tally.billing_late += 1
+        case "unavailable":
+            tally.billing_unknown += 1
+    expected, currency = review.expected_amount_minor, review.expected_currency
+    if expected is not None and currency is not None:
+        tally.money[currency, "expected_minor"] += expected
+        if review.state == "overdue":
+            tally.money[currency, "late_minor"] += expected
+    invoice = review.invoice
+    if invoice is None or invoice.amount_minor is None or invoice.currency is None:
+        return
+    tally.money[invoice.currency, "invoiced_minor"] += invoice.amount_minor
+    if expected is not None and invoice.currency == currency:
+        gap = expected - invoice.amount_minor
+        if gap:
+            tally.money[currency, "under_minor" if gap > 0 else "over_minor"] += abs(
+                gap
+            )
+
+
+def _actions(
+    conn: Connection,
+    binding: Binding,
+    now: datetime,
+    reviews: list[Any],
+    weeks: list[Tally],
+) -> list[Action]:
+    names: dict[Any, str] = {}
+    roles: defaultdict[str, list[str]] = defaultdict(list)
+    for row in conn.execute(text("SELECT * FROM public.colleagues()")):
+        names[row.principal_id] = row.person_name
+        roles[row.relation].append(row.person_name)
+    found: list[Action] = []
+
+    def add(
+        kind: ActionKind,
+        count: int,
+        due_at: datetime | None = None,
+        amounts: dict[str, int] | None = None,
+        owner: Any = None,
+        **more: Any,
+    ) -> None:
+        if not count:
+            return
+        # Somebody who left can own nothing. The manager has to pass it on.
+        person = names.get(owner)
+        found.append(
+            Action(
+                kind=kind,
+                priority=cast(Any, rules.priority(kind)),
+                site_id=binding.scope.site_id,
+                entity_id=binding.scope.entity_id,
+                count=count,
+                due_at=due_at,
+                amounts=tuple(
+                    Amount(currency=currency, amount_minor=amount)
+                    for currency, amount in sorted((amounts or {}).items())
+                ),
+                owners=(person,)
+                if person
+                else tuple(roles[ROLES.get(kind, "manager")]),
+                owner_by="task" if person else "role",
+                **more,
+            )
+        )
+
+    for row in conn.execute(_TASKS, {"now": now}):
+        add(row.kind, row.n, row.due_at, owner=row.owner_id)
+    for row in conn.execute(_WAITING):
+        add(row.kind, row.n, row.due_at)
+    loops = conn.scalars(text("SELECT DISTINCT loop_id FROM public.centre_station"))
+    add("reading_missing", len(missing_readings(conn, sorted(loops))))
+    add("follow_up_missing", count_unassigned(conn))
+    _money_actions(conn, now, reviews, add)
+    before, last = weeks[-3], weeks[-2]
+    if rules.low(last):
+        add(
+            "scans_low",
+            last.delivered - last.scanned,
+            percent=rules.percent(last),
+            percent_before=rules.percent(before),
+        )
+    return found
+
+
+def _money_actions(
+    conn: Connection, now: datetime, reviews: list[Any], add: Any
+) -> None:
+    for state, kind in (("overdue", "invoice_late"), ("mismatch", "invoice_differs")):
+        chosen = [review for review in reviews if review.state == state]
+        amounts: defaultdict[str, int] = defaultdict(int)
+        for review in chosen:
+            tally = Tally()
+            _bill(tally, review)
+            for (currency, column), value in tally.money.items():
+                if column in ("late_minor", "under_minor", "over_minor"):
+                    amounts[currency] += value
+        add(kind, len(chosen), None, amounts)
+    late: defaultdict[Any, list[Any]] = defaultdict(list)
+    for case in cases_at(conn, now):
+        if case.due_at < now:
+            late[case.owner_id].append(case)
+    for owner, cases in late.items():
+        worth: defaultdict[str, int] = defaultdict(int)
+        for case in cases:
+            if case.exposure_minor is not None and case.currency is not None:
+                worth[case.currency] += round(abs(Decimal(case.exposure_minor)))
+        add("stock_late", len(cases), min(c.due_at for c in cases), worth, owner)
+    rows = conn.execute(_OPEN_EXPENSES).all()
+    add(
+        "expense_waits",
+        sum(row.n for row in rows),
+        min((row.due_at for row in rows), default=None),
+        {row.currency: row.amount for row in rows},
+    )

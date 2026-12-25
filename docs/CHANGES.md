@@ -1,5 +1,9 @@
 # Versions
 
+## Next
+
+- The new role `headoffice` compares all centres side by side, by week and by month, and sees what waits for whom. It sees no patient. Migration 0047.
+
 ## 0.2.0
 
 - An installation makes the weekly report of each place by itself. A job looks every quarter of an hour, and makes each report once.

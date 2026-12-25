@@ -1,0 +1,59 @@
+"""The head office and a nurse at two places of their own, for the browser suite."""
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import Engine
+
+PLACES = (UUID(int=41), UUID(int=42))
+# The names of the places and people, which an installation always gives.
+GRANTS = """
+    GRANT SELECT ON place_setting, asset_name TO {role};
+    GRANT EXECUTE ON FUNCTION public.colleagues() TO {role};
+"""
+
+
+class NetworkDrill:
+    def __init__(self, admin: Engine, role: str, shift: Any) -> None:
+        self.admin, self.role = admin, role
+        self.at = (shift["A"], shift["SITE"])
+        self.people = (
+            (shift["BLAIR"], "headoffice", PLACES[0], UUID(int=2_986)),
+            (shift["BLAIR"], "headoffice", PLACES[1], UUID(int=2_987)),
+            (shift["AVERY"], "capture", PLACES[0], UUID(int=2_988)),
+        )
+
+    def bindings(self) -> list[dict[str, Any]]:
+        """Known to the service from the start. They work once `prepare` has run."""
+        operator, site = (str(value) for value in self.at)
+        return [
+            dict(
+                subject=str(person), role=role,
+                scope=dict(operator_id=operator, site_id=site, entity_id=str(entity),
+                           principal_id=str(person), assignment_id=str(grant)),
+            )
+            for person, role, entity, grant in self.people
+        ]  # fmt: skip
+
+    def prepare(self) -> dict[str, Any]:
+        operator, site = self.at
+        with self.admin.begin() as conn:
+            run = conn.exec_driver_sql
+            run(GRANTS.format(role=self.role))
+            for entity in PLACES:
+                run(
+                    "INSERT INTO billing_entity VALUES (%s,%s,%s)",
+                    (operator, entity, f"network-{entity.int}"),
+                )
+                run(
+                    "INSERT INTO site_entity VALUES (%s,%s,%s)",
+                    (operator, site, entity),
+                )
+            for person, role, entity, grant in self.people:
+                relation = "member" if role == "capture" else role
+                run(
+                    """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,%s,'v1',
+                        now()-interval '1 hour',now()+interval '1 day')""",
+                    (operator, grant, person, site, entity, relation),
+                )
+        return {"places": [str(entity) for entity in PLACES]}

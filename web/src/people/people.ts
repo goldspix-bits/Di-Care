@@ -2,6 +2,7 @@ import type {
   AccessDecision,
   AccessEnd,
   AccessRequest,
+  HeadOfficeRequest,
   Grant,
   OpenRequest,
   People,
@@ -18,6 +19,10 @@ export type PeopleOperations = {
     key: string;
     body: AccessRequest;
   }) => Promise<unknown>;
+  requestHeadOffice: (input: {
+    key: string;
+    body: HeadOfficeRequest;
+  }) => Promise<unknown>;
   decideAccess: (input: {
     request_id: string;
     key: string;
@@ -32,7 +37,7 @@ export type PeopleOperations = {
   now?: () => number;
 };
 
-type Role = AccessRequest["role"];
+type Role = AccessRequest["role"] | "headoffice";
 export const ROLES: [Role, string][] = [
   ["capture", "Nurse: gives care and ends clinical follow-up"],
   ["technician", "Technician: sessions, scans, water and machines"],
@@ -45,6 +50,7 @@ export const ROLES: [Role, string][] = [
   ["billing", "Billing: invoices and expenses"],
   ["approver", "Expense approver: decides on expenses"],
   ["auditor", "Auditor: looks up who read or did what"],
+  ["headoffice", "Head office: compares all centres, without patients"],
   ["admin", "Administrator: gives and ends access"],
 ];
 const STATES: Record<Grant["state"], string> = {
@@ -152,17 +158,18 @@ export function mountPeople(
       work.invalid("ask", "The last day is before the start.");
       return;
     }
-    const body: AccessRequest = {
+    const body: HeadOfficeRequest = {
       requested_at: at(),
       account,
       person_name,
-      role,
       starts_at,
       expires_at,
       reason,
     };
     void work.submit("ask", async (key) => {
-      await operations.requestAccess({ key, body });
+      if (role === "headoffice")
+        await operations.requestHeadOffice({ key, body });
+      else await operations.requestAccess({ key, body: { ...body, role } });
       draft = emptyDraft();
       return "Asked. It gives no access until another administrator approves it.";
     });

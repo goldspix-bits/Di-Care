@@ -221,6 +221,129 @@
         "title": "AcknowledgeRequest",
         "type": "object"
       },
+      "Action": {
+        "additionalProperties": false,
+        "description": "Something that waits at one centre. The list is in order of priority.",
+        "properties": {
+          "amounts": {
+            "items": {
+              "$ref": "#/components/schemas/Amount"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "kind": {
+            "enum": [
+              "loop_held",
+              "fault_late",
+              "follow_up_late",
+              "follow_up_missing",
+              "reading_missing",
+              "invoice_late",
+              "invoice_differs",
+              "stock_late",
+              "expense_waits",
+              "stock_correction_waits",
+              "scans_low",
+              "handover_late"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "owner_by": {
+            "enum": [
+              "task",
+              "role"
+            ],
+            "title": "Owner By",
+            "type": "string"
+          },
+          "owners": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent"
+          },
+          "percent_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent Before"
+          },
+          "priority": {
+            "enum": [
+              "safety",
+              "money",
+              "routine"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "priority",
+          "site_id",
+          "entity_id",
+          "count",
+          "due_at",
+          "amounts",
+          "owners",
+          "owner_by"
+        ],
+        "title": "Action",
+        "type": "object"
+      },
       "AddItemRequest": {
         "additionalProperties": false,
         "description": "The base unit is always a unit to receive in. `packs` adds larger ones.",
@@ -463,6 +586,25 @@
           "action"
         ],
         "title": "AffectedSession",
+        "type": "object"
+      },
+      "Amount": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "amount_minor"
+        ],
+        "title": "Amount",
         "type": "object"
       },
       "Answer": {
@@ -1674,6 +1816,56 @@
           "next_cursor"
         ],
         "title": "CasePage",
+        "type": "object"
+      },
+      "Centre": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "last_recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recorded At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/Trend"
+          }
+        },
+        "required": [
+          "site_id",
+          "entity_id",
+          "name",
+          "trend",
+          "last_recorded_at"
+        ],
+        "title": "Centre",
         "type": "object"
       },
       "CentreWeek": {
@@ -4375,6 +4567,97 @@
         "title": "FaultySettled",
         "type": "object"
       },
+      "Figures": {
+        "additionalProperties": false,
+        "description": "One centre, or the sum of all, in one period. No booking means `centres` 0.",
+        "properties": {
+          "billing_differs": {
+            "title": "Billing Differs",
+            "type": "integer"
+          },
+          "billing_late": {
+            "title": "Billing Late",
+            "type": "integer"
+          },
+          "billing_matched": {
+            "title": "Billing Matched",
+            "type": "integer"
+          },
+          "billing_unknown": {
+            "title": "Billing Unknown",
+            "type": "integer"
+          },
+          "booked": {
+            "title": "Booked",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "centres": {
+            "title": "Centres",
+            "type": "integer"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "integer"
+          },
+          "fault_hours": {
+            "title": "Fault Hours",
+            "type": "string"
+          },
+          "missed": {
+            "title": "Missed",
+            "type": "integer"
+          },
+          "money": {
+            "items": {
+              "$ref": "#/components/schemas/Money"
+            },
+            "title": "Money",
+            "type": "array"
+          },
+          "scanned": {
+            "title": "Scanned",
+            "type": "integer"
+          },
+          "station_days": {
+            "title": "Station Days",
+            "type": "integer"
+          },
+          "unrecorded": {
+            "title": "Unrecorded",
+            "type": "integer"
+          },
+          "used": {
+            "items": {
+              "$ref": "#/components/schemas/Used"
+            },
+            "title": "Used",
+            "type": "array"
+          }
+        },
+        "required": [
+          "centres",
+          "booked",
+          "delivered",
+          "missed",
+          "cancelled",
+          "scanned",
+          "unrecorded",
+          "station_days",
+          "fault_hours",
+          "billing_matched",
+          "billing_differs",
+          "billing_late",
+          "billing_unknown",
+          "money",
+          "used"
+        ],
+        "title": "Figures",
+        "type": "object"
+      },
       "FinishRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5193,6 +5476,53 @@
           "receipt"
         ],
         "title": "HardwareResult",
+        "type": "object"
+      },
+      "HeadOfficeRequest": {
+        "additionalProperties": false,
+        "description": "Ask for the role `headoffice` here. It is approved like any other request.",
+        "properties": {
+          "account": {
+            "pattern": "^[!-~]{1,255}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "person_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Person Name",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at",
+          "account",
+          "person_name",
+          "starts_at",
+          "expires_at",
+          "reason"
+        ],
+        "title": "HeadOfficeRequest",
         "type": "object"
       },
       "HealthResponse": {
@@ -6686,6 +7016,51 @@
         "title": "MissingReading",
         "type": "object"
       },
+      "Money": {
+        "additionalProperties": false,
+        "description": "Sums of one currency. Currencies are never added together.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "expected_minor": {
+            "title": "Expected Minor",
+            "type": "integer"
+          },
+          "expenses_minor": {
+            "title": "Expenses Minor",
+            "type": "integer"
+          },
+          "invoiced_minor": {
+            "title": "Invoiced Minor",
+            "type": "integer"
+          },
+          "late_minor": {
+            "title": "Late Minor",
+            "type": "integer"
+          },
+          "over_minor": {
+            "title": "Over Minor",
+            "type": "integer"
+          },
+          "under_minor": {
+            "title": "Under Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "expected_minor",
+          "invoiced_minor",
+          "late_minor",
+          "under_minor",
+          "over_minor",
+          "expenses_minor"
+        ],
+        "title": "Money",
+        "type": "object"
+      },
       "Moved": {
         "additionalProperties": false,
         "description": "One agreed change to a later booking. `reason` is what the care team wrote.",
@@ -6899,6 +7274,62 @@
           "short"
         ],
         "title": "Need",
+        "type": "object"
+      },
+      "Network": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "centres": {
+            "items": {
+              "$ref": "#/components/schemas/Centre"
+            },
+            "title": "Centres",
+            "type": "array"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "scan_target": {
+            "title": "Scan Target",
+            "type": "integer"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Trend"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "scan_target",
+          "weeks",
+          "months",
+          "total",
+          "centres",
+          "actions"
+        ],
+        "title": "Network",
         "type": "object"
       },
       "NewSite": {
@@ -7871,6 +8302,33 @@
           "more"
         ],
         "title": "People",
+        "type": "object"
+      },
+      "Period": {
+        "additionalProperties": false,
+        "description": "`complete` is false while the period still runs.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "complete"
+        ],
+        "title": "Period",
         "type": "object"
       },
       "Phone": {
@@ -13646,6 +14104,32 @@
         "title": "TransferList",
         "type": "object"
       },
+      "Trend": {
+        "additionalProperties": false,
+        "description": "In the order of the periods.",
+        "properties": {
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/Figures"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/Figures"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weeks",
+          "months"
+        ],
+        "title": "Trend",
+        "type": "object"
+      },
       "UndeliveredRequest": {
         "additionalProperties": false,
         "properties": {
@@ -14154,6 +14638,31 @@
           "movements"
         ],
         "title": "UseView",
+        "type": "object"
+      },
+      "Used": {
+        "additionalProperties": false,
+        "description": "What a counter added up, such as kWh or machine hours.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "unit",
+          "amount"
+        ],
+        "title": "Used",
         "type": "object"
       },
       "UsedComponent": {
@@ -19098,6 +19607,85 @@
         ]
       }
     },
+    "/api/v1/head-office-requests": {
+      "post": {
+        "operationId": "requestHeadOffice",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeadOfficeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ask For Head Office",
+        "tags": [
+          "people"
+        ]
+      }
+    },
     "/api/v1/incidents": {
       "post": {
         "operationId": "openIncident",
@@ -20239,6 +20827,51 @@
         "summary": "Names",
         "tags": [
           "names"
+        ]
+      }
+    },
+    "/api/v1/network": {
+      "get": {
+        "operationId": "readNetwork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Network",
+        "tags": [
+          "network"
         ]
       }
     },
@@ -25936,6 +26569,7 @@
     "loops": "1.0.0",
     "metrics": "1.0.0",
     "names": "1.0.0",
+    "network": "1.0.0",
     "opening": "1.0.0",
     "outages": "1.0.0",
     "people": "1.0.0",

@@ -41,6 +41,8 @@ Give each group its own role. `capture` is for nurses and also ends clinical fol
 
 Give an auditor the `auditor` role. It searches the audit and does nothing else. See `app/audit/README.md`.
 
+Give the head office the `headoffice` role at each centre. It compares all of them, sees no patient, and changes nothing. See `app/network/README.md`.
+
 Give warehouse staff, or whoever receives goods at a site, the `warehouse` role. It can add items, enter deliveries and label units, and it has no chairside, count or approval action. Its assignment needs the relation `warehouse` and no delegation, because the database refuses other labels. Publish the relationship model again before you sync these assignments. See `app/stock/receiving/README.md`.
 
 Set `IDENTITY_DATABASE_URL` to a dedicated `postgresql+psycopg` login with SELECT on public.site and public.principal and EXECUTE on public.scope_active(). Use a non-owner without superuser, role membership in the owner, or row-security bypass. Never reuse the migration account. The separately configured readiness probe does not supply this login.

@@ -6,6 +6,7 @@ Administrators of a place decide on a screen who may work there, in which role a
 | --- | --- |
 | `GET /api/v1/people` | Who may work here, and what waits for a decision |
 | `POST /api/v1/access-requests` | Ask for access for one account |
+| `POST /api/v1/head-office-requests` | Ask for the read-only role of the head office |
 | `POST /api/v1/access-requests/{id}/decision` | Approve or reject, with a second factor |
 | `POST /api/v1/access-grants/{id}/end` | End access at once |
 

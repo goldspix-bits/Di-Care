@@ -29,6 +29,31 @@ export type AccessRequest = {
 };
 export type AccessResult = { receipt: CommandReceipt; id: string };
 export type AcknowledgeRequest = { recorded_at: string };
+export type Action = {
+  kind:
+    | "loop_held"
+    | "fault_late"
+    | "follow_up_late"
+    | "follow_up_missing"
+    | "reading_missing"
+    | "invoice_late"
+    | "invoice_differs"
+    | "stock_late"
+    | "expense_waits"
+    | "stock_correction_waits"
+    | "scans_low"
+    | "handover_late";
+  priority: "safety" | "money" | "routine";
+  site_id: string;
+  entity_id: string | null;
+  count: number;
+  due_at: string | null;
+  amounts: Array<Amount>;
+  percent?: string | null;
+  percent_before?: string | null;
+  owners: Array<string>;
+  owner_by: "task" | "role";
+};
 export type AddItemRequest = {
   added_at: string;
   code: string;
@@ -66,6 +91,7 @@ export type AffectedSession = {
   due_at: string;
   action: string;
 };
+export type Amount = { currency: string; amount_minor: number };
 export type Answer = {
   outcome: "answered" | "clarify" | "declined";
   topic:
@@ -259,6 +285,13 @@ export type CasePage = {
   open_cases: number;
   cases: Array<VarianceCase>;
   next_cursor: string | null;
+};
+export type Centre = {
+  site_id: string;
+  entity_id: string | null;
+  name: string;
+  trend: Trend;
+  last_recorded_at: string | null;
 };
 export type CentreWeek = {
   site_id: string;
@@ -612,6 +645,23 @@ export type FaultySettled = {
   recorded_at: string;
   outcome: "returned" | "quarantined";
 };
+export type Figures = {
+  centres: number;
+  booked: number;
+  delivered: number;
+  missed: number;
+  cancelled: number;
+  scanned: number;
+  unrecorded: number;
+  station_days: number;
+  fault_hours: string;
+  billing_matched: number;
+  billing_differs: number;
+  billing_late: number;
+  billing_unknown: number;
+  money: Array<Money>;
+  used: Array<Used>;
+};
 export type FinishRequest = {
   occurred_at: string;
   outcome: "completed" | "shortened";
@@ -719,6 +769,14 @@ export type HardwareRequest = {
   state: "in_use" | "spare";
 };
 export type HardwareResult = { receipt: CommandReceipt };
+export type HeadOfficeRequest = {
+  requested_at: string;
+  account: string;
+  person_name: string;
+  starts_at: string;
+  expires_at: string;
+  reason: string;
+};
 export type HealthResponse = { status: "ok" };
 export type HoldEvent = { kind: "hold"; loop_id: string; request: HoldRequest };
 export type HoldRequest = {
@@ -925,6 +983,15 @@ export type MetricValue = {
   unknown_reason: "no_roster" | "no_eligible_sessions" | null;
 };
 export type MissingReading = { loop_id: string; kind: string };
+export type Money = {
+  currency: string;
+  expected_minor: number;
+  invoiced_minor: number;
+  late_minor: number;
+  under_minor: number;
+  over_minor: number;
+  expenses_minor: number;
+};
 export type Moved = {
   from_session_id: string;
   to_session_id: string;
@@ -952,6 +1019,15 @@ export type Need = {
   needed: string;
   usable: string | null;
   short: string | null;
+};
+export type Network = {
+  as_of: string;
+  scan_target: number;
+  weeks: Array<Period>;
+  months: Array<Period>;
+  total: Trend;
+  centres: Array<Centre>;
+  actions: Array<Action>;
 };
 export type NewSite = { code: string; region_code: string; timezone: string };
 export type OnLoop = {
@@ -1105,6 +1181,7 @@ export type People = {
   grants: Array<Grant>;
   more: boolean;
 };
+export type Period = { start: string; end: string; complete: boolean };
 export type Phone = {
   phone_id: string;
   last_digits: string;
@@ -1926,6 +2003,7 @@ export type Transfer = {
   missing: string | null;
 };
 export type TransferList = { transfers: Array<Transfer> };
+export type Trend = { weeks: Array<Figures>; months: Array<Figures> };
 export type UndeliveredRequest = {
   occurred_at: string;
   outcome: "cancelled" | "missed";
@@ -1995,6 +2073,7 @@ export type UseView = {
   movements: Array<Movement>;
   replacements?: Array<Replacement>;
 };
+export type Used = { kind: string; unit: string; amount: string };
 export type UsedComponent = {
   line_id: string;
   lot_id: string;
@@ -2839,6 +2918,21 @@ export function closeFault(input: {
     { "Idempotency-Key": String(input.key) },
   );
 }
+export function requestHeadOffice(input: {
+  key: string;
+  csrf: string;
+  body: HeadOfficeRequest;
+  signal?: AbortSignal;
+}): Promise<AccessResult> {
+  return apiPost<AccessResult>(
+    `/api/v1/head-office-requests`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
 export function openIncident(input: {
   key: string;
   csrf: string;
@@ -3027,6 +3121,9 @@ export function readMetricWeek(input: {
 }
 export function readNames(input: { signal?: AbortSignal }): Promise<Names> {
   return apiGet<Names>(`/api/v1/names`, input.signal);
+}
+export function readNetwork(input: { signal?: AbortSignal }): Promise<Network> {
+  return apiGet<Network>(`/api/v1/network`, input.signal);
 }
 export function readOpeningCounts(input: {
   signal?: AbortSignal;

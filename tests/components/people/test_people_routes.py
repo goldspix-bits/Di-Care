@@ -56,7 +56,8 @@ def client(calls: list[str]) -> TestClient:
 def test_every_role_can_be_asked_for() -> None:
     from typing import get_args
 
-    assert set(get_args(Role)) == set(_ROLES)
+    # The head office has a request of its own.
+    assert {*get_args(Role), "headoffice"} == set(_ROLES)
 
 
 def test_the_login_is_checked_before_and_after_a_read() -> None:
@@ -91,8 +92,27 @@ def test_invalid_requests_never_reach_the_service(change: dict[str, str]) -> Non
     run.assert_not_called()
 
 
+def test_the_head_office_has_a_request_without_a_role() -> None:
+    body = {name: value for name, value in ASK.items() if name != "role"}
+    for wrong in (
+        ASK,
+        {**body, "account": ""},
+        {**body, "expires_at": (NOW + timedelta(days=367)).isoformat()},
+    ):
+        with patch(SERVICE + "request_access") as run:
+            answer = client([]).post(
+                "/api/v1/head-office-requests", json=wrong, headers=KEY
+            )
+        assert answer.status_code == 422
+        run.assert_not_called()
+
+
 def test_each_command_needs_its_key() -> None:
-    for path in ("access-requests", f"access-grants/{UUID(int=7)}/end"):
+    for path in (
+        "access-requests",
+        "head-office-requests",
+        f"access-grants/{UUID(int=7)}/end",
+    ):
         assert client([]).post(f"/api/v1/{path}", json=ASK).status_code == 422
 
 

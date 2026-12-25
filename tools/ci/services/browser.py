@@ -56,6 +56,7 @@ tablets = offline["OfflineDrill"](admin, runtime, "browser_app", "browser_store"
 receiving = arrivals["ReceivingDrill"](admin, "browser_app", shift)
 loops = water["WaterDrill"](admin, runtime, "browser_app", shift, day)
 audits = lookup["AuditDrill"](admin, "browser_app", shift)
+above = heads["NetworkDrill"](admin, "browser_app", shift)
 opening = first["OpeningDrill"](admin, "browser_app", shift)
 moves = parcels["MovesDrill"](admin, "browser_app", shift)
 money = ledgers["MoneyDrill"](admin, "browser_app", shift)
@@ -63,7 +64,7 @@ pictures = snaps["PhotosDrill"](admin, shift, day)
 again = second["ReuseDrill"](admin, runtime, "browser_app", "browser_store", password, shift, day, ISSUER)
 staff = joiners["PeopleDrill"](admin, runtime, "browser_app", shift, ISSUER)
 centres = setup["PlaceDrill"](admin, runtime, "browser_app", ISSUER, joiners["HELPER"])
-bindings += loops.bindings() + money.bindings() + pictures.bindings() + moves.bindings() + again.bindings() + opening.bindings() + audits.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
+bindings += loops.bindings() + money.bindings() + pictures.bindings() + moves.bindings() + again.bindings() + opening.bindings() + audits.bindings() + above.bindings() + receiving.bindings() + stock.bindings() + follow.bindings() + weekly.bindings() + tablets.bindings()
 billing = [dict(booked_service="HD", payer="PAYER", ownership=ownership,
                 setting="centre", contract="SYN-26", package="HD",
                 service="HD-" + ownership, invoice_due_days=7)
@@ -110,6 +111,9 @@ class Control(BaseHTTPRequestHandler):
             if self.path in ("/water/prepare", "/water/start", "/water/verify"):
                 step = self.path.removeprefix("/water/")
                 self.reply(200, json.dumps(getattr(loops, step)()))
+                return
+            if self.path == "/network/prepare":
+                self.reply(200, json.dumps(above.prepare()))
                 return
             if self.path in ("/audit/prepare", "/audit/verify"):
                 step = self.path.removeprefix("/audit/")
@@ -234,6 +238,9 @@ def main() -> None:
         lookup = (ROOT / "tests/components/audit-ui/audit_drill.py").read_text(
             encoding="utf-8"
         )
+        heads = (ROOT / "tests/components/network-ui/network_drill.py").read_text(
+            encoding="utf-8"
+        )
         arrivals = (
             ROOT / "tests/components/receiving-ui/receiving_drill.py"
         ).read_text(encoding="utf-8")
@@ -268,6 +275,7 @@ def main() -> None:
             ("goods", goods),
             ("arrivals", arrivals),
             ("lookup", lookup),
+            ("heads", heads),
             ("joiners", joiners),
             ("setup", setup),
             ("water", water),
@@ -338,6 +346,7 @@ def main() -> None:
                 "browser-stock.mjs",
                 "browser-receiving.mjs",
                 "browser-audit.mjs",
+                "browser-network.mjs",
                 "browser-opening.mjs",
                 "browser-moves.mjs",
                 "browser-devices.mjs",
@@ -377,7 +386,7 @@ def main() -> None:
                     "mcr.microsoft.com/playwright:v1.57.0-noble",
                     "sh",
                     "-c",
-                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-devices.mjs && node browser-money.mjs && node browser-photos.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-outage.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
+                    "node browser-test.mjs && node browser-shift.mjs && node browser-release.mjs && node browser-stock.mjs && node browser-receiving.mjs && node browser-audit.mjs && node browser-network.mjs && node browser-opening.mjs && node browser-moves.mjs && node browser-devices.mjs && node browser-money.mjs && node browser-photos.mjs && node browser-reuse.mjs && node browser-follow.mjs && node browser-digest.mjs && node browser-offline.mjs && node browser-unlock.mjs && node browser-outage.mjs && node browser-water.mjs && node browser-people.mjs && node browser-places.mjs",
                 )
             except subprocess.CalledProcessError:
                 # The reason is often on the server's side.
@@ -401,6 +410,7 @@ def main() -> None:
                     "stock.png",
                     "deliveries.png",
                     "audit.png",
+                    "network.png",
                     "dialyzers.png",
                     "people.png",
                     "setup.png",

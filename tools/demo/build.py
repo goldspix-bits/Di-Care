@@ -1,4 +1,4 @@
-"""Make three weeks of work at five made-up centres, and one open day.
+"""Make eight weeks of work at five made-up centres, and one open day.
 
 The application's own commands do the work, so each rule holds and every record
 fits the others. Each past day is made now and then moved to its date. Moving
@@ -49,8 +49,8 @@ from app.finance.rates.contracts import RatePrice
 from app.finance.rates.service import read_rates, request_change
 from app.finance.receipts.service import keep_file
 from app.finance.scheme.policy import SchemeIntake
-from app.followup.contracts import AffectedSession, IncidentRequest
-from app.followup.service import open_incident
+from app.followup.contracts import AffectedSession, IncidentRequest, ResolveRequest
+from app.followup.service import open_incident, resolve_follow_up
 from app.hardware.contracts import HardwareFault, HardwareRequest
 from app.hardware.service import change as change_hardware
 from app.identity.access import Access, Binding, FixedRoles
@@ -394,7 +394,7 @@ def _treat(work: Work, week: int, view: Any, n: int, finish: bool = True) -> Non
         serial, used = work.using.get(view.patient_ref, ("", MAX_USES))
         if used >= (MAX_USES if work.centre.reuse else 1):
             serial, used = _label(work, week), 0
-        worse = week if work.centre.typed > 10 else 1
+        worse = week if work.centre.declines else 1
         typed = chance(work, work.centre.typed * worse)
         done = record_use(
             *nurse, uuid4(), view.session_id, version,
@@ -438,6 +438,34 @@ def _miss(work: Work, view: Any) -> None:
     )  # fmt: skip
 
 
+def _call(work: Work, view: Any, done: bool) -> None:
+    nurse = work["nurse"]
+    opened = open_incident(
+        *nurse, uuid4(),
+        IncidentRequest(
+            opened_at=now(), reason="did_not_come",
+            sessions=(
+                AffectedSession(
+                    session_id=view.session_id, owner_id=nurse[2].scope.principal_id,
+                    due_at=now() + timedelta(hours=3), action="call_the_patient",
+                ),
+            ),
+        ),
+    )  # fmt: skip
+    if done:
+        (waiting,) = opened.result.incident.follow_ups
+        resolve_follow_up(
+            *nurse, uuid4(), waiting.follow_up_id,
+            ResolveRequest(resolved_at=now(), previous_revision=waiting.revision,
+                           resolution="done", reason="patient_called"),
+        )  # fmt: skip
+
+
+def _counter(work: Work, day: date) -> int:
+    """The meter in the morning. It counts on every day, also on a Sunday."""
+    return (day.toordinal() - 739_000) * work.centre.power
+
+
 def _read(work: Work, tds: str, power: int) -> None:
     for name, unit, value in (("tds", "ppm", tds), ("power", "kWh", str(power))):
         record_reading(
@@ -478,11 +506,13 @@ def _past_day(work: Work, week: int, day: date) -> None:
         if week == 0:
             _reuse(work)
     # Nobody starts before the water was read.
-    _read(work, str(work.random.randint(18, 34)), 1000 + (day.toordinal() % 1000) * 7)
+    _read(work, str(work.random.randint(18, 34)), _counter(work, day))
     _roster(work, day)
     for n, view in enumerate(read_roster(*work["nurse"], day).sessions):
         if chance(work, work.centre.missed):
             _miss(work, view)
+            # At a centre that loses many patients, not everybody is called.
+            _call(work, view, work.centre.missed < 10 or chance(work, 80))
         else:
             _treat(work, week, view, n)
     if day.weekday() == 5:
@@ -556,7 +586,7 @@ def _today(work: Work, day: date) -> None:
     """An open day: some sessions are over, some run, and some are still to come."""
     week = work.weeks
     code, nurse, manager = work.centre.code, work["nurse"], work["manager"]
-    _read(work, "24", 8900)
+    _read(work, "24", _counter(work, day))
     _roster(work, day)
     sessions = read_roster(*nurse, day).sessions
     first = [view for view in sessions if view.shift_code == SHIFTS[0]]
@@ -564,18 +594,7 @@ def _today(work: Work, day: date) -> None:
         _treat(work, week, view, n, finish=n < 2)
     missed = first[4]
     _miss(work, missed)
-    open_incident(
-        *nurse, uuid4(),
-        IncidentRequest(
-            opened_at=now(), reason="did_not_come",
-            sessions=(
-                AffectedSession(
-                    session_id=missed.session_id, owner_id=nurse[2].scope.principal_id,
-                    due_at=now() + timedelta(hours=3), action="call_the_patient",
-                ),
-            ),
-        ),
-    )  # fmt: skip
+    _call(work, missed, done=False)
     record_check(
         *nurse, uuid4(), day, SHIFTS[1],
         CheckRequest(
@@ -590,7 +609,7 @@ def _today(work: Work, day: date) -> None:
     )  # fmt: skip
     # At one centre the water is over its limit, which stops the loop.
     if code == "DEMO-4":
-        _read(work, "62", 8990)
+        _read(work, "62", _counter(work, day) + 40)
 
 
 def _extras(works: dict[str, Work], day: date) -> None:
@@ -733,7 +752,7 @@ def build(
     runtime: Engine,
     role: str,
     say: Callable[[str], None],
-    weeks: int = 3,
+    weeks: int = 8,
 ) -> None:
     with admin.begin() as conn:
         if conn.exec_driver_sql("SELECT EXISTS (SELECT FROM operator)").scalar_one():

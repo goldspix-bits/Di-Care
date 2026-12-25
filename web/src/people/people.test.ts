@@ -45,6 +45,7 @@ const people = {
 async function setup(changes: Partial<PeopleOperations> = {}) {
   const page = createPage();
   const asked: Parameters<PeopleOperations["requestAccess"]>[0][] = [];
+  const above: Parameters<PeopleOperations["requestHeadOffice"]>[0][] = [];
   const decided: Parameters<PeopleOperations["decideAccess"]>[0][] = [];
   const ended: Parameters<PeopleOperations["endAccess"]>[0][] = [];
   const confirmed: string[] = [];
@@ -59,6 +60,7 @@ async function setup(changes: Partial<PeopleOperations> = {}) {
     },
     readPeople: async () => people,
     requestAccess: async (input) => void asked.push(input),
+    requestHeadOffice: async (input) => void above.push(input),
     decideAccess: async (input) => void decided.push(input),
     endAccess: async (input) => void ended.push(input),
     ...changes,
@@ -78,7 +80,7 @@ async function setup(changes: Partial<PeopleOperations> = {}) {
     node.dispatchEvent(new Event(event));
   };
   const text = () => (page.root as unknown as FakeElement).textContent ?? "";
-  return { at, click, fill, text, asked, decided, ended, confirmed };
+  return { at, click, fill, text, asked, above, decided, ended, confirmed };
 }
 
 test("a request needs every field and keeps what was typed", async () => {
@@ -171,6 +173,21 @@ test("access ends after a reason, and never the own one", async () => {
   assert.match(page.text(), /access of Name emil has ended/);
 });
 
+test("the head office has a request of its own, without a role", async () => {
+  const page = await setup();
+  page.fill("name", "Hana");
+  page.fill("account", "hana-1");
+  page.fill("role", "headoffice", "change");
+  page.fill("until", "2027-02-28");
+  page.fill("reason", "Compares centres");
+  await page.click("[data-ask]");
+  assert.equal(page.asked.length, 0);
+  assert.equal(page.above.length, 1);
+  assert.equal(page.above[0]!.body.account, "hana-1");
+  assert.equal("role" in page.above[0]!.body, false);
+  assert.match(page.text(), /no access until another administrator approves/);
+});
+
 test("a renewal starts when the present access ends", async () => {
   const page = await setup();
   await page.click('[data-renew="emil"]');
@@ -211,5 +228,5 @@ test("a refusal says why, and what is over is shown on request", async () => {
   await page.click("[data-show-over]");
   assert.ok(page.at('[data-grant="finn/capture/ended"]'));
   assert.match(page.text(), /older access that is not shown/);
-  assert.equal(new Set(ROLES.map(([code]) => code)).size, 12);
+  assert.equal(new Set(ROLES.map(([code]) => code)).size, 13);
 });

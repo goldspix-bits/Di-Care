@@ -53,6 +53,7 @@ from app.identity.scope import Scope, scoped_transaction
 from app.identity.seats import SHIFT, Seats, too_simple
 from app.identity.sessions import Session, Sessions, StepUpRequest
 from app.names.routes import name_router
+from app.network.routes import network_router
 from app.patients.keys import PatientKeys
 from app.people.routes import people_router
 from app.places.contracts import NamedPlace
@@ -126,6 +127,7 @@ PROFILE_ACTIONS = (
     "place.change",
     "place.request",
     "audit.search",
+    "network.read",
     "stock.item.add",
     "stock.opening.read",
     "stock.opening.sign",
@@ -327,6 +329,7 @@ def create_identity_app(
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
     app.include_router(name_router(access, reader))
+    app.include_router(network_router(access, reader))
     app.include_router(summary_router(access, reader, synthetic))
     app.include_router(digest_router(access, reader, writer, synthetic))
     app.include_router(comparison_router(access, reader, writer, settings.billing))
