@@ -18,6 +18,7 @@ from app.people.contracts import (
     AccessRequest,
     AccessResult,
     Grant,
+    HeadOfficeRequest,
     OpenRequest,
     People,
 )
@@ -87,23 +88,29 @@ def _change(
 
 
 def request_access(
-    access: Access, subject: str, binding: Binding, key: UUID, request: AccessRequest
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    request: AccessRequest | HeadOfficeRequest,
 ) -> Done:
     access.read(subject, binding, "access.request")
+    role = request.role if isinstance(request, AccessRequest) else "headoffice"
     values = dict(
         event=key,
         # The person signs in where everybody does. Nobody can name another issuer.
         issuer=access.issuer,
         account=request.account,
         name=request.person_name,
-        role=request.role,
+        role=role,
         starts=request.starts_at,
         ends=request.expires_at,
         reason=request.reason,
     )
     return _change(
         access, subject, binding, key, None, "access.requested", request.requested_at,
-        request.model_dump(mode="json"), lambda conn: conn.execute(_REQUEST, values),
+        {**request.model_dump(mode="json"), "role": role},
+        lambda conn: conn.execute(_REQUEST, values),
     )  # fmt: skip
 
 

@@ -12,6 +12,7 @@ from app.people.contracts import (
     AccessEnd,
     AccessRequest,
     AccessResult,
+    HeadOfficeRequest,
     People,
 )
 from app.sessions.routes import ERRORS, Caller, IdempotencyKey
@@ -49,6 +50,23 @@ def people_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     )
     def ask(
         request: Request, response: Response, body: AccessRequest, key: IdempotencyKey
+    ) -> AccessResult:
+        subject, binding = writer(request)
+        done = service.request_access(access, subject, binding, key, body)
+        return answer(request, response, done)
+
+    @router.post(
+        "/head-office-requests",
+        operation_id="requestHeadOffice",
+        response_model=AccessResult,
+        status_code=201,
+        responses=EARLIER,
+    )
+    def ask_for_head_office(
+        request: Request,
+        response: Response,
+        body: HeadOfficeRequest,
+        key: IdempotencyKey,
     ) -> AccessResult:
         subject, binding = writer(request)
         done = service.request_access(access, subject, binding, key, body)

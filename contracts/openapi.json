@@ -159,7 +159,6 @@
               "billing",
               "release",
               "auditor",
-              "headoffice",
               "warehouse",
               "checker",
               "approver",
@@ -5477,6 +5476,53 @@
           "receipt"
         ],
         "title": "HardwareResult",
+        "type": "object"
+      },
+      "HeadOfficeRequest": {
+        "additionalProperties": false,
+        "description": "Ask for the role `headoffice` here. It is approved like any other request.",
+        "properties": {
+          "account": {
+            "pattern": "^[!-~]{1,255}$",
+            "title": "Account",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "person_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Person Name",
+            "type": "string"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requested_at",
+          "account",
+          "person_name",
+          "starts_at",
+          "expires_at",
+          "reason"
+        ],
+        "title": "HeadOfficeRequest",
         "type": "object"
       },
       "HealthResponse": {
@@ -19558,6 +19604,85 @@
         "summary": "Close",
         "tags": [
           "hardware"
+        ]
+      }
+    },
+    "/api/v1/head-office-requests": {
+      "post": {
+        "operationId": "requestHeadOffice",
+        "parameters": [
+          {
+            "description": "New for each intended change. Reuse it to retry the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "New for each intended change. Reuse it to retry the same request.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeadOfficeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Earlier result"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ask For Head Office",
+        "tags": [
+          "people"
         ]
       }
     },

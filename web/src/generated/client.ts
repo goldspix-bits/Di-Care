@@ -17,7 +17,6 @@ export type AccessRequest = {
     | "billing"
     | "release"
     | "auditor"
-    | "headoffice"
     | "warehouse"
     | "checker"
     | "approver"
@@ -770,6 +769,14 @@ export type HardwareRequest = {
   state: "in_use" | "spare";
 };
 export type HardwareResult = { receipt: CommandReceipt };
+export type HeadOfficeRequest = {
+  requested_at: string;
+  account: string;
+  person_name: string;
+  starts_at: string;
+  expires_at: string;
+  reason: string;
+};
 export type HealthResponse = { status: "ok" };
 export type HoldEvent = { kind: "hold"; loop_id: string; request: HoldRequest };
 export type HoldRequest = {
@@ -2904,6 +2911,21 @@ export function closeFault(input: {
 }): Promise<HardwareResult> {
   return apiPost<HardwareResult>(
     `/api/v1/hardware/faults/${encodeURIComponent(input.case_id)}/test`,
+    input.csrf,
+    JSON.stringify(input.body),
+    "application/json",
+    input.signal,
+    { "Idempotency-Key": String(input.key) },
+  );
+}
+export function requestHeadOffice(input: {
+  key: string;
+  csrf: string;
+  body: HeadOfficeRequest;
+  signal?: AbortSignal;
+}): Promise<AccessResult> {
+  return apiPost<AccessResult>(
+    `/api/v1/head-office-requests`,
     input.csrf,
     JSON.stringify(input.body),
     "application/json",

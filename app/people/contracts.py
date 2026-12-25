@@ -18,7 +18,6 @@ Role = Literal[
     "billing",
     "release",
     "auditor",
-    "headoffice",
     "warehouse",
     "checker",
     "approver",
@@ -46,6 +45,23 @@ class AccessRequest(Model):
 
     @model_validator(mode="after")
     def check_period(self) -> "AccessRequest":
+        if not timedelta(0) < self.expires_at - self.starts_at <= LONGEST:
+            raise ValueError("Access lasts at most 366 days")
+        return self
+
+
+class HeadOfficeRequest(Model):
+    """Ask for the role `headoffice` here. It is approved like any other request."""
+
+    requested_at: AwareDatetime
+    account: Account
+    person_name: PersonName
+    starts_at: AwareDatetime
+    expires_at: AwareDatetime
+    reason: Reason
+
+    @model_validator(mode="after")
+    def check_period(self) -> "HeadOfficeRequest":
         if not timedelta(0) < self.expires_at - self.starts_at <= LONGEST:
             raise ValueError("Access lasts at most 366 days")
         return self

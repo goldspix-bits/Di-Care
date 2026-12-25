@@ -11,7 +11,13 @@ from sqlalchemy import Engine, text
 from app.identity.access import Access, Binding, FixedRoles, Selection
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
-from app.people.contracts import AccessDecision, AccessEnd, AccessRequest, Grant
+from app.people.contracts import (
+    AccessDecision,
+    AccessEnd,
+    AccessRequest,
+    Grant,
+    HeadOfficeRequest,
+)
 from app.people.first import NotPossible, name_first
 from app.people.service import (
     DECIDE,
@@ -141,6 +147,21 @@ def verify(admin: Engine, runtime: Engine) -> None:
             return int(
                 conn.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar_one()
             )
+
+    # The head office is asked for by itself, and needs the second person as well.
+    hana = f"hana-{run}"
+    above = request_access(
+        access, asha, a, uuid4(),
+        HeadOfficeRequest(
+            requested_at=now(), account=hana, person_name="Synthetic head office",
+            starts_at=now(), expires_at=now() + timedelta(days=30), reason="compares",
+        ),
+    ).result.id  # fmt: skip
+    refused("not_independent", lambda: decide(above, by=a))
+    assert access.held(hana) == ()
+    decide(above)
+    (compares,) = access.held(hana)
+    assert (compares.role, grant(hana).role) == ("headoffice", "headoffice")
 
     # Asking gives nothing. A second person approves, with a fresh second factor.
     wanted = ask(cato)
