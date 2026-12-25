@@ -18,6 +18,7 @@ class Person:
     """`role` is held at every centre."""
 
     login: str
+    made_up: str
     role: str
     does: str
 
@@ -27,7 +28,7 @@ class Person:
 
     @property
     def name(self) -> str:
-        return f"{self.login.capitalize()} Demo"
+        return f"{self.made_up} (made up)"
 
     @property
     def password(self) -> str:
@@ -39,19 +40,43 @@ class Person:
 
 
 PEOPLE = (
-    Person("nurse", "capture", "Prepares, starts, scans and ends sessions"),
-    Person("technician", "technician", "Readings, faults and running sessions"),
-    Person("manager", "manager", "Weekly report, follow-ups, phones and tablets"),
-    Person("warehouse", "warehouse", "Receives, labels and sends stock"),
-    Person("checker", "checker", "Decides on corrections of the stock"),
-    Person("billing", "billing", "Invoices, bills, rates and scheme files"),
-    Person("approver", "approver", "Approves bills and rates"),
-    Person("medical", "medical", "Decides on the reuse of dialyzers"),
-    Person("water", "release", "Releases a water loop"),
-    Person("auditor", "auditor", "Searches who did what"),
-    Person("headoffice", "headoffice", "Compares all centres"),
-    Person("admin", "admin", "Gives access, and names centres"),
-    Person("admin2", "admin", "The second administrator"),
+    Person(
+        "nurse", "Anjali Pillai", "capture", "Prepares, starts, scans and ends sessions"
+    ),
+    Person(
+        "technician",
+        "Suresh Kamble",
+        "technician",
+        "Readings, faults and running sessions",
+    ),
+    Person(
+        "manager",
+        "Farida Sheikh",
+        "manager",
+        "Weekly report, follow-ups, phones and tablets",
+    ),
+    Person("warehouse", "Mohan Gowda", "warehouse", "Receives, labels and sends stock"),
+    Person("checker", "Lata Bhosale", "checker", "Decides on corrections of the stock"),
+    Person(
+        "billing", "Deepak Arora", "billing", "Invoices, bills, rates and scheme files"
+    ),
+    Person("approver", "Nandini Rao", "approver", "Approves bills and rates"),
+    Person(
+        "medical",
+        "Dr Leela Menon",
+        "medical",
+        "Decides on the reuse of dialyzers, and plays the clinical witness",
+    ),
+    Person("water", "Joseph Dsouza", "release", "Releases a water loop"),
+    Person("auditor", "Ritu Saxena", "auditor", "Searches who did what"),
+    Person("headoffice", "Vikram Chauhan", "headoffice", "Compares all centres"),
+    Person(
+        "admin",
+        "Rohan Sethi",
+        "admin",
+        "Gives access and names centres, and plays the installer",
+    ),
+    Person("admin2", "Tara Bose", "admin", "The second administrator"),
 )
 BY_LOGIN = {person.login: person for person in PEOPLE}
 

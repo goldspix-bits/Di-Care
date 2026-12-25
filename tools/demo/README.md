@@ -22,20 +22,22 @@ docker compose -f tools/demo/compose.yaml down --volumes
 
 The password is `demo-login-` and the login, such as `demo-login-nurse`. Each login works at all five centres.
 
-| Login | What this person does |
-| --- | --- |
-| nurse | Prepares, starts, scans and ends sessions |
-| technician | Readings, faults and running sessions |
-| manager | Weekly report, follow-ups, phones and tablets |
-| warehouse | Receives, labels and sends stock |
-| checker | Decides on corrections of the stock |
-| billing | Invoices, bills, rates and scheme files |
-| approver | Approves bills and rates |
-| medical | Decides on the reuse of dialyzers |
-| water | Releases a water loop |
-| auditor | Searches who did what |
-| headoffice | Compares all centres, without any patient |
-| admin, admin2 | Give access, and name centres |
+| Login | Name | What this person does |
+| --- | --- | --- |
+| nurse | Anjali Pillai | Prepares, starts, scans and ends sessions |
+| technician | Suresh Kamble | Readings, faults and running sessions |
+| manager | Farida Sheikh | Weekly report, follow-ups, phones and tablets |
+| warehouse | Mohan Gowda | Receives, labels and sends stock |
+| checker | Lata Bhosale | Decides on corrections of the stock |
+| billing | Deepak Arora | Invoices, bills, rates and scheme files |
+| approver | Nandini Rao | Approves bills and rates |
+| medical | Dr Leela Menon | Decides on the reuse of dialyzers |
+| water | Joseph Dsouza | Releases a water loop |
+| auditor | Ritu Saxena | Searches who did what |
+| headoffice | Vikram Chauhan | Compares all centres, without any patient |
+| admin, admin2 | Rohan Sethi, Tara Bose | Give access, and name centres |
+
+Every name is made up. In a demonstration, Dr Leela Menon plays the clinical witness and Rohan Sethi plays the person who installs. Neither can sign for a real one: a real release needs real people who watch it.
 
 Some decisions ask for a second factor. This command shows the code of one person:
 
