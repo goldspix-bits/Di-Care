@@ -31,7 +31,7 @@ await run(async () => {
   assert.deepEqual(seen.centres.map((one) => one.entity_id).sort(), places);
   // Sums are all that this role can read.
   assert.deepEqual(
-    await statuses(page, "network", "roster?service_date=2026-01-01", "follow-ups", "digests", "audit"),
+    await statuses(page, "network", "rosters?service_date=2026-01-01", "follow-ups", "digests", "audit"),
     [200, 403, 403, 403, 403],
   );
   await page.screenshot({ path: "/browser/network.png", fullPage: true });
