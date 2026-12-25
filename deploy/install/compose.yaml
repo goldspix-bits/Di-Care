@@ -83,6 +83,7 @@ services:
       <<: *owner
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
       USAGE_DB_PASSWORD: ${USAGE_DB_PASSWORD:?}
+      JOBS_DB_PASSWORD: ${JOBS_DB_PASSWORD:?Run upgrade.sh first}
 
   # For the commands in the guide. It does not run on its own.
   setup:
@@ -135,6 +136,19 @@ services:
       interval: 5s
       timeout: 10s
       retries: 20
+
+  # Makes the report of the last week at each place, once.
+  weekly:
+    <<: *app
+    command: ["python", "-m", "app.jobs.weekly", "--every", "900"]
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    environment:
+      DI_CARE_IDENTITY_CONFIG: /config/care.json
+      JOBS_DATABASE_URL: postgresql+psycopg://di_care_jobs:${JOBS_DB_PASSWORD:?}@postgres:5432/di_care
+    volumes:
+      - ./config:/config:ro
 
   web:
     image: di-care-web:${DI_CARE_RELEASE:?}

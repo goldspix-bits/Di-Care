@@ -1017,6 +1017,9 @@ except Exception as error:
     assert "A choice about reports exists" in str(error), error
 else:
     raise AssertionError("Downgrade erased the choice about reports")
+command.upgrade(cfg, "0046")
+command.downgrade(cfg, "0045")
+command.upgrade(cfg, "0046")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

@@ -28,6 +28,7 @@ LOGINS = {
     "keycloak": "KEYCLOAK_DB_PASSWORD",
     "di_care_app": "APP_DB_PASSWORD",
     "di_care_usage": "USAGE_DB_PASSWORD",
+    "di_care_jobs": "JOBS_DB_PASSWORD",
 }
 
 

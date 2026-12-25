@@ -118,7 +118,7 @@ openssl rand -hex 32 > backup.key
 Stop everything except the database, back up, and start again:
 
 ```
-docker compose stop api web usage proxy oidc
+docker compose stop api web usage weekly proxy oidc
 uv run --frozen --project ../.. --directory ../.. python -m tools.recovery backup \
     --installation deploy/install --key-file deploy/install/backup.key \
     --file deploy/install/di-care.dcb --config deploy/install/config/care.json

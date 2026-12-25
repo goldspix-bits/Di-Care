@@ -1,5 +1,5 @@
 // A practice shift on an installation, in a browser, with made-up people only:
-//   node mock-shift.mjs people|stock|shift|look STATE_FILE
+//   node mock-shift.mjs people|stock|shift|look|weekly STATE_FILE
 // The state file names the installation and its accounts. It is written again, because
 // each person chooses a new password at the first sign-in.
 import assert from "node:assert/strict";
@@ -251,6 +251,15 @@ const parts = {
     const admin = await signIn("admin.one");
     await admin.tab("Setup");
     await admin.at("usage-state", "off").waitFor();
+  },
+
+  // Nobody asked for this report. The weekly job made it.
+  weekly: async () => {
+    const { at, tab, says } = await signIn("manager");
+    await tab("Weekly report");
+    await says(/Week of \d{4}-\d\d-\d\d, revision 1/);
+    await at("report").first().click();
+    await says("Dialyzer scans in delivered sessions");
   },
 };
 

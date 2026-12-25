@@ -93,7 +93,7 @@ const ROSTER_STYLES = `
 }
 @media (min-width: 1024px) {
   .dc-roster-grid {
-    grid-template-columns: minmax(360px, 1.05fr) minmax(380px, 0.95fr);
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
     align-items: start;
   }
 }
@@ -129,6 +129,8 @@ const ROSTER_STYLES = `
 .dc-stat-label { display: block; font-size: 0.75rem; color: var(--dc-muted); }
 .dc-stat-value { display: block; font-size: 1.15rem; font-weight: 700; }
 .dc-badge {
+  flex: none;
+  white-space: nowrap;
   display: inline-block;
   padding: 2px 8px;
   border-radius: 999px;

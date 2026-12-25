@@ -52,7 +52,7 @@ def test_only_the_proxy_can_be_reached_and_no_secret_is_in_the_files() -> None:
     assert all("@sha256:" in one or one.startswith("di-care") for one in images)
     for line in re.findall(r"^.*(?:PASSWORD|_URL): .*$", text, re.MULTILINE):
         assert "${" in line or "://oidc" in line or "://postgres" in line, line
-    # A backup is restored with the passwords of the same three logins.
+    # A backup is restored with the passwords of the same logins.
     assert set(RESTORED) == {*LOGINS, "keycloak"}
     assert all(f"${{{name}:?}}" in text for name in RESTORED.values())
 

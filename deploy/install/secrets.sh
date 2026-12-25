@@ -47,6 +47,7 @@ OWNER_DB_PASSWORD=$(random)
 KEYCLOAK_DB_PASSWORD=$(random)
 APP_DB_PASSWORD=$(random)
 USAGE_DB_PASSWORD=$(random)
+JOBS_DB_PASSWORD=$(random)
 SIGN_IN_PASSWORD=$(random)
 E
 echo "Made .env, config/care.json and certs. Keep .env and certs/ca.key secret."

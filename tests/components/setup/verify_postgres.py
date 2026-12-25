@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Engine, create_engine, text
 
 from app.identity.access import Access, FixedRoles
+from app.jobs.weekly import make_due
 from app.names.service import read_names
 from app.people.first import name_first_in
 from app.setup.__main__ import LOGINS, prepare
@@ -111,6 +112,32 @@ def verify(owner: Engine) -> None:
         # Nobody released the loop, so nobody can start on it.
     with owner.connect() as conn:
         assert conn.scalar(text("SELECT status FROM centre_loop")) == "unknown"
+    # The weekly job finds a place once it has a manager, and makes one report.
+    jobs = create_engine(
+        owner.url.set(username="di_care_jobs", password=second["di_care_jobs"])
+    )
+    worker = Access(jobs, ISSUER, (), FixedRoles(), from_database=True)
+    assert make_due(worker) == (0, 0)
+    with owner.begin() as conn:
+        boss = {"o": operator, "s": site, "e": entity, "p": uuid4(), "i": ISSUER}
+        conn.execute(
+            text("""INSERT INTO principal (operator_id, id, issuer, subject)
+                    VALUES (:o, :p, :i, 'boss')"""),
+            boss,
+        )
+        conn.execute(
+            text("""INSERT INTO assignment VALUES (:o, gen_random_uuid(), :p, :s, :e,
+                        'manager', 'v1', now(), now() + interval '1 day')"""),
+            boss,
+        )
+    assert make_due(worker) == (1, 0)
+    assert make_due(worker) == (0, 0)
+    with service.connect() as conn:
+        assert not conn.scalar(
+            text("""SELECT has_function_privilege('public.weekly_managers(text)',
+                        'EXECUTE')""")
+        )
+    jobs.dispose()
     service.dispose()
     assert Path("db/grants/usage.sql").exists()
     print("Set up a first centre from the published commands, and repeated them.")

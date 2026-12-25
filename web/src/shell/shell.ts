@@ -493,7 +493,10 @@ function selectScreen(): void {
   const list = element("div", "");
   list.className = "choices";
   let selecting = false;
-  for (const context of contexts) {
+  const inOrder = [...contexts].sort((a, b) =>
+    (nameOf(a)?.place_name ?? "").localeCompare(nameOf(b)?.place_name ?? ""),
+  );
+  for (const context of inOrder) {
     const named = nameOf(context);
     const choice = button(
       named?.place_name
