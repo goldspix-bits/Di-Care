@@ -48,13 +48,32 @@ def _tables(conn: Connection) -> dict[str, list[tuple[str, str, str | None]]]:
           AND a.attidentity = '' ORDER BY 1, a.attnum""")
     for table, column, kind, target in rows:
         found.setdefault(table, []).append((column, kind, target))
-    return {name: found[name] for name in found if name not in SHARED | SKIPPED}
+    # A table without an operator says something about the whole installation.
+    return {
+        name: columns
+        for name, columns in found.items()
+        if name not in SHARED | SKIPPED and "operator_id" in {c for c, _, _ in columns}
+    }
 
 
 def _value(
     column: str, kind: str, target: str | None, mark: str, kept: set[str], days: int
 ) -> str:
     if column == "operator_id" or target in kept:
+        return column
+    if column == "booking_id":
+        # The database makes this number from the name of the booking.
+        return f"(SELECT b.new FROM new_booking b WHERE b.old = {column})"
+    if column == "entity_key":
+        # Without `entity_id` beside it, this is the only place that names the entity.
+        new = f"md5('{mark}' || entity_key)::uuid::text"
+        return (
+            column
+            if days
+            else f"CASE entity_key WHEN 'site' THEN 'site' ELSE {new} END"
+        )
+    if column == "patient_ref" and days:
+        # The same patients came in the earlier weeks.
         return column
     if kind == "uuid":
         # A person stays the same person, also where no key says so.
@@ -84,7 +103,7 @@ def _copy(
 ) -> None:
     names = set(names)
     kept = SHARED | (set(tables) - names)
-    for name in sorted(names):
+    for name in sorted(names, key=lambda one: (one != "external_booking", one)):
         columns = tables[name]
         chosen = ", ".join(
             _value(column, kind, target, mark, kept, days)
@@ -95,6 +114,15 @@ def _copy(
             f"INSERT INTO public.{name} ({listed})"
             f" SELECT {chosen.replace('%', '%%')} FROM first_{name}"
         )
+        if name == "external_booking":
+            conn.exec_driver_sql("DROP TABLE IF EXISTS new_booking")
+            conn.exec_driver_sql(
+                f"""CREATE TEMP TABLE new_booking AS
+                    SELECT f.booking_id AS old, b.booking_id AS new
+                    FROM first_external_booking f JOIN external_booking b
+                      ON b.source_booking_id = f.source_booking_id || '-{mark}'"""
+            )
+            conn.exec_driver_sql("CREATE INDEX ON new_booking (old)")
 
 
 def multiply(admin: Engine, centres: int, blocks: int, weeks: int) -> None:
@@ -113,6 +141,7 @@ def multiply(admin: Engine, centres: int, blocks: int, weeks: int) -> None:
                     run(f"INSERT INTO kept_id SELECT {key.get(name, 'id')} FROM {name}")
                 run("INSERT INTO kept_id SELECT id FROM billing_entity")
                 run("INSERT INTO kept_id SELECT id FROM stock_item")
+                run("INSERT INTO kept_id SELECT id FROM unit_conversion")
             run("CREATE INDEX ON kept_id (id)")
             run("ANALYZE kept_id")
             names = set(tables) - (SETUP if step == "history" else set())
@@ -120,10 +149,10 @@ def multiply(admin: Engine, centres: int, blocks: int, weeks: int) -> None:
                 run(f"CREATE TEMP TABLE first_{name} ON COMMIT DROP AS TABLE {name}")
             if step == "history":
                 for n in range(1, blocks + 1):
-                    _copy(conn, tables, names, f"h{n}", 7 * weeks * n)
+                    _copy(conn, tables, names, f"H{n}", 7 * weeks * n)
                 continue
             have: int = run("SELECT count(*) FROM site").scalar_one()
             for n in range(1, centres // have):
-                _copy(conn, tables, names, f"c{n}", 0)
+                _copy(conn, tables, names, f"C{n}", 0)
     with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         conn.exec_driver_sql("VACUUM ANALYZE")

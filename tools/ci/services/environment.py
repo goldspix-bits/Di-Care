@@ -289,13 +289,14 @@ def main() -> None:
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
-        isolation_checks, page_checks, ledger_checks, outage_checks = (
+        isolation_checks, page_checks, ledger_checks, outage_checks, shared_checks = (
             (ROOT / f"tests/components/{name}.py").read_text(encoding="utf-8")
             for name in (
                 "isolation/verify_postgres",
                 "isolation/verify_pages",
                 "reconcile/verify_ledger",
                 "sync/verify_outage",
+                "network/verify_shared",
             )
         )
         seal_checks = (ROOT / "tests/components/receipts/verify_seals.py").read_text(
@@ -427,6 +428,8 @@ isolation, pages = {{"__name__": "isolation_check"}}, {{"__name__": "page_check"
 ledger_check, outage = {{"__name__": "ledger_check"}}, {{"__name__": "outage_check"}}
 exec(compile({ledger_checks!r}, "ledger_postgres.py", "exec"), ledger_check)
 exec(compile({outage_checks!r}, "outage_postgres.py", "exec"), outage)
+shared = {{"__name__": "shared_check"}}
+exec(compile({shared_checks!r}, "shared_postgres.py", "exec"), shared)
 exec(compile({isolation_checks!r}, "isolation_postgres.py", "exec"), isolation)
 exec(compile({page_checks!r}, "isolation_pages.py", "exec"), pages)
 seals = {{"__name__": "seal_check"}}
@@ -1157,7 +1160,11 @@ assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 patients["verify"](admin, runtime)
 seals["verify"](admin, runtime)
+command.upgrade(cfg, "0054")
+command.downgrade(cfg, "0053")
+command.upgrade(cfg, "0054")
 outage["verify"](admin, runtime)
+shared["verify"](admin, runtime)
 ledger_check["verify"](admin, runtime)
 isolation["verify"](admin, runtime)
 pages["verify"](admin, runtime)
