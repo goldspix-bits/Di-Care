@@ -289,6 +289,12 @@ def main() -> None:
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        isolation_checks, page_checks = (
+            (ROOT / f"tests/components/isolation/verify_{name}.py").read_text(
+                encoding="utf-8"
+            )
+            for name in ("postgres", "pages")
+        )
         seal_checks = (ROOT / "tests/components/receipts/verify_seals.py").read_text(
             encoding="utf-8"
         )
@@ -414,6 +420,9 @@ places = {{"__name__": "place_check"}}
 exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
 reuse = {{"__name__": "reuse_check"}}
 exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
+isolation, pages = {{"__name__": "isolation_check"}}, {{"__name__": "page_check"}}
+exec(compile({isolation_checks!r}, "isolation_postgres.py", "exec"), isolation)
+exec(compile({page_checks!r}, "isolation_pages.py", "exec"), pages)
 seals = {{"__name__": "seal_check"}}
 exec(compile({seal_checks!r}, "seal_postgres.py", "exec"), seals)
 patients = {{"__name__": "patient_check"}}
@@ -1142,6 +1151,8 @@ assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 patients["verify"](admin, runtime)
 seals["verify"](admin, runtime)
+isolation["verify"](admin, runtime)
+pages["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0052")
