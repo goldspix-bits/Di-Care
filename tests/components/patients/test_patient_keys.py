@@ -1,6 +1,8 @@
 """Patient references are sealed per operator, per row and per key."""
 
 import json
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid5
@@ -53,9 +55,68 @@ def test_an_old_key_still_opens_after_a_change() -> None:
     assert ring.is_current(A, ring.seal(A, BATCH, 1, "MRN-1"))
 
 
+def test_without_a_key_nothing_can_be_stored() -> None:
+    marker, file = "MARKER-7f3a", UUID(int=9)
+    # No key file at all, and a file in which this operator is missing.
+    others = PatientKeys(operators={B: keys().operators[B]})
+    for ring in (PatientKeys(), others):
+        stores: tuple[Callable[[], object], ...] = (
+            partial(ring.seal, A, BATCH, 1, marker),
+            partial(ring.seal_file, A, file, marker.encode()),
+            partial(ring.patient_id, A, marker),
+            partial(ring.mark, A, marker),
+        )
+        for store in stores:
+            with pytest.raises(PatientKeyError) as caught:
+                store()
+            assert marker not in str(caught.value)
+
+
+def test_only_the_local_demonstration_stores_without_a_key(tmp_path: Path) -> None:
+    demo = PatientKeys(synthetic=True)
+    assert demo.seal(A, BATCH, 1, "MRN-1") == "MRN-1"
+    assert demo.seal_file(A, BATCH, b"x") == b"x"
+    # A key is used there too, if the operator has one.
+    assert (
+        keys()
+        .model_copy(update={"synthetic": True})
+        .seal(A, BATCH, 1, "MRN-1")
+        .startswith(SEALED)
+    )
+    # A file of keys can never switch the protection off.
+    path = tmp_path / "keys.json"
+    path.write_text('{"operators": {}, "synthetic": true}')
+    with pytest.raises(ValueError):
+        load_keys(str(path))
+
+
+def test_a_file_opens_only_as_itself() -> None:
+    ring, file = keys(), UUID(int=9)
+    content = b"\xff\xd8\xff" + bytes(range(256)) * 40
+    sealed = ring.seal_file(A, file, content)
+    assert sealed.startswith(b"enc:v1:one:") and content[:64] not in sealed
+    assert ring.open_file(A, file, sealed) == content
+    assert keys("two").open_file(A, file, sealed) == content
+    flipped = sealed[:-1] + bytes([sealed[-1] ^ 1])
+    unknown = keys(current="two", keys={"two": SECOND})
+    for where, operator, name, stored in (
+        (ring, B, file, sealed),
+        (ring, A, BATCH, sealed),
+        (ring, A, file, flipped),
+        (ring, A, file, sealed[:20]),
+        (ring, A, file, b"enc:v1:\xff:" + sealed[11:]),
+        (unknown, A, file, sealed),
+        (PatientKeys(), A, file, sealed),
+    ):
+        with pytest.raises(PatientKeyError) as caught:
+            where.open_file(operator, name, stored)
+        assert "\\xff\\xd8" not in str(caught.value)
+
+
 def test_only_a_lookup_key_changes_the_numbers_of_patients() -> None:
     plain, named = uuid5(A, "patient:MRN-1"), keys(lookup=None)
-    assert PatientKeys().patient_id(A, "MRN-1") == plain == named.patient_id(A, "MRN-1")
+    demo = PatientKeys(synthetic=True)
+    assert demo.patient_id(A, "MRN-1") == plain == named.patient_id(A, "MRN-1")
     assert named.mark(A, "f") == "f"
     keyed = keys().patient_id(A, "MRN-1")
     assert keyed not in (plain, keys().patient_id(A, "MRN-2"))

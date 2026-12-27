@@ -1,21 +1,23 @@
-"""Make keys for patient references, and seal stored references with the current one.
+"""Make keys, and seal stored patient references and files with the current one.
 
 python -m app.patients new KEYFILE OPERATOR_ID NAME [--lookup]
 python -m app.patients reseal KEYFILE OPERATOR_ID
+python -m app.patients status KEYFILE OPERATOR_ID
 """
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
 from base64 import b64encode
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, text
 
-from app.patients.keys import PatientKeys, load_keys
+from app.patients.keys import SEALED, PatientKeys, load_keys
 
 _BATCH = 500
 _STALE = text("""
@@ -29,6 +31,34 @@ _RESEAL = text("""
     UPDATE public.import_row
     SET payload = jsonb_set(payload, '{patient_ref}', to_jsonb(CAST(:sealed AS text)))
     WHERE (operator_id, batch_id, line) = (:operator, :batch, :line)
+""")
+
+
+_STATUS = text("""
+    WITH stored AS (
+        SELECT 'reference' AS kind, payload ->> 'patient_ref' AS head
+        FROM public.import_row WHERE operator_id = :operator
+        UNION ALL
+        -- A name of a key has at most 32 letters.
+        SELECT 'file', encode(substring(body FROM 1 FOR 48), 'escape')
+        FROM public.evidence_file WHERE operator_id = :operator)
+    SELECT kind, coalesce(substring(head FROM '^enc:v1:([a-z0-9-]+):'), 'open')
+               AS key_name, count(*) AS n
+    FROM stored GROUP BY 1, 2 ORDER BY 1, 2
+""")
+_STALE_FILE = text("""
+    SELECT id, fingerprint, body FROM public.evidence_file
+    WHERE operator_id = :operator
+      AND substring(body FROM 1 FOR length(:current)) <> :current
+    ORDER BY id LIMIT 1 FOR UPDATE
+""")
+_RESEAL_FILE = text("""
+    UPDATE public.evidence_file SET body = :body
+    WHERE (operator_id, id) = (:operator, :id)
+""")
+_MOVED = text("""
+    INSERT INTO public.key_change (operator_id, key_name, kind, sealed)
+    VALUES (:operator, :key, :kind, :sealed)
 """)
 
 
@@ -66,18 +96,47 @@ def add_key(path: Path, operator: UUID, name: str, lookup: bool) -> None:
     part.replace(path)
 
 
-def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> int:
-    """Seal every reference of one operator with its current key. It can be repeated."""
-    own = keys.operators.get(operator)
-    if own is None:
-        raise SystemExit("The key file has no keys for this operator.")
+def _maintain(engine: Engine) -> None:
     with engine.connect() as conn:
         if not conn.scalar(
             text("""SELECT rolsuper OR rolbypassrls FROM pg_roles
                     WHERE rolname = current_user""")
         ):
             raise SystemExit("Use the database account that maintains the tables.")
-    current, done = f"enc:v1:{own.current}:", 0
+
+
+def status(engine: Engine, operator: UUID) -> dict[tuple[str, str], int]:
+    """How many references and files each key sealed. Without a seal, it is `open`."""
+    _maintain(engine)
+    with engine.connect() as conn:
+        rows = conn.execute(_STATUS, {"operator": operator}).all()
+    return {(row.kind, row.key_name): row.n for row in rows}
+
+
+class Resealed(NamedTuple):
+    references: int
+    files: int
+
+
+def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> Resealed:
+    """Seal every reference and file of one operator with its current key.
+
+    Each batch is complete or not there, so this can stop at any time and be repeated.
+    """
+    own = keys.operators.get(operator)
+    if own is None:
+        raise SystemExit("The key file has no keys for this operator.")
+    _maintain(engine)
+    current = f"{SEALED}{own.current}:"
+
+    def moved(conn: Connection, kind: str, count: int) -> None:
+        if count:
+            conn.execute(
+                _MOVED,
+                dict(operator=operator, key=own.current, kind=kind, sealed=count),
+            )
+
+    references = files = 0
     while True:
         with engine.begin() as conn:
             rows = conn.execute(
@@ -95,9 +154,34 @@ def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> int:
                         sealed=sealed,
                     ),
                 )
-        done += len(rows)
-        if len(rows) < _BATCH:
-            return done
+            moved(conn, "reference", len(rows))
+        references += len(rows)
+        if not rows:
+            break
+    while True:
+        with engine.begin() as conn:
+            old = conn.execute(
+                _STALE_FILE, {"operator": operator, "current": current.encode()}
+            ).one_or_none()
+            if old is None:
+                return Resealed(references, files)
+            content = keys.open_file(operator, old.id, bytes(old.body))
+            plain = hashlib.sha256(content).hexdigest()
+            # Kept before the operator had a lookup key, or since.
+            if old.fingerprint not in (plain, keys.mark(operator, plain)):
+                raise SystemExit(
+                    f"File {old.id} is not what was kept. Nothing changed."
+                )
+            conn.execute(
+                _RESEAL_FILE,
+                dict(
+                    operator=operator,
+                    id=old.id,
+                    body=keys.seal_file(operator, old.id, content),
+                ),
+            )
+            moved(conn, "file", 1)
+        files += 1
 
 
 def main() -> None:
@@ -116,8 +200,17 @@ def main() -> None:
         print("Added the key. Restart the service, and keep a copy apart from backups.")
         return
     engine = create_engine(os.environ["DATABASE_URL"])
-    count = reseal(engine, load_keys(str(ask.keyfile)), ask.operator)
-    print(f"Sealed {count} patient references with the current key.")
+    ring = load_keys(str(ask.keyfile))
+    if ask.command == "reseal":
+        done = reseal(engine, ring, ask.operator)
+        print(
+            f"Sealed {done.references} patient references and {done.files} files"
+            " with the current key."
+        )
+    own = ring.operators.get(ask.operator)
+    for (kind, name), count in status(engine, ask.operator).items():
+        known = name == "open" or own is not None and name in own.keys
+        print(f"{kind} {name}: {count}{'' if known else ' (THIS KEY IS MISSING)'}")
 
 
 if __name__ == "__main__":

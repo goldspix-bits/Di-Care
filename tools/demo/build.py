@@ -58,6 +58,7 @@ from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
 from app.monthly.contracts import MonthRequest, MonthTotals
 from app.monthly.service import read_months, record_month
+from app.patients.keys import PatientKeys
 from app.people.contracts import AccessRequest
 from app.people.service import request_access
 from app.places.contracts import NewSite, PlaceRequest
@@ -984,7 +985,14 @@ def build(
         # No screen makes a kit yet. This right ends with the preparation.
         conn.exec_driver_sql(f"GRANT INSERT ON kit_recipe, recipe_component TO {role}")
     _places(admin)
-    access = Access(runtime, ISSUER, (), FixedRoles(), from_database=True)
+    access = Access(
+        runtime,
+        ISSUER,
+        (),
+        FixedRoles(),
+        from_database=True,
+        patients=PatientKeys(synthetic=True),
+    )
     store = Catalogue(runtime)
     works = {}
     for centre in CENTRES:

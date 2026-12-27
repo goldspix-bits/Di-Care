@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import FinishRequest, SessionView, StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import (
@@ -77,7 +78,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 loop_id) VALUES (%s,%s,%s,%s,%s)""",
             (*place, station, loop),
         )
-    access = Access(runtime, "demo", (nurse,), FixedRoles())
+    access = Access(
+        runtime, "demo", (nurse,), FixedRoles(), patients=PatientKeys(synthetic=True)
+    )
     who = (access, nurse.subject, nurse)
     stock = LedgerStock()
 

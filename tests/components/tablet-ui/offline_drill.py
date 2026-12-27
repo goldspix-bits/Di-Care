@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, create_engine
 
+from app.patients.keys import PatientKeys
+
 ENTITY, LOOP, POLICY, METER = (UUID(int=n) for n in (2_970, 2_971, 2_972, 2_973))
 
 
@@ -94,7 +96,13 @@ class OfflineDrill:
         nurse = Binding(
             subject=str(person), role=role, scope=Scope(a, person, site, x, grant)
         )
-        access = Access(self.runtime, self.shift["ISSUER"], (nurse,), FixedRoles())
+        access = Access(
+            self.runtime,
+            self.shift["ISSUER"],
+            (nurse,),
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
+        )
         rows = "".join(
             f"OFF-{n},{site},{self.day},AM,SYN-O{n},HD,PAYER\n" for n in (1, 2, 3, 4)
         )

@@ -35,6 +35,7 @@ from app.followup.service import (
 )
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import FinishRequest, StartRequest, UndeliveredRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import (
@@ -113,7 +114,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     seed(admin)
     nurse = Binding(subject=str(AVERY), role="capture", scope=NURSE)
     lead = Binding(subject=str(BLAIR), role="manager", scope=LEAD)
-    access = Access(runtime, "demo", (nurse, lead), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, lead),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     care, manage = (access, nurse.subject, nurse), (access, lead.subject, lead)
 
     def now() -> datetime:

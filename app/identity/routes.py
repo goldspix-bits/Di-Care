@@ -253,7 +253,10 @@ def create_identity_app(
         policy,
         model,
         from_database=settings.assignments == "database",
-        patients=patients or PatientKeys(),
+        # Only the isolated demonstration may store something without a key.
+        patients=(patients or PatientKeys()).model_copy(
+            update={"synthetic": settings.local_demo}
+        ),
     )
     provider = Provider(settings)
     sessions = Sessions()

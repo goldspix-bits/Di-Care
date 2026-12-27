@@ -14,6 +14,7 @@ from app.centre.writer.contracts import ContactRequest, ContactResult, HoldReque
 from app.centre.writer.service import blocks, record_hold, renew_contact
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster, start_session
@@ -80,7 +81,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
         Binding(subject=str(s.principal_id), role="capture", scope=s)
         for s in (PRIMARY, SECOND, SITE_ONLY)
     )
-    access = Access(runtime, "demo", (primary, other_operator, site_only), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (primary, other_operator, site_only),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     keys = iter(range(15_100, 15_900))
 
     def key() -> UUID:

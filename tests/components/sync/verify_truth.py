@@ -19,6 +19,7 @@ from app.identity.relationships import Relationships
 from app.identity.scope import Scope, scoped_transaction
 from app.identity.sync import synchronize
 from app.jobs.service import LostLease, finish_job, take_job
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest, UndeliveredRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import (
@@ -149,7 +150,14 @@ def meets_wait(admin: Engine) -> None:
 def role_rules(admin: Engine, runtime: Engine) -> None:
     """Access ends with the role and the relationship that it was decided for."""
     account, model = str(AVERY), "01JF000000000000000000MODEL"
-    plain = Access(runtime, "demo", (), FixedRoles(), from_database=True)
+    plain = Access(
+        runtime,
+        "demo",
+        (),
+        FixedRoles(),
+        from_database=True,
+        patients=PatientKeys(synthetic=True),
+    )
     asked = Access(runtime, "demo", (), FixedRoles(), model, from_database=True)
     grant = UUID(int=190_930)
 
@@ -244,7 +252,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     def by(name: str) -> tuple[Access, str, Binding]:
         who = people[name]
-        return Access(runtime, "demo", (who,), FixedRoles()), who.subject, who
+        return (
+            Access(
+                runtime,
+                "demo",
+                (who,),
+                FixedRoles(),
+                patients=PatientKeys(synthetic=True),
+            ),
+            who.subject,
+            who,
+        )
 
     today = now().date()
     content = (

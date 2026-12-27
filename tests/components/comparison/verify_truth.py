@@ -39,6 +39,7 @@ from app.followup.service import (
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.reporting.digest.contracts import RevisionRequest
 from app.reporting.digest.service import list_digests, read_digest, revise_digest
 from app.reporting.metrics.contracts import RunRequest
@@ -166,7 +167,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     def by(name: str) -> tuple[Access, str, Binding]:
         who = people[name]
-        return Access(runtime, "demo", (who,), FixedRoles()), who.subject, who
+        return (
+            Access(
+                runtime,
+                "demo",
+                (who,),
+                FixedRoles(),
+                patients=PatientKeys(synthetic=True),
+            ),
+            who.subject,
+            who,
+        )
 
     def owner_sql(sql: str, *params: object) -> Any:
         with admin.begin() as conn:

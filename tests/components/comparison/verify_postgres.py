@@ -28,6 +28,7 @@ from app.finance.comparison.terms import BillingTerm
 from app.finance.contracts.fixture import import_fixture_rates
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import (
     FinishRequest,
     SessionView,
@@ -173,7 +174,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     site_only = Binding(
         subject=str(SITE_ONLY.principal_id), role="billing", scope=SITE_ONLY
     )
-    access = Access(runtime, "demo", (care, clerk, foreign, site_only), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (care, clerk, foreign, site_only),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     nurse, billing = (access, care.subject, care), (access, clerk.subject, clerk)
     counter = iter(range(62_000, 70_000))
 

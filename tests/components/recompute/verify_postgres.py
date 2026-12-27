@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles, PolicyUnavailable
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.reporting.digest.contracts import Digest, RevisionRequest, Rollup
 from app.reporting.digest.service import (
     list_digests,
@@ -400,7 +401,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 raise PolicyUnavailable
             return super().allows(binding, action)
 
-    access = Access(runtime, "demo", tuple(bindings.values()), Roles())
+    access = Access(
+        runtime,
+        "demo",
+        tuple(bindings.values()),
+        Roles(),
+        patients=PatientKeys(synthetic=True),
+    )
     now = datetime.now(UTC)
     week = now.date() - timedelta(days=now.weekday() + 7)
 

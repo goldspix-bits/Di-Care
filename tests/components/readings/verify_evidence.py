@@ -10,6 +10,7 @@ from app.centre.readings.contracts import LoopView, ReadingRequest
 from app.centre.readings.service import read_loop, record_reading
 from app.centre.writer.service import blocks
 from app.identity.access import Access, Binding, FixedRoles
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import read_roster, start_session
@@ -24,7 +25,13 @@ DAY = date(2026, 6, 1)
 def verify(admin: Engine, runtime: Engine) -> None:
     nurse = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
     releaser = Binding(subject=str(PRIMARY.principal_id), role="release", scope=PRIMARY)
-    access = Access(runtime, "demo", (nurse, releaser), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, releaser),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     with admin.begin() as conn:
         conn.exec_driver_sql(
             """INSERT INTO centre_loop

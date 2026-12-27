@@ -289,6 +289,9 @@ def main() -> None:
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        seal_checks = (ROOT / "tests/components/receipts/verify_seals.py").read_text(
+            encoding="utf-8"
+        )
         receipt_checks = (
             ROOT / "tests/components/receipts/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -411,6 +414,8 @@ places = {{"__name__": "place_check"}}
 exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
 reuse = {{"__name__": "reuse_check"}}
 exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
+seals = {{"__name__": "seal_check"}}
+exec(compile({seal_checks!r}, "seal_postgres.py", "exec"), seals)
 patients = {{"__name__": "patient_check"}}
 exec(compile({patient_checks!r}, "patient_postgres.py", "exec"), patients)
 opening = {{"__name__": "opening_check"}}
@@ -864,7 +869,6 @@ command.downgrade(cfg, "0029")
 command.upgrade(cfg, "0030")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 reuse["verify"](admin, runtime)
-patients["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0029")
@@ -1130,6 +1134,21 @@ except Exception as error:
     assert "Devices have a proof" in str(error), error
 else:
     raise AssertionError("Downgrade erased the proof of a device")
+moved = ledger()
+command.upgrade(cfg, "0053")
+command.downgrade(cfg, "0052")
+command.upgrade(cfg, "0053")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+patients["verify"](admin, runtime)
+seals["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0052")
+except Exception as error:
+    assert "Key changes are recorded" in str(error), error
+else:
+    raise AssertionError("Downgrade erased the record of a key change")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()
