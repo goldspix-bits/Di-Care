@@ -39,12 +39,12 @@ from app.stock.reuse.service import discard
 from tools.ci.services.identity import BLAIR, PRIMARY, denied
 
 ITEM, UNIT, DREW, COUNTS, CHECKS, STANDS_IN = (
-    UUID(int=n) for n in range(50_001, 50_007)
+    UUID(int=n) for n in range(185_001, 185_007)
 )
 NAMES = (
     "small", "late", "send", "hold", "wait", "held", "labels", "cover", "order", "old",
 )  # fmt: skip
-LOTS = {name: UUID(int=50_020 + n) for n, name in enumerate(NAMES)}
+LOTS = {name: UUID(int=185_020 + n) for n, name in enumerate(NAMES)}
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 # High enough that a small difference opens no case.
 POLICY = VariancePolicy(value_threshold_minor=1_000_000, currency="INR")
@@ -102,7 +102,7 @@ def seed(admin: Engine, runtime: Engine) -> None:
     catalogue.add_conversion(PRIMARY, UNIT, ITEM, 1, "each", "1")
     for n, (name, lot) in enumerate(LOTS.items()):
         quantity = {"held": "2", "labels": "2"}.get(name, "10")
-        receipt = UUID(int=50_060 + n)
+        receipt = UUID(int=185_060 + n)
         catalogue.receive(
             PRIMARY, uuid4(), "supplier", f"TRUTH-GRN-{n}", uuid4(), ITEM, UNIT,
             quantity, lot, f"TRUTH-{n}", date(2099, 1, 1), receipt,
