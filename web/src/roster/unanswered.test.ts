@@ -261,3 +261,128 @@ test("without a day from the centre the roster opens, and is corrected later", a
   assert.deepEqual(asked, [today, "2020-01-02"]);
   assert.equal(find("roster-date").value, "2020-01-02");
 });
+
+test("a start without an answer shows the station it was sent for", async () => {
+  const sent: { body: { station_id: string } }[] = [];
+  const { find, seen, click } = setup({
+    readStations: async () => ({
+      stations: [station, { ...station, station_id: "station-2" }],
+    }),
+    start: (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  await click('session-id="C"');
+  find("roster-station-select").value = "station-2";
+  find("roster-station-select").dispatchEvent({ type: "change" });
+  await click('session-id="A"');
+  assert.match(find("roster-sent-station").textContent, /station-1/);
+  assert.equal(seen("roster-station-select"), null);
+  assert.equal(seen("loop-readiness"), null);
+  await click("roster-start");
+  assert.deepEqual(
+    sent.map((one) => one.body.station_id),
+    ["station-1", "station-1"],
+  );
+  // The other patient keeps the other choice.
+  await click('session-id="C"');
+  assert.equal(seen("roster-sent-station"), null);
+  await click("roster-confirm");
+  await click("roster-start");
+  assert.equal(sent[2]?.body.station_id, "station-2");
+});
+
+test("a faulty station cannot start anybody, however good its water is", async () => {
+  const { find, click } = setup({
+    readStations: async () => ({
+      stations: [{ ...station, out_of_service: true }],
+    }),
+  });
+  await settle();
+  await click("roster-confirm");
+  find('station-ready="false"');
+  assert.match(find("station-ready").textContent, /out of service/i);
+  assert.equal(find("roster-start").disabled, true);
+});
+
+test("a station that was refused as faulty is no longer shown as ready", async () => {
+  const { find, click, page } = setup({
+    start: async () => {
+      throw {
+        status: 409,
+        detail: { code: "station_out_of_service", retry: "never" },
+      };
+    },
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  assert.match(page.textContent, /has a fault/);
+  await click('session-id="C"');
+  await click("roster-confirm");
+  find('station-ready="false"');
+  assert.equal(find("roster-start").disabled, true);
+});
+
+test("no other file replaces one whose answer is missing", async () => {
+  const sent: unknown[] = [];
+  let answered = false;
+  const { find, click } = setup({
+    preview: async () => ({
+      preview: {
+        checksum: "sum",
+        expected: 1,
+        accepted: [{ service_date: DAY }],
+        duplicates: [],
+        rejected: [],
+      },
+      last_good_import: null,
+    }),
+    commit: (input: unknown) => {
+      sent.push(input);
+      if (!answered) return lost();
+      return Promise.reject({
+        status: 409,
+        detail: { code: "checksum_mismatch", retry: "never" },
+      });
+    },
+  });
+  await settle();
+  const choose = async (name: string) => {
+    const input = find("roster-file") as FakeElement & { files: unknown };
+    input.files = [{ name, text: async () => name }];
+    input.dispatchEvent({ type: "change" });
+    await settle();
+  };
+  await choose("day.csv");
+  await click("roster-commit");
+  assert.equal(find("roster-file").disabled, true);
+  assert.equal(find("roster-replace").disabled, true);
+  await choose("other.csv");
+  find("roster-check-commit");
+  await click("roster-commit");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+  answered = true;
+  await click("roster-commit");
+  assert.equal(find("roster-file").disabled, false);
+});
+
+test("another station never takes the place of the chosen one", async () => {
+  let stations = [station, { ...station, station_id: "station-2" }];
+  const { find, seen, click } = setup({
+    readStations: async () => ({ stations }),
+  });
+  await settle();
+  find("roster-station-select").value = "station-2";
+  find("roster-station-select").dispatchEvent({ type: "change" });
+  await click("roster-confirm");
+  stations = [station];
+  await click("roster-refresh");
+  assert.equal(seen("station-ready"), null);
+  assert.equal(find("roster-start").disabled, true);
+});
