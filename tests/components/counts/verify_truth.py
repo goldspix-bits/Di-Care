@@ -52,6 +52,12 @@ WAITING = """SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event_type = 'Lock'"""
 
 
+def waiting(admin: Engine) -> bool:
+    """Each look needs its own transaction, because one transaction sees one state."""
+    with admin.connect() as conn:
+        return bool(conn.exec_driver_sql(WAITING).scalar_one())
+
+
 def refused(code: str, call: Callable[[], object]) -> Refused:
     try:
         call()
@@ -259,7 +265,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
             )
             slow = pool.submit(set_aside, "wait", "1", 2 / 60)
             deadline = monotonic() + 10
-            while not conn.exec_driver_sql(WAITING).scalar_one():
+            while not waiting(admin):
                 assert monotonic() < deadline, "The expected lock wait never happened"
                 sleep(0.02)
             sleep(2.2)
