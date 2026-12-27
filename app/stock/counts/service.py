@@ -398,22 +398,24 @@ def _case(row: Any) -> VarianceCase:
 
 
 # A newer count of the lot carries what is still missing. The case of an older one can
-# never be corrected any more, so it is history and no open work.
-_NEWER = """
-    SELECT FROM public.count_line mine
-    JOIN public.count_snapshot at ON (at.operator_id, at.site_id, at.entity_key, at.id)
-         = (mine.operator_id, mine.site_id, mine.entity_key, mine.snapshot_id)
-    JOIN public.count_line other
-      ON (other.operator_id, other.site_id, other.entity_key, other.lot_id)
-         = (mine.operator_id, mine.site_id, mine.entity_key, mine.lot_id)
-    JOIN public.count_snapshot next
-      ON (next.operator_id, next.site_id, next.entity_key, next.id)
-         = (other.operator_id, other.site_id, other.entity_key, other.snapshot_id)
-    WHERE (mine.operator_id, mine.site_id, mine.entity_key, mine.id)
-          = (c.operator_id, c.site_id, c.entity_key, c.line_id)
-      AND (next.cutoff, other.created_at, other.id)
-          > (at.cutoff, mine.created_at, mine.id)
-"""
+# never be corrected any more, so it is history and no open work. The newest counts are
+# worked out once. Looked up for each case, a long history took too long.
+def _newest(until: str = "") -> str:
+    return f"""
+        SELECT DISTINCT ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+               l.operator_id, l.site_id, l.entity_key, l.id
+        FROM public.count_line l
+        CROSS JOIN LATERAL (SELECT s.cutoff FROM public.count_snapshot s
+            WHERE (s.operator_id, s.site_id, s.entity_key, s.id)
+                  = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id) LIMIT 1) s
+        {until}
+        ORDER BY l.operator_id, l.site_id, l.entity_key, l.lot_id,
+                 s.cutoff DESC, l.created_at DESC, l.id DESC"""
+
+
+# A comparison with a list, which stays quick when the database expects a single row.
+_LATEST = """((c.operator_id, c.site_id, c.entity_key, c.line_id) IN (
+    SELECT n.operator_id, n.site_id, n.entity_key, n.id FROM newest n)) IS TRUE"""
 
 
 def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
@@ -425,9 +427,11 @@ def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
         _case(row)
         for row in conn.execute(
             text(
-                f"""WITH chosen AS MATERIALIZED (
+                f"""WITH newest AS MATERIALIZED (
+                    {_newest("WHERE l.created_at <= :cutoff")}
+                    ), chosen AS MATERIALIZED (
                     SELECT c.* FROM public.variance_case c
-                    WHERE c.created_at <= :cutoff AND coalesce((
+                    WHERE c.created_at <= :cutoff AND {_LATEST} AND coalesce((
                         SELECT a.reverses_id IS NOT NULL
                         FROM public.adjustment_decision d
                         JOIN public.adjustment a
@@ -437,7 +441,6 @@ def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
                               = (c.operator_id, c.site_id, c.entity_key, c.id)
                           AND d.verdict = 'approve' AND d.created_at <= :cutoff
                         ORDER BY d.created_at DESC LIMIT 1), true)
-                      AND NOT EXISTS ({_NEWER} AND other.created_at <= :cutoff)
                     ) {_DETAILS} ORDER BY c.due_at, c.id"""
             ),
             {"cutoff": cutoff},
@@ -469,16 +472,17 @@ def read_cases(
             conn.execute(
                 text(
                     """
-                    WITH chosen AS MATERIALIZED (
+                    WITH newest AS MATERIALIZED ("""
+                    + _newest()
+                    + """), chosen AS MATERIALIZED (
                     SELECT c.* FROM public.variance_case c
-                    WHERE c.state = 'open' AND NOT EXISTS ("""
-                    + _NEWER
-                    + ")"
+                    WHERE c.state = 'open' AND """
+                    + _LATEST
                     + after
                     + f""" ORDER BY c.due_at, c.id LIMIT :limit
                     ), page AS ({_DETAILS})
                     SELECT (SELECT count(*) FROM public.variance_case c
-                            WHERE c.state = 'open' AND NOT EXISTS ({_NEWER})) AS total, page.*
+                            WHERE c.state = 'open' AND {_LATEST}) AS total, page.*
                     FROM (SELECT) AS one LEFT JOIN page ON true
                     ORDER BY page.due_at, page.id"""
                 ),
