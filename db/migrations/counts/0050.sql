@@ -1,5 +1,9 @@
 -- Close the gaps that a review of counts, availability and corrections found.
 
+-- A lot asks for its held labels each time that its stock is read.
+CREATE INDEX serial_unit_held ON public.serial_unit
+    (operator_id, site_id, entity_key, lot_id) WHERE state = 'HELD';
+
 -- The newest count is the one that was counted last. A small shortage and a held
 -- label are not usable.
 CREATE OR REPLACE VIEW public.lot_availability WITH (security_invoker = true) AS
