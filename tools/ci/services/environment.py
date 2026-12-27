@@ -384,6 +384,9 @@ audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
 truth = {{"__name__": "truth_check"}}
 exec(compile({truth_checks!r}, "truth_postgres.py", "exec"), truth)
+double = types.ModuleType("tests.doubles.receiver")
+sys.modules[double.__name__] = double
+exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
 finance = {{"__name__": "finance_check"}}
 exec(compile({finance_checks!r}, "finance_postgres.py", "exec"), finance)
 safety = {{"__name__": "safety_check"}}
@@ -440,9 +443,6 @@ replay = {{"__name__": "replay_check"}}
 exec(compile({replay_checks!r}, "replay_postgres.py", "exec"), replay)
 decisions = {{"__name__": "decision_check"}}
 exec(compile({decision_checks!r}, "decision_postgres.py", "exec"), decisions)
-double = types.ModuleType("tests.doubles.receiver")
-sys.modules[double.__name__] = double
-exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
 expenses = {{"__name__": "expense_check"}}
 exec(compile({expense_checks!r}, "expense_postgres.py", "exec"), expenses)
 followup = {{"__name__": "followup_check"}}
