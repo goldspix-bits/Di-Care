@@ -14,7 +14,8 @@ import {
   watchTablet,
 } from "../offline/offline.js";
 import { same } from "../offline/tablet.js";
-import { mountScan } from "./scan.js";
+import { unansweredOf } from "../shell/unanswered.js";
+import { mountScan, type ScanState } from "./scan.js";
 
 type ShellOperation = (...args: never[]) => Promise<unknown>;
 
@@ -26,6 +27,7 @@ export type ShellScanOperations = {
   ended?: boolean;
   serial?: string;
   csrf?: () => string;
+  owner?: string;
 };
 
 export function mountScanFromShell(
@@ -35,7 +37,12 @@ export function mountScanFromShell(
   const controller = new AbortController();
   const getCsrf = (): string => operations.csrf?.() ?? "";
 
+  // A connection that hangs must not hold the screen.
+  const within = (seconds: number): AbortSignal =>
+    AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
+
   const unmount = mountScan(root, {
+    unanswered: unansweredOf<ScanState>("scan", operations.owner),
     sessionId: operations.sessionId ?? "",
     sessionVersion: operations.sessionVersion ?? 1,
     ended: operations.ended ?? false,
@@ -74,13 +81,12 @@ export function mountScanFromShell(
       replaceDialyzer({
         ...input,
         csrf: getCsrf(),
-        signal: controller.signal,
+        signal: within(30),
       }),
     waitsHere: waitsFor,
     watchHere: watchTablet,
-    readUse: ({ session_id }) =>
-      readUse({ session_id, signal: controller.signal }),
-    readReceipt: ({ key }) => readReceipt({ key, signal: controller.signal }),
+    readUse: ({ session_id }) => readUse({ session_id, signal: within(15) }),
+    readReceipt: ({ key }) => readReceipt({ key, signal: within(15) }),
   });
 
   return () => {
