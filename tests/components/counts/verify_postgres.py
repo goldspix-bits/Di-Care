@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
@@ -425,7 +426,9 @@ def many_cases(
             )
     try:
         crowded = Access(limited, "demo", access.bindings, FixedRoles())
+        began = monotonic()
         page = read_cases(crowded, primary.subject, primary)
+        assert (took := monotonic() - began) < 1, took
         assert (page.open_cases, len(page.cases)) == (before + 800, 100)
     finally:
         limited.dispose()
