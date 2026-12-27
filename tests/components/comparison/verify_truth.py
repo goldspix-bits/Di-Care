@@ -72,7 +72,7 @@ WAITING = """SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event_type = 'Lock'"""
 
 
-def waiting(admin: Engine) -> bool:
+def somebody_waits(admin: Engine) -> bool:
     """Each look needs its own transaction, because one transaction sees one state."""
     with admin.connect() as conn:
         return bool(conn.exec_driver_sql(WAITING).scalar_one())
@@ -175,7 +175,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     def meets_wait(blocker: Connection) -> None:
         deadline = monotonic() + 10
-        while not waiting(admin):
+        while not somebody_waits(admin):
             assert monotonic() < deadline, "The expected lock wait never happened"
             sleep(0.02)
 
