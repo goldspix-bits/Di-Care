@@ -61,7 +61,12 @@ def check(run: Callable[[str], Any]) -> None:
                     gen_random_uuid()
                 FROM site WHERE operator_id = '{A}' LIMIT 1"""
         )
-    assert now()["totals"]["expenses_by_currency"] == {
-        f"{A} approved INR": "10000",
-        f"{A} approved USD": "10000",
-    }
+    # Other proofs have left expenses here, so only the difference is known.
+    before, after = (
+        found["totals"]["expenses_by_currency"] for found in (first, now())
+    )
+    assert {
+        name: int(amount) - int(before.get(name, 0))
+        for name, amount in after.items()
+        if amount != before.get(name)
+    } == {f"{A} approved INR": 10000, f"{A} approved USD": 10000}
