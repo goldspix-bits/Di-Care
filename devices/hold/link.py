@@ -138,7 +138,8 @@ class Link:
                             "body": event.body,
                         }
                         for event in events
-                    ]
+                    ],
+                    "proof": self._store.proof,
                 },
             )
             if response.status_code != 200:

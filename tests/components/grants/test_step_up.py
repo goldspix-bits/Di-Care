@@ -175,6 +175,28 @@ def test_changing_the_context_cancels_a_running_step_up() -> None:
         assert page.stored == []
 
 
+@pytest.mark.parametrize("ending", ["logout", "switch"])
+def test_a_session_that_ends_meanwhile_gets_no_proof(ending: str) -> None:
+    with signed_in() as page:
+        page.select()
+        state = page.ask()
+        page.answer = fresh()
+        given: Any = vars(routes)["issue_proof"]
+
+        def slow(*args: Any) -> Proof:
+            """The person leaves while the database still works."""
+            if ending == "switch":
+                page.select(1)
+            else:
+                assert page.client.post("/api/v1/auth/logout").status_code < 400
+            done: Proof = given(*args)
+            return done
+
+        with patch.object(routes, "issue_proof", slow):
+            result = page.back(state)
+        assert (result.status_code, result.json()["code"]) == (401, "login_required")
+
+
 def test_a_newer_step_up_replaces_the_older_one() -> None:
     with signed_in() as page:
         page.select()

@@ -83,11 +83,11 @@ export function mountTabletFromShell(
         },
       },
       server: {
-        sync: (device_id, events) =>
+        sync: async (device_id, events) =>
           syncDevice({
             device_id,
             csrf: csrf(),
-            body: { events },
+            body: { events, proof: await shelf.proof() },
             signal: patient(),
           }),
         own: (key, body) => {
@@ -113,6 +113,8 @@ export function mountTabletFromShell(
         },
         enrol: async (device) => {
           await navigator.storage?.persist?.();
+          const secret = new TextEncoder().encode(await shelf.proof());
+          const hash = await crypto.subtle.digest("SHA-256", secret);
           return enrolDevice({
             device_id: device.device_id,
             key: device.enrol_key,
@@ -120,6 +122,9 @@ export function mountTabletFromShell(
             body: {
               occurred_at: device.enrol_at,
               key_ref: `browser:${device.device_id}`,
+              proof_hash: [...new Uint8Array(hash)]
+                .map((byte) => byte.toString(16).padStart(2, "0"))
+                .join(""),
             },
             signal: patient(),
           });

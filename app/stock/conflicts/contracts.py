@@ -1,8 +1,10 @@
 """Wire contract for claims and disputes, version 1."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
+
+from pydantic import Field
 
 from app.sessions.contracts import CommandReceipt, Model, SessionView
 from app.stock.issue.contracts import UseView
@@ -33,6 +35,16 @@ class Claim(Model):
     occurred_at: datetime
     received_at: datetime
     recorded_by: UUID
+    serial: Annotated[
+        str | None,
+        Field(
+            description="The dialyzer that this report names. It can be another one "
+            "than the disputed one, if both were reported for the same session."
+        ),
+    ] = None
+    expected_version: Annotated[
+        int | None, Field(description="The version of that dialyzer it was based on.")
+    ] = None
 
 
 class Dispute(Model):

@@ -117,6 +117,9 @@ _ENROL = text("""
     VALUES (:operator, :site, :entity, :device, :key_ref, :event, :actor)
     ON CONFLICT DO NOTHING
 """)
+# The database keeps it with the device.
+_PROOF = text("SELECT set_config('care.device_proof_hash', :hash, true)")
+_PROVEN = text("SELECT public.device_proven(:device, :proof)")
 _REVOKE = text("""
     UPDATE public.sync_device
     SET revoked_at = clock_timestamp(), revoked_event_id = :event
@@ -140,11 +143,27 @@ _SAVED = text("""
     SELECT body_hash, recorded_by, status, reason FROM public.sync_result
     WHERE device_id = :device AND sequence = :sequence
 """)
+_WAITING = text("""
+    SELECT status FROM public.sync_result
+    WHERE device_id = :device AND sequence = :sequence FOR UPDATE
+""")
 _SETTLE = text("""
     UPDATE public.sync_result
     SET status = :status, reason = :reason, settled_at = clock_timestamp()
     WHERE device_id = :device AND sequence = :sequence AND status = 'received'
 """)
+# What one event did, whoever carried it out.
+_EFFECTS = {
+    "use": text("""
+        SELECT decision, reason FROM public.serial_claim
+        WHERE event_id = :event AND session_id = :target"""),
+    "reading": text("""
+        SELECT 'accepted' AS decision, NULL AS reason FROM public.asset_reading
+        WHERE id = :event AND meter_id = :target"""),
+    "hold": text("""
+        SELECT 'accepted' AS decision, NULL AS reason FROM public.loop_hold
+        WHERE id = :event AND loop_id = :target"""),
+}
 _QUARANTINED = text("""
     SELECT device_id, sequence, event_id, body ->> 'kind' AS kind, recorded_by,
            occurred_at, received_at, reason
@@ -181,6 +200,7 @@ def _change(
     def write(conn: Connection) -> None:
         given = {"device": device_id, "event": key}
         if isinstance(request, DeviceRequest):
+            conn.execute(_PROOF, {"hash": request.proof_hash or ""})
             added = conn.execute(
                 _ENROL,
                 dict(
@@ -210,7 +230,10 @@ def _change(
         key,
         event_type,
         request.occurred_at,
-        {"device_id": str(device_id), **request.model_dump(mode="json")},
+        {
+            "device_id": str(device_id),
+            **request.model_dump(mode="json", exclude_none=True),
+        },
         write,
     )
     result = DeviceResult(receipt=to_receipt(receipt), device_id=device_id)
@@ -309,19 +332,30 @@ def _receive(
     )
 
 
+class _Settled(Exception):
+    """Another try decided about this event first. Nothing was written."""
+
+
 def _run(
-    access: Access, subject: str, binding: Binding, event: DeviceEvent
+    access: Access, subject: str, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> tuple[str, str | None]:
     """Carry it out under its own identifier, so that a repeat has no second effect."""
     body, key = event.body, event.event_id
+    place = {"device": device_id, "sequence": event.sequence}
+
+    def undecided(conn: Connection) -> None:
+        # Holds the outcome back until this effect is saved or undone.
+        if conn.execute(_WAITING, place).one().status != "received":
+            raise _Settled
+
     try:
         if isinstance(body, UseEvent):
             claim = submit_claim(
-                access, subject, binding, key, body.session_id, body.request
+                access, subject, binding, key, body.session_id, body.request, undecided
             ).result
             return claim.decision, claim.reason
         if isinstance(body, ReadingEvent):
-            record_reading(access, subject, binding, key, body.request)
+            record_reading(access, subject, binding, key, body.request, undecided)
         else:
             record_hold(
                 access,
@@ -331,7 +365,11 @@ def _run(
                 body.loop_id,
                 body.request,
                 event.recorded_by,
+                undecided,
             )
+    except _Settled:
+        # The saved outcome counts, and not this one.
+        return "quarantined", "already_settled"
     except Refused as refusal:
         return "quarantined", refusal.code
     except CommandDenied:
@@ -347,12 +385,28 @@ def _settle(
     access: Access,
     binding: Binding,
     device_id: UUID,
-    sequence: int,
+    event: DeviceEvent,
     outcome: tuple[str, str | None],
 ) -> Row[Any]:
+    """Note the outcome once. An effect that somebody saved outranks a refusal."""
     status, reason = outcome
-    place = {"device": device_id, "sequence": sequence}
+    body = event.body
+    target = (
+        body.session_id
+        if isinstance(body, UseEvent)
+        else body.request.meter_id
+        if isinstance(body, ReadingEvent)
+        else body.loop_id
+    )
+    place = {"device": device_id, "sequence": event.sequence}
     with scoped_transaction(access.engine, binding.scope) as conn:
+        # Waits for another try that is just saving its effect.
+        conn.execute(_WAITING, place)
+        done = conn.execute(
+            _EFFECTS[body.kind], {"event": event.event_id, "target": target}
+        ).one_or_none()
+        if done is not None:
+            status, reason = done.decision, done.reason
         conn.execute(_SETTLE, dict(**place, status=status, reason=reason))
         return conn.execute(_SAVED, place).one()
 
@@ -369,6 +423,11 @@ def sync(
         body = event.body
         if isinstance(body, HoldEvent) and body.request.device_id != device_id:
             raise Refused(422, "other_device", ("device_id",))
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        # Null for a device that nobody enrolled here. That is refused below.
+        given = {"device": device_id, "proof": request.proof or ""}
+        if conn.scalar(_PROVEN, given) is False:
+            raise Refused(403, "device_not_proven")
     results = []
     for event in request.events:
         row = _receive(access, binding, device_id, event)
@@ -381,8 +440,8 @@ def sync(
                 isinstance(event.body, HoldEvent)
                 or row.recorded_by == binding.scope.principal_id
             ):
-                outcome = _run(access, subject, binding, event)
-                row = _settle(access, binding, device_id, event.sequence, outcome)
+                outcome = _run(access, subject, binding, device_id, event)
+                row = _settle(access, binding, device_id, event, outcome)
                 status, reason = row.status, row.reason
             else:
                 # Only the person who recorded it can finish what was interrupted.

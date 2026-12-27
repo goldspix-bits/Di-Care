@@ -10,7 +10,7 @@ from app.identity.scope import scoped_transaction
 
 
 class LostLease(RuntimeError):
-    """Another worker has the job now, or it is finished. Nothing was written."""
+    """The lease ended, or the job is finished. Nothing was written."""
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,8 @@ _TAKE = text("""
 """)
 _LOCK = text("""
     SELECT fence FROM public.job_lease
-    WHERE job_key = :job AND finished_at IS NULL FOR UPDATE
+    WHERE job_key = :job AND finished_at IS NULL
+      AND lease_until > clock_timestamp() FOR UPDATE
 """)
 _FINISH = text("""
     UPDATE public.job_lease SET finished_at = clock_timestamp() WHERE job_key = :job

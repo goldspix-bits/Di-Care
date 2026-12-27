@@ -459,6 +459,11 @@ def create_identity_app(
             proof = issue_proof(
                 conn, binding.scope, started.action, started.object_ref, evidence
             )
+            # Everything above may have waited. A session that ended gets no proof.
+            if sessions.current(token(request)) is not session:
+                raise InvalidLogin
+        if sessions.current(token(request)) is not session:
+            raise InvalidLogin
         expires = proof.expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
         return {"proof_id": str(proof.proof_id), "expires_at": expires}
 

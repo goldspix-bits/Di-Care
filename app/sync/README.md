@@ -36,6 +36,12 @@ An event is quarantined with these reasons, or with the reason of the command th
 
 A hold can only stop a loop. So it counts whoever is signed in and whatever the clock says, unless the device is revoked. The loop of a revoked device stops anyway when its contact ends.
 
+## The proof of a device
+
+Each device makes a secret and keeps it. Enrolment registers its SHA-256 as `proof_hash`, and every batch brings the secret as `proof`. A batch without the right one gets 403 `device_not_proven`, and nothing of it is saved. So a stopped device cannot send under the name of another one.
+
+A device that was enrolled before this has no proof yet. The first secret that it sends is registered for good. **Known gap:** until then it can still send without one, and whoever is first decides. Open the page once on each tablet after the upgrade, or stop the tablet and enrol it again.
+
 ## The working copy
 
 It holds at most 1,000 entries of each kind, and `complete` says if that was enough. Lots without an expiry date and expired lots are left out. It names patients by the reference of the site, so a device must encrypt it. A revoked device gets `device_revoked` instead, and has to delete the copy that it has. The copy decides nothing: each use is judged when it arrives.
@@ -44,7 +50,7 @@ It also lists the stations, the meters with the limits of the current policy, an
 
 ## Safe after a stop
 
-Each event is saved first, then carried out under its `event_id`, and then its outcome is noted. If the server stops in between, the next identical request continues from there.
+Each event is saved first, then carried out under its `event_id`, and then its outcome is noted. If the server stops in between, the next identical request continues from there. If the effect was already saved, that is the outcome, whoever sends it again. Two tries at the same time cannot give an effect and a refusal.
 
 ## Quarantine
 
@@ -52,15 +58,15 @@ Each event is saved first, then carried out under its `event_id`, and then its o
 
 ## Jobs
 
-`app/jobs` lets one worker at a time do a job. `take_job` gives a lease with a rising number. `finish_job` commits the effect and the end of the job together, and refuses a worker whose lease was taken over (`LostLease`).
+`app/jobs` lets one worker at a time do a job. `take_job` gives a lease with a rising number. `finish_job` commits the effect and the end of the job together, and refuses a worker whose lease ended or was taken over (`LostLease`).
 
 ## Setup
 
-Apply migration 0020, then give the runtime login:
+Apply migrations 0020 and 0052, then give the runtime login:
 
 - SELECT, INSERT and UPDATE `(revoked_at, revoked_event_id)` on `sync_device`
 - SELECT, INSERT and UPDATE `(status, reason, settled_at)` on `sync_result`
 - SELECT, INSERT and UPDATE `(fence, lease_until, attempt, finished_at)` on `job_lease`
-- EXECUTE on `covered_at(timestamptz)`
+- EXECUTE on `covered_at(timestamptz)` and `device_proven(uuid, text)`
 
 `key_ref` says where the key of a device is kept. Never store the key itself. The downgrade is refused once a device or a job exists.

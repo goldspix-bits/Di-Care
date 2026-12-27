@@ -405,6 +405,8 @@ export type Claim = {
   occurred_at: string;
   received_at: string;
   recorded_by: string;
+  serial?: string | null;
+  expected_version?: number | null;
 };
 export type ClaimResult = {
   receipt: CommandReceipt;
@@ -535,7 +537,11 @@ export type DeviceEvent = {
   body: UseEvent | ReadingEvent | HoldEvent;
 };
 export type DeviceList = { devices: Array<DeviceView>; more: boolean };
-export type DeviceRequest = { occurred_at: string; key_ref: string };
+export type DeviceRequest = {
+  occurred_at: string;
+  key_ref: string;
+  proof_hash?: string | null;
+};
 export type DeviceResult = { receipt: CommandReceipt; device_id: string };
 export type DeviceView = {
   device_id: string;
@@ -2227,7 +2233,7 @@ export type SupplyTrend = {
   weeks: Array<SupplyFigures>;
   months: Array<SupplyFigures>;
 };
-export type SyncRequest = { events: Array<DeviceEvent> };
+export type SyncRequest = { events: Array<DeviceEvent>; proof?: string | null };
 export type SyncResult = { results: Array<EventResult> };
 export type Task = {
   task_id: string;

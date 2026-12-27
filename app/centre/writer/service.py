@@ -4,6 +4,7 @@ The database refuses a start on a held loop or without a current lease. Nothing
 here can release a loop.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -112,6 +113,7 @@ def record_hold(
     loop_id: UUID,
     request: HoldRequest,
     recorded_by: UUID | None = None,
+    before: Callable[[Connection], None] | None = None,
 ) -> Held:
     """Any device may report a hold. The key is the identifier it saved locally."""
     access.read(subject, binding, "loop.hold")
@@ -126,6 +128,8 @@ def record_hold(
     person = request.recorded_by or recorded_by
 
     def write(conn: Connection) -> None:
+        if before is not None:
+            before(conn)
         _lock(conn, scope, loop_id)
         conn.execute(_RECORDER, {"person": str(person) if person else ""})
         conn.execute(

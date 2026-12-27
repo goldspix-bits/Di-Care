@@ -152,10 +152,11 @@ def apply_use(
     state = State(session.state)
     if state is State.DRAFT:
         raise Refused(409, "session_not_started", retry="after_refresh")
+    facts = conn.execute(_FACTS, {"session": session_id, "event": key}).one()
+    # First, because a report from the future is no evidence of anything.
+    require_time(request.occurred_at, facts.now, facts.started_at)
     if state in (State.CANCELLED, State.MISSED):
         raise Refused(409, "session_not_delivered")
-    facts = conn.execute(_FACTS, {"session": session_id, "event": key}).one()
-    require_time(request.occurred_at, facts.now, facts.started_at)
     if facts.ended_at is not None and request.occurred_at > facts.ended_at:
         raise Refused(422, "after_session_end", ("occurred_at",))
     last = None

@@ -4,6 +4,7 @@ A reading is never a release. A release needs an authorised person who took no
 part in the evidence, a fresh second factor and one good reading for each check.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -113,13 +114,23 @@ def _plain(value: object) -> str:
 
 
 def record_reading(
-    access: Access, subject: str, binding: Binding, key: UUID, request: ReadingRequest
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    request: ReadingRequest,
+    before: Callable[[Connection], None] | None = None,
 ) -> Read:
-    """Keep the reading, whatever it says. Over the limit, it also holds its loop."""
+    """Keep the reading, whatever it says. Over the limit, it also holds its loop.
+
+    `before` runs first in the transaction, and only if nothing was saved yet.
+    """
     access.read(subject, binding, "reading.record")
     scope = binding.scope
 
     def write(conn: Connection) -> None:
+        if before is not None:
+            before(conn)
         known = conn.scalar(
             text("SELECT true FROM public.asset_meter WHERE id = :meter"),
             {"meter": request.meter_id},

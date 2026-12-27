@@ -56,16 +56,24 @@ test("reports that compete are shown, and the unit can be discarded", async () =
     opened_at: AT,
     discarded: false,
     claims: [
-      claim,
-      { ...claim, decision: "contested", reason: "serial_changed" },
+      { ...claim, serial: "DZ-9" },
+      {
+        ...claim,
+        decision: "contested",
+        reason: "serial_changed",
+        serial: "DZ-1",
+      },
     ],
   };
-  const gone = { ...dispute, serial: "DZ-2", discarded: true };
+  const gone = { ...dispute, serial: "DZ-2", discarded: true, claims: [] };
   const page = await setup(
     ["stock.read", "stock.discard"],
     async () => ({ disputes: [dispute, gone] }) as never,
   );
   assert.match(page.text(), /DZ-1 is on hold/);
+  // The accepted report was about another dialyzer, and says so.
+  assert.match(page.text(), /Reported for DZ-9\. Used/);
+  assert.doesNotMatch(page.text(), /Reported for DZ-1/);
   assert.match(page.text(), /somebody else used the dialyzer meanwhile/);
   assert.equal(page.at('[data-pick="DZ-2"]'), null);
   await page.click('[data-pick="DZ-1"]');

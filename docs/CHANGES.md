@@ -11,6 +11,7 @@
 - Only stock that is there is offered: small shortages, held labels and late counts no longer look usable. Missing labelled units are discarded by their label. Migration 0050.
 - In the settings, `variance` is now a list with one entry for each centre. An installation with the old form does not start. Write `operator_id`, `site_id` and `entity_id` into it.
 - Reports keep the time zone and the moment they were made for. A manager reads only the weekly reports that they got or made. Migration 0051.
+- Access ends at once when its role changes. A tablet proves which one it is when it sends entries. Migration 0052. Open the page once on each tablet after the upgrade, so that its proof is registered.
 
 ## 0.2.0
 

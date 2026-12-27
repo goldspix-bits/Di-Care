@@ -189,6 +189,9 @@ def main() -> None:
         truth_checks = (ROOT / "tests/components/counts/verify_truth.py").read_text(
             encoding="utf-8"
         )
+        access_checks = (ROOT / "tests/components/sync/verify_truth.py").read_text(
+            encoding="utf-8"
+        )
         finance_checks = (
             ROOT / "tests/components/comparison/verify_truth.py"
         ).read_text(encoding="utf-8")
@@ -384,6 +387,8 @@ audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
 truth = {{"__name__": "truth_check"}}
 exec(compile({truth_checks!r}, "truth_postgres.py", "exec"), truth)
+access_again = {{"__name__": "access_again_check"}}
+exec(compile({access_checks!r}, "access_postgres.py", "exec"), access_again)
 finance = {{"__name__": "finance_check"}}
 exec(compile({finance_checks!r}, "finance_postgres.py", "exec"), finance)
 safety = {{"__name__": "safety_check"}}
@@ -710,6 +715,9 @@ command.downgrade(cfg, "0019")
 command.upgrade(cfg, "0020")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application asks this since 0052. Before that, no device had a proof.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE FUNCTION public.device_proven(uuid, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'")
 replay["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -1094,6 +1102,24 @@ with admin.begin() as conn:
     conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.digest_superseded(date, integer) TO scope_reader")
 finance["verify"](admin, runtime)
 runtime.dispose()
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.device_proven(uuid, text)")
+moved = ledger()
+command.upgrade(cfg, "0052")
+command.downgrade(cfg, "0051")
+command.upgrade(cfg, "0052")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+with admin.begin() as conn:
+    conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.device_proven(uuid, text), public.account_assignments(text, text) TO scope_reader")
+access_again["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0051")
+except Exception as error:
+    assert "Devices have a proof" in str(error), error
+else:
+    raise AssertionError("Downgrade erased the proof of a device")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

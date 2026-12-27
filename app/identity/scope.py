@@ -7,7 +7,7 @@ transaction-local settings to clients or accept arbitrary SQL from them.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, text
@@ -20,13 +20,26 @@ class Scope:
     site_id: UUID
     entity_id: UUID | None
     assignment_id: UUID
+    # What the access was decided for. Row security then ends it on the next statement
+    # when the role changes, or when the relationship service has to be asked again.
+    relation: str | None = field(default=None, compare=False, kw_only=True)
+    policy_model: str | None = field(default=None, compare=False, kw_only=True)
 
     def __post_init__(self) -> None:
-        for name, value in vars(self).items():
+        for name, value in self.keys().items():
             if name == "entity_id" and value is None:
                 continue
             if not isinstance(value, UUID) or value.int == 0:
                 raise ValueError(f"Invalid {name}")
+
+    def keys(self) -> dict[str, UUID | None]:
+        return {
+            "operator_id": self.operator_id,
+            "principal_id": self.principal_id,
+            "site_id": self.site_id,
+            "entity_id": self.entity_id,
+            "assignment_id": self.assignment_id,
+        }
 
 
 @contextmanager
@@ -61,11 +74,17 @@ def scoped_transaction(
                        set_config('care.principal_id', :principal_id, true),
                        set_config('care.site_id', :site_id, true),
                        set_config('care.entity_id', :entity_id, true),
-                       set_config('care.assignment_id', :assignment_id, true)
+                       set_config('care.assignment_id', :assignment_id, true),
+                       set_config('care.relation', :relation, true),
+                       set_config('care.policy_model', :policy_model, true)
                 """),
                 {
                     k: str(v) if v is not None else "site"
-                    for k, v in vars(scope).items()
+                    for k, v in scope.keys().items()
+                }
+                | {
+                    "relation": scope.relation or "",
+                    "policy_model": scope.policy_model or "",
                 },
             )
             if not conn.scalar(text("SELECT public.scope_active()")):

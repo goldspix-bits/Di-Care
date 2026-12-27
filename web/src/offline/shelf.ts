@@ -13,7 +13,9 @@ const answer = <T>(request: IDBRequest<T>): Promise<T> =>
   });
 
 /** Opens the storage of this browser for one site. */
-export async function openShelf(name: string): Promise<Shelf & CopyShelf> {
+export async function openShelf(
+  name: string,
+): Promise<Shelf & CopyShelf & { proof: () => Promise<string> }> {
   const opening = indexedDB.open(name, 1);
   opening.onupgradeneeded = () => {
     opening.result.createObjectStore("device");
@@ -65,6 +67,22 @@ export async function openShelf(name: string): Promise<Shelf & CopyShelf> {
         };
       });
       return (await device())!;
+    },
+    /** The secret by which the server knows this browser. It is made once. */
+    proof: async () => {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const fresh = [...bytes]
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
+      await write("device", (store) => {
+        const request = store.get("proof");
+        request.onsuccess = () => {
+          if (!request.result) store.put(fresh, "proof");
+        };
+      });
+      return answer<string>(
+        db.transaction("device").objectStore("device").get("proof"),
+      );
     },
     enrolled: () =>
       write("device", (store) => {

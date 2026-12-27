@@ -2500,6 +2500,18 @@
             "title": "Decision",
             "type": "string"
           },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of that dialyzer it was based on.",
+            "title": "Expected Version"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -2530,6 +2542,18 @@
             "format": "uuid",
             "title": "Recorded By",
             "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The dialyzer that this report names. It can be another one than the disputed one, if both were reported for the same session.",
+            "title": "Serial"
           },
           "session_id": {
             "format": "uuid",
@@ -3544,6 +3568,19 @@
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
+          },
+          "proof_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHA-256 of the secret that the device sends with its events.",
+            "title": "Proof Hash"
           }
         },
         "required": [
@@ -15450,6 +15487,20 @@
             "minItems": 1,
             "title": "Events",
             "type": "array"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The secret of this device. Its SHA-256 was registered at enrolment, or is registered now by the first one that sends it.",
+            "title": "Proof"
           }
         },
         "required": [
