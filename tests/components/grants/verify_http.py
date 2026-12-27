@@ -482,7 +482,9 @@ def release_journey(
     # Reading and deciding stay apart, in both directions.
     assert send(nurse, path, decision).status_code == 403
     assert nurse.post(STEP_UP, json=ask).status_code == 403
-    assert send(lead, "readings", {}).status_code in (403, 422)
+    moment = datetime.now(UTC).isoformat()
+    valid = {"meter_id": TDS, "value": "12", "unit": "ppm", "captured_at": moment}
+    assert send(lead, "readings", valid).status_code == 403
     refusal = send(lead, path, decision)
     assert (refusal.status_code, refusal.json()["code"]) == (403, "step_up_required")
     location = lead.post(STEP_UP, json=ask).json()["location"]

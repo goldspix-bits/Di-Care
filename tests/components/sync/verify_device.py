@@ -24,6 +24,7 @@ import uvicorn
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI, Request
+from pydantic import ValidationError
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL
 
@@ -33,7 +34,7 @@ from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused
 from app.sessions.service import commit_roster, read_roster, start_session
-from app.sync.contracts import DeviceRequest
+from app.sync.contracts import DeviceRequest, SyncRequest
 from app.sync.routes import sync_router
 from app.sync.service import enrol_device
 from devices.hold.store import Centre, Policy, Store, StoreUnavailable
@@ -65,7 +66,7 @@ from pathlib import Path
 from uuid import UUID
 import httpx
 from devices.hold.link import Link
-from devices.hold.store import Store
+from devices.hold.store import Answer, Store
 path, key, person = sys.argv[1:]
 store = Store.open(Path(path), bytes.fromhex(key))
 for line in sys.stdin:
@@ -73,6 +74,12 @@ for line in sys.stdin:
     now, answer = datetime.now(UTC), None
     if "use" in ask:
         answer = str(store.queue(UUID(person), ask["use"]).event_id)
+    elif "outbox" in ask:
+        answer = store.connection.execute("SELECT sequence, status FROM outbox ORDER BY 1").fetchall()
+    elif "believe" in ask:
+        # What the tablet would do if the server had just called the loop released.
+        clock, loop = time.monotonic(), UUID(ask["believe"])
+        answer = store.may_start(loop, Answer(loop, "released", 60, clock), now=now, clock=clock)
     elif "value" in ask:
         answer = store.record(UUID(ask["loop"]), "tds", ask["value"], "ppm", now).judgement
     else:
@@ -105,12 +112,19 @@ class Device:
             text=True,
         )
 
-    def ask(self, **request: Any) -> Any:
-        assert self.process.stdin and self.process.stdout
+    def tell(self, **request: Any) -> None:
+        assert self.process.stdin
         self.process.stdin.write(json.dumps(request, default=str) + "\n")
         self.process.stdin.flush()
+
+    def answer(self) -> Any:
+        assert self.process.stdout
         line = self.process.stdout.readline()
         return json.loads(line) if line else "gone"
+
+    def ask(self, **request: Any) -> Any:
+        self.tell(**request)
+        return self.answer()
 
     def kill(self) -> None:
         self.process.kill()
@@ -206,7 +220,7 @@ def verify(owner: URL) -> None:
 def shift(access: Access, nurse: Binding) -> list[UUID]:
     who, now = (access, nurse.subject, nurse), datetime.now(UTC)
     content = (
-        HEADER + "".join(f"D{n},{SITE},{DAY},AM,D{n},HD,PAYER\n" for n in range(6))
+        HEADER + "".join(f"D{n},{SITE},{DAY},AM,D{n},HD,PAYER\n" for n in range(8))
     ).encode()
     commit_roster(*who, uuid4(), content, sha256(content).hexdigest(), DAY, now)
     sessions = []
@@ -230,12 +244,14 @@ def drill(
     devices: list[Device],
 ) -> None:
     keys = [secrets.token_bytes(32) for _ in range(2)]
+    # Long enough that encrypted bytes never show it by chance.
+    policy = "readable-policy-" + secrets.token_hex(16)
     paths = [folder / f"device-{n}.db" for n in range(2)]
     for path, key, name in zip(paths, keys, (ONE, TWO), strict=True):
         centre = Centre(PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
         with Store.create(path, key, name, centre) as store:
             store.set_policy(
-                Policy("lab-1", "tds", "ppm", "50", datetime.now(UTC) + timedelta(1))
+                Policy(policy, "tds", "ppm", "50", datetime.now(UTC) + timedelta(1))
             )
 
     def switch_on(n: int) -> Device:
@@ -308,13 +324,31 @@ def drill(
     for file in folder.iterdir():
         content = file.read_bytes()
         assert not any(
-            word in content for word in (b"sync-1", b"serial", b"CREATE TABLE", b"tds")
+            word in content
+            for word in (
+                policy.encode(),
+                str(sessions[0]).encode(),
+                events["sync-1"][0].encode(),
+                b"CREATE TABLE",
+            )
         ), file.name
 
     # After the restart, the hold still stops the loop, and nothing offline clears it.
     pair = [switch_on(0), switch_on(1)]
     expect(pair[0].ask(loop=LOOP, value="12"), "normal")
     assert pair[0].ask(loop=LOOP, server=OFFLINE) is False
+    # It is the hold on the tablet that stops it, and not only the missing answer.
+    assert pair[0].ask(believe=LOOP) is False
+    # A release is no event that a tablet can save, so it cannot make one offline.
+    try:
+        SyncRequest.model_validate(
+            {"events": [dict(sequence=1, event_id=uuid4(), recorded_by=PERSON,
+                             body=dict(kind="release", loop_id=LOOP))]}
+        )  # fmt: skip
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("A device could release a loop")
     assert server("SELECT count(*) FROM serial_claim WHERE event_id = ANY(%s)",
                   [UUID(e) for both in events.values() for e in both]) == 0  # fmt: skip
 
@@ -341,6 +375,49 @@ def drill(
     expect(pair[0].ask(server=online), contested)
     assert pair[1].ask(server=online) == [[3, "contested", "wrong_patient"]]
     expect(kept(late), (2, 2, 1, 1, 1))
+
+    # Both return in the same moment. Each request waits for the unit before either
+    # of them could save anything.
+    both = [
+        device.ask(use=use("sync-4", sessions[6 + n])) for n, device in enumerate(pair)
+    ]
+    with admin.connect() as blocker, blocker.begin():
+        blocker.exec_driver_sql(
+            "SELECT FROM serial_unit WHERE normalized_serial = 'SYNC-4' FOR UPDATE"
+        )
+        for device in pair:
+            device.tell(server=online)
+        deadline = time.monotonic() + 15
+        while (
+            server(
+                """SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'"""
+            )
+            < 2
+        ):
+            assert time.monotonic() < deadline, "The devices did not meet"
+            time.sleep(0.02)
+    problems = [device.answer() for device in pair]
+    lost = [
+        found[-1] == [4, "contested", "wrong_patient"] for found in problems if found
+    ]
+    assert lost.count(True) == 1, problems
+    expect(kept(both), (2, 2, 1, 1, 1))
+
+    # Each answer is on the disk. After a restart nothing waits, so nothing is resent.
+    wanted: list[Any] = [
+        [[n, "contested"] for n in (1, 2)] + [[3, "accepted"]],
+        [[n, "accepted"] for n in (1, 2)] + [[3, "contested"]],
+    ]
+    for n, device in enumerate(pair):
+        fourth = (
+            "contested"
+            if problems[n][-1:] == [[4, "contested", "wrong_patient"]]
+            else "accepted"
+        )
+        device.kill()
+        pair[n] = switch_on(n)
+        expect(pair[n].ask(outbox=True), [*wanted[n], [4, fourth]])
     assert server(
         "SELECT count(*), count(DISTINCT event_id) FROM sync_result WHERE status = 'received'"
     ) == (0, 0)

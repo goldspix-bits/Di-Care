@@ -48,8 +48,8 @@ TRACE = """
             WHERE r.operator_id = m.operator_id AND r.id = m.source_ref)
         WHEN 'issue' THEN EXISTS (SELECT FROM serial_use u JOIN serial_claim c
               ON (c.operator_id, c.event_id) = (u.operator_id, u.event_id)
-            WHERE (u.operator_id, u.event_id, u.serial_id)
-                  = (m.operator_id, m.event_id, m.serial_id)
+            WHERE (u.operator_id, u.event_id, u.serial_id, u.id)
+                  = (m.operator_id, m.event_id, m.serial_id, m.source_ref)
               AND c.decision = 'accepted')
         WHEN 'use' THEN EXISTS (SELECT FROM actual_component a
             WHERE a.operator_id = m.operator_id AND a.id = m.source_ref)
@@ -122,7 +122,7 @@ def seed(admin: Engine, runtime: Engine, issuer: str, seeds: dict[str, Any]) -> 
     catalogue.add_recipe(
         primary, RECIPE, "RACE-KIT", 1, [(UUID(int=120_500), TUBING, "1")]
     )
-    for n in (1, 2):
+    for n in (1, 2, 3):
         catalogue.issue_label(
             primary, UUID(int=120_600 + n), f"race-{n}", "OPERATOR", 3, "WAREHOUSE",
             LOTS[DIALYZER], UUID(int=120_400),
@@ -139,7 +139,7 @@ def seed(admin: Engine, runtime: Engine, issuer: str, seeds: dict[str, Any]) -> 
     content = (
         HEADER
         + "".join(
-            f"R{n:02},{site},{DAY},AM,R{n},HD,PAYER\n" for n in range(2 * CLIENTS)
+            f"R{n:02},{site},{DAY},AM,R{n},HD,PAYER\n" for n in range(3 * CLIENTS)
         )
     ).encode()
     commit_roster(*who, uuid4(), content, sha256(content).hexdigest(), DAY, now)
@@ -171,7 +171,9 @@ def main(
     settings: Any,
     sync: Callable[[], None],
 ) -> None:
+    from app.identity.proof import Evidence, issue_proof
     from app.identity.routes import create_identity_app
+    from app.identity.scope import scoped_transaction
 
     # A code works once. The next free one is two steps after this moment.
     started = int(time.time()) // 30
@@ -262,10 +264,12 @@ def main(
         received = "SELECT 1 FROM command_receipt WHERE command_key = %s"
 
         # Eight devices saw the same version of one dialyzer. First they all arrive at
-        # once. Then the one that recorded last arrives before all others.
+        # once. Then the one that recorded last arrives before all others, and then
+        # the one that recorded first.
         for serial, group, first in (
             ("race-1", sessions[:CLIENTS], None),
-            ("race-2", sessions[CLIENTS:], CLIENTS - 1),
+            ("race-2", sessions[CLIENTS : 2 * CLIENTS], CLIENTS - 1),
+            ("race-3", sessions[2 * CLIENTS :], 0),
         ):
             claims = [(s, use(serial), str(uuid4())) for s in group]
             if first is not None:
@@ -305,7 +309,28 @@ def main(
                 409,
                 "command_conflict",
             )
-            # Every original stays, in one review.
+            # Every original stays as it was sent, whoever won.
+            for session, body, key in claims:
+                (saved,) = rows(
+                    """SELECT o.payload, o.occurred_at, c.session_id, u.normalized_serial,
+                              c.expected_version
+                       FROM serial_claim c JOIN observation o USING (operator_id, event_id)
+                       JOIN serial_unit u ON (u.operator_id, u.id)
+                            = (c.operator_id, c.serial_id)
+                       WHERE c.event_id = %s""",
+                    UUID(key),
+                )
+                payload, (line,) = saved.payload, body["kit"]["components"]
+                assert tuple(saved)[1:] == (
+                    datetime.fromisoformat(body["occurred_at"]), session,
+                    serial.upper(), 0,
+                )  # fmt: skip
+                assert payload["session_id"] == str(session)
+                assert payload["capture"] == body["capture"]
+                assert payload["kit"]["recipe_id"] == body["kit"]["recipe_id"]
+                (stored,) = payload["kit"]["components"]
+                assert {name: stored[name] for name in line} == line, stored
+            # All of them are in one review.
             (kept,) = rows(
                 """SELECT count(*), count(DISTINCT o.payload), count(DISTINCT m.dispute_id)
                    FROM serial_claim c JOIN observation o USING (operator_id, event_id)
@@ -375,6 +400,15 @@ def main(
             assert answer.status_code == 200, answer.text
             return str(answer.json()["proof_id"])
 
+        def another_proof(target: str) -> str:
+            """Like a further sign-in. The provider would need half a minute for each."""
+            with scoped_transaction(runtime, checker.scope) as conn:
+                made = issue_proof(
+                    conn, checker.scope, "stock.adjustment.decide",
+                    f"adjustment/{target}", Evidence("mfa", datetime.now(UTC)),
+                )  # fmt: skip
+            return str(made.proof_id)
+
         def decided_once(target: str) -> None:
             path = f"stock-adjustments/{target}/decision"
             body = {
@@ -385,18 +419,30 @@ def main(
             }
             assert send(blair, path, body, str(uuid4())).status_code == 403
             # Half of the requests repeat one command. The others are new commands.
-            keys = [str(uuid4())] * (CLIENTS // 2)
-            keys += [str(uuid4()) for _ in range(CLIENTS // 2)]
-            answers = together([partial(send, avery, path, body, key) for key in keys])
+            jobs = [(body, str(uuid4()))] * (CLIENTS // 2)
+            # Each new command has a proof of its own. Only the decision stops it.
+            spare = [another_proof(target) for _ in range(CLIENTS // 2)]
+            jobs += [({**body, "proof_id": one}, str(uuid4())) for one in spare]
+            answers = together([partial(send, avery, path, *job) for job in jobs])
             good = [a for a in answers if a.status_code in (200, 201)]
             assert [a.status_code for a in good].count(201) == 1, [
                 a.text for a in answers
             ]
             assert len({a.text for a in good}) == 1
-            assert {a.json()["code"] for a in answers if a not in good} <= {
-                "step_up_required",
-                "already_decided",
-            }
+            lost = [a for a in answers if a not in good]
+            assert lost and {a.json()["code"] for a in lost} == {"already_decided"}, [
+                a.text for a in lost
+            ]
+            # Exactly one proof was spent, and one decision was saved.
+            assert rows(
+                """SELECT count(*) FROM step_up_proof
+                   WHERE id = ANY(%s) AND consumed_event IS NOT NULL""",
+                [UUID(one) for one in (body["proof_id"], *spare)],
+            ) == [(1,)]
+            assert rows(
+                "SELECT count(*) FROM adjustment_decision WHERE adjustment_id = %s",
+                UUID(target),
+            ) == [(1,)]
 
         posted = asked(f"variance-cases/{case}/adjustments")
         assert on_hand() == "140 unknown"
@@ -410,8 +456,8 @@ def main(
     lots = [*LOTS.values(), SHELF]
     balances = rebuild(tuple(row) for row in rows(TRACE, lots))
     assert balances == {
-        LOTS[DIALYZER]: Decimal(48),
-        LOTS[TUBING]: Decimal(48),
+        LOTS[DIALYZER]: Decimal(47),
+        LOTS[TUBING]: Decimal(47),
         SHELF: Decimal(140),
     }
     # Every event that arrived has its receipt and its outbox row.

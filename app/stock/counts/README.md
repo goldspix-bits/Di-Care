@@ -54,7 +54,7 @@ Retries, receipts and headers work as described in `app/sessions/README.md`. A c
 | `value` | `value` |
 | `repeat` | `repeat_cause`. The history gives the cause of every difference as known, so each earlier difference counts, also one that opened no case |
 
-Each opening quantity must equal the count before it, every day with bookings needs a count, and the kits issued must equal the `kit_units` of the bookings. A missing line, two versions of a line or any other unclear row stops the whole run.
+Each opening quantity must equal the count before it, every day with bookings needs a count, and the kits issued must equal the `kit_units` of the bookings. The bookings do not name the kit, so only one item of a site may have issues. Every difference needs a cause. A missing line, two versions of a line or any other unclear row stops the whole run.
 
 ## Database
 

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import httpx
-from sqlalchemy import Connection, Engine, text
+from sqlalchemy import Engine, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.relationships import Relationships
@@ -135,9 +135,13 @@ def seed(admin: Engine, runtime: Engine) -> None:
         )  # fmt: skip
 
 
-def meets_wait(conn: Connection) -> None:
+def meets_wait(admin: Engine) -> None:
     deadline = monotonic() + 10
-    while not conn.exec_driver_sql(WAITING).scalar_one():
+    while True:
+        # Each look needs its own transaction. One transaction sees one state.
+        with admin.connect() as conn:
+            if conn.exec_driver_sql(WAITING).scalar_one():
+                return
         assert monotonic() < deadline, "The expected lock wait never happened"
         sleep(0.02)
 
@@ -414,7 +418,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 "SELECT FROM serial_unit WHERE serial='LATER-6' FOR UPDATE"
             )
             running = pool.submit(service._run, *by("avery"), ONE, parsed)
-            meets_wait(conn)
+            meets_wait(admin)
             noting = pool.submit(
                 settle, by("avery")[0], people["avery"], ONE, parsed,
                 ("quarantined", "session_not_started"),

@@ -53,6 +53,7 @@ RUNTIME_GRANTS = """
     GRANT SELECT, INSERT ON shift_check TO {role};
     GRANT SELECT, INSERT, UPDATE (closed_event_id, outcome) ON handover_task TO {role};
     GRANT SELECT, INSERT, UPDATE (revoked_at, revoked_event_id) ON sync_device TO {role};
+    GRANT EXECUTE ON FUNCTION public.device_proven(uuid, text) TO {role};
     GRANT SELECT, INSERT, UPDATE (status, reason, settled_at) ON sync_result TO {role};
     GRANT SELECT, INSERT, UPDATE (fence, lease_until, attempt, finished_at) ON job_lease TO {role};
     GRANT EXECUTE ON FUNCTION public.covered_at(timestamptz) TO {role};

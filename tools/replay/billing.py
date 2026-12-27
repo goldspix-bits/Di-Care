@@ -111,7 +111,9 @@ def replay(bookings: Iterable[str], rates: Iterable[str]) -> list[dict[str, Any]
         for row in _rows(bookings):
             if row["outcome"] not in OUTCOMES:
                 raise ValueError("Unknown outcome")
-            if found.setdefault(row["booking_id"], row) != row:
+            # As text, because Python takes 1, 1.0 and true for the same.
+            first = found.setdefault(row["booking_id"], row)
+            if json.dumps(first, sort_keys=True) != json.dumps(row, sort_keys=True):
                 raise ValueError("Two versions of one booking conflict")
         return [
             _decide(row, prices)
