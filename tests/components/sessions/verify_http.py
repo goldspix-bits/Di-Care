@@ -274,7 +274,9 @@ def serve(
                     issuer=ISSUER,
                     client_id="di-care-local",
                     local_demo=True,
-                    variance={"value_threshold_minor": 200_000, "currency": "INR"},
+                    variance=[
+                        dict(FIRST, value_threshold_minor=200_000, currency="INR")
+                    ],
                     expenses={"limit_minor": 500_000, "currency": "INR"},
                     billing=[
                         dict(

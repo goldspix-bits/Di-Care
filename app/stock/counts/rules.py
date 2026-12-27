@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Context, Decimal
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +30,16 @@ class VariancePolicy(BaseModel):
     value_threshold_minor: Annotated[int, Field(ge=0, lt=2**63)]
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
     review_days: Annotated[int, Field(ge=1, le=90)] = 7
+
+
+class CentreVariance(VariancePolicy):
+    """What one centre approved. It never applies to another one."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=False)
+
+    operator_id: UUID
+    site_id: UUID
+    entity_id: UUID | None = None
 
 
 @dataclass(frozen=True)

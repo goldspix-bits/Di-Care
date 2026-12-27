@@ -4,7 +4,13 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.sessions.contracts import CommandReceipt, Model, Quantity, Reason
 from app.stock.counts.rules import Reason as VarianceReason
@@ -16,10 +22,19 @@ SignedAmount = Annotated[
 ]
 
 
+def _exact_in_browsers(value: int) -> int:
+    """Above this a browser rounds the number, so the amount may not be the one typed."""
+    if value >= 2**53:
+        raise ValueError("The amount is too large")
+    return value
+
+
 class UnitCost(Model):
     """Minor units, such as paise, for one base unit."""
 
-    minor: Annotated[int, Field(strict=True, ge=0, lt=2**63)]
+    minor: Annotated[
+        int, Field(strict=True, ge=0, lt=2**63), AfterValidator(_exact_in_browsers)
+    ]
     currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
 
 

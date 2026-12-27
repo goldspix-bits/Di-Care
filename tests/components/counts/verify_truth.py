@@ -1,0 +1,320 @@
+"""Prove what a later review of counts, availability and corrections asked for."""
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from time import monotonic, sleep
+from uuid import UUID, uuid4
+
+from sqlalchemy import Engine
+
+from app.identity.access import Access, Binding, FixedRoles
+from app.identity.proof import Evidence, issue_proof
+from app.identity.scope import Scope, scoped_transaction
+from app.sessions.lifecycle import Refused
+from app.stock.availability.contracts import (
+    LiftRequest,
+    ReceiveRequest,
+    ReserveRequest,
+    SendRequest,
+    StockHoldRequest,
+)
+from app.stock.availability.service import (
+    hold_lot,
+    lift_hold,
+    read_availability,
+    receive_transfer,
+    reserve,
+    send_transfer,
+)
+from app.stock.catalogue.service import Catalogue
+from app.stock.counts.contracts import CountRequest
+from app.stock.counts.rules import VariancePolicy
+from app.stock.counts.service import cases_at, read_cases, record_count
+from app.stock.decisions.contracts import AdjustmentRequest, DecisionRequest
+from app.stock.decisions.service import decide_adjustment, request_adjustment
+from app.stock.reuse.contracts import DiscardRequest
+from app.stock.reuse.service import discard
+from tools.ci.services.identity import BLAIR, PRIMARY, denied
+
+ITEM, UNIT, DREW, COUNTS, CHECKS, STANDS_IN = (
+    UUID(int=n) for n in range(50_001, 50_007)
+)
+NAMES = (
+    "small", "late", "send", "hold", "wait", "held", "labels", "cover", "order", "old",
+)  # fmt: skip
+LOTS = {name: UUID(int=50_020 + n) for n, name in enumerate(NAMES)}
+OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
+# High enough that a small difference opens no case.
+POLICY = VariancePolicy(value_threshold_minor=1_000_000, currency="INR")
+WAITING = """SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'"""
+
+
+def refused(code: str, call: Callable[[], object]) -> Refused:
+    try:
+        call()
+    except Refused as error:
+        assert error.code == code, (error.code, code)
+        return error
+    raise AssertionError(f"Expected {code}")
+
+
+def now(ago: float = 0) -> datetime:
+    return datetime.now(UTC) - timedelta(minutes=ago)
+
+
+def seed(admin: Engine, runtime: Engine) -> None:
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run(
+            "INSERT INTO principal VALUES (%s,%s,'demo',%s)",
+            (OWNER[0], DREW, str(DREW)),
+        )
+        for grant, person, relation in (
+            (COUNTS, DREW, "capture"),
+            (CHECKS, BLAIR, "checker"),
+        ):
+            run(
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,%s,'v1',
+                    now()-interval '1 hour',now()+interval '1 day')""",
+                (OWNER[0], grant, person, *OWNER[1:], relation),
+            )
+        if not run(
+            """SELECT EXISTS (SELECT FROM assignment WHERE relation = 'warehouse'
+               AND principal_id = %s AND expires_at > now())""",
+            (PRIMARY.principal_id,),
+        ).scalar_one():
+            run(
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,'warehouse','v1',
+                    now()-interval '1 hour',now()+interval '1 day')""",
+                (OWNER[0], uuid4(), PRIMARY.principal_id, *OWNER[1:]),
+            )
+    catalogue = Catalogue(runtime)
+    catalogue.add_item(PRIMARY, ITEM, "TRUTH-0", "each")
+    catalogue.add_conversion(PRIMARY, UNIT, ITEM, 1, "each", "1")
+    for n, (name, lot) in enumerate(LOTS.items()):
+        quantity = {"held": "2", "labels": "2"}.get(name, "10")
+        receipt = UUID(int=50_060 + n)
+        catalogue.receive(
+            PRIMARY, uuid4(), "supplier", f"TRUTH-GRN-{n}", uuid4(), ITEM, UNIT,
+            quantity, lot, f"TRUTH-{n}", date(2099, 1, 1), receipt,
+        )  # fmt: skip
+        if name in ("held", "labels"):
+            for k in range(2):
+                catalogue.issue_label(
+                    PRIMARY, uuid4(), f"TRUTH-{name}-{k}", "OPERATOR", 1, "WAREHOUSE",
+                    lot, receipt,
+                )  # fmt: skip
+    with admin.begin() as conn:
+        # Received two hours ago, so that a count from before now has something.
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE stock_movement SET created_at=now()-interval '2 hours'"
+            " WHERE lot_id = ANY(%s)",
+            (list(LOTS.values()),),
+        )
+
+
+def verify(admin: Engine, runtime: Engine) -> None:
+    seed(admin, runtime)
+    avery = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
+    drew, checker = (
+        Binding(
+            subject=str(person),
+            role=role,
+            scope=Scope(OWNER[0], person, *OWNER[1:], grant),
+        )
+        for person, role, grant in (
+            (DREW, "capture", COUNTS),
+            (BLAIR, "checker", CHECKS),
+        )
+    )
+
+    def access(by: Binding) -> tuple[Access, str, Binding]:
+        return Access(runtime, "demo", (by,), FixedRoles()), by.subject, by
+
+    def owner_sql(sql: str, *params: object) -> None:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(sql, params)
+
+    def count(name: str, observed: str, ago: float = 0) -> tuple[UUID, UUID | None]:
+        line = dict(
+            item_id=ITEM, lot_id=LOTS[name], observed=observed,
+            unit_cost=dict(minor=100, currency="INR"),
+        )  # fmt: skip
+        body = CountRequest.model_validate({"counted_at": now(ago), "lines": [line]})
+        found = record_count(*access(drew), uuid4(), body, POLICY).result.count
+        return found.count_id, found.lines[0].case_id
+
+    def stock(name: str) -> tuple[str, str | None]:
+        items = read_availability(*access(avery)).items
+        (row,) = [r for i in items for r in i.lots if r.lot_id == LOTS[name]]
+        return row.status, row.usable
+
+    def set_aside(name: str, quantity: str, minutes: float = 60) -> UUID:
+        return reserve(
+            *access(avery), uuid4(),
+            ReserveRequest(
+                reserved_at=now(), lot_id=LOTS[name], quantity=quantity,
+                source_ref=uuid4(), expires_at=now(-minutes),
+            ),
+        ).result.id  # fmt: skip
+
+    def ask(case: UUID | None, by: Binding = drew) -> UUID:
+        assert case is not None
+        body = AdjustmentRequest(
+            requested_at=now(), cause="breakage", evidence_ref="form/12"
+        )
+        done = request_adjustment(*access(by), uuid4(), case, body)
+        return done.result.adjustment.adjustment_id
+
+    def approve(target: UUID) -> object:
+        with scoped_transaction(runtime, checker.scope) as conn:
+            proof = issue_proof(
+                conn, checker.scope, "stock.adjustment.decide",
+                f"adjustment/{target}", Evidence("mfa", now()),
+            ).proof_id  # fmt: skip
+        body = DecisionRequest.model_validate(
+            dict(decided_at=now(), verdict="approve", reason="checked", proof_id=proof)
+        )
+        return decide_adjustment(*access(checker), uuid4(), target, body)
+
+    # One unit too few is no case, but it is not there to be promised either.
+    _, case = count("small", "9")
+    assert case is None and stock("small") == ("usable", "9")
+    refused("insufficient_stock", lambda: set_aside("small", "10"))
+    set_aside("small", "9")
+
+    # An older count that arrives later hides nothing.
+    _, noon = count("late", "2")
+    assert noon is not None and stock("late") == ("unknown", None)
+    count("late", "10", ago=60)
+    assert stock("late") == ("unknown", None)
+    # The case of that afternoon is no history of the morning.
+    _, morning = count("late", "9", ago=50)
+    assert morning is None
+
+    # A complete count takes no further line, whoever asks.
+    done, _ = count("order", "10", ago=70)
+    with denied("23514"), scoped_transaction(runtime, drew.scope) as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO count_line (operator_id,site_id,entity_id,snapshot_id,line,
+                   item_id,lot_id,expected,observed,actor_id)
+               VALUES (%s,%s,%s,%s,2,%s,%s,0,1,%s)""",
+            (*OWNER, done, ITEM, LOTS["old"], DREW),
+        )
+
+    # Nothing moves or is set aside in the future.
+    tomorrow = now(-24 * 60)
+    away = dict(lot_id=LOTS["send"], quantity="5", to_site_id=OWNER[1])
+    late = SendRequest.model_validate(dict(away, sent_at=tomorrow, to_entity_id=None))
+    error = refused(
+        "time_in_future", lambda: send_transfer(*access(avery), uuid4(), late)
+    )
+    assert error.fields == ("sent_at",)
+    arrival = ReceiveRequest(received_at=tomorrow, lot_id=LOTS["send"], quantity="5")
+    error = refused(
+        "time_in_future",
+        lambda: receive_transfer(*access(avery), uuid4(), uuid4(), arrival),
+    )
+    assert error.fields == ("received_at",)
+    ahead = CountRequest.model_validate(
+        {
+            "counted_at": tomorrow,
+            "lines": [dict(item_id=ITEM, lot_id=LOTS["send"], observed="1")],
+        }
+    )
+    error = refused(
+        "time_in_future", lambda: record_count(*access(drew), uuid4(), ahead, POLICY)
+    )
+    assert error.fields == ("counted_at",)
+
+    # A hold and a reservation end only with their own event.
+    held = hold_lot(
+        *access(avery), uuid4(), LOTS["hold"],
+        StockHoldRequest(held_at=now(), reason="recall"),
+    ).result.id  # fmt: skip
+    other = set_aside("order", "1")
+    for wrong in (held, other):
+        for table, column, key, target in (
+            ("stock_hold", "lift_event_id", "event_id", held),
+            ("stock_reservation", "cancel_event_id", "id", other),
+        ):
+            with denied("23514"), scoped_transaction(runtime, PRIMARY) as conn:
+                conn.exec_driver_sql(
+                    f"UPDATE {table} SET {column}=%s WHERE {key}=%s", (wrong, target)
+                )
+    assert stock("hold") == ("held", "0")
+    lift_hold(*access(avery), uuid4(), held, LiftRequest(lifted_at=now()))
+    assert stock("hold") == ("usable", "10")
+
+    # A reservation that expires while it waits for the lot is none.
+    with ThreadPoolExecutor(1) as pool:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "SELECT public.lock_stock_lot(%s,%s,%s,%s)",
+                (*OWNER[:2], str(OWNER[2]), LOTS["wait"]),
+            )
+            slow = pool.submit(set_aside, "wait", "1", 2 / 60)
+            deadline = monotonic() + 10
+            while not conn.exec_driver_sql(WAITING).scalar_one():
+                assert monotonic() < deadline, "The expected lock wait never happened"
+                sleep(0.02)
+            sleep(2.2)
+        refused("expires_in_past", lambda: slow.result(10))
+
+    # A held label is on the shelf, but nobody may use it.
+    owner_sql(
+        "UPDATE serial_unit SET state='HELD', version=version+1 WHERE serial=%s",
+        "TRUTH-HELD-0",
+    )
+    assert stock("held") == ("usable", "1")
+    refused("insufficient_stock", lambda: set_aside("held", "2"))
+
+    # A number cannot say which label is gone. Its discard can.
+    strict = VariancePolicy(value_threshold_minor=1, currency="INR")
+    line = dict(
+        item_id=ITEM, lot_id=LOTS["labels"], observed="1",
+        unit_cost=dict(minor=100, currency="INR"),
+    )  # fmt: skip
+    body = CountRequest.model_validate({"counted_at": now(), "lines": [line]})
+    found = record_count(*access(drew), uuid4(), body, strict).result.count.lines[0]
+    missing = found.case_id
+    asked = ask(missing)
+    refused("labelled_units_missing", lambda: approve(asked))
+    discard(
+        *access(avery), uuid4(), "TRUTH-LABELS-1",
+        DiscardRequest(discarded_at=now(), reason="lost"),
+    )  # fmt: skip
+    count("labels", "1")
+    assert stock("labels") == ("usable", "1")
+
+    # Whoever covers for the requester by now is not independent any more.
+    _, case = count("cover", "1")
+    asked = ask(case)
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,relation,
+               model_version,starts_at,expires_at,delegated_from)
+           VALUES (%s,%s,%s,%s,%s,'capture','v1',now(),now()+interval '1 day',%s)""",
+        OWNER[0], STANDS_IN, BLAIR, *OWNER[1:], COUNTS,
+    )  # fmt: skip
+    refused("not_independent", lambda: approve(asked))
+    owner_sql("UPDATE assignment SET revoked_at=now() WHERE id=%s", STANDS_IN)
+
+    # The count that was made last decides, not the one that arrived last.
+    _, newer = count("old", "1")
+    _, older = count("old", "3", ago=60)
+    refused("superseded", lambda: ask(older))
+    listed = {c.case_id for c in read_cases(*access(avery), None, 200).cases}
+    assert newer in listed and older not in listed
+    with scoped_transaction(runtime, PRIMARY) as conn:
+        assert {c.case_id for c in cases_at(conn, now())} == listed
+    approve(ask(newer))
+    assert stock("old") == ("usable", "1")
+    page = read_cases(*access(avery), None, 200)
+    assert not {newer, older} & {c.case_id for c in page.cases}
+    assert page.open_cases == len(page.cases)
+    assert Decimal(stock("order")[1] or 0) == 9
+    print("Verified that only stock that is there is offered, and what corrects it.")

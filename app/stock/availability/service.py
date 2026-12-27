@@ -19,7 +19,7 @@ from app.events.service import JsonValue
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.sessions.contracts import CommandReceipt
-from app.sessions.lifecycle import Refused
+from app.sessions.lifecycle import Refused, require_time
 from app.sessions.service import run_command
 from app.stock.availability.contracts import (
     Availability,
@@ -159,6 +159,7 @@ def run_stock(
     key: UUID,
     action: str,
     name: str,
+    field: str,
     at: datetime,
     payload: dict[str, JsonValue],
     write: Callable[[Connection, dict[str, Any]], None],
@@ -173,9 +174,16 @@ def run_stock(
         actor=scope.principal_id,
         event=key,
     )
+
+    def guarded(conn: Connection) -> None:
+        # A count leaves out what has not happened yet, so stock must do the same.
+        now = conn.execute(_NOW, {"site": scope.site_id}).one().now
+        require_time(at, now, None, field)
+        write(conn, base)
+
     receipt, created = run_command(
         access, subject, binding, key, name, at, payload,
-        lambda conn: write(conn, base),
+        guarded,
     )  # fmt: skip
     return Done(
         StockResult(
@@ -269,7 +277,7 @@ def reserve(
 
     return run_stock(
         access, subject, binding, key, "stock.reserve", "stock.reserved",
-        request.reserved_at, request.model_dump(mode="json"), write,
+        "reserved_at", request.reserved_at, request.model_dump(mode="json"), write,
     )  # fmt: skip
 
 
@@ -287,7 +295,7 @@ def hold_lot(
         conn.execute(_HOLD, dict(**base, lot=lot_id, reason=request.reason))
 
     return run_stock(
-        access, subject, binding, key, "stock.hold", "stock.held", request.held_at,
+        access, subject, binding, key, "stock.hold", "stock.held", "held_at", request.held_at,
         {"lot_id": str(lot_id), **request.model_dump(mode="json")}, write,
     )  # fmt: skip
 
@@ -316,7 +324,7 @@ def cancel_reservation(
 ) -> Done:
     return run_stock(
         access, subject, binding, key, "stock.reserve", "stock.reservation_cancelled",
-        request.cancelled_at,
+        "cancelled_at", request.cancelled_at,
         {"reservation_id": str(reservation_id), **request.model_dump(mode="json")},
         _closing(_LOCK_RESERVATION, _CANCEL, reservation_id, "already_cancelled"),
         reservation_id,
@@ -333,7 +341,7 @@ def lift_hold(
 ) -> Done:
     return run_stock(
         access, subject, binding, key, "stock.hold", "stock.hold_lifted",
-        request.lifted_at,
+        "lifted_at", request.lifted_at,
         {"hold_id": str(hold_id), **request.model_dump(mode="json")},
         _closing(_LOCK_HOLD, _LIFT, hold_id, "already_lifted"),
         hold_id,
@@ -384,7 +392,7 @@ def send_transfer(
 
     return run_stock(
         access, subject, binding, key, "stock.transfer", "stock.sent",
-        request.sent_at, request.model_dump(mode="json"), write,
+        "sent_at", request.sent_at, request.model_dump(mode="json"), write,
     )  # fmt: skip
 
 
@@ -410,7 +418,7 @@ def receive_transfer(
 
     return run_stock(
         access, subject, binding, key, "stock.transfer", "stock.received",
-        request.received_at,
+        "received_at", request.received_at,
         {"transfer_id": str(transfer_id), **request.model_dump(mode="json")},
         write, transfer_id,
     )  # fmt: skip

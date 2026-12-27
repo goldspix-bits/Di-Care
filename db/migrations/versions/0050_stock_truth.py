@@ -1,0 +1,43 @@
+"""Offer only stock that is there, and correct only what was counted last."""
+
+import importlib.util
+import re
+from pathlib import Path
+
+from alembic import op
+
+revision = "0050"
+down_revision = "0049"
+
+FOLDER = Path(__file__).parents[1]
+BEFORE = {
+    "counts/0011.sql": ("check_count_line",),
+    "availability/0017.sql": ("check_reservation", "check_stock_close"),
+    "decisions/0021.sql": (
+        "require_current_case",
+        "decide_adjustment",
+        "same_hand",
+    ),
+}
+
+
+def upgrade() -> None:
+    op.execute((FOLDER / "counts" / "0050.sql").read_text(encoding="utf-8"))
+
+
+def downgrade() -> None:
+    for file, names in BEFORE.items():
+        text = (FOLDER / file).read_text(encoding="utf-8")
+        for name in names:
+            found = re.search(
+                rf"CREATE FUNCTION public\.{name}\(.*?\n\$\$;", text, re.DOTALL
+            )
+            assert found is not None
+            op.execute(found[0].replace("CREATE", "CREATE OR REPLACE", 1))
+    # The revision of the view knows how to write it.
+    path = Path(__file__).with_name("0021_stock_decisions.py")
+    spec = importlib.util.spec_from_file_location("stock_decisions", path)
+    assert spec is not None and spec.loader is not None
+    earlier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(earlier)
+    op.execute(earlier._availability(only_open=True))

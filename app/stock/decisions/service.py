@@ -35,6 +35,7 @@ _REFUSED: dict[str, tuple[int, str, Literal["never", "after_refresh"]]] = {
     "DC045": (409, "already_requested", "after_refresh"),
     "DC046": (409, "not_reversible", "never"),
     "DC047": (409, "not_now", "never"),
+    "DC048": (409, "labelled_units_missing", "never"),
 }
 # The database fills in the case of a reversal, the lot, the quantity and the revision.
 _REQUEST = text("""

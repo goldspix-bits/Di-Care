@@ -139,7 +139,7 @@ def _write_count(
         {"event": key},
     ).one()
     day: date = recorded.day
-    require_time(request.counted_at, recorded.now, None)
+    require_time(request.counted_at, recorded.now, None, "counted_at")
     lots = [line.lot_id for line in request.lines]
     known = {
         (row.id, row.item_id)
@@ -183,9 +183,17 @@ def _write_count(
     conn.execute(_ADD_MEMBERS, dict(**base, members=[row.id for row in members]))
     history: dict[UUID, list[Prior]] = {}
     for row in conn.execute(
-        text("""SELECT item_id, business_date, confirmed_cause FROM public.variance_case
-            WHERE item_id = ANY(:items) AND business_date BETWEEN :first AND :day"""),
+        # What was counted later on the same day is no history of this count.
+        text("""SELECT v.item_id, v.business_date, v.confirmed_cause
+            FROM public.variance_case v
+            JOIN public.count_line l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+                 = (v.operator_id, v.site_id, v.entity_key, v.line_id)
+            JOIN public.count_snapshot s ON (s.operator_id, s.site_id, s.entity_key, s.id)
+                 = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id)
+            WHERE v.item_id = ANY(:items) AND v.business_date BETWEEN :first AND :day
+              AND s.cutoff <= :cutoff"""),
         {
+            "cutoff": request.counted_at,
             "items": [line.item_id for line in request.lines],
             "first": day - timedelta(days=REPEAT_DAYS),
             "day": day,
@@ -389,6 +397,25 @@ def _case(row: Any) -> VarianceCase:
     )
 
 
+# A newer count of the lot carries what is still missing. The case of an older one can
+# never be corrected any more, so it is history and no open work.
+_NEWER = """
+    SELECT FROM public.count_line mine
+    JOIN public.count_snapshot at ON (at.operator_id, at.site_id, at.entity_key, at.id)
+         = (mine.operator_id, mine.site_id, mine.entity_key, mine.snapshot_id)
+    JOIN public.count_line other
+      ON (other.operator_id, other.site_id, other.entity_key, other.lot_id)
+         = (mine.operator_id, mine.site_id, mine.entity_key, mine.lot_id)
+    JOIN public.count_snapshot next
+      ON (next.operator_id, next.site_id, next.entity_key, next.id)
+         = (other.operator_id, other.site_id, other.entity_key, other.snapshot_id)
+    WHERE (mine.operator_id, mine.site_id, mine.entity_key, mine.id)
+          = (c.operator_id, c.site_id, c.entity_key, c.line_id)
+      AND (next.cutoff, other.created_at, other.id)
+          > (at.cutoff, mine.created_at, mine.id)
+"""
+
+
 def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
     """Every case open at that time, on the caller's scoped transaction.
 
@@ -410,6 +437,7 @@ def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
                               = (c.operator_id, c.site_id, c.entity_key, c.id)
                           AND d.verdict = 'approve' AND d.created_at <= :cutoff
                         ORDER BY d.created_at DESC LIMIT 1), true)
+                      AND NOT EXISTS ({_NEWER} AND other.created_at <= :cutoff)
                     ) {_DETAILS} ORDER BY c.due_at, c.id"""
             ),
             {"cutoff": cutoff},
@@ -443,12 +471,14 @@ def read_cases(
                     """
                     WITH chosen AS MATERIALIZED (
                     SELECT c.* FROM public.variance_case c
-                    WHERE c.state = 'open'"""
+                    WHERE c.state = 'open' AND NOT EXISTS ("""
+                    + _NEWER
+                    + ")"
                     + after
                     + f""" ORDER BY c.due_at, c.id LIMIT :limit
                     ), page AS ({_DETAILS})
-                    SELECT (SELECT count(*) FROM public.variance_case
-                            WHERE state = 'open') AS total, page.*
+                    SELECT (SELECT count(*) FROM public.variance_case c
+                            WHERE c.state = 'open' AND NOT EXISTS ({_NEWER})) AS total, page.*
                     FROM (SELECT) AS one LEFT JOIN page ON true
                     ORDER BY page.due_at, page.id"""
                 ),

@@ -21,7 +21,7 @@ Every POST needs an `Idempotency-Key`.
 
 ## Who may decide
 
-The role `checker`, with a fresh second factor for `stock.adjustment.decide` on `adjustment/{adjustment_id}`. The checker cannot be the person who asked or the person who counted (`not_independent`). That also holds under another role, and if either could act for the other at that time.
+The role `checker`, with a fresh second factor for `stock.adjustment.decide` on `adjustment/{adjustment_id}`. The checker cannot be the person who asked or the person who counted (`not_independent`). That also holds under another role, and if either could act for the other at that time or can do so now.
 
 ## Refusals
 
@@ -31,6 +31,7 @@ The role `checker`, with a fresh second factor for `stock.adjustment.decide` on 
 | `already_decided` | Somebody else was faster |
 | `superseded` | A newer count or correction of the lot exists. Use that one |
 | `late_movement` | A movement from before the count arrived after it, and may explain the difference. Count again |
+| `labelled_units_missing` | More is missing than the lot has without a label. Discard the missing units by their label |
 | `not_reversible` | The adjustment is not posted, is a reversal, or is already reversed |
 | `not_now` | `decided_at` is more than five minutes from now. A correction cannot be dated back |
 
@@ -44,4 +45,4 @@ Apply migration 0021, then give the runtime login:
 
 Reading the stock now also needs SELECT on `count_snapshot`, `snapshot_movement` and `observation`. The service cannot change a request, a case or a decision itself. Load the authorization model with the relation `checker`, and give it to people who neither count nor ask. The downgrade is refused once a request exists.
 
-**Known gap:** a correction of a labelled lot does not say which unit is missing. That unit still looks available.
+Since migration 0050, a correction cannot take labelled units off a lot, because a number does not say which label is gone. Discard the missing unit by its label, which takes it off the stock, and count the lot again.

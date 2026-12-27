@@ -58,6 +58,10 @@ Each opening quantity must equal the count before it, every day with bookings ne
 
 ## Database
 
+`variance` in the settings is a list. Each entry names one centre with `operator_id`, `site_id` and `entity_id`, and what that centre approved: `value_threshold_minor`, `currency` and `review_days`. It never applies to another centre.
+
+Since migration 0050, nothing can join a count after it was saved, and a newer count of a lot replaces the open case of an older one.
+
 Apply migration 0011. In addition to the grants for the stock ledger, give the runtime login SELECT and INSERT on `count_snapshot`, `snapshot_movement`, `count_line`, `variance_case` and `variance_reason`.
 
 The downgrade refuses to run once a count exists. Repair forward, or restore a snapshot.
