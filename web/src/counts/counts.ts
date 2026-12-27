@@ -1,4 +1,5 @@
 import { localDate } from "../roster/roster.js";
+import { hasHundredths } from "../shell/amount.js";
 import { createWork } from "../shell/work.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
 import { REASONS, REFUSALS, STATES, toAmount, toMinor } from "./contract.js";
@@ -15,8 +16,10 @@ type Loaded = {
   total: number;
   cases: VarianceCase[];
   requests: Adjustment[];
+  corrected: Adjustment[];
+  // Cases kept closing or opening while the pages were read.
+  moving: boolean;
 };
-// A closed case has no count here, only its history.
 type Chosen = { case_id: string; count_id: string | null };
 type Detail = {
   case_id: string;
@@ -51,6 +54,8 @@ export function mountCounts(
   let detailProblem: string | null = null;
   let confirming = false;
   let lots: LotView[] = [];
+  // The case of the last count, while another one is being worked on.
+  let fresh: Chosen | null = null;
   const count = {
     code: "",
     lot: "",
@@ -63,24 +68,49 @@ export function mountCounts(
   const request = { cause: "", evidence: "" };
   const decision = { reason: "" };
 
-  async function loadList(): Promise<void> {
-    const turn = ++listTurn;
-    try {
+  type Pages = Pick<Loaded, "total" | "cases" | "moving">;
+  /** Every page, from one moment as far as the totals can tell. */
+  async function readCases(stopped: () => boolean): Promise<Pages | null> {
+    for (let attempt = 1; ; attempt += 1) {
       const cases = new Map<string, VarianceCase>();
+      const totals = new Set<number>();
       let total = 0;
       let cursor: string | null = null;
       do {
         const page = await operations.readVarianceCases({ cursor, limit: 100 });
-        if (work.closed() || turn !== listTurn) return;
+        if (stopped()) return null;
         total = page.open_cases;
+        totals.add(total);
         for (const found of page.cases) cases.set(found.case_id, found);
         cursor = page.next_cursor;
       } while (cursor);
-      const { adjustments } = can("stock.adjustment.read")
-        ? await operations.listAdjustments({ case_id: null })
-        : { adjustments: [] };
-      if (work.closed() || turn !== listTurn) return;
-      loaded = { total, cases: [...cases.values()], requests: adjustments };
+      const moving = totals.size > 1 || cases.size !== total;
+      if (!moving || attempt === 3)
+        return { total, cases: [...cases.values()], moving };
+    }
+  }
+
+  async function loadList(): Promise<void> {
+    const turn = ++listTurn;
+    const stopped = (): boolean => work.closed() || turn !== listTurn;
+    const none = { adjustments: [] as Adjustment[] };
+    try {
+      const pages = await readCases(stopped);
+      if (!pages) return;
+      const [waiting, corrected] = can("stock.adjustment.read")
+        ? await Promise.all([
+            operations.listAdjustments({ case_id: null }),
+            can("stock.adjustment.request")
+              ? operations.listReversible()
+              : none,
+          ])
+        : [none, none];
+      if (stopped()) return;
+      loaded = {
+        ...pages,
+        requests: waiting.adjustments,
+        corrected: corrected.adjustments,
+      };
       problem = null;
     } catch (error) {
       if (work.closed() || turn !== listTurn) return;
@@ -128,6 +158,7 @@ export function mountCounts(
 
   function show(target: Chosen): void {
     chosen = target;
+    fresh = null;
     Object.assign(request, { cause: "", evidence: "" });
     decision.reason = "";
     work.forget("case");
@@ -135,13 +166,16 @@ export function mountCounts(
   }
 
   async function findLot(): Promise<void> {
+    if (work.busy("count")) return;
     const code = count.code.trim();
-    if (!code || work.busy("count")) return;
     const turn = ++lotTurn;
     lots = [];
-    count.lot = "";
+    // What was entered for one lot says nothing about another.
+    Object.assign(count, { lot: "", observed: "", cost: "", cause: "" });
+    fresh = null;
     work.forget("count");
     render();
+    if (!code) return;
     try {
       const found = await operations.findLots({ code });
       if (work.closed() || turn !== lotTurn) return;
@@ -162,11 +196,17 @@ export function mountCounts(
   function saveCount(): void {
     const lot = lots.find((found) => found.lot_id === count.lot);
     const minor = count.cost.trim() ? toMinor(count.cost) : null;
+    const currency = count.currency.trim().toUpperCase();
+    const cause = toCode(count.cause);
     if (!lot) return invalid("count", "Find and choose the lot first.");
     if (!/^\d{1,14}(\.\d{1,6})?$/.test(count.observed.trim()))
       return invalid("count", "Enter how much is there, such as 12 or 0.5.");
     if (count.cost.trim() && minor === null)
       return invalid("count", "Enter the cost such as 600 or 600.50.");
+    if (minor !== null && !hasHundredths(currency))
+      return invalid("count", `A cost in ${currency} cannot be entered here.`);
+    if (count.cause.trim() && !cause)
+      return invalid("count", "Write the likely cause with letters a to z.");
     const body = {
       counted_at: iso(),
       lines: [
@@ -174,11 +214,8 @@ export function mountCounts(
           item_id: lot.item_id,
           lot_id: lot.lot_id,
           observed: count.observed.trim(),
-          unit_cost:
-            minor === null
-              ? null
-              : { minor, currency: count.currency.trim().toUpperCase() },
-          reported_cause: toCode(count.cause) || null,
+          unit_cost: minor === null ? null : { minor, currency },
+          reported_cause: cause || null,
         },
       ],
     };
@@ -186,9 +223,25 @@ export function mountCounts(
       const saved = await operations.recordCount({ key, body });
       const line = saved.count.lines[0]!;
       lots = [];
-      Object.assign(count, { code: "", lot: "", observed: "", cause: "" });
+      Object.assign(count, {
+        code: "",
+        lot: "",
+        observed: "",
+        cost: "",
+        cause: "",
+      });
       if (line.case_id) {
-        chosen = { case_id: line.case_id, count_id: saved.count.count_id };
+        const target = {
+          case_id: line.case_id,
+          count_id: saved.count.count_id,
+        };
+        // Whatever is unfinished stays with the case that it was written for.
+        const unfinished =
+          work.busy("case") ||
+          confirming ||
+          [request.cause, request.evidence, decision.reason].some(Boolean);
+        if (unfinished) fresh = target;
+        else show(target);
         return `Saved. ${plain(line.delta)} ${line.base_unit} against the records, so a case is open.`;
       }
       return Number(line.delta) === 0
@@ -200,9 +253,21 @@ export function mountCounts(
   function drawCount(): void {
     if (!can("stock.count")) return;
     const busy = work.busy("count");
-    part("count", [lots, count.lot], (card) => {
+    const deciding = work.busy("case") || confirming;
+    part("count", [lots, count.lot, fresh, deciding], (card) => {
       card.appendChild(el("h2", undefined, "Count a lot"));
       result(card, "count");
+      const target = fresh;
+      if (target)
+        card.appendChild(
+          button(
+            "Open the new case",
+            "open-new-case",
+            target.case_id,
+            () => show(target),
+            deciding,
+          ),
+        );
       const find = el("div", "dc-work-row");
       find.appendChild(
         input(
@@ -253,7 +318,7 @@ export function mountCounts(
             (value) => {
               count[name] = value;
             },
-            { disabled: busy },
+            { disabled: busy, code: name === "cause" },
           ),
         );
       card.appendChild(row);
@@ -274,6 +339,11 @@ export function mountCounts(
       );
     });
   }
+
+  const lotOf = (found: Adjustment): string =>
+    `${found.item_code ?? "Item unknown"}, lot ${found.lot_code ?? found.lot_id}`;
+  const amountOf = (found: Adjustment): string =>
+    `${plain(found.delta)} ${found.base_unit ?? ""}`.trim();
 
   function drawCases(): void {
     const cases = visible();
@@ -298,6 +368,7 @@ export function mountCounts(
         chosen?.case_id,
         filter.from,
         filter.to,
+        filter.text,
         busy,
       ],
       (card) => {
@@ -343,6 +414,15 @@ export function mountCounts(
         );
         mark(total, "case-count", `${cases.length}/${loaded.total}`);
         card.appendChild(total);
+        if (loaded.moving) {
+          const node = el(
+            "p",
+            "dc-work-bad-text",
+            "Cases were opened or closed while this list was read. Refresh it.",
+          );
+          mark(node, "list-moving");
+          card.appendChild(node);
+        }
         const list = el("ul", "dc-work-list");
         const entry = (target: Chosen, title: string, lines: string[]) => {
           const item = el("li");
@@ -379,10 +459,21 @@ export function mountCounts(
         );
         for (const found of closed)
           entry(
-            { case_id: found.case_id, count_id: null },
-            `Reversal of ${plain(found.delta)}`,
+            { case_id: found.case_id, count_id: found.count_id ?? null },
+            `${lotOf(found)}: reversal, changes the stock by ${amountOf(found)}`,
             ["It waits for a decision."],
           );
+        const text = filter.text.trim().toLowerCase();
+        for (const found of loaded.corrected) {
+          // After a second look at the same case, it is open or waiting again.
+          if (open.has(found.case_id) || waiting.has(found.case_id)) continue;
+          if (!lotOf(found).toLowerCase().includes(text)) continue;
+          entry(
+            { case_id: found.case_id, count_id: found.count_id ?? null },
+            `Corrected: ${lotOf(found)} by ${amountOf(found)}`,
+            [`Asked ${new Date(found.requested_at).toLocaleString()}.`],
+          );
+        }
         card.appendChild(list);
       },
     );
@@ -518,7 +609,7 @@ export function mountCounts(
           el(
             "strong",
             undefined,
-            `${found.reverses_id ? "Reversal" : "Correction"} of ${plain(found.delta)}: ${STATES[found.state]}`,
+            `${found.reverses_id ? "Reversal" : "Correction"} of ${amountOf(found)}${found.lot_code ? `, ${lotOf(found)}` : ""}: ${STATES[found.state]}`,
           ),
         );
         item.appendChild(
@@ -544,7 +635,12 @@ export function mountCounts(
         return;
       }
       if (!can("stock.adjustment.request")) return;
-      const reversed = new Set(history.map((found) => found.reverses_id));
+      // A returned or rejected reversal took nothing back.
+      const reversed = new Set(
+        history
+          .filter((found) => found.state === "posted")
+          .map((found) => found.reverses_id),
+      );
       const posted = history.find(
         (found) =>
           found.state === "posted" &&
@@ -565,7 +661,7 @@ export function mountCounts(
             (value) => {
               request[name] = value;
             },
-            { disabled: busy },
+            { disabled: busy, code: name === "cause" },
           ),
         );
       card.appendChild(row);

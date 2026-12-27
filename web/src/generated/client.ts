@@ -74,6 +74,10 @@ export type Adjustment = {
   requested_at: string;
   decision: Decision | null;
   movement_id: string | null;
+  count_id?: string | null;
+  item_code?: string | null;
+  lot_code?: string | null;
+  base_unit?: string | null;
 };
 export type AdjustmentList = { adjustments: Array<Adjustment> };
 export type AdjustmentRequest = {
@@ -4146,6 +4150,14 @@ export function listAdjustments(input: {
 }): Promise<AdjustmentList> {
   return apiGet<AdjustmentList>(
     `/api/v1/stock-adjustments` + queryString({ case_id: input.case_id }),
+    input.signal,
+  );
+}
+export function listReversible(input: {
+  signal?: AbortSignal;
+}): Promise<AdjustmentList> {
+  return apiGet<AdjustmentList>(
+    `/api/v1/stock-adjustments/reversible`,
     input.signal,
   );
 }

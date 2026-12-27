@@ -1,4 +1,5 @@
 import type { Adjustment, VarianceCase } from "../generated/client.ts";
+import { inUnits } from "../shell/amount.js";
 
 export const REASONS: Record<VarianceCase["reasons"][number], string> = {
   quantity: "The difference is large",
@@ -42,6 +43,6 @@ export function toAmount(
 ): string {
   if (minor === null || !currency) return "unknown value";
   const [whole = "0", rest = ""] = minor.split(".");
-  const digits = whole.padStart(3, "0");
-  return `${digits.slice(0, -2)}.${digits.slice(-2)}${/[1-9]/.test(rest) ? "+" : ""} ${currency}`;
+  // A value is worked out from an uncertain cost, so a part of a unit is a plus.
+  return `${inUnits(whole, currency)}${/[1-9]/.test(rest) ? "+" : ""} ${currency}`;
 }

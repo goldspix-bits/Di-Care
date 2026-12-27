@@ -52,7 +52,8 @@ _READ = """
     SELECT a.id, a.case_id, a.revision, a.lot_id, a.delta, a.cause, a.evidence_ref,
            a.reverses_id, a.state, a.actor_id, a.created_at, d.id AS decision_id,
            d.verdict, d.reason, d.actor_id AS decided_by, d.acting_for,
-           d.created_at AS decided_at, k.movement_id
+           d.created_at AS decided_at, k.movement_id, l.snapshot_id, t.lot_code,
+           i.code AS item_code, i.base_unit
     FROM public.adjustment a
     LEFT JOIN public.adjustment_decision d
       ON (d.operator_id, d.site_id, d.entity_key, d.adjustment_id)
@@ -60,6 +61,26 @@ _READ = """
     LEFT JOIN public.movement_link k
       ON (k.operator_id, k.site_id, k.entity_key, k.adjustment_id)
          = (a.operator_id, a.site_id, a.entity_key, a.id)
+    LEFT JOIN LATERAL (SELECT * FROM public.variance_case c
+        WHERE (c.operator_id, c.site_id, c.entity_key, c.id)
+              = (a.operator_id, a.site_id, a.entity_key, a.case_id) LIMIT 1) c ON true
+    LEFT JOIN LATERAL (SELECT * FROM public.count_line l
+        WHERE (l.operator_id, l.site_id, l.entity_key, l.id)
+              = (c.operator_id, c.site_id, c.entity_key, c.line_id) LIMIT 1) l ON true
+    LEFT JOIN LATERAL (SELECT * FROM public.stock_lot t
+        WHERE (t.operator_id, t.site_id, t.entity_key, t.id)
+              = (a.operator_id, a.site_id, a.entity_key, a.lot_id) LIMIT 1) t ON true
+    LEFT JOIN LATERAL (SELECT * FROM public.stock_item i
+        WHERE (i.operator_id, i.site_id, i.entity_key, i.id)
+              = (t.operator_id, t.site_id, t.entity_key, t.item_id) LIMIT 1) i ON true
+"""
+_REVERSIBLE = """
+    WHERE a.state = 'posted' AND a.reverses_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM public.adjustment r
+        WHERE (r.operator_id, r.site_id, r.entity_key, r.reverses_id)
+              = (a.operator_id, a.site_id, a.entity_key, a.id)
+          AND r.state IN ('open', 'posted'))
+    ORDER BY a.created_at DESC, a.id LIMIT 200
 """
 
 
@@ -97,6 +118,10 @@ def _view(row: Any) -> Adjustment:
         requested_at=row.created_at,
         decision=decision,
         movement_id=row.movement_id,
+        count_id=row.snapshot_id,
+        item_code=row.item_code,
+        lot_code=row.lot_code,
+        base_unit=row.base_unit,
     )
 
 
@@ -241,11 +266,20 @@ def decide_adjustment(
 
 
 def read_adjustments(
-    access: Access, subject: str, binding: Binding, case_id: UUID | None = None
+    access: Access,
+    subject: str,
+    binding: Binding,
+    case_id: UUID | None = None,
+    reversible: bool = False,
 ) -> AdjustmentList:
-    """The history of one case, or the oldest 200 requests without a decision."""
+    """The history of one case, or the oldest 200 requests without a decision.
+
+    `reversible` gives the newest 200 corrections that can still be taken back.
+    """
     access.read(subject, binding, "stock.adjustment.read")
     query = " WHERE a.state = 'open' ORDER BY a.created_at, a.id LIMIT 200"
+    if reversible:
+        query = _REVERSIBLE
     if case_id is not None:
         query = " WHERE a.case_id = :case ORDER BY a.revision"
     with scoped_transaction(access.engine, binding.scope) as conn:

@@ -8,6 +8,7 @@ Corrects a counted difference, but only when somebody independent agrees.
 | `POST /api/v1/stock-adjustments/{adjustment_id}/reversals` | Ask to take back a posted adjustment |
 | `POST /api/v1/stock-adjustments/{adjustment_id}/decision` | Approve, return or reject a request (checker) |
 | `GET /api/v1/stock-adjustments` | Open requests, or with `case_id` the whole history of a case |
+| `GET /api/v1/stock-adjustments/reversible` | The newest 200 corrections that can still be taken back |
 
 Every POST needs an `Idempotency-Key`.
 

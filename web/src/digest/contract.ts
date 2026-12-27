@@ -1,3 +1,4 @@
+import { inUnits } from "../shell/amount.js";
 import type { MetricValue, Source, Workload } from "../generated/client.ts";
 
 // The document uses the same words.
@@ -13,8 +14,6 @@ export const SOURCES: Record<Source["kind"], string> = {
   readings: "Readings",
   billing: "Billing comparisons",
 };
-const HUNDREDTHS = new Set(["EUR", "GBP", "INR", "USD"]);
-
 /** An unknown figure is never shown as zero, and no share comes without counts. */
 export function share(value: MetricValue): string {
   const { numerator, denominator } = value;
@@ -30,11 +29,7 @@ export function money(
   currency: string | null,
 ): string {
   if (minor === null || !currency) return "unknown";
-  const [whole = "0", rest = ""] = String(minor).split(".");
-  if (!HUNDREDTHS.has(currency) || /[1-9]/.test(rest))
-    return `${currency} ${minor} in its smallest unit`;
-  const digits = whole.padStart(3, "0");
-  return `${currency} ${digits.slice(0, -2)}.${digits.slice(-2)}`;
+  return `${currency} ${inUnits(minor, currency)}`;
 }
 export function workload(load: Workload): string {
   return `${load.open} open, ${load.past_due} past due`;

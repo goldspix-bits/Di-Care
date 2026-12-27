@@ -100,6 +100,7 @@ function setup(changes: Changes = {}, denied: string[] = []) {
       next_cursor: null,
     }),
     listAdjustments: async () => ({ adjustments: [] }),
+    listReversible: async () => ({ adjustments: [] }),
     requestAdjustment: async () => ({}),
     requestReversal: async () => ({}),
     decideAdjustment: async () => ({}),
@@ -491,4 +492,189 @@ test("amounts are exact, and an unknown one is not zero", () => {
   assert.equal(toAmount("5", "INR"), "0.05 INR");
   assert.equal(toAmount("123.500000", "INR"), "1.23+ INR");
   assert.equal(toAmount(null, "INR"), "unknown value");
+});
+
+test("the cost and the cause of one lot never go on to the next", async () => {
+  const sent: { body: { lines: Record<string, unknown>[] } }[] = [];
+  const { at, click, type } = setup({
+    recordCount: async (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return { count: counted("A") };
+    },
+  });
+  await settle();
+  await type("lot-code", "LOT-A");
+  await type("observed", "128");
+  await type("cost", "10");
+  await click("save-count");
+  await type("lot-code", "LOT-A");
+  assert.equal(at("field-cost")!.value, "");
+  await type("observed", "5");
+  await click("save-count");
+  assert.equal(sent[1]!.body.lines[0]!.unit_cost, null);
+});
+
+test("without its code, no lot is counted", async () => {
+  let saved = 0;
+  const slow = later<unknown>();
+  let first = true;
+  const { at, type } = setup({
+    findLots: () => {
+      if (first) return Promise.resolve({ lots: [LOT] });
+      return slow.promise;
+    },
+    recordCount: async () => (saved += 1),
+  });
+  await settle();
+  await type("lot-code", "LOT-A");
+  assert.ok(at("save-count"));
+  await type("lot-code", "");
+  assert.equal(at("save-count"), null);
+  // Neither does an answer to the question before.
+  first = false;
+  await type("lot-code", "LOT-A");
+  await type("lot-code", "");
+  slow.resolve({ lots: [LOT] });
+  await settle();
+  assert.equal(at("save-count"), null);
+  assert.equal(saved, 0);
+});
+
+test("a cause that cannot be kept is not left out in silence", async () => {
+  let saved = 0;
+  const { at, click, type } = setup({
+    recordCount: async () => (saved += 1),
+  });
+  await settle();
+  await type("lot-code", "LOT-A");
+  await type("observed", "5");
+  await type("cause", "टूटा");
+  await click("save-count");
+  assert.match(at("refused", "count")!.textContent, /cause/);
+  assert.equal(saved, 0);
+});
+
+test("the evidence written for one case never appears under a new one", async () => {
+  const { at, click, type } = setup({
+    recordCount: async () => ({ count: counted("B") }),
+  });
+  await settle();
+  await click("case", "A");
+  await type("request-cause", "Broken");
+  await type("request-evidence", "photo/A");
+  await type("lot-code", "LOT-A");
+  await type("observed", "128");
+  await click("save-count");
+  // The new case is one press away, and has nothing of the last one.
+  assert.ok(at("evidence", "A"));
+  assert.equal(at("field-request-evidence")!.value, "photo/A");
+  await click("open-new-case");
+  assert.ok(at("evidence", "B"));
+  assert.equal(at("field-request-evidence")!.value, "");
+});
+
+test("a request without an answer keeps its own case open", async () => {
+  const { at, click, type } = setup({
+    recordCount: async () => ({ count: counted("B") }),
+    requestAdjustment: () => Promise.reject(new Error("lost")),
+  });
+  await settle();
+  await click("case", "A");
+  await type("request-cause", "Broken");
+  await type("request-evidence", "photo/A");
+  await click("ask", "correction");
+  await type("lot-code", "LOT-A");
+  await type("observed", "128");
+  await click("save-count");
+  assert.ok(at("evidence", "A"));
+  assert.ok(at("retry", "case"));
+  assert.equal(at("open-new-case")!.disabled, true);
+});
+
+const NAMES = {
+  count_id: "count-A",
+  item_code: "DZ",
+  lot_code: "LOT-A",
+  base_unit: "each",
+};
+const NONE = async () => ({ open_cases: 0, cases: [], next_cursor: null });
+
+test("a reversal says which lot it changes and what was counted", async () => {
+  const back = adjustment({ ...NAMES, adjustment_id: "b", reverses_id: "adj" });
+  const read: string[] = [];
+  const { at, click } = setup({
+    readVarianceCases: NONE,
+    listAdjustments: async () => ({ adjustments: [back] }),
+    readCount: async ({ count_id }: { count_id: string }) => {
+      read.push(count_id);
+      return counted("A");
+    },
+  });
+  await settle();
+  assert.match(at("case", "A")!.textContent, /DZ, lot LOT-A.*-12 each/);
+  await click("case", "A");
+  assert.deepEqual(read, ["count-A"]);
+  assert.match(at("evidence")!.textContent, /Records say 140, counted 128/);
+  assert.ok(at("decide", "approve"));
+});
+
+test("a corrected case is still there for whoever comes back later", async () => {
+  const posted = adjustment({ ...NAMES, state: "posted" });
+  const sent: { adjustment_id: string }[] = [];
+  const { at, click, type } = setup({
+    readVarianceCases: NONE,
+    listAdjustments: async ({ case_id }: { case_id: string | null }) => ({
+      adjustments: case_id ? [posted] : [],
+    }),
+    listReversible: async () => ({ adjustments: [posted] }),
+    requestReversal: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  assert.match(at("case", "A")!.textContent, /Corrected.*LOT-A/);
+  await click("case", "A");
+  await type("request-cause", "Wrong lot");
+  await type("request-evidence", "note/2");
+  await click("ask", "reversal");
+  assert.equal(sent[0]!.adjustment_id, "adj");
+});
+
+test("a returned reversal can be asked for again", async () => {
+  const { at, click } = setup({
+    readVarianceCases: NONE,
+    listReversible: async () => ({
+      adjustments: [adjustment({ ...NAMES, state: "posted" })],
+    }),
+    listAdjustments: async ({ case_id }: { case_id: string | null }) => ({
+      adjustments: case_id
+        ? [
+            adjustment({ state: "posted" }),
+            adjustment({
+              adjustment_id: "b",
+              reverses_id: "adj",
+              state: "returned",
+            }),
+          ]
+        : [],
+    }),
+  });
+  await settle();
+  await click("case", "A");
+  assert.ok(at("ask", "reversal"));
+});
+
+test("a case that closes between two pages is not shown as open", async () => {
+  let closed = false;
+  const { at } = setup({
+    readVarianceCases: async ({ cursor }: { cursor: string | null }) => {
+      if (closed && !cursor)
+        return { open_cases: 1, cases: [variance("B")], next_cursor: null };
+      if (!cursor)
+        return { open_cases: 2, cases: [variance("A")], next_cursor: "next" };
+      closed = true;
+      return { open_cases: 1, cases: [variance("B")], next_cursor: null };
+    },
+  });
+  await settle();
+  assert.ok(at("case-count", "1/1"));
+  assert.equal(at("case", "A"), null);
 });

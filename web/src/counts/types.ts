@@ -34,6 +34,8 @@ export type CountsOperations = {
   listAdjustments: (input: {
     case_id: string | null;
   }) => Promise<AdjustmentList>;
+  // Posted corrections that can still be taken back, the newest first.
+  listReversible: () => Promise<AdjustmentList>;
   requestAdjustment: (input: {
     case_id: string;
     key: string;

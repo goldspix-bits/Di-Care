@@ -121,6 +121,17 @@ def test_requests_are_read_live() -> None:
     assert calls == ["read"] * 2
 
 
+def test_corrections_that_can_be_taken_back_have_their_own_list() -> None:
+    calls: list[str] = []
+    found = AdjustmentList(adjustments=(VIEW,))
+    with patch(SERVICE + "read_adjustments", return_value=found) as read:
+        answer = client(calls).get("/api/v1/stock-adjustments/reversible")
+    assert (answer.status_code, len(answer.json()["adjustments"])) == (200, 1)
+    assert answer.headers["cache-control"] == "no-store"
+    assert read.call_args.kwargs == {"reversible": True}
+    assert calls == ["read"] * 2
+
+
 def test_nobody_both_asks_and_decides() -> None:
     roles = FixedRoles()
     ask, decide = "stock.adjustment.request", "stock.adjustment.decide"
