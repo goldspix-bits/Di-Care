@@ -218,6 +218,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 *columns.values(),
             )
         owner_sql(
+            """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
+                   status) VALUES (%s,%s,%s,%s,1,'held')""",
+            OPERATOR, PLACE, X, ids[name],
+        )  # fmt: skip
+        owner_sql(
+            """INSERT INTO centre_station (operator_id,site_id,entity_id,station_id,loop_id)
+                   VALUES (%s,%s,%s,%s,%s)""",
+            OPERATOR, PLACE, X, ids[name], ids[name],
+        )  # fmt: skip
+        owner_sql(
             "UPDATE care_session SET state='completed', version=3, station_id=id, loop_version=1 WHERE id=%s",
             ids[name],
         )
