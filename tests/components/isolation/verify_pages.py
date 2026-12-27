@@ -40,7 +40,10 @@ def _numbers(
 ) -> tuple[set[str], list[str], dict[str, set[str]]]:
     """Numbers that only the first operator has, one of each record, and its codes."""
     with admin.connect() as conn:
-        run = conn.exec_driver_sql
+
+        def run(sql: str, params: tuple[Any, ...] = ()) -> Any:
+            return conn.exec_driver_sql(sql, params)
+
         columns = run("""
             SELECT c.table_name, c.column_name FROM information_schema.columns c
             JOIN information_schema.tables t USING (table_schema, table_name)
@@ -55,7 +58,7 @@ def _numbers(
         some: dict[str, None] = {}
         for table, column in columns:
             sql = f"SELECT DISTINCT {column}::text FROM {table} WHERE operator_id "
-            found = (
+            found: list[str] = (
                 run(sql + "= %s AND " + column + " IS NOT NULL", (A,)).scalars().all()
             )
             others |= set(run(sql + "<> %s", (A,)).scalars()) - {None}
@@ -63,7 +66,7 @@ def _numbers(
             # An address names a record by its own number or by that of its event.
             if column in ("id", "event_id"):
                 some |= dict.fromkeys(found[:1])
-        codes = {
+        codes: dict[str, set[str]] = {
             name: set(run(f"SELECT {column}::text FROM {table} WHERE operator_id = %s LIMIT 5", (A,)).scalars())
             for name, table, column in (
                 ("serial", "serial_unit", "serial"),

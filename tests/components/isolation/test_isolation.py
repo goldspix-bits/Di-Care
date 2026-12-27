@@ -22,7 +22,10 @@ def load(name: str) -> ModuleType:
 
 def test_only_pages_about_the_own_sign_in_are_left_out() -> None:
     settings = Settings(
-        issuer="https://id.example", client_id="demo", origin="https://app.example"
+        issuer="https://id.example",
+        client_id="demo",
+        origin="https://app.example",
+        bindings=(),
     )
     app = create_identity_app(settings, create_engine("sqlite://"))
     own = load("verify_pages").OWN

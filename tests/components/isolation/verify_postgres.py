@@ -78,7 +78,8 @@ def _others(table: Any) -> list[dict[str, UUID | None]]:
 def _copy(
     table: Any, change: dict[str, UUID | None], mark: str
 ) -> tuple[str, list[Any]]:
-    values, params = [], []
+    values: list[str] = []
+    params: list[Any] = []
     for name in table.columns:
         if name in change:
             values.append("%s::uuid")
@@ -222,7 +223,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         first, second = seen(PRIMARY), seen(SECOND)
         with alone.connect() as conn:
             for table in tables:
-                left = conn.exec_driver_sql(
+                left: bool = conn.exec_driver_sql(
                     f"SELECT EXISTS (SELECT FROM public.{table.relname})"
                 ).scalar_one()
                 assert not left, table.relname
