@@ -14,12 +14,14 @@ from app.finance.comparison.service import reviews_at
 from app.followup.service import count_unassigned
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
-from app.network import rules
+from app.network import capacity, rules
+from app.network.capacity import Capacity
 from app.network.contracts import (
     Action,
     ActionKind,
     Amount,
     Centre,
+    Figures,
     Network,
     Period,
     Trend,
@@ -83,27 +85,9 @@ _USED = text("""
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
 """)
-FAULTS = text("""
-    SELECT d::date AS day, sum(extract(epoch FROM
-               least(f.until, timezone(f.zone, (d + interval '1 day')::timestamp))
-               - greatest(f.opened_at, timezone(f.zone, d::timestamp))) / 3600) AS hours
-    FROM (
-        SELECT f.opened_at, coalesce(o.occurred_at, clock_timestamp()) AS until,
-               w.timezone AS zone
-        FROM public.asset_fault f
-        JOIN public.site w ON (w.operator_id, w.id) = (f.operator_id, f.site_id)
-        LEFT JOIN public.observation o
-          ON (o.operator_id, o.event_id) = (f.operator_id, f.return_event_id)
-        WHERE f.station_id IS NOT NULL
-    ) f CROSS JOIN LATERAL generate_series(
-        greatest(timezone(f.zone, f.opened_at)::date, CAST(:first AS date))::timestamp,
-        timezone(f.zone, f.until)::date::timestamp, interval '1 day') d
-    WHERE f.until > f.opened_at GROUP BY 1
-""")
 PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
                      ORDER BY revision DESC LIMIT 1), s.local_key) AS name,
-           (SELECT count(*) FROM public.centre_station) AS stations,
            (SELECT max(created_at) FROM public.session_event
             WHERE kind <> 'drafted') AS last_recorded_at
     FROM public.site s
@@ -143,6 +127,7 @@ class _Found:
     actions: list[Action]
     weeks: list[Tally]
     months: list[Tally]
+    capacity: Capacity
 
 
 def each_centre(
@@ -180,20 +165,34 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
     weeks, months = rules.weeks(clock.today), rules.months(clock.today)
     found = [_centre(conn, other, clock.now, weeks, months) for conn, other in scopes]
     centres = sorted(found, key=lambda one: one.centre.name.casefold())
+    # A station of two entities at one site is one station of the total.
+    twice = {
+        day: Tally(station_days=-one.station_days, fault_hours=-one.fault_hours)
+        for day, one in capacity.counted_twice(
+            (one.capacity for one in found), clock.today, clock.hours
+        ).items()
+    }
+
+    def total(
+        each: list[list[Tally]], periods: tuple[Period, ...]
+    ) -> Iterator[Figures]:
+        for n, less in enumerate(rules.gather(twice, periods)):
+            tallies = [one[n] for one in each]
+            sites = {
+                one.centre.site_id
+                for one, tally in zip(centres, tallies, strict=True)
+                if tally.booked
+            }
+            yield rules.figures([*tallies, less], len(sites))
+
     return Network(
         as_of=clock.now,
         scan_target=rules.SCAN_TARGET,
         weeks=weeks,
         months=months,
         total=Trend(
-            weeks=tuple(
-                rules.figures(one.weeks[n] for one in centres)
-                for n in range(len(weeks))
-            ),
-            months=tuple(
-                rules.figures(one.months[n] for one in centres)
-                for n in range(len(months))
-            ),
+            weeks=tuple(total([one.weeks for one in centres], weeks)),
+            months=tuple(total([one.months for one in centres], months)),
         ),
         centres=tuple(one.centre for one in centres),
         actions=rules.in_order(a for one in centres for a in one.actions),
@@ -210,7 +209,9 @@ def _centre(
     first, last = min(weeks[0].start, months[0].start), months[-1].end
     place = conn.execute(PLACE).one()
     reviews = reviews_at(conn, now)
-    days = _days(conn, first, last, place.stations, reviews)
+    has = capacity.stations(conn)
+    faults = capacity.faults(conn, first)
+    days = _days(conn, first, last, len(has), faults, reviews)
     by_week, by_month = rules.gather(days, weeks), rules.gather(days, months)
     centre = Centre(
         site_id=binding.scope.site_id,
@@ -223,11 +224,18 @@ def _centre(
         last_recorded_at=place.last_recorded_at,
     )
     actions = _actions(conn, binding, now, reviews, by_week)
-    return _Found(centre, actions, by_week, by_month)
+    care = frozenset(day for day, one in days.items() if one.delivered)
+    shared = Capacity(binding.scope.site_id, has, care, faults)
+    return _Found(centre, actions, by_week, by_month, shared)
 
 
 def _days(
-    conn: Connection, first: date, last: date, stations: int, reviews: list[Any]
+    conn: Connection,
+    first: date,
+    last: date,
+    stations: int,
+    faults: dict[date, capacity.Spans],
+    reviews: list[Any],
 ) -> dict[date, Tally]:
     days: defaultdict[date, Tally] = defaultdict(Tally)
     for facts in conn.execute(_SESSIONS, {"first": first, "last": last}).mappings():
@@ -243,8 +251,8 @@ def _days(
         days[row.day].money[row.currency, "expenses_minor"] += row.amount
     for row in conn.execute(_USED, {"first": first}):
         days[row.day].used[row.kind, row.unit] += row.amount
-    for row in conn.execute(FAULTS, {"first": first}):
-        days[row.day].fault_hours += row.hours
+    for day, spans in faults.items():
+        days[day].fault_hours = capacity.hours(spans)
     return days
 
 

@@ -1,7 +1,7 @@
 """Read care, people and safety at every centre. It counts, and names nobody."""
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import date, timedelta
 from decimal import Decimal
@@ -12,7 +12,8 @@ from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
 from app.monthly.service import DEFINITIONS, records_at
-from app.network import rules
+from app.network import capacity, rules
+from app.network.capacity import Capacity
 from app.network.causes import cause
 from app.network.contracts import (
     CareCentre,
@@ -22,7 +23,7 @@ from app.network.contracts import (
     NetworkCare,
     Period,
 )
-from app.network.service import FAULTS, PLACE, each_centre
+from app.network.service import PLACE, each_centre
 
 FULL_MINUTES = 240
 # The guideline of the national programme allows five uses.
@@ -182,12 +183,13 @@ class Tally:
                 setattr(self, one.name, mine + more)
 
 
-def figures(tallies: Iterable[Tally]) -> CareFigures:
-    """Each tally is one centre."""
+def figures(tallies: Iterable[Tally], sites: int | None = None) -> CareFigures:
+    """Each tally is one centre. A total says how many `sites` have a booking."""
     total, centres = Tally(), 0
     for tally in tallies:
         total.add(tally)
         centres += tally.booked > 0
+    centres = centres if sites is None else sites
     plain: dict[str, Any] = {}
     for one in fields(total):
         value = getattr(total, one.name)
@@ -225,18 +227,23 @@ def gather(days: dict[date, Tally], periods: Sequence[Period]) -> list[Tally]:
 def read_care(access: Access, subject: str, binding: Binding) -> NetworkCare:
     """The same centres as in the other view, each under its own assignment."""
     found: list[tuple[CareCentre, list[Tally], list[Tally]]] = []
+    places: list[Capacity] = []
     clock, scopes = each_centre(access, subject, binding)
     weeks, months = rules.weeks(clock.today), rules.months(clock.today)
     for conn, other in scopes:
         place = conn.execute(PLACE).one()
-        days = _days(conn, other.scope.site_id, weeks, months, clock, place.stations)
+        has = capacity.stations(conn)
+        faults = capacity.faults(conn, min(weeks[0].start, months[0].start))
+        days = _days(conn, other.scope.site_id, weeks, months, clock, len(has), faults)
+        care = frozenset(day for day, one in days.items() if one.delivered)
+        places.append(Capacity(other.scope.site_id, has, care, faults))
         typed = records_at(conn, [one.start for one in months])
         by_week, by_month = gather(days, weeks), gather(days, months)
         centre = CareCentre(
             site_id=other.scope.site_id,
             entity_id=other.scope.entity_id,
             name=place.name,
-            stations=place.stations,
+            stations=len(has),
             trend=CareTrend(
                 weeks=tuple(figures([one]) for one in by_week),
                 months=tuple(figures([one]) for one in by_month),
@@ -245,16 +252,32 @@ def read_care(access: Access, subject: str, binding: Binding) -> NetworkCare:
         )
         found.append((centre, by_week, by_month))
     found.sort(key=lambda one: one[0].name.casefold())
+    # A station of two entities at one site is one station of the total.
+    twice = {
+        day: Tally(station_hours=-one.station_hours, fault_hours=-one.fault_hours)
+        for day, one in capacity.counted_twice(places, clock.today, clock.hours).items()
+    }
+
+    def total(
+        each: list[list[Tally]], periods: tuple[Period, ...]
+    ) -> Iterator[CareFigures]:
+        for n, less in enumerate(gather(twice, periods)):
+            tallies = [one[n] for one in each]
+            sites = {
+                one[0].site_id
+                for one, tally in zip(found, tallies, strict=True)
+                if tally.booked
+            }
+            yield figures([*tallies, less], len(sites))
+
     return NetworkCare(
         as_of=clock.now,
         definitions=DEFINITIONS,
         weeks=weeks,
         months=months,
         total=CareTrend(
-            weeks=tuple(figures(one[1][n] for one in found) for n in range(len(weeks))),
-            months=tuple(
-                figures(one[2][n] for one in found) for n in range(len(months))
-            ),
+            weeks=tuple(total([one[1] for one in found], weeks)),
+            months=tuple(total([one[2] for one in found], months)),
         ),
         centres=tuple(one[0] for one in found),
     )
@@ -267,6 +290,7 @@ def _days(
     months: tuple[Period, ...],
     clock: Any,
     stations: int,
+    faults: dict[date, capacity.Spans],
 ) -> dict[date, Tally]:
     first, last = min(weeks[0].start, months[0].start), months[-1].end
     days: defaultdict[date, Tally] = defaultdict(Tally)
@@ -290,8 +314,8 @@ def _days(
         if row.hours is not None:
             day.holds_released += 1
             day.hold_hours += max(row.hours, Decimal(0))
-    for row in conn.execute(FAULTS, since):
-        days[row.day].fault_hours += row.hours
+    for one, spans in faults.items():
+        days[one].fault_hours = capacity.hours(spans)
     for row in conn.execute(_REPAIRS, since):
         days[row.day].repairs, days[row.day].repair_hours = row.n, row.hours
     for row in conn.execute(_USES, {**since, "most": MOST_USES}):
