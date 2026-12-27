@@ -35,6 +35,12 @@ def exercise(
         assert answer.status_code == 200, answer.text
         return int(answer.json()["open_cases"])
 
+    def of_lot(lot_id: str) -> set[str]:
+        """The open cases of one lot. The list is complete on its first page here."""
+        answer = client.get("/api/v1/variance-cases", params={"limit": 200}).json()
+        assert answer["next_cursor"] is None
+        return {c["case_id"] for c in answer["cases"] if c["lot_id"] == lot_id}
+
     assert client.get("/api/v1/variance-cases").status_code == 401
     choose("avery", FIRST)
     (lot,) = client.get("/api/v1/lots", params={"code": "COUNT-big"}).json()["lots"]
@@ -43,7 +49,8 @@ def exercise(
             "SELECT sum(qty_signed)::int FROM stock_movement WHERE lot_id=%s",
             (lot["lot_id"],),
         ).scalar_one()
-    before = open_cases()
+    before, older = open_cases(), of_lot(lot["lot_id"])
+    assert len(older) == 1
     key = str(uuid4())
     body = {
         "counted_at": datetime.now(UTC).isoformat(),
@@ -63,7 +70,9 @@ def exercise(
     assert (line["delta"], line["exposure_minor"]) == ("-4", "240000")
     repeated = send(body, key)
     assert repeated.status_code == 200 and repeated.json() == saved.json()
-    assert open_cases() == before + 1
+    # The newer count of the lot takes the place of the case of the older one.
+    assert of_lot(lot["lot_id"]) == {line["case_id"]} != older
+    assert open_cases() == before
     count = saved.json()["count"]
     assert client.get(f"/api/v1/counts/{key}").json() == count
     found: list[dict[str, Any]] = client.get(

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from time import monotonic, sleep
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
@@ -133,7 +134,7 @@ def large(admin: Engine) -> None:
     """
 
     def many(table: str, times: int, source: str, **changes: str) -> str:
-        columns = conn.execute(
+        columns: Any = conn.execute(
             text("""SELECT column_name FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = :table
                   AND is_generated = 'NEVER' AND is_identity = 'NO'"""),
