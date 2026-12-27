@@ -293,7 +293,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
         assert cases(binding) == {}
     grew(before)
 
-    # Pages cover every open case once, the earliest due first.
+    # Pages cover every open case once, the earliest due first. Three lots were counted
+    # again, so their older cases are history: still on record, and no open work.
+    with admin.connect() as conn:
+        assert (
+            conn.scalar(text("SELECT count(*) FROM variance_case WHERE state='open'"))
+            == 9
+        )
     walked: list[UUID] = []
     due: list[datetime] = []
     cursor = None
@@ -301,11 +307,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
         page = read_cases(access, primary.subject, primary, cursor=cursor, limit=2)
         walked += [c.case_id for c in page.cases]
         due += [c.due_at for c in page.cases]
-        assert page.open_cases == 9
+        assert page.open_cases == 6
         cursor = page.next_cursor
         if cursor is None:
             break
-    assert len(walked) == len(set(walked)) == 9 and due == sorted(due)
+    assert len(walked) == len(set(walked)) == 6 and due == sorted(due)
 
     # Two counts at once take turns, so exactly one sees the other as history.
     with ThreadPoolExecutor(2) as pool:
