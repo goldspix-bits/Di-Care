@@ -79,7 +79,7 @@ def folder(path: Path, content: str) -> Path:
     """A small history of its own for each content."""
     path.mkdir()
     care = dict(site=content, date="2026-01-05", payer="P", ownership="operator")
-    bookings = [
+    bookings: list[dict[str, Any]] = [
         dict(care, booking_id="B1", outcome="completed", use_number=1, kit_units=1,
              capture="barcode", invoiced_service="FIRST", invoice_due=False),
         dict(care, booking_id="B2", outcome="shortened", use_number=2, kit_units=1,
@@ -87,12 +87,12 @@ def folder(path: Path, content: str) -> Path:
         dict(care, booking_id="B3", outcome="missed", use_number=None, kit_units=0,
              capture=None, invoiced_service=None, invoice_due=False),
     ]  # fmt: skip
-    rates = [
+    rates: list[dict[str, Any]] = [
         dict(site=content, payer="P", service=service, valid_from="2026-01-01",
              amount_inr=amount)
         for service, amount in (("FIRST", 1500), ("REPEAT", 1200))
     ]  # fmt: skip
-    stock = [
+    stock: list[dict[str, Any]] = [
         dict(count_id="C1", site=content, item="KIT", date="2026-01-05", opening=20,
              receipts=0, issued=2, counted=11, unit_cost_inr=450, cause="waste")
     ]  # fmt: skip

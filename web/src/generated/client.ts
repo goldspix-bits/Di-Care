@@ -376,6 +376,7 @@ export type CentreWeek = {
   definition_version: number | null;
   values: Array<MetricValue>;
   queue: Queue | null;
+  superseded?: boolean;
 };
 export type Check = {
   kind: string;
