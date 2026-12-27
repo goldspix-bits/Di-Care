@@ -61,12 +61,17 @@ class Desk:
         return self.client.post("/api/v1/" + path, json=body, headers=headers)
 
     def save(self, path: str, body: dict[str, Any], version: int | None = None) -> Any:
-        """Send, lose the reply and send again. Both must give the same result."""
+        """Send, lose the reply and send again. Both must give the same result.
+
+        Something else under the same key is refused, and changes nothing.
+        """
         key = str(uuid4())
         first = self.send(path, body, version, key)
         assert first.status_code == 201, (path, first.text)
         again = self.send(path, body, version, key)
         assert again.status_code == 200 and again.json() == first.json(), path
+        other = self.send(path, {**body, "occurred_at": now()}, version, key)
+        refused(other, 409, "command_conflict")
         return first.json()
 
 
@@ -180,8 +185,24 @@ def nurse(
 
     ends = {n: {"outcome": "completed"} for n in (1, 3, 6)}
     ends[2] = {"outcome": "shortened", "reason": "power_failure"}
+    # Billing is down, so the service reaches none of its tables. Care ends anyway.
+    # Meanwhile somebody turns the pages of the roster, two sessions at a time.
+    down = "ON invoice_fact, comparison_case, metric_run"
+    with admin.begin() as conn:
+        conn.exec_driver_sql(f"REVOKE ALL {down} FROM journey_app")
+    turned: list[str] = []
+    page: dict[str, str] = {}
     for n, outcome in ends.items():
+        if len(turned) < 6:
+            part = desk.get("rosters", service_date=str(day), limit="2", **page)
+            assert sum(part["counts"].values()) == 6
+            turned += [s["session_id"] for s in part["sessions"]]
+            page = {"cursor": part["next_cursor"]}
         desk.save(session(n) + "/finish", {"occurred_at": now(), **outcome}, 2)
+    assert sorted(turned) == sorted(s["session_id"] for s in roster["sessions"])
+    assert page == {"cursor": None}
+    with admin.begin() as conn:
+        conn.exec_driver_sql(f"GRANT SELECT, INSERT {down} TO journey_app")
 
     def undelivered(n: int, **body: Any) -> tuple[str, dict[str, Any]]:
         booking = drafts[f"SHIFT-{n}"]["booking_id"]
