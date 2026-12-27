@@ -27,7 +27,7 @@ from app.followup.contracts import (
 )
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
-from app.sessions.lifecycle import Refused
+from app.sessions.lifecycle import Refused, State
 from app.sessions.service import run_command, to_receipt
 
 LIMIT = 200
@@ -193,11 +193,14 @@ def _incident(conn: Connection, incident_id: UUID) -> Incident:
         {"id": incident_id},
     ).all()
     steps: dict[UUID, list[Step]] = {row.link_id: [] for row in rows}
-    for step in conn.execute(
+    past = conn.execute(
         text("""SELECT * FROM public.follow_up WHERE link_id = ANY(:links)
                 ORDER BY revision"""),
         {"links": list(steps)},
-    ):
+    ).all()
+    named = list({step.replacement_id for step in past if step.replacement_id})
+    sessions = _sessions(conn, " WHERE s.booking_id = ANY(:ids)", ids=named)
+    for step in past:
         steps[step.link_id].append(
             Step(
                 revision=step.revision,
@@ -207,6 +210,7 @@ def _incident(conn: Connection, incident_id: UUID) -> Incident:
                 action=step.action,
                 reason=step.reason,
                 proposed_on=step.proposed_on,
+                replacement=sessions.get(step.replacement_id),
                 decided_by=step.actor_id,
                 decided_at=step.created_at,
             )
@@ -276,7 +280,7 @@ def open_incident(
         request.model_dump(mode="json"),
         write,
     )
-    with scoped_transaction(access.engine, binding.scope) as conn:
+    with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
         incident = _incident(conn, receipt.event_id)
     return Opened(
         IncidentResult(receipt=to_receipt(receipt), incident=incident), created
@@ -370,6 +374,29 @@ def plan_follow_up(
     )
 
 
+def _require_seen(conn: Connection, last: Any, seen: State | None) -> None:
+    """Nobody settles a loss that they could not know about.
+
+    The lock waits for whoever changes the session now, and stops the next one.
+    """
+    session = conn.execute(
+        text("""SELECT id, state FROM public.care_session
+                WHERE booking_id = :booking FOR UPDATE"""),
+        {"booking": last.booking_id},
+    ).one()
+    if seen is not None:
+        changed = session.state != seen
+    else:
+        changed = conn.scalar(
+            text("""SELECT EXISTS (SELECT FROM public.session_event
+                    WHERE session_id = :session AND created_at > :step
+                      AND kind IN ('missed', 'shortened', 'cancelled'))"""),
+            {"session": session.id, "step": last.created_at},
+        )
+    if changed:
+        raise Refused(409, "stale_revision", ("session_state",), "after_refresh")
+
+
 def resolve_follow_up(
     access: Access,
     subject: str,
@@ -382,6 +409,7 @@ def resolve_follow_up(
     access.read(subject, binding, "followup.resolve")
 
     def write(conn: Connection, last: Any) -> dict[str, Any]:
+        _require_seen(conn, last, request.session_state)
         rebooked = request.resolution == "rebooked"
         if rebooked != (request.replacement_session_id is not None):
             raise Refused(409, "wrong_replacement")
@@ -414,10 +442,13 @@ def resolve_follow_up(
     )
 
 
+# For a report that counts several things in one statement.
+COUNT_UNASSIGNED = f"SELECT count(*) FROM ({_SESSION}{_UNASSIGNED}) lost"
+
+
 def count_unassigned(conn: Connection) -> int:
     """On the caller's scoped transaction. The caller authorizes."""
-    query = f"SELECT count(*) FROM ({_SESSION}{_UNASSIGNED}) lost"
-    return conn.execute(text(query)).scalar_one()
+    return conn.execute(text(COUNT_UNASSIGNED)).scalar_one()
 
 
 def read_follow_ups(access: Access, subject: str, binding: Binding) -> FollowUpList:
@@ -510,5 +541,5 @@ def read_incident(
     access: Access, subject: str, binding: Binding, incident_id: UUID
 ) -> Incident:
     access.read(subject, binding, "followup.read")
-    with scoped_transaction(access.engine, binding.scope) as conn:
+    with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
         return _incident(conn, incident_id)

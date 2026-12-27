@@ -67,6 +67,14 @@ def test_unclear_input_is_refused(lines: list[str]) -> None:
         list(replay(lines))
 
 
+def test_two_centres_can_use_the_same_booking_number() -> None:
+    lines = [row("1"), row("1", site="SITE-2", capture="manual")]
+    assert [(w["site"], w["eligible"], w["verified"]) for w in replay(lines)] == [
+        ("SITE-1", 1, 1),
+        ("SITE-2", 1, 0),
+    ]
+
+
 def test_the_command_writes_nothing_when_a_row_is_wrong() -> None:
     def run(text: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(

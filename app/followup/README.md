@@ -39,8 +39,8 @@ Every POST needs an `Idempotency-Key`. Plan and resolve also need the `previous_
 | `already_followed` | This session has an unresolved follow-up |
 | `nothing_to_follow` | The session was completed |
 | `already_resolved` | The care team ended it |
-| `stale_revision` | Somebody changed it. Read it again |
-| `wrong_replacement` | This session cannot replace the original, or `rebooked` names none |
+| `stale_revision` | Somebody changed it, or the session was lost since the person looked. Read it again. Send the state that was shown as `session_state` |
+| `wrong_replacement` | This session cannot replace the original, was itself moved to another one, or `rebooked` names none |
 | `unknown_owner`, `due_in_past` | The owner does not work here, or the time has passed |
 
 ## Setup

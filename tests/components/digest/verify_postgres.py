@@ -74,6 +74,7 @@ def seed(admin: Engine) -> None:
             GRANT SELECT, INSERT ON public.digest_revision, public.digest_source,
                 public.digest_delivery TO scope_reader;
             GRANT EXECUTE ON FUNCTION public.digest_recipients(),
+                public.digest_superseded(date, integer),
                 public.holds_relation(text), public.works_here(uuid) TO scope_reader;
             GRANT SELECT, INSERT ON public.incident, public.incident_booking,
                 public.follow_up TO scope_reader;

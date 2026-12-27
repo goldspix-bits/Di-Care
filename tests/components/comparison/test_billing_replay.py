@@ -105,12 +105,21 @@ def test_only_deliveries_are_decided_and_repeats_are_counted_once() -> None:
         ([booking(invoice_due=None)], RATES),
         ([booking()], [rate(amount=2800.5)]),
         ([booking()], ["{}"]),
+        ([booking()], [rate(site=None)]),
+        ([booking()], [rate(payer=" ")]),
         (["[]"], RATES),
     ],
 )
 def test_unclear_history_is_refused(lines: list[str], rates: list[str]) -> None:
     with pytest.raises(ValueError):
         list(replay(lines, rates))
+
+
+@pytest.mark.parametrize("name", ["site", "payer"])
+def test_an_unknown_place_or_payer_has_no_price(name: str) -> None:
+    missing: dict[str, Any] = {name: None}
+    found = only(booking(**missing))
+    assert (found["decision"], found["illustrative_rate_inr"]) == ("review", None)
 
 
 def test_the_command_writes_nothing_when_a_row_is_wrong(tmp_path: Path) -> None:

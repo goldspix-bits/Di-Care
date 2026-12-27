@@ -24,7 +24,7 @@ def _captures(value: object) -> tuple[str, ...]:
 
 
 def replay(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
-    seen: dict[str, object] = {}
+    seen: dict[tuple[str, str], object] = {}
     weeks: dict[tuple[str, date], list[Session]] = {}
     for line in lines:
         if not line.strip():
@@ -39,7 +39,7 @@ def replay(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
         if outcome not in OUTCOMES or not booking or not site:
             raise ValueError("Incomplete booking")
         facts = (site, row["date"], outcome, captures)
-        if seen.setdefault(booking, facts) != facts:
+        if seen.setdefault((site, booking), facts) != facts:
             raise ValueError("Two versions of one booking conflict")
         sessions = weeks.setdefault((site, week), [])
         if outcome in DELIVERED:

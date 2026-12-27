@@ -18,7 +18,7 @@ All routes need the `manager` role. The POST needs an `Idempotency-Key` and the 
 - What waited when it was made, from any week: missing readings, machine loops on hold, handover tasks, follow-ups, lost sessions that nobody follows, and stock and expense decisions.
 - When each source last recorded something. A source is stale if it recorded nothing in the 48 hours before the digest was made, or never. A digest with a stale source is labelled as stale, on the page and in the document.
 
-The content is stored as text with its SHA-256, so a later fact changes neither the digest nor its document. A correction is a new revision with a reason. The old one stays, marked `superseded`.
+The content is stored as text with its SHA-256, so a later fact changes neither the digest nor its document. A correction is a new revision with a reason. The old one stays, marked `superseded`. The database shows a digest only to a manager who got it or made it.
 
 ## The Monday job
 
@@ -55,7 +55,7 @@ The rollup adds the latest digests that the caller got, from every centre of the
 Apply migration 0024, then give the runtime login:
 
 - SELECT and INSERT on `digest_revision`, `digest_source` and `digest_delivery`
-- EXECUTE on `digest_recipients()`
+- EXECUTE on `digest_recipients()` and, since migration 0051, `digest_superseded(date, integer)`
 
 It also reads what the summary, handover, follow-up, stock decision and expense modules store. The downgrade is refused once a digest exists.
 

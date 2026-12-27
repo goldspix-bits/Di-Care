@@ -273,6 +273,7 @@ export function mountFollowUps(
       previous_revision: follow.revision,
       resolution: end.resolution as ResolveRequest["resolution"],
       reason,
+      session_state: follow.session.state,
       replacement_session_id:
         end.resolution === "rebooked" ? replacement : null,
     };

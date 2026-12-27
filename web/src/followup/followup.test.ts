@@ -276,6 +276,7 @@ test("rebooked needs the booking that replaces the original", async () => {
     previous_revision: 2,
     resolution: "rebooked",
     reason: "family_agreed",
+    session_state: "missed",
     replacement_session_id: "s-NEW",
   });
   // Nothing more can be done with it, but it stays readable.

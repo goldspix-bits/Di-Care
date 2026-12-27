@@ -1735,6 +1735,7 @@ export type ResolveRequest = {
   resolution: "rebooked" | "done" | "not_needed";
   reason: string;
   replacement_session_id?: string | null;
+  session_state?: State | null;
 };
 export type Resource = {
   status: "ready" | "short" | "unknown";
@@ -2145,6 +2146,7 @@ export type Step = {
   action: string;
   reason: string | null;
   proposed_on: string | null;
+  replacement?: BookedSession | null;
   decided_by: string;
   decided_at: string;
 };

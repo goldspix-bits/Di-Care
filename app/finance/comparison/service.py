@@ -15,6 +15,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from app.events.moment import before_adding
 from app.finance.comparison.contracts import (
     CompareRequest,
     CompareResult,
@@ -68,6 +69,7 @@ def _require_entity(scope: Scope) -> None:
 
 def _lock(conn: Connection, scope: Scope) -> None:
     """Billing writes in one entity take turns, before any session lock."""
+    before_adding(conn, scope)
     conn.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"billing:{scope.operator_id}:{scope.site_id}:{scope.entity_id}"},
@@ -374,7 +376,8 @@ def _compare_one(
         reasons=list(outcome.reasons),
         notes=list(outcome.notes),
     )
-    if price is not None and row.disposed_rate is None:
+    # The session shows the rate that its comparison used, also after a correction.
+    if price is not None and row.disposed_rate != price.rate_revision:
         add_disposition(
             conn,
             scope,
@@ -396,7 +399,7 @@ def _compare_one(
     )
 
 
-def _review_sql(moment: str, kept: str = "") -> str:
+def _review_sql(moment: str, kept: str = "", zone: str = "w.timezone") -> str:
     """The latest comparison of each session, with overdue worked out for a moment."""
     return f"""
     SELECT DISTINCT ON (c.session_id) c.*,
@@ -405,7 +408,7 @@ def _review_sql(moment: str, kept: str = "") -> str:
            r.payload->>'payer_code' AS payer_code,
            (r.payload->>'service_date')::date AS booked_date,
            CASE WHEN c.state = 'pending'
-                     AND timezone(w.timezone, {moment})::date > c.due_on
+                     AND timezone({zone}, {moment})::date > c.due_on
                 THEN 'overdue' ELSE c.state END AS shown,
            p.amount_minor AS expected_amount_minor, p.currency AS expected_currency,
            to_jsonb(f) AS invoice
@@ -426,18 +429,23 @@ def _review_sql(moment: str, kept: str = "") -> str:
 
 _REVIEW = _review_sql("statement_timestamp()")
 _REVIEW_THEN = _review_sql(
-    "CAST(:cutoff AS timestamptz)", "WHERE c.created_at <= :cutoff"
+    "CAST(:cutoff AS timestamptz)",
+    "WHERE c.created_at <= :cutoff",
+    "coalesce(CAST(:zone AS text), w.timezone)",
 )
 
 
-def reviews_at(conn: Connection, cutoff: datetime) -> list[Review]:
+def reviews_at(
+    conn: Connection, cutoff: datetime, zone: str | None = None
+) -> list[Review]:
     """Every review as it stood then, on the caller's scoped transaction.
 
+    `zone` is the time zone that the site had then. Without it, the one of now counts.
     The caller authorizes. This gives no access to the billing routes.
     """
     rows = conn.execute(
         text(f"SELECT * FROM ({_REVIEW_THEN}) c ORDER BY c.booked_date, c.session_id"),
-        {"cutoff": cutoff},
+        {"cutoff": cutoff, "zone": zone},
     )
     return [_review(row) for row in rows]
 

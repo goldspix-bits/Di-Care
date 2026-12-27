@@ -46,7 +46,7 @@ The role `approver`, with a fresh second factor for `finance.expense.decide` on 
 
 Apply migration 0022, then give the runtime login:
 
-- SELECT and INSERT on `expense` and `export_ack`
+- SELECT and INSERT on `expense` and `export_ack`. Since migration 0051, only the billing role can add an answer, and only while the line is being sent
 - SELECT on `expense_decision` and `export_line`
 - EXECUTE on `decide_expense(uuid, uuid, text, uuid, text)`
 

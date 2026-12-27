@@ -48,4 +48,6 @@ One statement reads all facts at `cutoff`. Later facts never change a run. Run t
 
 ## Database
 
+A run keeps the time zone of the site with its sources. A later correction of the time zone changes no earlier run.
+
 Apply migration 0013. In addition to the grants for sessions and serial use, give the runtime login SELECT and INSERT on `metric_run`, `metric_member` and `metric_value`. The downgrade refuses to run once a run exists. Repair forward, or restore a snapshot.

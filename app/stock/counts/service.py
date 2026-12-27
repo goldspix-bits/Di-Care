@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from app.events.moment import before_adding
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused, require_time
@@ -128,6 +129,7 @@ def _write_count(
     request: CountRequest,
     policy: VariancePolicy | None,
 ) -> None:
+    before_adding(conn, scope)
     # Counts in one scope take turns, so each sees the cases of those before it.
     conn.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),

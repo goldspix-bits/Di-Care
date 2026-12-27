@@ -111,8 +111,10 @@ def compare(
     if invoice.currency is None:
         missing.append("missing_currency")
     if expected is not None and expected.amount_minor is not None:
-        if invoice.currency not in (None, expected.currency):
-            # Amounts in two currencies say nothing about each other.
+        # Amounts say nothing about each other, unless the currency is the same.
+        if invoice.currency is None:
+            pass
+        elif invoice.currency != expected.currency:
             different.append("invoice_currency")
         elif invoice.amount_minor not in (None, expected.amount_minor):
             different.append("invoice_amount")

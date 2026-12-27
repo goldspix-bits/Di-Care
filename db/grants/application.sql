@@ -52,7 +52,8 @@ GRANT SELECT, INSERT, UPDATE (seen_at) ON device_contact TO {role};
 GRANT EXECUTE ON FUNCTION change_hardware(uuid, text, uuid, jsonb), list_hardware(),
     list_hardware_cases() TO {role};
 GRANT SELECT, INSERT ON digest_revision, digest_source, digest_delivery TO {role};
-GRANT EXECUTE ON FUNCTION public.digest_recipients() TO {role};
+GRANT EXECUTE ON FUNCTION public.digest_recipients(),
+    public.digest_superseded(date, integer) TO {role};
 
 -- Receiving, labels, the first count, transfers and returns.
 GRANT SELECT, INSERT ON stock_item, unit_conversion, goods_receipt, receipt_line,

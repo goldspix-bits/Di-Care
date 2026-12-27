@@ -189,6 +189,9 @@ def main() -> None:
         truth_checks = (ROOT / "tests/components/counts/verify_truth.py").read_text(
             encoding="utf-8"
         )
+        finance_checks = (
+            ROOT / "tests/components/comparison/verify_truth.py"
+        ).read_text(encoding="utf-8")
         safety_checks = (ROOT / "tests/components/hold/verify_safety.py").read_text(
             encoding="utf-8"
         )
@@ -381,6 +384,8 @@ audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
 truth = {{"__name__": "truth_check"}}
 exec(compile({truth_checks!r}, "truth_postgres.py", "exec"), truth)
+finance = {{"__name__": "finance_check"}}
+exec(compile({finance_checks!r}, "finance_postgres.py", "exec"), finance)
 safety = {{"__name__": "safety_check"}}
 exec(compile({safety_checks!r}, "safety_postgres.py", "exec"), safety)
 people = {{"__name__": "people_check"}}
@@ -775,6 +780,11 @@ command.downgrade(cfg, "0023")
 command.upgrade(cfg, "0025")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application asks this since 0051.
+with admin.begin() as conn:
+    later = open("db/migrations/comparison/0051.sql", encoding="utf-8").read()
+    start = later.index("CREATE FUNCTION public.digest_superseded")
+    conn.exec_driver_sql(later[start:later.index("$$;", start) + 3])
 digests["verify"](admin, runtime)
 reconcile["verify"](admin, runtime)
 recompute["verify"](admin, runtime)
@@ -1071,6 +1081,18 @@ command.upgrade(cfg, "0050")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 truth["verify"](admin, runtime)
+runtime.dispose()
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.digest_superseded(date, integer)")
+moved = ledger()
+command.upgrade(cfg, "0051")
+command.downgrade(cfg, "0050")
+command.upgrade(cfg, "0051")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+with admin.begin() as conn:
+    conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.digest_superseded(date, integer) TO scope_reader")
+finance["verify"](admin, runtime)
 runtime.dispose()
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")

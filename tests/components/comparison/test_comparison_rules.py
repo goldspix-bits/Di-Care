@@ -71,6 +71,11 @@ def test_a_missing_invoice_fact_is_unknown_and_not_agreement(
     assert (found.state, found.reasons) == ("unavailable", (reason,))
 
 
+def test_an_amount_without_its_currency_differs_from_nothing() -> None:
+    found = outcome(SESSION, TERMS, replace(BILL, amount_minor=3_000, currency=None))
+    assert (found.state, found.reasons) == ("unavailable", ("missing_currency",))
+
+
 def test_a_known_difference_outranks_a_missing_fact_and_keeps_both() -> None:
     bill = replace(BILL, amount_minor=None, code="OTHER")
     found = outcome(SESSION, TERMS, bill)

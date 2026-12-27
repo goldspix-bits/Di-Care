@@ -12049,6 +12049,17 @@
             "format": "date-time",
             "title": "Resolved At",
             "type": "string"
+          },
+          "session_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/State"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The state of the original session that the person saw. If it is another one by now, nothing is saved. Without it, a follow-up ends only if the session was not lost after its last step."
           }
         },
         "required": [
@@ -14880,6 +14891,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "replacement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookedSession"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The booking that this step named."
           },
           "revision": {
             "title": "Revision",

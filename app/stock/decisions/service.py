@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 
+from app.events.moment import before_adding
 from app.identity.access import Access, Binding
 from app.identity.proof import use_proof
 from app.identity.scope import scoped_transaction
@@ -213,6 +214,7 @@ def decide_adjustment(
     access.read(subject, binding, DECIDE)
 
     def write(conn: Connection) -> None:
+        before_adding(conn, binding.scope)
         use_proof(conn, request.proof_id, DECIDE, f"adjustment/{adjustment_id}", key)
         conn.execute(
             _DECIDE,

@@ -38,13 +38,20 @@ def _rows(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
             yield row
 
 
+def _name(value: object) -> str:
+    """Two unknown places or payers are not the same one."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Missing name")
+    return value
+
+
 def _rates(lines: Iterable[str]) -> Rates:
     found: Rates = {}
     for row in _rows(lines):
         amount = row["amount_inr"]
         if type(amount) is not int or amount < 0 or row["service"] not in SERVICES:
             raise ValueError("Unclear rate")
-        key = (row["site"], row["payer"], row["service"])
+        key = (_name(row["site"]), _name(row["payer"]), row["service"])
         found.setdefault(key, []).append(
             (date.fromisoformat(row["valid_from"]), amount)
         )
@@ -74,7 +81,8 @@ def _decide(row: dict[str, Any], rates: Rates) -> dict[str, Any]:
     billed, due = row["invoiced_service"], row["invoice_due"]
     if billed not in SERVICES | {None} or type(due) is not bool:
         raise ValueError("Unclear invoice")
-    price = _price(rates, (row["site"], row["payer"], service), day)
+    known = isinstance(row["site"], str) and isinstance(row["payer"], str)
+    price = _price(rates, (row["site"], row["payer"], service), day) if known else None
     outcome = compare(
         Delivered("delivered", day, service),
         day,

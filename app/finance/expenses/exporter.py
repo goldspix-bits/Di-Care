@@ -49,7 +49,8 @@ _OPEN = text("""
         WHERE (k.operator_id, k.site_id, k.entity_key, k.line_id)
               = (l.operator_id, l.site_id, l.entity_key, l.id)
           AND k.status <> 'delayed')
-    ORDER BY coalesce(j.attempt, 0), l.created_at, l.id LIMIT :most
+    -- Whoever waits longest since the last try. New lines cannot keep it back.
+    ORDER BY coalesce(j.lease_until, l.created_at), l.id LIMIT :most
 """)
 _ACK = text("""
     INSERT INTO public.export_ack
