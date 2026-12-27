@@ -1,4 +1,5 @@
 import type { ApiError, Review } from "../generated/client.ts";
+import { amountText } from "../shell/amount.js";
 
 export const STATES: Record<Review["state"], string> = {
   mismatch: "Differs",
@@ -40,19 +41,13 @@ function isApiFailureLike(
   );
 }
 
-/**
- * Formats integer minor-unit amounts without floating-point arithmetic.
- * Null amounts are always rendered as "Unknown", never as zero.
- */
+/** An unknown amount is never shown as zero. */
 export function formatAmountOrUnknown(
   minor: number | null,
   currency: string | null,
 ): string {
   if (minor === null || !currency) return "Unknown";
-  if (!Number.isSafeInteger(minor)) return `${String(minor)} ${currency}`;
-  const negative = minor < 0;
-  const digits = String(Math.abs(minor)).padStart(3, "0");
-  return `${negative ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)} ${currency}`;
+  return amountText(minor, currency);
 }
 
 export function formatBillingError(err: unknown): {

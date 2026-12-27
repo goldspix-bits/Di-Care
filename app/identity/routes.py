@@ -288,6 +288,18 @@ def create_identity_app(
             raise PermissionError
         return session
 
+    def shown(request: Request) -> Session:
+        """The session, unless the page that asks shows an earlier one.
+
+        All tabs of a browser share one session. A tab that names what it shows never
+        gets the data of another person or place under its old heading.
+        """
+        session = sessions.current(token(request))
+        view = request.headers.get("x-session-view")
+        if view is not None and view != session.csrf:
+            raise Refused(409, "session_changed")
+        return session
+
     def selected(session: Session) -> tuple[str, Binding]:
         if session.binding is None:
             raise PermissionError
@@ -296,7 +308,7 @@ def create_identity_app(
     app.add_exception_handler(Refused, refused)
 
     def reader(request: Request) -> tuple[str, Binding]:
-        found = selected(sessions.current(token(request)))
+        found = selected(shown(request))
         # Whoever reads through this is recorded below.
         request.state.reader = found[1]
         return found
@@ -498,7 +510,7 @@ def create_identity_app(
 
     @app.get("/api/v1/me")
     def profile(request: Request) -> dict[str, object]:
-        session = sessions.current(token(request))
+        session = shown(request)
         choices = access.contexts(session.identity.subject)
         binding = session.binding
         if binding is not None and binding.selection not in choices:
@@ -543,7 +555,7 @@ def create_identity_app(
         operator_id: UUID,
         entity_id: UUID | None = None,
     ) -> dict[str, str]:
-        session = sessions.current(token(request))
+        session = shown(request)
         expected = Selection(
             operator_id=operator_id, site_id=site_id, entity_id=entity_id
         )

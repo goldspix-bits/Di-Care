@@ -181,3 +181,30 @@ def test_profile_flags_follow_denied_action() -> None:
             "digest.read": False,
             "digest.make": False,
         }
+
+
+def test_a_page_of_an_earlier_session_gets_nothing() -> None:
+    scope = Scope(UUID(int=1), UUID(int=2), UUID(int=3), None, UUID(int=4))
+    binding = Binding(subject="opaque-id", role="capture", scope=scope)
+    settings = Settings(
+        issuer="https://id.example",
+        client_id="client",
+        origin="https://app.example",
+        bindings=(binding,),
+    )
+    app = create_identity_app(settings, create_engine("sqlite://"))
+    session = Session(Identity("opaque-id", time() + 60), binding)
+    place = f"/api/v1/sites/{scope.site_id}?operator_id={scope.operator_id}"
+    with (
+        patch.object(Sessions, "current", return_value=session),
+        patch.object(Access, "contexts", return_value=[binding.selection]),
+        patch.object(Access, "read", return_value="site"),
+        TestClient(app, base_url=settings.origin) as client,
+    ):
+        for path in ("/api/v1/me", place, "/api/v1/stock-adjustments"):
+            for headers in ({}, {"x-session-view": session.csrf}):
+                known = client.get(path, headers=headers)
+                assert known.status_code != 409, (path, known.text)
+            other = client.get(path, headers={"x-session-view": "other"})
+            assert other.status_code == 409, (path, other.text)
+            assert other.json()["code"] == "session_changed"

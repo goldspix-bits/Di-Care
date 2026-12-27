@@ -427,12 +427,20 @@ export function mountDigests(
               `Delivered but not compared yet: ${billing.not_compared}.`,
             ),
           );
+        if (billing.items.length > 0)
+          card.appendChild(
+            el(
+              "h3",
+              undefined,
+              "Billing to review at that time, from any week",
+            ),
+          );
         for (const item of billing.items)
           card.appendChild(
             el(
               "p",
               "dc-work-item",
-              `Booking ${item.source_booking_id}: ${item.state === "overdue" ? `invoice was due ${item.due_on ?? "earlier"}.` : item.reasons.map((reason) => BILLING_REASONS[reason]).join(" ")} Expected ${item.reasons.includes("not_delivered") ? "no charge" : money(item.expected_amount_minor, item.expected_currency)}. Invoiced ${money(item.invoiced_amount_minor, item.invoiced_currency)}.`,
+              `Booking ${item.source_booking_id}, ${item.delivered_on ? `delivered ${item.delivered_on}` : `booked for ${item.booked_date}`}: ${item.state === "overdue" ? `invoice was due ${item.due_on ?? "earlier"}.` : item.reasons.map((reason) => BILLING_REASONS[reason]).join(" ")} Expected ${item.reasons.includes("not_delivered") ? "no charge" : money(item.expected_amount_minor, item.expected_currency)}. Invoiced ${money(item.invoiced_amount_minor, item.invoiced_currency)}.`,
             ),
           );
 

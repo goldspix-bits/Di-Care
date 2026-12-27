@@ -4,6 +4,7 @@ import {
   apiPost,
   cutOff,
   readNames,
+  showing,
   type Context,
 } from "../generated/client.js";
 import { dress } from "../places/look.js";
@@ -11,12 +12,25 @@ import { keepPage } from "../offline/page.js";
 import { withPeople, type Kept, type Profile } from "../offline/people.js";
 import { openShelf } from "../offline/shelf.js";
 import { keepNames } from "./names.js";
+import { watchTabs } from "./tabs.js";
 import { mountCode, mountUnlock, type Person } from "./unlock.js";
 import { ownerOf } from "./unanswered.js";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing application root");
 let csrf = "";
+/** From now on, this page shows that session, or none. */
+function hold(session: string): void {
+  csrf = session;
+  showing(session, elsewhere);
+}
+// Another tab changed the person or the place, so nothing here is theirs to see.
+function elsewhere(): void {
+  if (!csrf) return;
+  forgetLink();
+  signedOut("This browser was used in another tab. Sign in again here.");
+}
+const tabs = watchTabs(elsewhere);
 let generation = 0;
 let pending: AbortController | undefined;
 let contexts: Context[] = [];
@@ -231,7 +245,7 @@ function signedOut(
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
   const token = clear();
-  csrf = "";
+  hold("");
   contexts = [];
   places = [];
   const main = frame("Care starts here", note);
@@ -254,7 +268,8 @@ function signedOut(
             JSON.stringify({ person, code }),
           );
           if (token !== generation) return;
-          csrf = opened.csrf;
+          hold(opened.csrf);
+          tabs.changed();
           void resume(opened.context);
         },
       });
@@ -419,7 +434,7 @@ function login(): void {
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
   const token = clear();
-  csrf = "";
+  hold("");
   contexts = [];
   places = [];
   const main = frame("Signing in", "Complete sign in in the secure window.");
@@ -468,7 +483,8 @@ function login(): void {
         throw new Error("Invalid callback");
       window.clearInterval(timer);
       popup.close();
-      csrf = value.csrf;
+      hold(value.csrf);
+      tabs.changed();
       void chooseContext(token);
     } catch (error) {
       if (error instanceof DOMException && error.name === "SecurityError")
@@ -533,7 +549,8 @@ function selectScreen(): void {
         )
           .then((result) => {
             if (token !== generation) return;
-            csrf = result.csrf;
+            hold(result.csrf);
+            tabs.changed();
             void workspace(context);
           })
           .catch(() => {
@@ -552,7 +569,10 @@ function selectScreen(): void {
     list.append(element("p", "No sites are assigned to this account."));
   main.append(
     list,
-    button("Sign out", () => logout()),
+    button("Sign out", () => {
+      forgetLink();
+      logout();
+    }),
   );
   const status = element("p", "");
   status.setAttribute("role", "status");
@@ -899,7 +919,7 @@ async function workspace(context: Context): Promise<void> {
     );
   } catch {
     if (token === generation) {
-      csrf = "";
+      hold("");
       signedOut("Your session could not be verified. Sign in again.");
     }
   }
@@ -910,7 +930,7 @@ function logout(note = "Session closed. Sign in to continue."): void {
   expiryTimer = undefined;
   const prior = csrf;
   const token = clear();
-  csrf = "";
+  hold("");
   contexts = [];
   places = [];
   frame("Closing session", "Please wait while your session is closed.");
@@ -920,6 +940,7 @@ function logout(note = "Session closed. Sign in to continue."): void {
   }
   void apiPost<void>("/api/v1/auth/logout", prior)
     .then(() => {
+      tabs.changed();
       if (token === generation) signedOut(note);
     })
     .catch(async (error: unknown) => {

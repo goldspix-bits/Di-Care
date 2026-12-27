@@ -1,4 +1,4 @@
-import { inUnits } from "../shell/amount.js";
+import { documentAmount } from "../shell/amount.js";
 import type { MetricValue, Source, Workload } from "../generated/client.ts";
 
 // The document uses the same words.
@@ -21,7 +21,12 @@ export function share(value: MetricValue): string {
     return "Unknown. No roster or care is known for this week.";
   if (denominator === 0)
     return "No delivered sessions, so there is no percentage.";
-  return `${numerator} of ${denominator} (${((100 * numerator) / denominator).toFixed(1)}%)`;
+  // An exact half goes to the even digit, as in the document.
+  const tenths = Math.floor((1000 * numerator) / denominator);
+  const rest = 2 * (1000 * numerator - tenths * denominator);
+  const up =
+    rest > denominator || (rest === denominator && tenths % 2 === 1) ? 1 : 0;
+  return `${numerator} of ${denominator} (${((tenths + up) / 10).toFixed(1)}%)`;
 }
 /** Amounts stay text, so nothing is rounded. */
 export function money(
@@ -29,7 +34,7 @@ export function money(
   currency: string | null,
 ): string {
   if (minor === null || !currency) return "unknown";
-  return `${currency} ${inUnits(minor, currency)}`;
+  return documentAmount(minor, currency);
 }
 export function workload(load: Workload): string {
   return `${load.open} open, ${load.past_due} past due`;

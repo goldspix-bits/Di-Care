@@ -89,6 +89,27 @@ await run(async () => {
   await fits(page);
   await page.screenshot({ path: "/browser/report-desktop.png", fullPage: true });
 
+  // A second tab of this browser changes the session. The first one takes its report
+  // down at once, and its earlier session gets nothing more from the server.
+  const tab = await page.context().newPage();
+  await tab.goto("http://127.0.0.1:8765/");
+  await signIn(tab, "avery");
+  await page.getByText("used in another tab").waitFor();
+  assert.equal(await at("report-open").count(), 0);
+  assert.ok(!page.url().includes("report="));
+  assert.ok(!(await page.locator("body").innerText()).includes("33.3%"));
+  const old = await tab.evaluate(async () => {
+    const answer = await fetch("/api/v1/me", { headers: { "x-session-view": "earlier" } });
+    return [answer.status, (await answer.json()).code];
+  });
+  assert.deepEqual(old, [409, "session_changed"]);
+  await enter(tab, drill.entity);
+  await tab.getByRole("button", { name: "Weekly report" }).waitFor();
+  await tab.close();
+  await signIn(page, "avery");
+  await enter(page, drill.entity);
+  await page.getByRole("button", { name: "Weekly report" }).waitFor();
+
   // Another person on the same screen starts without the address and the report.
   await page.context().clearCookies({ domain: "oidc" });
   const [popup] = await Promise.all([

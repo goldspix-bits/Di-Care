@@ -4428,8 +4428,18 @@ async function failure(response: Response): Promise<ApiFailure> {
   const detail: unknown = await response.json().catch(() => null);
   const known =
     typeof detail === "object" && detail !== null && "code" in detail;
+  if (known && detail.code === "session_changed" && view) left();
   return new ApiFailure(response.status, known ? (detail as ApiError) : null);
 }
+// Which session the page shows. Another tab can change it for the whole browser.
+let view = "";
+let left = (): void => {};
+export function showing(session: string, changed = (): void => {}): void {
+  view = session;
+  left = changed;
+}
+const asked = (): Record<string, string> =>
+  view ? { "x-session-view": view } : {};
 function queryString(
   values: Record<string, string | number | boolean | null | undefined>,
 ): string {
@@ -4453,6 +4463,7 @@ export async function apiGet<T>(
   connected();
   const response = await fetch(path, {
     credentials: "same-origin",
+    headers: asked(),
     signal,
     cache: "no-store",
   });
@@ -4463,6 +4474,7 @@ async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   connected();
   const response = await fetch(path, {
     credentials: "same-origin",
+    headers: asked(),
     signal,
     cache: "no-store",
   });
