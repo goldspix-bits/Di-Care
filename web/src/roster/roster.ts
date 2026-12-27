@@ -377,6 +377,17 @@ export function mountRoster(
     );
   }
 
+  /** Its water is released, and the station itself has no known fault. */
+  function isReady(station: StationView): boolean {
+    return isLoopReleased(station.readiness) && !station.out_of_service;
+  }
+
+  function stationText(station: StationView): string {
+    return station.out_of_service
+      ? "Station out of service"
+      : READINESS_LABELS[station.readiness];
+  }
+
   // An answer read before a command must not arrive after it and hide it.
   function commandsLocked(): boolean {
     return state.busyAction || state.busyLoad || state.busyCommit;
@@ -384,9 +395,9 @@ export function mountRoster(
 
   function selectedStation(): StationView | null {
     if (!state.selectedStationId) return state.stations[0] ?? null;
+    // If the chosen one is gone, somebody has to choose again.
     return (
       state.stations.find((s) => s.station_id === state.selectedStationId) ??
-      state.stations[0] ??
       null
     );
   }
@@ -560,14 +571,14 @@ export function mountRoster(
   }
 
   async function runPreview(fileName: string, content: string): Promise<void> {
-    if (disposed) return;
+    // The last file may be on record. Its question stays until it has an answer.
+    if (disposed || state.pendingCommit) return;
     const seq = ++previewSeq;
     state.busyPreview = true;
     state.previewFileName = fileName;
     state.previewCsv = content;
     state.previewDate = null;
     state.preview = null;
-    state.pendingCommit = null;
     state.previewError = null;
     state.importError = null;
     state.importNotice = null;
@@ -690,6 +701,17 @@ export function mountRoster(
           one.loop_id === loop_id ? { ...one, readiness: loop } : one,
         );
       }
+      if (
+        formatted.code === "station_out_of_service" &&
+        command.kind === "start"
+      ) {
+        const { station_id } = command.input.body;
+        state.stations = state.stations.map((one) =>
+          one.station_id === station_id
+            ? { ...one, out_of_service: true }
+            : one,
+        );
+      }
       state.actionError = formatted.message;
     }
     keepUnanswered();
@@ -705,7 +727,7 @@ export function mountRoster(
       !station ||
       state.stationsAsking ||
       !state.confirmedPatient ||
-      !isLoopReleased(station.readiness)
+      !isReady(station)
     )
       return;
     return runPatientCommand({
@@ -1034,7 +1056,7 @@ export function mountRoster(
     fileInput.type = "file";
     fileInput.accept = ".csv,text/csv";
     fileInput.setAttribute("data-roster-file", "true");
-    fileInput.disabled = state.busyCommit;
+    fileInput.disabled = state.busyCommit || state.pendingCommit !== null;
     fileInput.addEventListener(
       "change",
       async () => {
@@ -1050,7 +1072,7 @@ export function mountRoster(
     const replaceBtn = el("button", "dc-btn", "Replace CSV file");
     replaceBtn.type = "button";
     replaceBtn.setAttribute("data-roster-replace", "true");
-    replaceBtn.disabled = state.busyCommit;
+    replaceBtn.disabled = state.busyCommit || state.pendingCommit !== null;
     replaceBtn.addEventListener(
       "click",
       () => {
@@ -1379,17 +1401,22 @@ export function mountRoster(
       unread.setAttribute("data-roster-stations-unread", "true");
       card.appendChild(unread);
     }
+    const sentTo =
+      state.pendingCommand?.kind === "start"
+        ? state.pendingCommand.input.body.station_id
+        : null;
     if (session.state === "draft") {
       const station = selectedStation();
       const stationField = el("div", "dc-row");
       const sLabel = el("label", undefined, "Station / loop: ");
       const sSelect = el("select");
       sSelect.setAttribute("data-roster-station-select", "true");
+      if (!station) sSelect.appendChild(el("option", undefined, "Choose"));
       for (const st of state.stations) {
         const opt = el(
           "option",
           undefined,
-          `${named(st.station_id)} · ${READINESS_LABELS[st.readiness]}`,
+          `${named(st.station_id)} · ${stationText(st)}`,
         );
         opt.value = st.station_id;
         if (st.station_id === station?.station_id) opt.selected = true;
@@ -1405,14 +1432,24 @@ export function mountRoster(
       );
       sLabel.appendChild(sSelect);
       stationField.appendChild(sLabel);
-      card.appendChild(stationField);
+      if (sentTo) {
+        // The choice belongs to the next start, not to the one that was sent.
+        const place = el(
+          "p",
+          "dc-banner dc-banner-warn",
+          `Sent for station ${named(sentTo)}. A repeat goes to the same station.`,
+        );
+        place.setAttribute("data-roster-sent-station", "true");
+        card.appendChild(place);
+      } else card.appendChild(stationField);
 
-      if (station) {
+      if (station && !sentTo) {
         const loopBadge = el(
           "div",
-          `dc-badge dc-badge-${station.readiness}`,
-          READINESS_LABELS[station.readiness],
+          `dc-badge dc-badge-${station.out_of_service ? "held" : station.readiness}`,
+          stationText(station),
         );
+        loopBadge.setAttribute("data-station-ready", String(isReady(station)));
         loopBadge.style.marginTop = "8px";
         loopBadge.setAttribute("data-loop-readiness", station.readiness);
         card.appendChild(loopBadge);
@@ -1459,7 +1496,7 @@ export function mountRoster(
         (!state.pendingCommand &&
           (!station ||
             state.stationsAsking ||
-            !isLoopReleased(station.readiness) ||
+            !isReady(station) ||
             !state.confirmedPatient));
       startBtn.addEventListener("click", () => void runStart(), { signal });
       card.appendChild(startBtn);
