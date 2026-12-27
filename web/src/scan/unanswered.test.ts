@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPage, settle, type FakeElement } from "../testing/page.ts";
+import type { ScanOperations } from "./types.ts";
+
+const { mountScan } = await import("./scan.ts");
+
+const lost = () => Promise.reject(new Error("Connection lost"));
+const recorded = {
+  use_id: "use-1",
+  serial: "DZ-OLD",
+  ownership: "OPERATOR",
+  use_no: 1,
+  max_uses: 5,
+  capture: "barcode",
+  verification: "operator_label",
+  components: [],
+  movements: [],
+};
+const kit = (id: string, quantity: string) => ({
+  recipe_id: id,
+  code: id,
+  revision: 1,
+  components: [
+    {
+      line: 1,
+      item_id: "item-BL",
+      item_code: "BL",
+      base_unit: "each",
+      quantity,
+    },
+  ],
+});
+
+function setup(changes: Partial<Record<keyof ScanOperations, unknown>> = {}) {
+  let keys = 0;
+  const operations = {
+    sessionId: "session-1",
+    sessionVersion: 2,
+    createIdempotencyKey: () => `key-${++keys}`,
+    now: () => "2026-12-01T08:00:00Z",
+    readKits: async () => ({ kits: [kit("three", "3"), kit("one", "1")] }),
+    readSerial: async ({ serial }: { serial: string }) => ({
+      serial_id: "serial-id",
+      serial,
+      owner: "OPERATOR",
+      state: "AVAILABLE",
+      version: 4,
+      uses: 0,
+      max_uses: 5,
+      in_use: false,
+    }),
+    findLots: async () => ({
+      lots: [
+        {
+          lot_id: "lot-1",
+          lot_code: "L-7",
+          item_id: "item-BL",
+          item_code: "BL",
+          base_unit: "each",
+        },
+      ],
+    }),
+    readUse: async () => {
+      throw { status: 404, detail: { code: "use_not_recorded" } };
+    },
+    ...changes,
+  } as unknown as ScanOperations;
+  const { root, page } = createPage();
+  const dispose = mountScan(root, operations);
+  const seen = (name: string) => page.querySelector(`[data-${name}]`);
+  const find = (name: string): FakeElement => {
+    const node = seen(name);
+    assert.ok(node, `${name} is missing`);
+    return node;
+  };
+  const scan = async (name: string, value: string): Promise<void> => {
+    find(name).value = value;
+    find(name).dispatchEvent({ type: "keydown", key: "Enter" });
+    await settle();
+  };
+  const click = async (name: string): Promise<void> => {
+    find(name).click();
+    await settle();
+  };
+  const choose = (name: string, value: string): void => {
+    find(name).value = value;
+    find(name).dispatchEvent({ type: "change" });
+  };
+  const record = async (): Promise<void> => {
+    await scan("scan-serial-input", "DZ-1");
+    await scan("scan-lot-input", "L-7");
+    await click("scan-add-component");
+    await click("scan-submit");
+  };
+  return { page, seen, find, scan, click, choose, record, dispose };
+}
+
+test("a receipt that is not there yet does not open the form", async () => {
+  const { find, click, record, page } = setup({
+    recordUse: lost,
+    readReceipt: async () => {
+      throw { status: 404, detail: { code: "not_found" } };
+    },
+  });
+  await settle();
+  await record();
+  await click("scan-check-receipt");
+  assert.match(page.textContent, /may still be working/);
+  assert.equal(find("scan-serial-input").disabled, true);
+  assert.equal(find("scan-remove-component").disabled, true);
+  assert.equal(find("scan-submit").disabled, false);
+});
+
+test("an unanswered recording survives leaving the screen", async () => {
+  const sent: unknown[] = [];
+  const operations = {
+    unanswered: new Map(),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return sent.length === 1 ? new Promise(() => {}) : lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.record();
+  first.dispose();
+  const other = setup({ ...operations, sessionId: "session-2" });
+  await settle();
+  assert.equal(other.seen("scan-check-receipt"), null);
+  other.dispose();
+  const second = setup(operations);
+  await settle();
+  assert.equal(second.find("scan-serial-input").disabled, true);
+  await second.click("scan-submit");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("after a saved replacement the old dialyzer is not shown as the record", async () => {
+  let reads = 0;
+  const { seen, find, click, page, scan } = setup({
+    readUse: async () => {
+      if (++reads === 2) throw new Error("Connection lost");
+      return reads === 1
+        ? recorded
+        : {
+            ...recorded,
+            replacements: [{ serial: "DZ-1", reason: "clotted" }],
+          };
+    },
+    replaceDialyzer: lost,
+    readReceipt: async () => ({ event_id: "event-2" }),
+  });
+  await settle();
+  await click("scan-replace");
+  await scan("scan-serial-input", "DZ-1");
+  find("scan-replace-reason").value = "clotted";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  await click("scan-check-receipt");
+  assert.equal(seen("recorded-use-id"), null);
+  assert.equal(seen("scan-replace-reason"), null);
+  assert.match(page.textContent, /is saved, but cannot be shown now/);
+  assert.equal(find("scan-submit").disabled, true);
+  await click("scan-read-use");
+  find('scan-replacement="DZ-1"');
+});
+
+test("another kit brings its own quantities", async () => {
+  const { find, seen, choose, scan, click, page } = setup();
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  assert.equal(find("scan-component-qty").value, "3");
+  choose("scan-recipe-select", "one");
+  assert.equal(find("scan-component-qty").value, "1");
+  await click("scan-add-component");
+  choose("scan-recipe-select", "three");
+  // What was added for the other kit was planned for it.
+  assert.equal(seen("scan-remove-component"), null);
+  assert.match(page.textContent, /Add the lots again/);
+});
+
+test("a dialyzer from a photo never counts as a scan", async () => {
+  const sent: { body: { capture: string; capture_reason: string } }[] = [];
+  const { page, scan, click } = setup({
+    serial: "DZ-1",
+    recordUse: (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  const look = page
+    .querySelectorAll("button")
+    .find((one: FakeElement) => one.textContent === "Lookup serial");
+  assert.ok(look);
+  look.click();
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  await click("scan-submit");
+  assert.equal(sent[0]?.body.capture, "manual");
+  assert.equal(sent[0]?.body.capture_reason, "photo_of_the_label");
+});

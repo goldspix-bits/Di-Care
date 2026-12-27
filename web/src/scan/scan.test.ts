@@ -442,8 +442,9 @@ test("an unanswered recording cannot be changed before it is settled", async () 
   known = true;
   find("data-scan-check-receipt").click();
   await settle();
-  assert.match(page.textContent, /The server does not have it/);
-  assert.equal(find("data-scan-serial-input").disabled, false);
+  // Neither does a missing one, because the first try can still be running.
+  assert.match(page.textContent, /The server does not have it yet/);
+  assert.equal(find("data-scan-serial-input").disabled, true);
   find("data-scan-submit").click();
   await settle();
   assert.equal(sent.length, 2);

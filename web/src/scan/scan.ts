@@ -1,6 +1,7 @@
 import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
+import { judged } from "../shell/unanswered.js";
 import {
   formatStockError,
   isByoComplete,
@@ -129,7 +130,8 @@ type AddedComponent = KitComponent & {
   item_code: string;
 };
 
-type ScanState = {
+/** Everything on the screen. Kept as it is while a recording has no answer. */
+export type ScanState = {
   sessionId: string;
   sessionVersion: number;
   kits: KitRecipe[];
@@ -162,6 +164,8 @@ type ScanState = {
   recordedUse: UseView | null;
   // Whether this session has a use is asked, answered, or not known.
   useRead: "asking" | "answered" | "unknown";
+  // The receipt says that a use was saved, and nobody has seen it yet.
+  savedUnseen: boolean;
   // The next dialyzer of this session is being recorded.
   replacing: boolean;
   replaceReason: string;
@@ -217,10 +221,20 @@ export function mountScan(
     notice: null,
     recordedUse: null,
     useRead: "asking",
+    savedUnseen: false,
     replacing: false,
     replaceReason: "",
     busy: false,
   };
+
+  // The code on screen came from a photo until somebody scans or types one.
+  let photo = operations.serial !== undefined;
+  const unanswered = operations.unanswered;
+  const kept = unanswered?.get(state.sessionId);
+  if (kept) {
+    Object.assign(state, kept);
+    photo = false;
+  }
 
   function el<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -253,6 +267,7 @@ export function mountScan(
 
   function setReplacing(on: boolean): void {
     clearPending();
+    photo = false;
     Object.assign(state, {
       replacing: on,
       replaceReason: "",
@@ -316,10 +331,11 @@ export function mountScan(
       if (disposed) return;
       state.recordedUse = use;
       state.useRead = "answered";
+      state.savedUnseen = false;
     } catch (err) {
       if (disposed) return;
       state.useRead =
-        formatStockError(err).code === "use_not_recorded"
+        !state.savedUnseen && formatStockError(err).code === "use_not_recorded"
           ? "answered"
           : "unknown";
     }
@@ -358,8 +374,9 @@ export function mountScan(
     const trimmed = code.trim();
     if (!trimmed || disposed || state.busy) return;
     const mySeq = ++seq;
-    const typed = typing.byHand();
+    const typed = photo || typing.byHand();
     typing.changed("");
+    if (photo) photo = false;
     if (typed) state.capture = "manual";
     else if (state.typed) {
       state.capture = "barcode";
@@ -488,7 +505,9 @@ export function mountScan(
 
   async function submitUse(): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
-    if (state.recordedUse && !state.replacing) return;
+    const retry = unsettled();
+    if (state.recordedUse && !state.replacing && !retry) return;
+    if (state.savedUnseen) return;
     if (!state.serial || !state.selectedRecipeId) return;
     if (state.components.length === 0 && !state.replacing) return;
     const reason = normalizeCode(state.replaceReason);
@@ -615,7 +634,9 @@ export function mountScan(
       state.lotRefused =
         (formatted.code?.startsWith("lot_") ?? false) &&
         !formatted.fields.includes("serial");
-      if (formatted.retryable !== "same_key") clearPending();
+      // A repeat may be refused before its turn. That says nothing about the first.
+      if (retry && !judged(err)) state.lastErrorRetry = "same_key";
+      if (state.lastErrorRetry !== "same_key") clearPending();
       if (formatted.code === "use_already_recorded") {
         try {
           const existing = await operations.readUse({
@@ -636,18 +657,20 @@ export function mountScan(
     try {
       const receipt = await operations.readReceipt({ key });
       if (disposed || state.pendingKey !== key) return;
-      clearPending();
-      state.lastError = null;
-      state.lastErrorRetry = null;
+      // What is on record now is no longer what this screen showed before.
+      setReplacing(false);
+      state.recordedUse = null;
+      state.useRead = "asking";
+      state.savedUnseen = true;
       state.notice = `Command already saved (receipt ${receipt.event_id}).`;
+      render();
       await loadRecordedUse();
     } catch (err) {
       if (disposed || state.pendingKey !== key) return;
       if ((err as { status?: unknown } | null)?.status === 404) {
-        // The key stays, so sending the same again cannot record it twice.
-        state.lastErrorRetry = "refresh";
+        // It can still be on its way into the record. Only a repeat gets an answer.
         state.lastError =
-          "The server does not have it. Send it again, or correct it first.";
+          "The server does not have it yet, and may still be working on it. Send it again. The same recording never counts twice.";
       } else
         state.lastError = `Receipt lookup failed: ${formatStockError(err).message}`;
       render();
@@ -706,6 +729,10 @@ export function mountScan(
       "input",
       (event) => {
         state.serialQuery = sInput.value;
+        if (photo) {
+          photo = false;
+          state.captureReason = "";
+        }
         typing.changed(sInput.value, (event as InputEvent).inputType);
         // Another code is on its way, so the last dialyzer is no longer meant.
         if (state.serial && sInput.value.trim()) {
@@ -898,7 +925,15 @@ export function mountScan(
       "change",
       () => {
         state.selectedRecipeId = rSelect.value;
-        clearPending();
+        // Quantities and substitutions were meant for the other kit.
+        chooseLot(state.selectedLotId);
+        state.substitutedFor = "";
+        state.substitutionReason = "";
+        const dropped = state.components.length > 0;
+        state.components = [];
+        kitChanged();
+        if (dropped && !state.lastErrorHardStop)
+          state.lastError = "This is another kit. Add the lots again.";
         render();
       },
       { signal },
@@ -1115,7 +1150,8 @@ export function mountScan(
     submitBtn.setAttribute("data-scan-submit", "true");
     submitBtn.disabled =
       state.busy ||
-      (state.recordedUse !== null && !state.replacing) ||
+      state.savedUnseen ||
+      (state.recordedUse !== null && !state.replacing && !unsettled()) ||
       waitsHere() ||
       (state.components.length === 0 && !state.replacing) ||
       !state.serial ||
@@ -1161,9 +1197,11 @@ export function mountScan(
         el(
           "p",
           unknown ? "dc-scan-banner dc-scan-banner-warn" : undefined,
-          unknown
-            ? "Whether a dialyzer is already recorded for this session is not known now. Check before you record one, or ask the person who was here before."
-            : "Looking for a recorded dialyzer…",
+          unknown && state.savedUnseen
+            ? "Your entry is saved, but cannot be shown now. Look again before you go on."
+            : unknown
+              ? "Whether a dialyzer is already recorded for this session is not known now. Check before you record one, or ask the person who was here before."
+              : "Looking for a recorded dialyzer…",
         ),
       );
       if (unknown) {
@@ -1257,6 +1295,14 @@ export function mountScan(
   return () => {
     if (disposed) return;
     unwatch?.();
+    if (state.pendingKey && !waitsHere() && (state.busy || unsettled()))
+      unanswered?.set(state.sessionId, {
+        ...state,
+        busy: false,
+        lastError: state.lastError ?? "No answer came. Send it again.",
+        lastErrorRetry: "same_key",
+      });
+    else unanswered?.delete(state.sessionId);
     disposed = true;
     seq += 1;
     controller.abort();

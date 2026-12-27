@@ -12,6 +12,7 @@ import { withPeople, type Kept, type Profile } from "../offline/people.js";
 import { openShelf } from "../offline/shelf.js";
 import { keepNames } from "./names.js";
 import { mountCode, mountUnlock, type Person } from "./unlock.js";
+import { ownerOf } from "./unanswered.js";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing application root");
@@ -85,6 +86,7 @@ export type ShellViews = {
       start: Operation;
       outcome: Operation;
       csrf?: () => string;
+      owner?: string;
       selected?: SelectedSession;
       openScan?: (session: SelectedSession) => void;
     },
@@ -95,6 +97,7 @@ export type ShellViews = {
       submit: Operation;
       receipt: Operation;
       csrf?: () => string;
+      owner?: string;
       sessionId?: string;
       sessionVersion?: number;
       ended?: boolean;
@@ -724,6 +727,7 @@ async function workspace(context: Context): Promise<void> {
           start: unavailable,
           outcome: unavailable,
           csrf: () => (invalid() ? "" : viewCsrf),
+          owner: ownerOf(profile.account_id, context),
           selected,
           openScan:
             profile.actions["session.record_use"] === true
@@ -758,6 +762,7 @@ async function workspace(context: Context): Promise<void> {
           submit: unavailable,
           receipt: unavailable,
           csrf: () => (active && viewGeneration === generation ? viewCsrf : ""),
+          owner: ownerOf(profile.account_id, context),
           sessionId: session.session_id,
           sessionVersion: session.version,
           ended: session.ended ?? false,
