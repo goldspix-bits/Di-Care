@@ -216,7 +216,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with admin.connect() as conn:
         raw = conn.execute(
             text("""
-                SELECT c.id, c.due_at < r.cutoff AS late,
+                SELECT c.id, l.lot_id, c.due_at < r.cutoff AS late,
                        timezone(w.timezone, s.cutoff)::date
                            BETWEEN r.week_start AND r.week_start + 6 AS fresh,
                        l.currency, abs(l.observed - l.expected) * l.unit_cost_minor AS cost
@@ -227,7 +227,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
                      AND c.created_at <= r.cutoff
                 JOIN count_line l ON l.id = c.line_id
                 JOIN count_snapshot s ON s.id = l.snapshot_id
-                WHERE r.id = :run"""),
+                WHERE r.id = :run
+                  -- Only the last count of a lot is open work.
+                  AND l.id = (
+                    SELECT n.id FROM count_line n
+                    JOIN count_snapshot t ON t.id = n.snapshot_id
+                    WHERE n.operator_id = l.operator_id AND n.site_id = l.site_id
+                      AND n.entity_id = l.entity_id AND n.lot_id = l.lot_id
+                      AND n.created_at <= r.cutoff
+                    ORDER BY t.cutoff DESC, n.created_at DESC, n.id DESC LIMIT 1)"""),
             {"run": run.run_id},
         ).all()
         members = conn.execute(
@@ -276,7 +284,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )  # fmt: skip
     policy = VariancePolicy(value_threshold_minor=200_000, currency="INR")
     record_count(access, nurse.subject, nurse, UUID(int=80_002), count, policy)
-    assert read_cases(*ask).open_cases == len(raw) + 1
+    # The new count takes the place of an open case about the same lot.
+    replaced = sum(row.lot_id == lot.lot_id for row in raw)
+    assert read_cases(*ask).open_cases == len(raw) + 1 - replaced
     bill_after_the_cutoff(admin, access, biller, run.run_id)
     again = read_summary(*ask, run.run_id)
     assert again == first and to_pdf(again.summary) == document
