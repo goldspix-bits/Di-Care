@@ -10,7 +10,8 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import Engine, text
 
-A, B, SITE, X, COVER = (str(UUID(int=i)) for i in (1, 2, 3, 5, 8))
+A, B, SITE, X = (str(UUID(int=i)) for i in (1, 2, 3, 5))
+BLAIR = "6eab261a-6fc6-4779-bd00-000000000002"
 FIRST = {"operator_id": A, "site_id": SITE, "entity_id": X}
 SECOND = {**FIRST, "operator_id": B}
 
@@ -68,8 +69,9 @@ def exercise(
     choose("blair", FIRST)
     assert client.get(path + "/pdf").status_code == 200
     change = text("""UPDATE assignment SET revoked_at = CASE WHEN :on THEN now() END
-                     WHERE id = :grant AND operator_id = :operator""")
-    grant = {"grant": COVER, "operator": A}
+                     WHERE principal_id = :person AND operator_id = :operator
+                       AND relation = 'manager'""")
+    grant = {"person": BLAIR, "operator": A}
     with admin.begin() as conn:
         assert conn.execute(change, {**grant, "on": True}).rowcount == 1
     try:
