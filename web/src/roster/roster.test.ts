@@ -149,7 +149,7 @@ test("a commit uses the date and key of the file it saves", async () => {
       preview(content === "first" ? "2026-12-01" : "2026-12-02", content),
     commit: async (input: (typeof sent)[number]) => {
       sent.push(input);
-      throw new Error("Connection lost");
+      throw { status: 422, detail: { code: "refused", retry: "never" } };
     },
   });
   await settle();

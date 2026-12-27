@@ -190,6 +190,8 @@ export function mountScan(
 
   let disposed = false;
   let seq = 0;
+  // Each read or save of the record gets a number, so an older answer is dropped.
+  let useSeq = 0;
 
   const state: ScanState = {
     sessionId: operations.sessionId,
@@ -326,14 +328,15 @@ export function mountScan(
   }
 
   async function loadRecordedUse(): Promise<void> {
+    const mine = ++useSeq;
     try {
       const use = await operations.readUse({ session_id: state.sessionId });
-      if (disposed) return;
+      if (disposed || mine !== useSeq) return;
       state.recordedUse = use;
       state.useRead = "answered";
       state.savedUnseen = false;
     } catch (err) {
-      if (disposed) return;
+      if (disposed || mine !== useSeq) return;
       state.useRead =
         !state.savedUnseen && formatStockError(err).code === "use_not_recorded"
           ? "answered"
@@ -543,7 +546,8 @@ export function mountScan(
       return;
     }
 
-    if (operations.ended && !state.usedAt) {
+    // What was sent before the end already has its time.
+    if (operations.ended && !state.usedAt && !state.pendingOccurredAt) {
       state.lastError =
         "This session has ended. Enter when this dialyzer was used.";
       render();
@@ -618,7 +622,9 @@ export function mountScan(
       }
       const replaced = state.replacing;
       if (replaced) setReplacing(false);
+      useSeq += 1;
       state.recordedUse = res.use;
+      state.useRead = "answered";
       state.sessionVersion = res.session.version;
       state.notice = replaced
         ? "The new dialyzer is recorded."
@@ -638,14 +644,9 @@ export function mountScan(
       if (retry && !judged(err)) state.lastErrorRetry = "same_key";
       if (state.lastErrorRetry !== "same_key") clearPending();
       if (formatted.code === "use_already_recorded") {
-        try {
-          const existing = await operations.readUse({
-            session_id: state.sessionId,
-          });
-          if (!disposed) state.recordedUse = existing;
-        } catch {
-          // Leave existing error message intact
-        }
+        // The message stays, whatever the read says.
+        await loadRecordedUse();
+        return;
       }
       render();
     }
