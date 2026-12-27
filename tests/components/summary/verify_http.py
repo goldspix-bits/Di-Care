@@ -68,12 +68,17 @@ def exercise(
     assert client.get(path + "/pdf").status_code == 403
     choose("blair", FIRST)
     assert client.get(path + "/pdf").status_code == 200
+    # The one role that opens this place for Blair now. Ended ones stay as they are.
+    held = text("""SELECT id FROM assignment WHERE principal_id = :person
+                       AND operator_id = :operator AND site_id = :site
+                       AND entity_id = :entity AND relation = 'manager'
+                       AND revoked_at IS NULL AND now() BETWEEN starts_at AND expires_at""")
     change = text("""UPDATE assignment SET revoked_at = CASE WHEN :on THEN now() END
-                     WHERE principal_id = :person AND operator_id = :operator
-                       AND relation = 'manager'""")
-    grant = {"person": BLAIR, "operator": A}
+                     WHERE id = ANY(:ids) AND operator_id = :operator""")
+    place = {"person": BLAIR, "operator": A, "site": SITE, "entity": X}
     with admin.begin() as conn:
-        assert conn.execute(change, {**grant, "on": True}).rowcount == 1
+        grant = {"ids": list(conn.scalars(held, place)), "operator": A}
+        assert conn.execute(change, {**grant, "on": True}).rowcount >= 1
     try:
         for link in (path, path + "/pdf"):
             assert client.get(link).status_code in (401, 403)
