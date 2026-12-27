@@ -376,7 +376,7 @@ export function mountReuse(
           "discard-reason",
           dropped.reason,
           (value) => (dropped.reason = value),
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
       );
       card.appendChild(button("Discard it", "discard", "true", discard, busy));
@@ -522,7 +522,7 @@ export function mountReuse(
             "decision-reason",
             answer,
             (value) => (answer = value),
-            { disabled: busy },
+            { disabled: busy, code: true },
           ),
         );
       for (const policy of view.policies)
@@ -572,7 +572,7 @@ export function mountReuse(
             `policy-${name}`,
             draft[name],
             (value) => (draft[name] = value),
-            { disabled: busy },
+            { disabled: busy, code: name === "reason" },
           ),
         );
       card.appendChild(button("Ask", "ask", "true", ask, busy));

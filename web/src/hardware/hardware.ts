@@ -410,7 +410,7 @@ export function mountHardware(
           "fault-diagnosis",
           fault.diagnosis,
           (value) => (fault.diagnosis = value),
-          { disabled: reporting },
+          { disabled: reporting, code: true },
         ),
       );
       card.appendChild(

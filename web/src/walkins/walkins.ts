@@ -169,7 +169,7 @@ export function mountWalkIns(
             `reason-${id}`,
             reasons.get(match.booking_id) ?? "",
             (value) => reasons.set(match.booking_id, value),
-            { disabled: deciding },
+            { disabled: deciding, code: true },
           ),
         );
         row.appendChild(
@@ -253,7 +253,7 @@ export function mountWalkIns(
             "reason",
             draft.reason,
             (value) => (draft.reason = value),
-            disabled,
+            { ...disabled, code: true },
           ),
         );
         card.appendChild(

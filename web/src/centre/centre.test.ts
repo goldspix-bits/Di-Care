@@ -82,7 +82,7 @@ function setup(changes: Changes = {}, denied: string[] = []) {
     recordReading: async () => ({ review: null, held: false }),
     openOutage: async () => ({}),
     returnAsset: async () => ({}),
-    recordShiftCheck: async () => ({}),
+    recordShiftCheck: async () => ({ shift: shift() }),
     closeHandoverTask: async () => ({}),
     releaseLoop: async () => ({}),
     confirm: async () => "proof-1",
@@ -335,7 +335,7 @@ test("a gap without an owner stops the handover", async () => {
   const { at, click, type } = setup({
     recordShiftCheck: async (input: { body: Record<string, unknown> }) => {
       saved.push(input);
-      return {};
+      return { shift: shift() };
     },
   });
   await settle();
@@ -731,4 +731,105 @@ test("nothing is released without a proof, a policy or every reading", async () 
   const nurse = setup({}, ["loop.release"]);
   await settle();
   assert.equal(nurse.at("release"), null);
+});
+
+for (const [what, answer] of [
+  ["a reading above the limit", async () => ({ review: null, held: true })],
+  ["a reading without an answer", () => Promise.reject(new Error("lost"))],
+] as const)
+  test(`${what} takes back every permission to start until the next look`, async () => {
+    const slow = later<LoopView>();
+    let looks = 0;
+    const { at, click, type } = setup({
+      readLoop: () => (++looks === 1 ? Promise.resolve(loop()) : slow.promise),
+      recordReading: answer,
+    });
+    await settle();
+    assert.ok(at("start", "allowed"));
+    type("meter", "meter-1");
+    type("value", "900");
+    type("unit", "ppm");
+    await click("save-reading");
+    assert.equal(at("start", "allowed"), null);
+    assert.ok(at("centre-unknown"));
+  });
+
+test("staff numbers, kit and owners stay with their own shift", async () => {
+  const sent: { shift_code: string; body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readShift: async ({ shift_code }: { shift_code: string }) =>
+      shift({ shift_code, gaps: ["staff_unknown"] }),
+    recordShiftCheck: async (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return { shift: shift() };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  type("shift", "PM");
+  await settle();
+  assert.equal(at("field-present")!.value, "");
+  assert.ok(at("gap", "staff_unknown/unowned"));
+  await click("save-shift");
+  assert.equal(sent.length, 0);
+  type("shift", "AM");
+  await settle();
+  assert.equal(at("field-present")!.value, "3");
+});
+
+test("an earlier entry never replaces a handover that somebody saved since", async () => {
+  let revision = 2;
+  const sent: { body: { previous_revision: number } }[] = [];
+  const { at, click, type, pass } = setup({
+    readShift: async () => shift({ gaps: [], revision }),
+    recordShiftCheck: async (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return { shift: shift({ gaps: [], revision: 4 }) };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  revision = 3;
+  await pass(10);
+  assert.match(at("shift-changed")!.textContent, /saved this shift/);
+  assert.equal(at("save-shift")!.disabled, true);
+  // Whoever has looked at the new one can still decide to use the entries.
+  await click("shift-keep");
+  await click("save-shift");
+  assert.equal(sent[0]?.body.previous_revision, 3);
+  // Their own saved check is no change by somebody else.
+  revision = 4;
+  await pass(10);
+  assert.equal(at("shift-changed"), null);
+});
+
+test("a task names whom it is about", async () => {
+  const task = (id: string, subject_ref: string | null) => ({
+    task_id: id,
+    kind: "clinical" as const,
+    reason: "call_family",
+    subject_ref,
+    owner_id: "somebody",
+    due_at: "2026-12-02T07:00:00Z",
+    opened_at: "2026-12-01T06:00:00Z",
+  });
+  const { at } = setup({
+    readShift: async () =>
+      shift({ gaps: [], tasks: [task("a", "PAT-1"), task("b", "PAT-2")] }),
+  });
+  await settle();
+  assert.match(at("task", "a")!.textContent, /About PAT-1/);
+  assert.match(at("task", "b")!.textContent, /About PAT-2/);
+});
+
+test("a reading becomes too old while the page stays open", async () => {
+  const { at, pass } = setup({
+    readLoop: async () => loop({ checks: [CHECKED] }),
+  });
+  await settle();
+  assert.ok(at("check", "tds/read"));
+  await pass(31 * 60);
+  assert.ok(at("check", "tds/old"));
 });

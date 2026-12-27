@@ -270,6 +270,7 @@ test("rebooked needs the booking that replaces the original", async () => {
     replacement: booked("NEW", "draft"),
   });
   await click("refresh");
+  await click("follow-keep");
   await click("save-end");
   assert.deepEqual(sent[0]!.body, {
     resolved_at: "2026-12-10T08:00:00.000Z",
@@ -382,4 +383,68 @@ test("a closed view ignores late answers", async () => {
   resolve({ follow_ups: [], unassigned: [], more: false });
   await settle();
   assert.equal(page.textContent, "");
+});
+
+const PROPOSED = {
+  state: "proposed",
+  proposed_on: "2026-12-14",
+  replacement: booked("MON", "draft"),
+};
+
+test("a new date without a booking never confirms the old proposal", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [follow("A", PROPOSED)] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("next-date", "2026-12-15");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  await click("save-end");
+  assert.equal(sent.length, 0);
+  assert.match(at("refused", "detail")!.textContent, /Choose the booking/);
+  // Without another date, the proposal itself can be confirmed.
+  await type("next-date", "");
+  await click("save-end");
+  assert.equal(sent[0]!.body.replacement_session_id, "s-MON");
+});
+
+test("opening the same follow-up again shows what will be sent", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "not_needed");
+  await click("follow", "A");
+  const chosen = at("field-end-resolution")!
+    .querySelectorAll("option")
+    .find((one: FakeElement) => (one as { selected?: boolean }).selected);
+  assert.equal(chosen?.value, "not_needed");
+  await type("end-reason", "Moved away");
+  await click("save-end");
+  assert.equal(sent[0]!.body.resolution, "not_needed");
+});
+
+test("a decision made before somebody else's change is not sent for it", async () => {
+  let now = follow("A");
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [now] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  now = follow("A", { ...PROPOSED, revision: 2 });
+  await click("refresh");
+  assert.match(at("follow-changed")!.textContent, /changed/);
+  assert.equal(at("save-end")!.disabled, true);
+  await click("follow-keep");
+  await click("save-end");
+  assert.equal(sent[0]!.body.previous_revision, 2);
 });

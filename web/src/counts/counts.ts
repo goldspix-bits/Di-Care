@@ -622,7 +622,7 @@ export function mountCounts(
         (value) => {
           decision.reason = value;
         },
-        { disabled: busy },
+        { disabled: busy, code: true },
       ),
     );
     const row = el("div", "dc-work-row");

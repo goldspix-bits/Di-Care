@@ -386,7 +386,7 @@ export function mountMoves(
             `reason-${id}`,
             answer.reason,
             (value) => (answer.reason = value),
-            { disabled: busy },
+            { disabled: busy, code: true },
           ),
         );
         row.appendChild(
@@ -566,7 +566,7 @@ export function mountMoves(
             "block-reason",
             block.reason,
             (value) => (block.reason = value),
-            disabled,
+            { ...disabled, code: true },
           ),
         );
         card.appendChild(

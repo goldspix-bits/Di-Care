@@ -31,15 +31,22 @@ export function plain(value: string): string {
   return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
 }
 
-/** Reasons are short codes, so "Pump leaks" becomes pump_leaks. */
+// The longest code that the server keeps.
+const LONGEST = 64;
+// What a field may hold, so that its code always fits.
+export const CODE_TEXT = LONGEST - 3;
+
+/**
+ * Reasons are short codes, so "Pump leaks" becomes pump_leaks.
+ * A longer text gives none, because its end could be what matters.
+ */
 export function toCode(text: string): string {
   const words = text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+/, "");
-  return (/^[0-9]/.test(words) ? `nr_${words}` : words)
-    .slice(0, 64)
-    .replace(/_+$/, "");
+    .replace(/^_+|_+$/g, "");
+  const code = /^[0-9]/.test(words) ? `nr_${words}` : words;
+  return code.length > LONGEST ? "" : code;
 }
 export function fromCode(code: string): string {
   const text = code.replace(/_/g, " ");

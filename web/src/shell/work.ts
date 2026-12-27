@@ -1,6 +1,6 @@
 import { keepFocus } from "./focus.js";
 import { named, people } from "./names.js";
-import { refusal } from "./words.js";
+import { CODE_TEXT, fromCode, refusal, toCode } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
 
 // One command. It keeps its key and its content until an answer settles it.
@@ -20,6 +20,14 @@ export type WorkOptions = {
   me: string;
   createIdempotencyKey?: () => string;
 };
+
+/** Empty while the code says the same as the text. */
+function savedAs(text: string): string {
+  const typed = text.trim();
+  const kept = fromCode(toCode(typed));
+  if (typed && !kept) return "Use letters a to z and numbers.";
+  return kept.toLowerCase() === typed.toLowerCase() ? "" : `Saved as: ${kept}`;
+}
 
 /**
  * Forms, buttons and commands for one screen.
@@ -70,7 +78,13 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     name: string,
     value: string,
     keep: (value: string) => void,
-    options: { type?: string; disabled?: boolean; changed?: () => void } = {},
+    options: {
+      type?: string;
+      disabled?: boolean;
+      changed?: () => void;
+      // The server keeps this text as a short code, so the field shows which.
+      code?: boolean;
+    } = {},
   ): HTMLElement {
     const label = el("label", "dc-work-field", text);
     const node = el("input");
@@ -82,6 +96,17 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     if (options.changed)
       node.addEventListener("change", options.changed, { signal });
     label.appendChild(node);
+    if (options.code) {
+      node.maxLength = CODE_TEXT;
+      const hint = el("span", "dc-work-small");
+      mark(hint, "saved-as", name);
+      const show = (): void => {
+        hint.textContent = savedAs(node.value);
+      };
+      show();
+      node.addEventListener("input", show, { signal });
+      label.appendChild(hint);
+    }
     return label;
   }
   function choice(

@@ -187,7 +187,7 @@ export function mountTablets(
         "stop-reason",
         reason,
         (value) => (reason = value),
-        { disabled: busy },
+        { disabled: busy, code: true },
       ),
     );
     const row = el("div", "dc-work-row");

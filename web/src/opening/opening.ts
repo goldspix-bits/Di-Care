@@ -255,7 +255,7 @@ export function mountOpening(
             "answer",
             answer,
             (value) => (answer = value),
-            { disabled: busy },
+            { disabled: busy, code: true },
           ),
         );
       for (const count of view.counts) card.appendChild(draw(count, busy));

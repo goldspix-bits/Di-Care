@@ -260,6 +260,7 @@ export function mountRates(
             (value) => (why = value),
             {
               disabled: busy,
+              code: true,
             },
           ),
         );

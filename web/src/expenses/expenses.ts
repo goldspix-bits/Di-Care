@@ -433,6 +433,7 @@ export function mountExpenses(
         card.appendChild(
           input("Reason", "why", why, (value) => (why = value), {
             disabled: busy,
+            code: true,
           }),
         );
       const number = new Map(all.map((e) => [e.expense_id, e.source_ref]));

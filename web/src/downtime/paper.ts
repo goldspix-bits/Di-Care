@@ -115,7 +115,7 @@ export function mountPaper(
           `sheet-${entry.paper_ref.toLowerCase()}`,
           reasons.get(entry.session_id) ?? "",
           (value) => reasons.set(entry.session_id, value),
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
       );
       item.appendChild(

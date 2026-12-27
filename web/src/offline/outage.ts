@@ -273,6 +273,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           (value) => {
             finish.reason = value;
           },
+          { code: true },
         ),
       );
       card.appendChild(
@@ -350,6 +351,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
             (value) => {
               paper.reason = value;
             },
+            { code: true },
           ),
         );
         card.appendChild(

@@ -443,7 +443,7 @@ export function mountPlaces(
           "place-decision",
           answer,
           (value) => (answer = value),
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
       );
       for (const request of view.requests) {
@@ -512,6 +512,7 @@ export function mountPlaces(
             (value) => (place[which] = value),
             {
               disabled: busy,
+              code: which === "reason",
             },
           ),
         );

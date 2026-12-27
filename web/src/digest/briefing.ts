@@ -154,6 +154,7 @@ export function mountBriefing(
           card.appendChild(
             input("Reason", "why-text", why, (value) => (why = value), {
               disabled: busy,
+              code: true,
             }),
           );
           card.appendChild(
