@@ -14,7 +14,8 @@ import {
 import { sendReadingsFirst } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
-import { mountRoster } from "./roster.js";
+import { unansweredOf } from "../shell/unanswered.js";
+import { mountRoster, type UnansweredCard } from "./roster.js";
 
 type ShellOperation = (...args: never[]) => Promise<unknown>;
 
@@ -24,6 +25,7 @@ export type ShellRosterOperations = {
   start: ShellOperation;
   outcome: ShellOperation;
   csrf?: () => string;
+  owner?: string;
   selected?: SelectedSession;
   openScan?: (session: SelectedSession) => void;
 };
@@ -35,9 +37,14 @@ export function mountRosterFromShell(
   const controller = new AbortController();
   const getCsrf = (): string => operations.csrf?.() ?? "";
 
+  // A connection that hangs must not hold a screen. A lost answer can be asked again.
+  const within = (seconds: number): AbortSignal =>
+    AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
+
   const { openScan, selected } = operations;
 
   const unmount = mountRoster(root, {
+    unanswered: unansweredOf<UnansweredCard>("roster", operations.owner),
     initialServiceDate: selected?.service_date,
     initialSessionId: selected?.session_id,
     openScan: openScan
@@ -62,20 +69,19 @@ export function mountRosterFromShell(
         checksum,
         csrf: getCsrf(),
         body,
-        signal: controller.signal,
+        signal: within(30),
       }),
     readRoster: ({ service_date, cursor, limit }) =>
       readRoster({
         service_date,
         cursor,
         limit,
-        signal: controller.signal,
+        signal: within(15),
       }),
-    readStations: () => readStations({ signal: controller.signal }),
+    readStations: () => readStations({ signal: within(15) }),
     readHistory: (input) =>
-      readBookingHistory({ ...input, signal: controller.signal }),
-    checkDialyzer: (input) =>
-      checkDialyzer({ ...input, signal: controller.signal }),
+      readBookingHistory({ ...input, signal: within(15) }),
+    checkDialyzer: (input) => checkDialyzer({ ...input, signal: within(15) }),
     start: async ({ session_id, key, version, body }) => {
       await sendReadingsFirst();
       return startSession({
@@ -84,7 +90,7 @@ export function mountRosterFromShell(
         version,
         csrf: getCsrf(),
         body,
-        signal: controller.signal,
+        signal: within(30),
       });
     },
     finish: ({ session_id, key, version, body }) =>
@@ -94,7 +100,7 @@ export function mountRosterFromShell(
         version,
         csrf: getCsrf(),
         body,
-        signal: controller.signal,
+        signal: within(30),
       }),
     closeUndelivered: ({ booking_id, key, version, body }) =>
       recordUndelivered({
@@ -103,12 +109,11 @@ export function mountRosterFromShell(
         version,
         csrf: getCsrf(),
         body,
-        signal: controller.signal,
+        signal: within(30),
       }),
-    readReceipt: ({ key }) => readReceipt({ key, signal: controller.signal }),
-    readSerial: ({ serial }) =>
-      readSerial({ serial, signal: controller.signal }),
-    findLots: ({ code }) => findLots({ code, signal: controller.signal }),
+    readReceipt: ({ key }) => readReceipt({ key, signal: within(15) }),
+    readSerial: ({ serial }) => readSerial({ serial, signal: within(15) }),
+    findLots: ({ code }) => findLots({ code, signal: within(15) }),
   });
 
   return () => {

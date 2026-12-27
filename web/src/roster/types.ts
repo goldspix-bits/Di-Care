@@ -1,3 +1,4 @@
+import type { UnansweredCard } from "./roster.ts";
 import type {
   BookingHistory,
   CommandReceipt,
@@ -86,4 +87,8 @@ export type RosterOperations = {
   initialSessionId?: string;
   openScan?: (session: SessionView) => void;
   initialLastImport?: LastImport | null;
+  // By session. It outlives the screen, so that nothing sent is forgotten.
+  unanswered?: Map<string, UnansweredCard>;
+  // How long the centre has to say which day it is, in milliseconds.
+  patience?: number;
 };

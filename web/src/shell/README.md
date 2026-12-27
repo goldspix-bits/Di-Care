@@ -8,7 +8,7 @@ Views register with `registerShellViews`. Each `mountRoster(root, operations)` o
 
 `mountCentre`, `mountDigests`, `mountFollowUps`, `mountCounts` and `mountBilling` are optional. Each has its own button for the people who may read it. The Centre button appears for a person who may read water loops or handovers, and the Stock button for one who may read count differences. The Billing button appears for a person who may read billing reviews, and comparing a day again needs its own right.
 
-`work.ts` holds the forms and commands that the work screens share. A command is saved only when the server says so. After a lost answer, only the identical request can follow. `step-up.ts` asks for the second factor in the provider's own window, for one action on one object.
+`work.ts` holds the forms and commands that the work screens share. A command is saved only when the server says so. After a lost answer, only the identical request can follow. The roster and the scan view keep such a command in `unanswered.ts` for the same person at the same centre, also after another patient, another view or a lock, until the page closes. `step-up.ts` asks for the second factor in the provider's own window, for one action on one object.
 
 An address that ends in `#report=<id>` opens that weekly report after the sign-in and the choice of a site. The address gives no access. Switching the user or signing out removes it, and locking keeps it.
 

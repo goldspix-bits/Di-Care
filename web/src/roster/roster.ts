@@ -11,11 +11,13 @@ import {
 } from "./contract.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
+import { judged } from "../shell/unanswered.js";
 import type {
   BookingHistory,
   LotView,
   OpenedSupply,
   RosterOperations,
+  SessionResult,
   SessionView,
   StationView,
 } from "./types.ts";
@@ -228,13 +230,49 @@ const REFUSED_LOOP: Record<string, StationView["readiness"]> = {
   release_unknown: "unknown",
 };
 
+type PendingCommit = { key: string; occurredAt: string };
+type Inputs = {
+  start: Parameters<RosterOperations["start"]>[0];
+  finish: Parameters<RosterOperations["finish"]>[0];
+  undelivered: Parameters<RosterOperations["closeUndelivered"]>[0];
+};
+// Exactly what was sent. Only the same again is safe to send.
 type PendingCommand = {
-  kind: "commit" | "start" | "finish" | "undelivered";
-  key: string;
-  occurredAt: string;
+  [K in keyof Inputs]: { kind: K; input: Inputs[K] };
+}[keyof Inputs];
+
+const RETRY = {
+  start: "data-roster-start",
+  finish: "data-roster-end-session",
+  undelivered: "data-roster-undelivered-submit",
 };
 
-type RosterState = {
+/** What the card of one patient holds. */
+type Card = {
+  confirmedPatient: boolean;
+  finishOutcome: "completed" | "shortened";
+  finishReason: string;
+  undeliveredOutcome: "cancelled" | "missed";
+  undeliveredReason: string;
+  opened: Array<{ supply: OpenedSupply; label: string }>;
+  pendingCommand: PendingCommand | null;
+  actionError: string | null;
+};
+/** A card with a command that has no answer yet. */
+export type UnansweredCard = Card & { label: string };
+
+const emptyCard = (): Card => ({
+  confirmedPatient: false,
+  finishOutcome: "completed",
+  finishReason: "",
+  undeliveredOutcome: "cancelled",
+  undeliveredReason: "",
+  opened: [],
+  pendingCommand: null,
+  actionError: null,
+});
+
+type RosterState = Card & {
   serviceDate: string;
   lastGoodImport: LastImport | null;
   preview: Preview | null;
@@ -247,22 +285,17 @@ type RosterState = {
   stations: StationView[];
   selectedSessionId: string | null;
   selectedStationId: string | null;
-  confirmedPatient: boolean;
-  finishOutcome: "completed" | "shortened";
-  finishReason: string;
-  undeliveredOutcome: "cancelled" | "missed";
-  undeliveredReason: string;
-  opened: Array<{ supply: OpenedSupply; label: string }>;
   openedKind: "serial" | "lot";
   openedCode: string;
   openedQty: string;
   openedMatches: LotView[];
-  // A file and a patient's command each keep their own key until answered.
-  pendingCommit: PendingCommand | null;
-  pendingCommand: PendingCommand | null;
+  // A file has its own key and its own messages, apart from any patient.
+  pendingCommit: PendingCommit | null;
+  importError: string | null;
+  importNotice: string | null;
+  loadError: string | null;
+  stationsAsking: boolean;
   stationsUnread: boolean;
-  actionError: string | null;
-  actionErrorRetry: "same_key" | "refresh" | "never" | null;
   actionNotice: string | null;
   busyPreview: boolean;
   busyCommit: boolean;
@@ -285,6 +318,11 @@ export function mountRoster(
   let previewSeq = 0;
   let loadSeq = 0;
   let actionSeq = 0;
+  let stationSeq = 0;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  // The day on screen came from the clock of this device.
+  let guessed = false;
+  const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
 
   // Empty until the server has said which day it is at the centre.
   const initialDate = operations.initialServiceDate ?? "";
@@ -302,21 +340,17 @@ export function mountRoster(
     stations: [],
     selectedSessionId: operations.initialSessionId ?? null,
     selectedStationId: null,
-    confirmedPatient: false,
-    finishOutcome: "completed",
-    finishReason: "",
-    undeliveredOutcome: "cancelled",
-    undeliveredReason: "",
-    opened: [],
+    ...emptyCard(),
     openedKind: "serial",
     openedCode: "",
     openedQty: "1",
     openedMatches: [],
     pendingCommit: null,
-    pendingCommand: null,
+    importError: null,
+    importNotice: null,
+    loadError: null,
+    stationsAsking: false,
     stationsUnread: false,
-    actionError: null,
-    actionErrorRetry: null,
     actionNotice: null,
     busyPreview: false,
     busyCommit: false,
@@ -372,22 +406,46 @@ export function mountRoster(
     state.counts[updated.state] = (state.counts[updated.state] ?? 0) + 1;
   }
 
-  // Everything the previous patient's card held must go with it.
+  /** Before the card shows somebody else, or closes. */
+  function keepUnanswered(): void {
+    const id = state.selectedSessionId;
+    if (!id) return;
+    if (!state.pendingCommand) {
+      unanswered.delete(id);
+      return;
+    }
+    const session = selectedSession();
+    unanswered.set(id, {
+      confirmedPatient: state.confirmedPatient,
+      finishOutcome: state.finishOutcome,
+      finishReason: state.finishReason,
+      undeliveredOutcome: state.undeliveredOutcome,
+      undeliveredReason: state.undeliveredReason,
+      opened: state.opened,
+      pendingCommand: state.pendingCommand,
+      actionError: state.actionError ?? "No answer came.",
+      label: session
+        ? `${session.source_booking_id} on ${session.service_date}`
+        : (unanswered.get(id)?.label ?? "a booking"),
+    });
+  }
+
+  // Everything the previous patient's card held goes with it. What has no answer yet
+  // is there again as soon as somebody returns to that patient.
   function changeSelection(sessionId: string | null): void {
+    keepUnanswered();
     state.selectedSessionId = sessionId;
-    state.confirmedPatient = false;
-    state.finishOutcome = "completed";
-    state.finishReason = "";
-    state.undeliveredOutcome = "cancelled";
-    state.undeliveredReason = "";
-    state.opened = [];
     state.openedCode = "";
     state.openedMatches = [];
-    state.pendingCommand = null;
+    state.actionNotice = null;
+    const kept = sessionId ? unanswered.get(sessionId) : undefined;
+    const { label: _, ...card } = kept ?? { label: "", ...emptyCard() };
+    Object.assign(state, card);
   }
 
   // If the next load fails, no patient of the old date may stay on screen.
   function changeDate(date: string): void {
+    guessed = false;
     if (!date || date === state.serviceDate) return;
     state.serviceDate = date;
     state.sessions = [];
@@ -398,9 +456,6 @@ export function mountRoster(
   function selectSession(sessionId: string, restoreFocus = false): void {
     if (disposed || state.busyAction || state.busyCommit) return;
     changeSelection(sessionId);
-    state.actionError = null;
-    state.actionErrorRetry = null;
-    state.actionNotice = null;
     render();
     if (restoreFocus) {
       const candidates = (
@@ -419,22 +474,27 @@ export function mountRoster(
     }
   }
 
-  async function refreshAll(): Promise<void> {
-    if (disposed) return;
-    const seq = ++loadSeq;
-    state.busyLoad = true;
-    render();
+  /** Only a start needs the stations, so nothing else waits for them. */
+  async function askStations(): Promise<void> {
+    const seq = ++stationSeq;
+    state.stationsAsking = true;
     try {
-      const stationsRes = await operations.readStations();
-      if (disposed || seq !== loadSeq) return;
+      const found = await operations.readStations();
+      if (disposed || seq !== stationSeq) return;
       state.stationsUnread = false;
-      state.serviceDate ||= stationsRes.service_date ?? "";
-      state.stations = byName(stationsRes.stations, (one) => one.station_id);
-      if (!state.selectedStationId && state.stations.length > 0) {
+      state.stations = byName(found.stations, (one) => one.station_id);
+      if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
+      const day = found.service_date ?? "";
+      state.serviceDate ||= day;
+      // The clock of this device was wrong, and nobody chose this day.
+      if (guessed && day && day !== state.serviceDate && !state.busyAction) {
+        changeDate(day);
+        void refreshAll();
+        return;
       }
     } catch {
-      if (disposed || seq !== loadSeq) return;
+      if (disposed || seq !== stationSeq) return;
       // This stops a start only. Ending and cancelling need no station.
       state.stationsUnread = true;
       state.stations = state.stations.map((one) => ({
@@ -442,8 +502,32 @@ export function mountRoster(
         readiness: "unknown",
       }));
     }
-    // Only when the centre did not say it, the clock of this device has to do.
-    state.serviceDate ||= localDate(new Date());
+    state.stationsAsking = false;
+    render();
+  }
+
+  async function refreshAll(): Promise<void> {
+    if (disposed) return;
+    const seq = ++loadSeq;
+    state.busyLoad = true;
+    state.loadError = null;
+    const stations = askStations();
+    render();
+    if (!state.serviceDate) {
+      // The centre says which day it has. Without an answer, this device has to do.
+      await Promise.race([
+        stations,
+        new Promise((resolve) => {
+          waiting = setTimeout(resolve, operations.patience ?? 4_000);
+        }),
+      ]);
+      clearTimeout(waiting);
+      if (disposed || seq !== loadSeq) return;
+      if (!state.serviceDate) {
+        state.serviceDate = localDate(new Date());
+        guessed = true;
+      }
+    }
     try {
       const sessions: SessionView[] = [];
       let counts: Record<string, number> = {};
@@ -470,9 +554,7 @@ export function mountRoster(
     } catch (err) {
       if (disposed || seq !== loadSeq) return;
       state.busyLoad = false;
-      const formatted = formatApiFailure(err);
-      state.actionError = formatted.message;
-      state.actionErrorRetry = formatted.retryable;
+      state.loadError = formatApiFailure(err).message;
       render();
     }
   }
@@ -487,8 +569,8 @@ export function mountRoster(
     state.preview = null;
     state.pendingCommit = null;
     state.previewError = null;
-    state.actionError = null;
-    state.actionNotice = null;
+    state.importError = null;
+    state.importNotice = null;
     render();
     try {
       const result = await operations.preview({ fileName, content });
@@ -521,15 +603,14 @@ export function mountRoster(
     ) {
       return;
     }
+    const retry = state.pendingCommit !== null;
     const pending = (state.pendingCommit ??= {
-      kind: "commit",
       key: nextKey(),
       occurredAt: nowIso(),
     });
     state.busyCommit = true;
-    state.actionError = null;
-    state.actionErrorRetry = null;
-    state.actionNotice = null;
+    state.importError = null;
+    state.importNotice = null;
     const seq = ++actionSeq;
     render();
 
@@ -551,134 +632,122 @@ export function mountRoster(
         checksum: res.batch.checksum,
       };
       if (state.previewDate) changeDate(state.previewDate);
-      state.actionNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
+      state.importNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
       await refreshAll();
     } catch (err) {
       if (disposed || seq !== actionSeq) return;
       state.busyCommit = false;
       const formatted = formatApiFailure(err);
-      if (formatted.retryable !== "same_key") {
-        state.pendingCommit = null;
-      }
-      state.actionError = formatted.message;
-      state.actionErrorRetry = formatted.retryable;
+      if (settled(err, formatted.retryable, retry)) state.pendingCommit = null;
+      state.importError = formatted.message;
       render();
     }
   }
 
-  async function runStart(): Promise<void> {
-    const session = selectedSession();
-    const station = selectedStation();
-    if (
-      disposed ||
-      commandsLocked() ||
-      !session ||
-      !station ||
-      session.state !== "draft" ||
-      !state.confirmedPatient ||
-      !isLoopReleased(station.readiness)
-    ) {
-      return;
-    }
-    const pending =
-      state.pendingCommand?.kind === "start"
-        ? state.pendingCommand
-        : { kind: "start" as const, key: nextKey(), occurredAt: nowIso() };
-    state.pendingCommand = pending;
+  /** A first refusal is an answer. A repeat may be refused before its turn. */
+  function settled(err: unknown, retryable: string, retry: boolean): boolean {
+    return retryable !== "same_key" && (!retry || judged(err));
+  }
+
+  function transmit(command: PendingCommand): Promise<SessionResult> {
+    if (command.kind === "start") return operations.start(command.input);
+    if (command.kind === "finish") return operations.finish(command.input);
+    return operations.closeUndelivered(command.input);
+  }
+
+  /** Sends one patient's command, or once more exactly the one without an answer. */
+  async function runPatientCommand(next: PendingCommand | null): Promise<void> {
+    const retry = next === null;
+    const command = next ?? state.pendingCommand;
+    if (disposed || commandsLocked() || !command) return;
+    if (!retry && state.pendingCommand) return;
+    state.pendingCommand = command;
     state.busyAction = true;
     state.actionError = null;
-    state.actionErrorRetry = null;
     state.actionNotice = null;
     const seq = ++actionSeq;
     render();
-
     try {
-      const res = await operations.start({
+      const { session, receipt } = await transmit(command);
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      state.pendingCommand = null;
+      replaceSession(session);
+      const said =
+        command.kind === "start"
+          ? `Started ${session.source_booking_id}`
+          : `Recorded ${session.state} for ${session.source_booking_id}`;
+      state.actionNotice = `${said} (receipt ${receipt.event_id}).`;
+    } catch (err) {
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = false;
+      const formatted = formatApiFailure(err);
+      if (settled(err, formatted.retryable, retry)) state.pendingCommand = null;
+      const loop = REFUSED_LOOP[formatted.code ?? ""];
+      if (loop && command.kind === "start") {
+        const { loop_id } = command.input.body;
+        state.stations = state.stations.map((one) =>
+          one.loop_id === loop_id ? { ...one, readiness: loop } : one,
+        );
+      }
+      state.actionError = formatted.message;
+    }
+    keepUnanswered();
+    render();
+  }
+
+  async function runStart(): Promise<void> {
+    if (state.pendingCommand) return runPatientCommand(null);
+    const session = selectedSession();
+    const station = selectedStation();
+    if (
+      session?.state !== "draft" ||
+      !station ||
+      state.stationsAsking ||
+      !state.confirmedPatient ||
+      !isLoopReleased(station.readiness)
+    )
+      return;
+    return runPatientCommand({
+      kind: "start",
+      input: {
         session_id: session.session_id,
-        key: pending.key,
+        key: nextKey(),
         version: session.version,
         body: {
-          occurred_at: pending.occurredAt,
+          occurred_at: nowIso(),
           station_id: station.station_id,
           loop_id: station.loop_id,
           loop_version: station.loop_version,
           patient_confirmed: true,
         },
-      });
-      if (disposed || seq !== actionSeq) return;
-      state.busyAction = false;
-      state.pendingCommand = null;
-      replaceSession(res.session);
-      state.actionNotice = `Started ${res.session.source_booking_id} (receipt ${res.receipt.event_id}).`;
-      render();
-    } catch (err) {
-      if (disposed || seq !== actionSeq) return;
-      state.busyAction = false;
-      const formatted = formatApiFailure(err);
-      if (formatted.retryable !== "same_key") state.pendingCommand = null;
-      const loop = REFUSED_LOOP[formatted.code ?? ""];
-      if (loop)
-        state.stations = state.stations.map((one) =>
-          one.loop_id === station.loop_id ? { ...one, readiness: loop } : one,
-        );
-      state.actionError = formatted.message;
-      state.actionErrorRetry = formatted.retryable;
-      render();
-    }
+      },
+    });
   }
 
   async function runFinish(): Promise<void> {
+    if (state.pendingCommand) return runPatientCommand(null);
     const session = selectedSession();
-    if (disposed || commandsLocked()) return;
-    if (!session || session.state !== "started") return;
-    const reasonCode = normalizeReasonCode(state.finishReason);
-    if (state.finishOutcome === "shortened" && !reasonCode) {
+    if (disposed || commandsLocked() || session?.state !== "started") return;
+    const reason = normalizeReasonCode(state.finishReason);
+    if (state.finishOutcome === "shortened" && !reason) {
       state.actionError = "Shortened outcome requires a reason code.";
-      state.actionErrorRetry = "never";
       render();
       return;
     }
-    const pending =
-      state.pendingCommand?.kind === "finish"
-        ? state.pendingCommand
-        : { kind: "finish" as const, key: nextKey(), occurredAt: nowIso() };
-    state.pendingCommand = pending;
-    state.busyAction = true;
-    state.actionError = null;
-    state.actionErrorRetry = null;
-    state.actionNotice = null;
-    const seq = ++actionSeq;
-    render();
-
-    try {
-      const res = await operations.finish({
+    return runPatientCommand({
+      kind: "finish",
+      input: {
         session_id: session.session_id,
-        key: pending.key,
+        key: nextKey(),
         version: session.version,
         body: {
-          occurred_at: pending.occurredAt,
+          occurred_at: nowIso(),
           outcome: state.finishOutcome,
-          reason:
-            state.finishOutcome === "completed"
-              ? reasonCode || null
-              : reasonCode,
+          reason: state.finishOutcome === "completed" ? reason || null : reason,
         },
-      });
-      if (disposed || seq !== actionSeq) return;
-      state.busyAction = false;
-      state.pendingCommand = null;
-      replaceSession(res.session);
-      state.actionNotice = `Recorded ${res.session.state} for ${res.session.source_booking_id} (receipt ${res.receipt.event_id}).`;
-      render();
-    } catch (err) {
-      if (disposed || seq !== actionSeq) return;
-      state.busyAction = false;
-      const formatted = formatApiFailure(err);
-      if (formatted.retryable !== "same_key") state.pendingCommand = null;
-      state.actionError = formatted.message;
-      state.actionErrorRetry = formatted.retryable;
-      render();
-    }
+      },
+    });
   }
 
   function addOpenedLot(
@@ -699,19 +768,17 @@ export function mountRoster(
     });
     state.openedCode = "";
     state.openedMatches = [];
-    if (state.pendingCommand?.kind === "undelivered")
-      state.pendingCommand = null;
   }
 
   async function runAddOpened(): Promise<void> {
     const code = state.openedCode.trim();
+    if (state.pendingCommand) return;
     if (disposed || state.busyAction || state.busyCommit || !code) return;
     const amount = state.openedQty;
     const byLabel = state.openedKind === "serial";
     const seq = ++actionSeq;
     state.busyAction = true;
     state.actionError = null;
-    state.actionErrorRetry = null;
     render();
     let error: string | null = null;
     try {
@@ -843,8 +910,6 @@ export function mountRoster(
         "click",
         () => {
           state.opened = state.opened.filter((other) => other !== entry);
-          if (state.pendingCommand?.kind === "undelivered")
-            state.pendingCommand = null;
           render();
         },
         { signal },
@@ -857,60 +922,30 @@ export function mountRoster(
   }
 
   async function runCloseUndelivered(): Promise<void> {
+    if (state.pendingCommand) return runPatientCommand(null);
     const session = selectedSession();
-    if (disposed || commandsLocked()) return;
-    if (!session || session.state !== "draft") return;
-    const reasonCode = normalizeReasonCode(state.undeliveredReason);
-    if (!reasonCode) {
+    if (disposed || commandsLocked() || session?.state !== "draft") return;
+    const reason = normalizeReasonCode(state.undeliveredReason);
+    if (!reason) {
       state.actionError =
         "Cancelled and missed outcomes require a reason code.";
-      state.actionErrorRetry = "never";
       render();
       return;
     }
-    const pending =
-      state.pendingCommand?.kind === "undelivered"
-        ? state.pendingCommand
-        : {
-            kind: "undelivered" as const,
-            key: nextKey(),
-            occurredAt: nowIso(),
-          };
-    state.pendingCommand = pending;
-    state.busyAction = true;
-    state.actionError = null;
-    state.actionErrorRetry = null;
-    state.actionNotice = null;
-    const seq = ++actionSeq;
-    render();
-
-    try {
-      const res = await operations.closeUndelivered({
+    return runPatientCommand({
+      kind: "undelivered",
+      input: {
         booking_id: session.booking_id,
-        key: pending.key,
+        key: nextKey(),
         version: session.version,
         body: {
-          occurred_at: pending.occurredAt,
+          occurred_at: nowIso(),
           outcome: state.undeliveredOutcome,
-          reason: reasonCode,
+          reason,
           opened: state.opened.map((entry) => entry.supply),
         },
-      });
-      if (disposed || seq !== actionSeq) return;
-      state.busyAction = false;
-      state.pendingCommand = null;
-      replaceSession(res.session);
-      state.actionNotice = `Recorded ${res.session.state} for ${res.session.source_booking_id} (receipt ${res.receipt.event_id}).`;
-      render();
-    } catch (err) {
-      if (disposed || seq !== actionSeq) return;
-      state.busyAction = false;
-      const formatted = formatApiFailure(err);
-      if (formatted.retryable !== "same_key") state.pendingCommand = null;
-      state.actionError = formatted.message;
-      state.actionErrorRetry = formatted.retryable;
-      render();
-    }
+      },
+    });
   }
 
   async function runCheckReceipt(
@@ -918,18 +953,34 @@ export function mountRoster(
   ): Promise<void> {
     const asked = state[slot];
     if (disposed || !asked) return;
-    const { key } = asked;
+    const key = "input" in asked ? asked.input.key : asked.key;
+    const file = slot === "pendingCommit";
+    const say = (error: string | null, notice: string | null): void => {
+      if (file) {
+        state.importError = error;
+        state.importNotice = notice;
+      } else {
+        state.actionError = error;
+        state.actionNotice = notice;
+      }
+    };
     try {
       const receipt = await operations.readReceipt({ key });
       // Somebody may have gone on to another patient or command meanwhile.
       if (disposed || state[slot] !== asked) return;
       state[slot] = null;
-      state.actionError = null;
-      state.actionNotice = `Command already saved (receipt ${receipt.event_id}). Refreshing roster…`;
+      if (!file) keepUnanswered();
+      say(null, `Command already saved (receipt ${receipt.event_id}).`);
       await refreshAll();
     } catch (err) {
       if (disposed || state[slot] !== asked) return;
-      state.actionError = `Receipt lookup for ${key}: ${formatApiFailure(err).message}`;
+      const missing = (err as { status?: unknown } | null)?.status === 404;
+      say(
+        missing
+          ? "The server does not have it yet, and may still be working on it. Send it again. The same command never counts twice."
+          : `Receipt lookup for ${key}: ${formatApiFailure(err).message}`,
+        null,
+      );
       render();
     }
   }
@@ -1075,6 +1126,17 @@ export function mountRoster(
         card.appendChild(rejWrap);
       }
 
+      for (const [text, name, look] of [
+        [state.importError, "error", "error"],
+        [state.importNotice, "notice", "ok"],
+      ] as const) {
+        if (!text) continue;
+        const box = el("div", `dc-banner dc-banner-${look}`, text);
+        box.setAttribute("role", name === "error" ? "alert" : "status");
+        box.setAttribute(`data-roster-import-${name}`, "true");
+        card.appendChild(box);
+      }
+
       const commitBtn = el(
         "button",
         "dc-btn dc-btn-primary",
@@ -1137,6 +1199,26 @@ export function mountRoster(
     refreshBtn.addEventListener("click", () => void refreshAll(), { signal });
     filterRow.appendChild(refreshBtn);
     card.appendChild(filterRow);
+
+    if (state.loadError) {
+      const box = el("div", "dc-banner dc-banner-error", state.loadError);
+      box.setAttribute("role", "alert");
+      box.setAttribute("data-roster-load-error", "true");
+      card.appendChild(box);
+    }
+    const open = [...unanswered]
+      .filter(([id]) => id !== state.selectedSessionId)
+      .map(([, one]) => one.label);
+    if (open.length) {
+      const box = el(
+        "div",
+        "dc-banner dc-banner-warn",
+        `No answer yet for ${open.join(", ")}. Open it and send it again.`,
+      );
+      box.setAttribute("role", "status");
+      box.setAttribute("data-roster-unanswered", String(open.length));
+      card.appendChild(box);
+    }
 
     if (Object.keys(state.counts).length > 0) {
       const stats = el("div", "dc-stats");
@@ -1225,8 +1307,16 @@ export function mountRoster(
       err.setAttribute("data-roster-action-error", "true");
       card.appendChild(err);
     }
-    if (state.pendingCommand) {
+    if (state.pendingCommand && !state.busyAction) {
       const pRow = el("div", "dc-row");
+      const again = el("button", "dc-btn", "Send it again");
+      again.type = "button";
+      again.disabled = commandsLocked();
+      again.setAttribute("data-roster-send-again", "true");
+      again.addEventListener("click", () => void runPatientCommand(null), {
+        signal,
+      });
+      pRow.appendChild(again);
       pRow.appendChild(
         receiptButton("pendingCommand", "data-roster-check-receipt"),
       );
@@ -1365,10 +1455,12 @@ export function mountRoster(
       startBtn.style.marginTop = "10px";
       startBtn.setAttribute("data-roster-start", "true");
       startBtn.disabled =
-        !station ||
-        !isLoopReleased(station.readiness) ||
-        !state.confirmedPatient ||
-        commandsLocked();
+        commandsLocked() ||
+        (!state.pendingCommand &&
+          (!station ||
+            state.stationsAsking ||
+            !isLoopReleased(station.readiness) ||
+            !state.confirmedPatient));
       startBtn.addEventListener("click", () => void runStart(), { signal });
       card.appendChild(startBtn);
 
@@ -1639,7 +1731,21 @@ export function mountRoster(
     leftCol.appendChild(buildRosterListSection());
 
     const rightCol = el("div");
-    rightCol.appendChild(buildChairsideSection());
+    const card = buildChairsideSection();
+    // What was sent stays as it was until its answer is known.
+    if (state.pendingCommand) {
+      const usable = [
+        RETRY[state.pendingCommand.kind],
+        "data-roster-send-again",
+        "data-roster-check-receipt",
+        "data-roster-open-scan",
+      ];
+      for (const tag of ["input", "select", "button"] as const)
+        for (const node of Array.from(card.querySelectorAll(tag)))
+          if (!usable.some((name) => node.getAttribute(name) !== null))
+            node.disabled = true;
+    }
+    rightCol.appendChild(card);
 
     grid.appendChild(leftCol);
     grid.appendChild(rightCol);
@@ -1647,11 +1753,18 @@ export function mountRoster(
     focusKept(() => root.replaceChildren(style, shell));
   }
 
+  const first = state.selectedSessionId;
+  if (first && unanswered.has(first)) {
+    state.selectedSessionId = null;
+    changeSelection(first);
+  }
   render();
   void refreshAll();
 
   return () => {
     if (disposed) return;
+    keepUnanswered();
+    clearTimeout(waiting);
     disposed = true;
     previewSeq += 1;
     loadSeq += 1;

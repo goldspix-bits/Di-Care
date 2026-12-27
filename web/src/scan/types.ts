@@ -1,3 +1,4 @@
+import type { ScanState } from "./scan.ts";
 import type {
   ByoCheck,
   CommandReceipt,
@@ -57,6 +58,8 @@ export type ScanOperations = {
   watchHere?: (act: () => void) => () => void;
   readUse: (input: { session_id: string }) => Promise<UseView>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;
+  // By session. It outlives the screen, so that nothing sent is forgotten.
+  unanswered?: Map<string, ScanState>;
   createIdempotencyKey?: () => string;
   now?: () => string;
 };
