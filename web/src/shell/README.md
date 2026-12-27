@@ -12,4 +12,6 @@ Views register with `registerShellViews`. Each `mountRoster(root, operations)` o
 
 An address that ends in `#report=<id>` opens that weekly report after the sign-in and the choice of a site. The address gives no access. Switching the user or signing out removes it, and locking keeps it.
 
+All tabs of a browser share one session. When one tab signs in, changes the site or signs out, every other tab clears itself. Each question names the session that its page shows, and the server refuses one from an earlier session with `session_changed`.
+
 The workspace locks after five minutes without a touch, a key or a scan. On a tablet that a manager set up, the care team can choose a 6-digit code. It opens their work again on that tablet only, for 12 hours after their full sign-in. Lock keeps the code, and Sign out removes it. See the [identity guide](../../../app/identity/README.md).
