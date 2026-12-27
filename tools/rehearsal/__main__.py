@@ -13,9 +13,14 @@ from typing import Any
 
 from tools.rehearsal.checklist import checklist
 from tools.rehearsal.evidence import SUITES, Ran, judge, overall, suites, validate
+from tools.rehearsal.recount import Mismatch, digests, recount
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = ROOT / "tests/system/scenarios.json"
+# The hashes of the inputs that everybody may use. Whatever is not here is locked.
+SPLITS = ROOT / "tests/system/splits.json"
+OPENINGS = Path.home() / ".di-care" / "locked-openings"
+VERSION = 2
 OPEN_SPLITS = ("train", "validation")
 INPUTS = ("bookings.jsonl", "rates.jsonl", "stock.jsonl")
 Run = Callable[[Sequence[str]], Ran]
@@ -63,7 +68,9 @@ def _inputs(folder: Path) -> dict[str, str]:
     return {name: sha256((folder / name).read_bytes()).hexdigest() for name in INPUTS}
 
 
-def _replay(run: Run, source: Path, target: Path, threshold: int) -> dict[str, Any]:
+def _replay(
+    run: Run, source: Path, target: Path, inputs: dict[str, str], threshold: int
+) -> dict[str, Any]:
     done = run(
         (
             sys.executable, "-m", "tools.replay", str(source), str(target),
@@ -72,10 +79,15 @@ def _replay(run: Run, source: Path, target: Path, threshold: int) -> dict[str, A
     )  # fmt: skip
     if done.exit or not (target / "report.json").is_file():
         raise Stopped("The replay did not finish")
-    return {
-        path.name: sha256(path.read_bytes()).hexdigest()
-        for path in sorted(target.iterdir())
-    }
+    try:
+        rows = recount(source, target, inputs, threshold)
+    except (Mismatch, KeyError, ValueError, OSError) as error:
+        reason = error if isinstance(error, Mismatch) else "The results are unclear"
+        raise Stopped(f"{reason}") from error
+    # Somebody may have exchanged a file while the replay ran.
+    if _inputs(source) != inputs:
+        raise Stopped("The inputs changed during the replay")
+    return dict(inputs=inputs, results=digests(target), recounted=rows)
 
 
 def _save(path: Path, value: Mapping[str, Any]) -> None:
@@ -112,6 +124,7 @@ def rehearse(
     splits: Mapping[str, Path],
     threshold: int,
     scenarios: Mapping[str, Any],
+    approved: Mapping[str, Mapping[str, str]],
     run: Run = execute,
 ) -> dict[str, Any]:
     if set(splits) != set(OPEN_SPLITS):
@@ -119,14 +132,13 @@ def rehearse(
     validate(scenarios)
     revision, started = clean_revision(run), _now()
     hashes = {name: _inputs(folder) for name, folder in splits.items()}
-    if hashes["train"] == hashes["validation"]:
-        raise Stopped("Both splits have the same inputs")
+    for name in OPEN_SPLITS:
+        # A wrong label could open the locked inputs before their time.
+        if hashes[name] != approved[name]:
+            raise Stopped(f"These are not the approved {name} inputs")
     out.mkdir(parents=True)
     replays = {
-        name: dict(
-            inputs=hashes[name],
-            results=_replay(run, splits[name], out / name, threshold),
-        )
+        name: _replay(run, splits[name], out / name, hashes[name], threshold)
         for name in OPEN_SPLITS
     }
     ran = {}
@@ -139,7 +151,7 @@ def rehearse(
     if clean_revision(run) != revision:
         raise Stopped("The revision changed during the rehearsal")
     record = dict(
-        version=1,
+        version=VERSION,
         revision=revision,
         started_at=started,
         finished_at=_now(),
@@ -159,26 +171,92 @@ def rehearse(
     return record
 
 
+def _confirm(
+    evidence: Path,
+    revision: str,
+    scenarios: Mapping[str, Any],
+    approved: Mapping[str, Mapping[str, str]],
+) -> dict[str, Any]:
+    """Judge the rehearsal again from its own logs and results.
+
+    What the file says about itself is not enough. It must be the folder that the
+    rehearsal left, complete and unchanged.
+    """
+    folder = evidence.parent
+    try:
+        record: dict[str, Any] = json.loads(evidence.read_text(encoding="utf-8"))
+        if record["version"] != VERSION or record["revision"] != revision:
+            raise Stopped("Another revision was rehearsed")
+        ran = {
+            name: Ran(
+                record["suites"][name]["exit"],
+                (folder / f"{name}.log").read_bytes().decode("utf-8"),
+            )
+            for name in SUITES
+        }
+        judged = judge(scenarios, ran)
+        if suites(ran) != record["suites"] or judged != record["scenarios"]:
+            raise Stopped("The evidence does not follow from the logs beside it")
+        if overall(judged) == "missing" or record["status"] != overall(judged):
+            raise Stopped("The rehearsal did not show every scenario")
+        if set(record["replays"]) != set(OPEN_SPLITS):
+            raise Stopped("The rehearsal did not replay both splits")
+        for name, replay in record["replays"].items():
+            if (
+                replay["inputs"] != approved[name]
+                or replay["results"] != digests(folder / name)
+                or not all(
+                    replay["recounted"][n] for n in ("billing", "stock", "weekly")
+                )
+            ):
+                raise Stopped(f"The {name} results are not the rehearsed ones")
+        if type(record["value_threshold_inr"]) is not int:
+            raise Stopped("The rehearsal names no limit")
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        raise Stopped("The evidence is incomplete") from error
+    return record
+
+
+def _claim(openings: Path, inputs: Mapping[str, str], note: Mapping[str, Any]) -> None:
+    """Note the opening where every later run on this computer finds it."""
+    openings.mkdir(parents=True, exist_ok=True)
+    # Rates alone can be the same in two histories.
+    for name in ("bookings.jsonl", "stock.jsonl"):
+        try:
+            with (openings / f"{inputs[name]}.json").open(
+                "x", encoding="utf-8"
+            ) as file:
+                json.dump(note, file)
+        except FileExistsError as error:
+            raise Stopped("These inputs were already opened once") from error
+
+
 def open_locked(
-    source: Path, out: Path, evidence: Path, run: Run = execute
+    source: Path,
+    out: Path,
+    evidence: Path,
+    scenarios: Mapping[str, Any],
+    approved: Mapping[str, Mapping[str, str]],
+    openings: Path = OPENINGS,
+    run: Run = execute,
 ) -> dict[str, Any]:
     """Replay the locked inputs once, for the revision that was rehearsed.
 
-    The note that it was opened is written first. After a crash it stays, and the
-    same folder cannot be used again.
+    The opening is noted before anything is read by the rules. The note stays after a
+    crash, and no other output folder gives a second try.
     """
     revision = clean_revision(run)
-    rehearsed = json.loads(evidence.read_text(encoding="utf-8"))
-    if rehearsed.get("revision") != revision:
-        raise Stopped("Another revision was rehearsed")
-    if rehearsed.get("status") not in ("shown", "pending"):
-        raise Stopped("The rehearsal did not show every scenario")
+    rehearsed = _confirm(evidence, revision, scenarios, approved)
     inputs = _inputs(source)
-    if inputs in [replay["inputs"] for replay in rehearsed["replays"].values()]:
+    used = [digest for split in approved.values() for digest in split.values()]
+    if inputs["bookings.jsonl"] in used or inputs["stock.jsonl"] in used:
         raise Stopped("These inputs were already used in the rehearsal")
+    if out.exists():
+        raise Stopped("The output folder exists already")
+    _claim(openings, inputs, dict(revision=revision, opened_at=_now(), inputs=inputs))
     out.mkdir(parents=True)
     record: dict[str, Any] = dict(
-        version=1,
+        version=VERSION,
         revision=revision,
         rehearsal_sha256=sha256(evidence.read_bytes()).hexdigest(),
         opened_at=_now(),
@@ -187,9 +265,10 @@ def open_locked(
         results=None,
     )
     _save(out / "opened.json", record)
-    record["results"] = _replay(
-        run, source, out / "results", rehearsed["value_threshold_inr"]
+    done = _replay(
+        run, source, out / "results", inputs, rehearsed["value_threshold_inr"]
     )
+    record |= {name: done[name] for name in ("results", "recounted")}
     record["finished_at"] = _now()
     _save(out / "opened.json", record)
     return record
@@ -219,13 +298,18 @@ def main(arguments: Sequence[str] | None = None) -> int:
             raise Stopped("The output folder exists already")
         if given.out.resolve().is_relative_to(ROOT):
             raise Stopped("Write the output outside this copy")
+        scenarios = json.loads(SCENARIOS.read_text(encoding="utf-8"))
+        approved = json.loads(SPLITS.read_text(encoding="utf-8"))
         if given.action == "locked":
-            open_locked(given.source, given.out, given.evidence)
+            open_locked(given.source, given.out, given.evidence, scenarios, approved)
             print("Replayed the locked inputs. Give the results to the reviewer.")
             return 0
-        scenarios = json.loads(SCENARIOS.read_text(encoding="utf-8"))
         record = rehearse(
-            given.out, dict(given.inputs), given.value_threshold_inr, scenarios
+            given.out,
+            dict(given.inputs),
+            given.value_threshold_inr,
+            scenarios,
+            approved,
         )
     except Stopped as error:
         print(f"Stopped: {error}", file=sys.stderr)

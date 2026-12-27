@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tools.ci.services.witness import checklist
+from tools.ci.services.witness import checklist, keep
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -398,9 +398,7 @@ def main() -> None:
             )
             signed_later = checklist(evidence, revision.strip())
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
-                Path(screenshot).with_name("release-witness.md").write_text(
-                    signed_later, encoding="utf-8"
-                )
+                keep(Path(screenshot).parent, signed_later)
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
                 for name in (
                     "shift-scan.png",

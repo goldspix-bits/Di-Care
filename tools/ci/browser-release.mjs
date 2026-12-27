@@ -147,18 +147,34 @@ await run(async () => {
   // comes in the meantime, so the same request is refused afterwards.
   await choose("DRILL-3", drill.station);
   await at("loop-readiness", "released").waitFor();
+  const shown = () =>
+    page
+      .locator('[data-booking-id="DRILL-3"] [data-session-state]')
+      .getAttribute("data-session-state");
+  const sent = [];
+  page.on("request", (r) => {
+    if (!r.url().endsWith("/start")) return;
+    const { "idempotency-key": key, "if-match": version } = r.headers();
+    assert.ok(key && version, "A start needs its key and its version");
+    sent.push([r.method(), r.url(), key, version, r.postData()]);
+  });
   await page.context().setOffline(true);
   await at("roster-start").click();
   await at("roster-action-error").waitFor();
   assert.equal(await page.getByText("Started DRILL-3").count(), 0);
+  assert.equal(await shown(), "draft");
   await control("/drill/high_reading");
   await page.context().setOffline(false);
   const refused = page.waitForResponse((r) => r.url().endsWith("/start"));
   await page.getByRole("button", { name: "Retry start (same key)" }).click();
   const answer = await refused;
   assert.deepEqual([answer.status(), (await answer.json()).code], [409, "release_held"]);
+  // It was the same command, not a new one that happened to be refused as well.
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
   await at("roster-action-error").waitFor();
   assert.equal(await page.getByText("Started DRILL-3").count(), 0);
+  assert.equal(await shown(), "draft");
   await centre(drill.station, "blocked");
   await at("hold", drill.loop).waitFor();
 

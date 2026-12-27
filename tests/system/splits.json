@@ -1,0 +1,12 @@
+{
+  "train": {
+    "bookings.jsonl": "a64a5ae704f35466d31ea7b00c7676a39e733b960e32aa9606bac720c39a4f0b",
+    "rates.jsonl": "62d60ffa337dbe8cac5ce9e04ad7e33101a6304e3e2f88a233a47642013009cf",
+    "stock.jsonl": "e0b744c8d0b5eb47dd85f5d540a6d613fb1d01dd2deb3f5321afdbf533adecf8"
+  },
+  "validation": {
+    "bookings.jsonl": "d0dc62447d11f1124b47e173bc1ad0197fe9e6ee72c991f22cfb57c39c12f86e",
+    "rates.jsonl": "cfad3f615e562e6f425db218a9d642c820f57952713681e3fe67a463b20b67fa",
+    "stock.jsonl": "fb6959ba478b44a99c8f59d2c898e67a02d840cbe8bf71cc6d78a11bf7722052"
+  }
+}

@@ -377,7 +377,7 @@ def create_identity_app(
                 engine,
                 binding,
                 route.operation_id or route.name,
-                "/".join(map(str, request.path_params.values())),
+                reads.identifiers(route.dependant.path_params, request.path_params),
                 decision,
             )
 
