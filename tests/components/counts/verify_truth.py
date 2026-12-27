@@ -7,7 +7,7 @@ from decimal import Decimal
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
@@ -21,6 +21,7 @@ from app.stock.availability.contracts import (
     StockHoldRequest,
 )
 from app.stock.availability.service import (
+    _STOCK,
     hold_lot,
     lift_hold,
     read_availability,
@@ -34,6 +35,7 @@ from app.stock.counts.rules import VariancePolicy
 from app.stock.counts.service import cases_at, read_cases, record_count
 from app.stock.decisions.contracts import AdjustmentRequest, DecisionRequest
 from app.stock.decisions.service import decide_adjustment, request_adjustment
+from app.stock.planning.service import _DIALYZERS, _FOR_DAY
 from app.stock.reuse.contracts import DiscardRequest
 from app.stock.reuse.service import discard
 from tools.ci.services.identity import BLAIR, PRIMARY, denied
@@ -123,8 +125,51 @@ def seed(admin: Engine, runtime: Engine) -> None:
         )
 
 
+def large(admin: Engine) -> None:
+    """A busy centre reads its stock well before the limit of three seconds.
+
+    400 lots, 20,000 labels and 20,000 movements, which are taken back at the end.
+    """
+
+    def many(table: str, times: int, source: str, **changes: str) -> str:
+        columns = conn.execute(
+            text("""SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = :table
+                  AND is_generated = 'NEVER' AND is_identity = 'NO'"""),
+            {"table": table},
+        ).scalars()
+        chosen = {name: changes.get(name, f"s.{name}") for name in columns}
+        return f"""INSERT INTO {table} ({", ".join(chosen)})
+            SELECT {", ".join(chosen.values())} FROM (
+                SELECT * FROM {table} WHERE {source} LIMIT 1) s,
+                generate_series(1, {times}) g"""
+
+    lot = "('00000000-0000-4000-9000-' || lpad((g % 400 + 1)::text, 12, '0'))::uuid"
+    with admin.connect() as conn:
+        run = conn.exec_driver_sql
+        run("SET LOCAL session_replication_role = replica")
+        run("SET LOCAL statement_timeout = '10s'")
+        held, order = LOTS["held"], LOTS["order"]
+        for sql in (
+            many("stock_lot", 400, f"id = '{order}'", id=lot, lot_code="'L' || g"),
+            many("stock_movement", 20_000, f"lot_id = '{order}' AND kind = 'receipt'",
+                 id="gen_random_uuid()", source_ref="gen_random_uuid()", lot_id=lot),
+            many("serial_unit", 20_000, f"lot_id = '{held}'", id="gen_random_uuid()",
+                 serial="'S' || g", normalized_serial="'S' || g", lot_id=lot,
+                 state="CASE WHEN g % 20 < 2 THEN 'HELD' ELSE 'AVAILABLE' END"),
+        ):  # fmt: skip
+            conn.execute(text(sql))
+        for query in (_STOCK, _DIALYZERS, _FOR_DAY):
+            began = monotonic()
+            conn.execute(query, {"day": date(2098, 1, 1)}).all()
+            took = monotonic() - began
+            assert took < 1.5, (took, str(query))
+        conn.rollback()
+
+
 def verify(admin: Engine, runtime: Engine) -> None:
     seed(admin, runtime)
+    large(admin)
     avery = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
     drew, checker = (
         Binding(
