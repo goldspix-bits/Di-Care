@@ -289,11 +289,14 @@ def main() -> None:
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
-        isolation_checks, page_checks = (
-            (ROOT / f"tests/components/isolation/verify_{name}.py").read_text(
-                encoding="utf-8"
+        isolation_checks, page_checks, ledger_checks, outage_checks = (
+            (ROOT / f"tests/components/{name}.py").read_text(encoding="utf-8")
+            for name in (
+                "isolation/verify_postgres",
+                "isolation/verify_pages",
+                "reconcile/verify_ledger",
+                "sync/verify_outage",
             )
-            for name in ("postgres", "pages")
         )
         seal_checks = (ROOT / "tests/components/receipts/verify_seals.py").read_text(
             encoding="utf-8"
@@ -421,6 +424,9 @@ exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
 reuse = {{"__name__": "reuse_check"}}
 exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
 isolation, pages = {{"__name__": "isolation_check"}}, {{"__name__": "page_check"}}
+ledger_check, outage = {{"__name__": "ledger_check"}}, {{"__name__": "outage_check"}}
+exec(compile({ledger_checks!r}, "ledger_postgres.py", "exec"), ledger_check)
+exec(compile({outage_checks!r}, "outage_postgres.py", "exec"), outage)
 exec(compile({isolation_checks!r}, "isolation_postgres.py", "exec"), isolation)
 exec(compile({page_checks!r}, "isolation_pages.py", "exec"), pages)
 seals = {{"__name__": "seal_check"}}
@@ -1151,6 +1157,8 @@ assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 patients["verify"](admin, runtime)
 seals["verify"](admin, runtime)
+outage["verify"](admin, runtime)
+ledger_check["verify"](admin, runtime)
 isolation["verify"](admin, runtime)
 pages["verify"](admin, runtime)
 runtime.dispose()

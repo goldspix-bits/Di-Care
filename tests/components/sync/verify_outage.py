@@ -115,7 +115,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
         )
     ).encode()
     commit_roster(*who, uuid4(), content, sha256(content).hexdigest(), day, now)
-    sessions, cursor = {}, None
+    sessions: dict[int, UUID] = {}
+    cursor: str | None = None
     while True:
         page = read_roster(*who, day, cursor=cursor)
         sessions |= {
@@ -175,20 +176,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     def give(device: int) -> list[tuple[int, str, str | None]]:
         """Send everything of one tablet. Each answer is lost once."""
-        answers = []
+        answers: list[tuple[int, str, str | None]] = []
         for n, key in papers[device::2]:
-            (first, _), (again, new) = (
-                enter_paper(*who, key, sessions[n], sheet(n)) for _ in range(2)
-            )
-            assert again.receipt == first.receipt and not new
+            paper, _ = enter_paper(*who, key, sessions[n], sheet(n))
+            repeated, new = enter_paper(*who, key, sessions[n], sheet(n))
+            assert repeated.receipt == paper.receipt and not new
         for start in range(0, len(kept[device]), 50):
             request = SyncRequest.model_validate(
                 {"events": kept[device][start : start + 50]}
             )
-            first, again = (
-                sync(*who, tablets[device], request).results for _ in range(2)
-            )
-            assert first == again
+            first = sync(*who, tablets[device], request).results
+            assert sync(*who, tablets[device], request).results == first
             answers += [(r.sequence, r.status, r.reason) for r in first]
         return answers
 
