@@ -36,7 +36,7 @@ from app.sessions.service import commit_roster, read_roster, start_session
 from app.sync.contracts import DeviceRequest
 from app.sync.routes import sync_router
 from app.sync.service import enrol_device
-from devices.hold.store import Policy, Store, StoreUnavailable
+from devices.hold.store import Centre, Policy, Store, StoreUnavailable
 from tests.components.journey.seed import RUNTIME_GRANTS, STORE_GRANTS
 from tests.components.sync.verify_postgres import (
     HEADER,
@@ -232,7 +232,8 @@ def drill(
     keys = [secrets.token_bytes(32) for _ in range(2)]
     paths = [folder / f"device-{n}.db" for n in range(2)]
     for path, key, name in zip(paths, keys, (ONE, TWO), strict=True):
-        with Store.create(path, key, name) as store:
+        centre = Centre(PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
+        with Store.create(path, key, name, centre) as store:
             store.set_policy(
                 Policy("lab-1", "tds", "ppm", "50", datetime.now(UTC) + timedelta(1))
             )

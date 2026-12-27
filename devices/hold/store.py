@@ -11,17 +11,19 @@ answer, however often it is sent.
 import importlib
 import json
 import re
+import secrets
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MOST_EVENTS = 50  # As the server allows in one batch.
 LONGEST_WAIT = 300
 Judgement = Literal["normal", "over", "unjudged"]
@@ -101,6 +103,37 @@ _OUTBOX = """
         BEGIN SELECT RAISE(ABORT, 'An event cannot change this way'); END;
 """
 
+# Added in version 3. The proof shows the server that a report comes from this file.
+_ORIGIN = """
+    CREATE TABLE proof (
+        one integer PRIMARY KEY CHECK (one = 1),
+        secret text NOT NULL
+    );
+    CREATE TABLE centre (
+        one integer PRIMARY KEY CHECK (one = 1),
+        operator_id text NOT NULL,
+        site_id text NOT NULL,
+        entity_id text
+    );
+    CREATE TABLE recorder (
+        reading_id text PRIMARY KEY REFERENCES reading (id),
+        person text NOT NULL
+    );
+    CREATE TRIGGER centre_kept BEFORE DELETE ON centre
+        BEGIN SELECT RAISE(ABORT, 'A centre cannot be removed'); END;
+    CREATE TRIGGER centre_fixed BEFORE UPDATE ON centre
+        BEGIN SELECT RAISE(ABORT, 'A centre cannot change'); END;
+    CREATE TRIGGER recorder_kept BEFORE DELETE ON recorder
+        BEGIN SELECT RAISE(ABORT, 'A recorder cannot be removed'); END;
+    CREATE TRIGGER recorder_fixed BEFORE UPDATE ON recorder
+        BEGIN SELECT RAISE(ABORT, 'A recorder cannot change'); END;
+"""
+
+
+def _new_proof() -> str:
+    return f"INSERT INTO proof (one, secret) VALUES (1, '{secrets.token_hex(32)}');"
+
+
 _VALUE = re.compile(r"[0-9]{1,14}(\.[0-9]{1,6})?")
 # The latest reading of a kind on a loop could not be judged.
 _UNJUDGED = """
@@ -114,6 +147,15 @@ _UNJUDGED = """
 
 class StoreUnavailable(Exception):
     """The encrypted file cannot be used. Treat every loop as unknown."""
+
+
+@dataclass(frozen=True)
+class Centre:
+    """Where this device belongs. The same loop identifier can exist elsewhere."""
+
+    operator_id: UUID
+    site_id: UUID
+    entity_id: UUID | None
 
 
 @dataclass(frozen=True)
@@ -141,6 +183,7 @@ class Hold:
     value: str
     unit: str
     maximum: str
+    recorded_by: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -231,7 +274,9 @@ class Store:
         self.device_id = UUID(connection.execute("SELECT id FROM device").fetchone()[0])
 
     @classmethod
-    def create(cls, path: Path, key: bytes, device_id: UUID) -> "Store":
+    def create(
+        cls, path: Path, key: bytes, device_id: UUID, centre: Centre | None = None
+    ) -> "Store":
         """Start a new device. Never call this because a file is missing."""
         try:
             importlib.import_module("sqlcipher3")
@@ -245,11 +290,14 @@ class Store:
             raise
         # One script, so that an interrupted setup is never a usable store.
         connection.executescript(
-            f"BEGIN IMMEDIATE; {_SCHEMA} {_OUTBOX}"
+            f"BEGIN IMMEDIATE; {_SCHEMA} {_OUTBOX} {_ORIGIN} {_new_proof()}"
             f"INSERT INTO device (one, id) VALUES (1, '{device_id}');"
             f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
         )
-        return cls(connection)
+        store = cls(connection)
+        if centre is not None:
+            store.bind(centre)
+        return store
 
     @classmethod
     def open(cls, path: Path, key: bytes) -> "Store":
@@ -258,16 +306,18 @@ class Store:
             raise StoreUnavailable("The encrypted file is missing")
         connection = _connect(path, key)
         (version,) = connection.execute("PRAGMA user_version").fetchone()
-        if version == 1:
+        if version in (1, 2):
+            older = _OUTBOX if version == 1 else ""
             # All or nothing. The version is part of the same transaction.
             try:
                 connection.executescript(
-                    f"BEGIN IMMEDIATE; {_OUTBOX} PRAGMA user_version = 2; COMMIT;"
+                    f"BEGIN IMMEDIATE; {older} {_ORIGIN} {_new_proof()}"
+                    f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             except Exception as exc:
                 connection.close()
                 raise StoreUnavailable("The file could not be upgraded") from exc
-            version = 2
+            version = SCHEMA_VERSION
         if version != SCHEMA_VERSION:
             connection.close()
             raise StoreUnavailable(f"Unsupported file version {version}")
@@ -297,6 +347,42 @@ class Store:
             raise
         self.connection.execute("COMMIT")
 
+    @property
+    def centre(self) -> Centre | None:
+        row = self.connection.execute(
+            "SELECT operator_id, site_id, entity_id FROM centre"
+        ).fetchone()
+        if row is None:
+            return None
+        operator, site, entity = row
+        return Centre(UUID(operator), UUID(site), UUID(entity) if entity else None)
+
+    def bind(self, centre: Centre) -> None:
+        """Say where the device belongs. It sends no hold before, and never moves."""
+        with self._write():
+            entity = centre.entity_id
+            self.connection.execute(
+                "INSERT OR IGNORE INTO centre VALUES (1, ?, ?, ?)",
+                (
+                    str(centre.operator_id),
+                    str(centre.site_id),
+                    str(entity) if entity else None,
+                ),
+            )
+            if self.centre != centre:
+                raise ValueError("The device belongs to another centre")
+
+    @property
+    def proof(self) -> str:
+        """Send this with every report. Never write it down or log it."""
+        (secret,) = self.connection.execute("SELECT secret FROM proof").fetchone()
+        return str(secret)
+
+    @property
+    def proof_hash(self) -> str:
+        """What the site registers when it designates this device."""
+        return sha256(self.proof.encode()).hexdigest()
+
     def set_policy(self, policy: Policy) -> None:
         """Replace the limit for one kind of reading. Earlier judgements stay."""
         _number(policy.maximum)
@@ -320,6 +406,7 @@ class Store:
         unit: str,
         observed_at: datetime,
         meter: Meter | None = None,
+        recorded_by: UUID | None = None,
     ) -> Recorded:
         """Save a reading and any hold it causes. Confirm only after this returns.
 
@@ -349,6 +436,12 @@ class Store:
                     "INSERT INTO hold (reading_id, loop_id) VALUES (?, ?)",
                     (str(reading), str(loop_id)),
                 )
+                person = recorded_by or (meter and meter.recorded_by)
+                if person:
+                    self.connection.execute(
+                        "INSERT INTO recorder VALUES (?, ?)",
+                        (str(reading), str(person)),
+                    )
             elif meter is not None:
                 request = dict(
                     meter_id=str(meter.meter_id),
@@ -443,24 +536,36 @@ class Store:
         """Holds that the server has not accepted yet, oldest first."""
         rows = self.connection.execute(
             """SELECT r.id, r.loop_id, r.observed_at, r.policy_version, r.kind, r.value,
-                      r.unit, r.maximum
+                      r.unit, r.maximum, p.person
                FROM hold h JOIN reading r ON r.id = h.reading_id
+               LEFT JOIN recorder p ON p.reading_id = r.id
                WHERE h.accepted_at IS NULL ORDER BY r.sequence"""
         ).fetchall()
         return tuple(
-            Hold(UUID(hold), UUID(loop), datetime.fromisoformat(observed), *rest)
-            for hold, loop, observed, *rest in rows
+            Hold(
+                UUID(hold),
+                UUID(loop),
+                datetime.fromisoformat(observed),
+                policy,
+                kind,
+                value,
+                unit,
+                maximum,
+                UUID(person) if person else None,
+            )
+            for hold, loop, observed, policy, kind, value, unit, maximum, person in rows
         )
 
     def pending(self, loop_id: UUID) -> int:
         """What the server cannot know about a loop: unsent holds, unjudged readings."""
-        loop = {"loop": str(loop_id)}
+        # One question, so that both counts belong to the same moment.
         (waiting,) = self.connection.execute(
-            "SELECT count(*) FROM hold WHERE loop_id = :loop AND accepted_at IS NULL",
-            loop,
+            f"""SELECT (SELECT count(*) FROM hold
+                        WHERE loop_id = :loop AND accepted_at IS NULL)
+                       + ({_UNJUDGED})""",
+            {"loop": str(loop_id)},
         ).fetchone()
-        (unjudged,) = self.connection.execute(_UNJUDGED, loop).fetchone()
-        return int(waiting) + int(unjudged)
+        return int(waiting)
 
     def accept(self, hold_id: UUID) -> None:
         """Note the server's receipt. The loop stays held."""

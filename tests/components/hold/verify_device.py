@@ -36,7 +36,7 @@ from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused, session_router
 from app.sessions.service import commit_roster, read_roster, start_session
-from devices.hold.store import Policy, Store
+from devices.hold.store import Centre, Policy, Store
 from tests.components.hold.verify_postgres import (
     DAY,
     HEADER,
@@ -119,7 +119,7 @@ def migrate(owner: URL) -> URL:
     command.upgrade(config, "head")
     seed(admin)
     with admin.begin() as conn:
-        conn.exec_driver_sql("GRANT SELECT ON asset_fault TO scope_reader")
+        conn.exec_driver_sql("GRANT SELECT ON asset_fault, sync_device TO scope_reader")
         # A roster import looks for walk-ins that a booking may stand for.
         conn.exec_driver_sql(
             "GRANT SELECT, INSERT ON walk_in, booking_match, match_decision"
@@ -210,8 +210,11 @@ def drill(
 
     keys = [secrets.token_bytes(32) for _ in range(2)]
     paths = [folder / f"device-{n}.db" for n in range(2)]
+    centre = Centre(*OWNER)
+    proofs = []
     for path, key, name in zip(paths, keys, (WRITER, uuid4()), strict=True):
-        with Store.create(path, key, name) as store:
+        with Store.create(path, key, name, centre) as store:
+            proofs.append(store.proof_hash)
             store.set_policy(
                 Policy("lab-1", "tds", "ppm", "50", datetime.now(UTC) + timedelta(1))
             )
@@ -221,9 +224,10 @@ def drill(
         return devices[-1]
 
     owner_sql(
-        """INSERT INTO writer_contact (operator_id,site_id,entity_id,loop_id,device_id)
-           VALUES (%s,%s,%s,%s,%s)""",
-        *OWNER, LOOP, WRITER,
+        """INSERT INTO writer_contact
+               (operator_id,site_id,entity_id,loop_id,device_id,proof_hash)
+           VALUES (%s,%s,%s,%s,%s,%s)""",
+        *OWNER, LOOP, WRITER, proofs[0],
     )  # fmt: skip
     writer, screen = switch_on(0), switch_on(1)
     here = {"loop": LOOP, "server": online}

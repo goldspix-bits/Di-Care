@@ -186,6 +186,9 @@ def main() -> None:
         guard_checks = (
             ROOT / "tests/components/start-guard/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        safety_checks = (ROOT / "tests/components/hold/verify_safety.py").read_text(
+            encoding="utf-8"
+        )
         event_checks = (ROOT / "tests/components/events/verify_postgres.py").read_text(
             encoding="utf-8"
         )
@@ -373,6 +376,8 @@ evidence = {{"__name__": "evidence_check"}}
 exec(compile({evidence_checks!r}, "evidence_postgres.py", "exec"), evidence)
 audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
+safety = {{"__name__": "safety_check"}}
+exec(compile({safety_checks!r}, "safety_postgres.py", "exec"), safety)
 people = {{"__name__": "people_check"}}
 exec(compile({people_checks!r}, "people_postgres.py", "exec"), people)
 places = {{"__name__": "place_check"}}
@@ -1040,6 +1045,20 @@ except Exception as error:
     assert "Totals of a month exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased the totals of a month")
+moved = ledger()
+command.upgrade(cfg, "0049")
+command.downgrade(cfg, "0048")
+command.upgrade(cfg, "0049")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+safety["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0048")
+except Exception as error:
+    assert "Holds name more people" in str(error), error
+else:
+    raise AssertionError("Downgrade erased who recorded a hold")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

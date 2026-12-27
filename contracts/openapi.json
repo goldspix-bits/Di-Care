@@ -2798,11 +2798,37 @@
             "title": "Holds",
             "type": "array"
           },
+          "last_contact": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`contact_at` of the answer before. Only with it can a report renew the lease, because nothing else says how old the report is",
+            "title": "Last Contact"
+          },
           "pending": {
             "exclusiveMaximum": 2147483648.0,
             "minimum": 0.0,
             "title": "Pending",
             "type": "integer"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The secret of the designated device. Never stored or logged",
+            "title": "Proof"
           },
           "sequence": {
             "exclusiveMaximum": 9.223372036854776e+18,
@@ -2827,6 +2853,18 @@
             "format": "date-time",
             "title": "Checked At",
             "type": "string"
+          },
+          "contact_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact At"
           },
           "lease_until": {
             "format": "date-time",
@@ -3382,6 +3420,40 @@
           "proof_id"
         ],
         "title": "DecisionRequest",
+        "type": "object"
+      },
+      "DeviceCentre": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "operator_id": {
+            "format": "uuid",
+            "title": "Operator Id",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operator_id",
+          "site_id",
+          "entity_id"
+        ],
+        "title": "DeviceCentre",
         "type": "object"
       },
       "DeviceEvent": {
@@ -5968,6 +6040,17 @@
         "additionalProperties": false,
         "description": "A reading that a device already judged to be over the limit it held.\n\nThe server accepts the hold without judging the reading again. A normal\nreading is no reason to send one, and never closes one.",
         "properties": {
+          "centre": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceCentre"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the device belongs"
+          },
           "device_id": {
             "format": "uuid",
             "title": "Device Id",
@@ -5992,6 +6075,19 @@
             "pattern": "^[A-Za-z0-9._-]{1,64}$",
             "title": "Policy Version",
             "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who read the meter",
+            "title": "Recorded By"
           },
           "unit": {
             "pattern": "^[A-Za-z0-9%/._-]{1,16}$",
@@ -28386,7 +28482,7 @@
     "followup": "1.0.0",
     "handover": "1.0.0",
     "hardware": "1.0.0",
-    "loops": "1.0.0",
+    "loops": "1.1.0",
     "metrics": "1.0.0",
     "monthly": "1.0.0",
     "names": "1.0.0",

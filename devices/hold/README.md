@@ -11,11 +11,13 @@ This is a test client for synthetic data. It proves that a hold survives a crash
 - Without a current policy for that kind and unit, a reading is kept as `unjudged`. It blocks its loop until a later reading of the same kind can be judged.
 - `may_start` is true only with a current answer from the server and no doubt on the device. Never save an answer. The server decides again when the session starts.
 - Only a release that the server names clears a hold here.
+- A device belongs to one centre. Give it to `Store.create`, or call `bind` once. Without a centre it sends no hold, so its loop stays blocked.
+- `proof_hash` is what the site registers when it designates the device. `proof` is the secret itself. Never write it down or log it.
 - Use `Store.open` for an existing device. A missing file means that holds may be lost, so never replace it with `Store.create`. Set up a new device, and have the site designate it.
 - An event keeps its number and identifier until the server gives a final answer. Without one, the device waits longer after every attempt, for at most five minutes.
 - Each person's events are sent only while that person is signed in.
 - `problems` lists events that somebody has to look at. Nothing removes an event from the file.
-- `Store.open` upgrades a file of version 1 and keeps its key, holds and numbers. An older client cannot open the file afterwards. Readings of version 1 name no meter, so they stay on the device.
+- `Store.open` upgrades a file of version 1 or 2 and keeps its key, holds and numbers. An older client cannot open the file afterwards. Readings of version 1 name no meter, so they stay on the device.
 - Every device has its own 32-byte key. Never store it beside the file. There is no unencrypted fallback.
 
 The driver is a development dependency. The API image contains neither the driver nor this client.

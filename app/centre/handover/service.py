@@ -69,7 +69,7 @@ _RECIPE = text("""
 """)
 # What was set aside for a session of this shift is there for this shift.
 _STOCK = text(f"""
-    SELECT a.item_id, a.status, a.usable, coalesce(o.qty, 0) AS own
+    SELECT a.item_id, a.status, a.late, a.usable, coalesce(o.qty, 0) AS own
     FROM (SELECT l.*, l.status = 'usable' AND l.expiry < CAST(:on AS date) AS late
           FROM public.lot_availability l) a
     LEFT JOIN LATERAL (
@@ -81,7 +81,7 @@ _STOCK = text(f"""
               WHERE b.state IN ('draft', 'started') AND NOT EXISTS (
                   SELECT FROM public.serial_use u WHERE u.session_id = b.id))
     ) o ON true
-    WHERE a.item_id = ANY(:items) AND NOT a.late
+    WHERE a.item_id = ANY(:items)
 """)
 _LAST = text("""
     SELECT revision, recipe_id, staff_present, staff_needed FROM public.shift_check
@@ -189,7 +189,9 @@ def _look(
     stock: dict[UUID, rules.Stock] = {}
     for lot in conn.execute(_STOCK, {**given, "items": list(recipe)}):
         before = stock.get(lot.item_id, rules.Stock(Decimal(0), True))
-        there = lot.usable + lot.own if lot.status == "usable" else Decimal(0)
+        # A lot that expires before the shift is known to be of no use to it.
+        good = lot.status == "usable" and not lot.late
+        there = lot.usable + lot.own if good else Decimal(0)
         stock[lot.item_id] = rules.Stock(
             before.quantity + there, before.complete and lot.status != "unknown"
         )
@@ -228,7 +230,7 @@ def read_shift(
     recipe_id: UUID | None,
 ) -> ShiftReadiness:
     access.read(subject, binding, "handover.read")
-    with scoped_transaction(access.engine, binding.scope) as conn:
+    with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
         return _look(conn, day, shift, recipe_id, None, fresh=False)
 
 
@@ -244,10 +246,17 @@ def _require_valid(
         raise Refused(422, "not_a_gap", tuple(sorted(strange)) or ("tasks",))
     if any(task.due_at <= seen.as_of for task in tasks):
         raise Refused(422, "due_in_past", ("due_at",))
-    for owner in {task.owner_id for task in tasks}:
-        if not conn.scalar(text("SELECT public.works_here(:owner)"), {"owner": owner}):
-            raise Refused(422, "unknown_owner", ("owner_id",))
-    owned = given | {task.reason for task in seen.tasks if task.kind == "gap"}
+    kept = {t.reason: t.owner_id for t in seen.tasks if t.kind == "gap"}
+    owners = {task.owner_id for task in tasks}
+    here = {
+        owner
+        for owner in owners | set(kept.values())
+        if conn.scalar(text("SELECT public.works_here(:owner)"), {"owner": owner})
+    }
+    if owners - here:
+        raise Refused(422, "unknown_owner", ("owner_id",))
+    # Somebody who no longer works here cannot look after a gap.
+    owned = given | {reason for reason, owner in kept.items() if owner in here}
     alone = [gap for gap in seen.gaps if gap not in owned]
     if alone:
         raise Refused(422, "owner_required", tuple(alone))
@@ -264,6 +273,10 @@ def record_check(
 ) -> Checked:
     access.read(subject, binding, "handover.record")
     scope = binding.scope
+    # Every figure belongs to one moment. The lock below shows whether another check
+    # came in between.
+    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
+        looked = _look(conn, day, shift, request.recipe_id, request.staff, fresh=True)
 
     def write(conn: Connection) -> None:
         base: dict[str, Any] = dict(
@@ -277,9 +290,13 @@ def record_check(
         )
         names = {k: str(base[k]) for k in ("operator", "site", "entity", "on", "shift")}
         conn.execute(_LOCK_SHIFT, names)
-        seen = _look(conn, day, shift, request.recipe_id, request.staff, fresh=True)
-        if seen.revision != request.previous_revision:
+        given = {"on": day, "shift": shift}
+        last = conn.execute(_LAST, given).one_or_none()
+        revision = 0 if last is None else last.revision
+        if not looked.revision == revision == request.previous_revision:
             raise Refused(409, "stale_check", retry="after_refresh")
+        tasks = tuple(Task(**row) for row in conn.execute(_TASKS, given).mappings())
+        seen = looked.model_copy(update={"tasks": tasks})
         _require_valid(conn, seen, request.tasks)
         conn.execute(
             _ADD_CHECK,
@@ -297,10 +314,10 @@ def record_check(
                 gaps=list(seen.gaps),
             ),
         )
-        given = {(t.kind, t.reason, t.subject_ref) for t in request.tasks}
+        new_ones = {(t.kind, t.reason, t.subject_ref) for t in request.tasks}
         for task in seen.tasks:
             outcome = None
-            if (task.kind, task.reason, task.subject_ref) in given:
+            if (task.kind, task.reason, task.subject_ref) in new_ones:
                 outcome = "replaced"
             elif task.kind == "gap" and task.reason not in seen.gaps:
                 outcome = "cleared"
@@ -335,7 +352,7 @@ def record_check(
         },
         write,
     )
-    with scoped_transaction(access.engine, scope) as conn:
+    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
         view = _look(conn, day, shift, None, None, fresh=False)
     return Checked(CheckResult(receipt=to_receipt(receipt), shift=view), created)
 

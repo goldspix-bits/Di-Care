@@ -439,6 +439,8 @@ export type ContactRequest = {
   sequence: number;
   pending: number;
   holds?: Array<string>;
+  last_contact?: string | null;
+  proof?: string | null;
 };
 export type ContactResult = {
   loop_id: string;
@@ -447,6 +449,7 @@ export type ContactResult = {
   checked_at: string;
   lease_until: string;
   released: Array<string>;
+  contact_at?: string | null;
 };
 export type CopiedBooking = {
   session_id: string;
@@ -519,6 +522,11 @@ export type DecisionRequest = {
   verdict: "approve" | "return" | "reject";
   reason: string;
   proof_id: string;
+};
+export type DeviceCentre = {
+  operator_id: string;
+  site_id: string;
+  entity_id: string | null;
 };
 export type DeviceEvent = {
   sequence: number;
@@ -869,6 +877,8 @@ export type HoldRequest = {
   value: string;
   unit: string;
   limit: string;
+  centre?: DeviceCentre | null;
+  recorded_by?: string | null;
 };
 export type HoldResult = {
   receipt: CommandReceipt;

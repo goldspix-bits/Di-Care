@@ -30,12 +30,22 @@ class Scope:
 
 
 @contextmanager
-def scoped_transaction(engine: Engine, scope: Scope) -> Iterator[Connection]:
-    """Open one READ COMMITTED transaction. Recheck the grant on every statement."""
+def scoped_transaction(
+    engine: Engine, scope: Scope, *, one_moment: bool = False
+) -> Iterator[Connection]:
+    """Open one READ COMMITTED transaction. Recheck the grant on every statement.
+
+    With `one_moment`, every statement sees the same moment, so that figures from
+    several of them belong together. Only read in it, and keep it short: it does not
+    notice a grant that ends meanwhile.
+    """
     if engine.dialect.name != "postgresql":
         raise PermissionError("PostgreSQL row security required")
     with engine.connect() as conn:
-        conn.execution_options(isolation_level="READ COMMITTED")
+        conn.execution_options(
+            isolation_level="REPEATABLE READ" if one_moment else "READ COMMITTED",
+            postgresql_readonly=one_moment,
+        )
         with conn.begin():
             if not conn.scalar(
                 text("""

@@ -323,7 +323,15 @@ def _run(
         if isinstance(body, ReadingEvent):
             record_reading(access, subject, binding, key, body.request)
         else:
-            record_hold(access, subject, binding, key, body.loop_id, body.request)
+            record_hold(
+                access,
+                subject,
+                binding,
+                key,
+                body.loop_id,
+                body.request,
+                event.recorded_by,
+            )
     except Refused as refusal:
         return "quarantined", refusal.code
     except CommandDenied:

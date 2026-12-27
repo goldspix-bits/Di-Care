@@ -100,7 +100,7 @@ def test_an_upgrade_keeps_the_key_the_holds_and_the_numbers(path: Path) -> None:
         # Two readings had the numbers 1 and 2.
         assert store.queue(AVERY, BODY).sequence == 3
         (version,) = store.connection.execute("PRAGMA user_version").fetchone()
-        assert version == v1.SCHEMA_VERSION == 2
+        assert version == v1.SCHEMA_VERSION == 3
     with pytest.raises(StoreUnavailable):
         Store.open(path, bytes(32))
 

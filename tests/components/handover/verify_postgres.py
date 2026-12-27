@@ -5,9 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine
+from sqlalchemy import Connection, Engine
 
 from app.centre.handover.contracts import (
     CheckRequest,
@@ -18,7 +19,7 @@ from app.centre.handover.contracts import (
 )
 from app.centre.handover.service import close_task, read_shift, record_check
 from app.centre.outages.contracts import FaultRequest, ReturnRequest
-from app.centre.outages.service import open_fault, return_asset
+from app.centre.outages.service import faulty, open_fault, return_asset
 from app.centre.readings.contracts import ReadingRequest
 from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
@@ -46,6 +47,7 @@ HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked
 LOOP, METER, RECIPE, TUBING, SALINE, SPARE_LOT = (
     UUID(int=90_000 + n) for n in range(1, 7)
 )
+OLD_ITEM, OLD_RECIPE = UUID(int=90_007), UUID(int=90_008)
 LOTS = {TUBING: UUID(int=90_021), SALINE: UUID(int=90_022)}
 STATIONS = [UUID(int=90_100 + n) for n in range(18)]
 DUE = datetime.now(UTC) + timedelta(hours=6)
@@ -116,15 +118,22 @@ def seed(admin: Engine, runtime: Engine) -> None:
     )  # fmt: skip
 
 
-def receive(runtime: Engine, item: UUID, lot: UUID, quantity: str, n: int) -> None:
+def receive(
+    runtime: Engine,
+    item: UUID,
+    lot: UUID,
+    quantity: str,
+    n: int,
+    expiry: date = date(2099, 1, 1),
+) -> None:
     catalogue, base = Catalogue(runtime), 90_200 + n * 10
-    if n < 2:
+    if n < 2 or item == OLD_ITEM:
         catalogue.add_item(HERE, item, f"SHIFT-{item.int}", "each")
         catalogue.add_conversion(HERE, UUID(int=item.int + 500), item, 1, "each", "1")
     catalogue.receive(
         HERE, UUID(int=base + 1), "supplier", f"SHIFT-GRN-{n}", UUID(int=base + 2),
         item, UUID(int=item.int + 500), quantity, lot, f"SHIFT-LOT-{n}",
-        date(2099, 1, 1), UUID(int=base + 3),
+        expiry, UUID(int=base + 3),
     )  # fmt: skip
 
 
@@ -312,6 +321,42 @@ def verify(admin: Engine, runtime: Engine) -> None:
     (moved,) = check(4, gap("kits_short", BLAIR)).tasks
     assert (moved.owner_id, moved.task_id == kept.task_id) == (BLAIR, False)
 
+    # Somebody who no longer works here does not look after a gap.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE assignment SET revoked_at=now() WHERE id=%s", (UUID(int=90_990),)
+        )
+    error = refused("owner_required", lambda: check(5))
+    assert error.fields == ("kits_short",)
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE assignment SET revoked_at=NULL WHERE id=%s", (UUID(int=90_990),)
+        )
+
+    # What arrives and what fails during a look never mix into a state that was not.
+    def change(conn: Connection) -> set[UUID]:
+        out = faulty(conn)
+        with ThreadPoolExecutor(1) as other:
+            other.submit(receive, runtime, TUBING, UUID(int=90_031), "1", 3).result(20)
+        return out
+
+    with patch("app.centre.handover.service.faulty", change):
+        assert look().kits.have == 17
+    assert look().kits.have == 18
+
+    # A lot that expires before the shift is known to be of no use to it.
+    far = date(2098, 9, 7)
+    content = f"{HEADER}FAR,{SHIFT_SITE},{far},{SHIFT},P1,HD,PAYER\n".encode()
+    commit_roster(
+        *access(nurse), uuid4(), content, sha256(content).hexdigest(), far, now()
+    )
+    receive(runtime, OLD_ITEM, UUID(int=90_032), "50", 4, far - timedelta(days=1))
+    Catalogue(runtime).add_recipe(
+        HERE, OLD_RECIPE, "SHIFT-KIT-OLD", 1, [(UUID(int=90_053), OLD_ITEM, "1")]
+    )
+    seen = read_shift(*access(manager), far, SHIFT, OLD_RECIPE)
+    assert (seen.kits.status, seen.kits.have, seen.kits.short) == ("short", 0, 1)
+
     # An open hold blocks. It is not the same as unknown.
     record_reading(
         *access(nurse), uuid4(),
@@ -323,7 +368,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("owner_required", lambda: check(5))
 
     # Two managers save the same revision. One has to look again.
-    both_tasks = (gap("release_blocked"), gap("kits_short"), chore)
+    both_tasks = (gap("release_blocked"), chore)
     with ThreadPoolExecutor(2) as pool:
         tries = [pool.submit(check, 5, *both_tasks) for _ in range(2)]
     errors = [t.exception() for t in tries]

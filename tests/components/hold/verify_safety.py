@@ -1,0 +1,356 @@
+"""Prove what a later review of holds, writer contact and releases asked for."""
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from time import monotonic, sleep
+from uuid import UUID, uuid4
+
+from sqlalchemy import Engine
+
+from app.centre.readings.contracts import ReadingRequest, ReleaseRequest
+from app.centre.readings.service import record_reading, release_loop
+from app.centre.writer.contracts import (
+    ContactRequest,
+    ContactResult,
+    DeviceCentre,
+    HoldRequest,
+)
+from app.centre.writer.service import record_hold, renew_contact
+from app.identity.access import Access, Binding, FixedRoles
+from app.identity.proof import Evidence, issue_proof
+from app.identity.scope import Scope, scoped_transaction
+from app.sessions.lifecycle import Refused
+from app.sync.contracts import DeviceRequest, RevokeRequest
+from app.sync.service import enrol_device, revoke_device
+from tools.ci.services.identity import (
+    AVERY,
+    COVER,
+    PRIMARY,
+    SITE_ONLY,
+    denied,
+)
+
+LOOP, TDS, COUNTER, DEVICE, CASEY = (UUID(int=i) for i in range(49_001, 49_006))
+READS, DECIDES, OTHER_TDS, NEXT_LOOP = (UUID(int=i) for i in range(49_010, 49_014))
+SECRET = "ab" * 32
+OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
+AT = " WHERE operator_id=%s AND site_id=%s AND entity_id=%s AND loop_id=%s"
+WAITING = """SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'"""
+
+
+def refused(code: str, call: Callable[[], object]) -> None:
+    try:
+        call()
+    except Refused as error:
+        assert error.code == code, (error.code, code)
+        return
+    raise AssertionError(f"Expected {code}")
+
+
+def until_waiting(admin: Engine) -> None:
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        with admin.connect() as conn:
+            if conn.exec_driver_sql(WAITING).scalar_one():
+                return
+        sleep(0.02)
+    raise AssertionError("The expected lock wait never happened")
+
+
+def seed(admin: Engine) -> None:
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run("GRANT SELECT ON public.sync_device TO scope_reader")
+        for scope, loop, meter in (
+            (PRIMARY, LOOP, TDS),
+            (SITE_ONLY, LOOP, OTHER_TDS),
+            (PRIMARY, NEXT_LOOP, UUID(int=49_020)),
+        ):
+            owner = (scope.operator_id, scope.site_id, scope.entity_id)
+            run(
+                """INSERT INTO centre_loop
+                    (operator_id,site_id,entity_id,loop_id,version,status,policy_id,
+                     released_at,release_until,confirmed_version,confirmed_at,confirmed_until)
+                    VALUES (%s,%s,%s,%s,1,'released',%s,now(),now()+interval '1 hour',
+                            1,now(),now()+interval '1 hour')""",
+                (*owner, loop, uuid4()),
+            )
+            run(
+                """INSERT INTO asset_meter (operator_id,site_id,entity_id,id,asset_id,
+                       asset_kind,loop_id,kind,unit,revision,cumulative)
+                   VALUES (%s,%s,%s,%s,%s,'loop',%s,'tds','ppm',1,false)""",
+                (*owner, meter, loop, loop),
+            )
+        # A machine that stands alone belongs to no loop.
+        run(
+            """INSERT INTO asset_meter (operator_id,site_id,entity_id,id,asset_id,
+                   asset_kind,loop_id,kind,unit,revision,cumulative)
+               VALUES (%s,%s,%s,%s,%s,'machine',NULL,'machine_hours','h',1,true)""",
+            (*OWNER, COUNTER, COUNTER),
+        )
+        run(
+            """INSERT INTO loop_policy (operator_id,site_id,entity_id,id,loop_id,revision,
+                   release_minutes) VALUES (%s,%s,%s,%s,%s,1,60)""",
+            (*OWNER, uuid4(), LOOP),
+        )
+        run(
+            """INSERT INTO loop_check (operator_id,site_id,entity_id,loop_id,revision,
+                   kind,unit,maximum,max_age_minutes)
+               VALUES (%s,%s,%s,%s,1,'tds','ppm',50,30)""",
+            (*OWNER, LOOP),
+        )
+        run(
+            "INSERT INTO principal VALUES (%s,%s,'demo',%s)",
+            (OWNER[0], CASEY, str(CASEY)),
+        )
+        for grant, person, relation in (
+            (READS, CASEY, "capture"),
+            (DECIDES, AVERY, "release"),
+        ):
+            run(
+                """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,
+                       relation,model_version,starts_at,expires_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,'v1',now()-interval '1 hour',
+                           now()+interval '1 day')""",
+                (OWNER[0], grant, person, *OWNER[1:], relation),
+            )
+
+
+def verify(admin: Engine, runtime: Engine) -> None:
+    seed(admin)
+
+    def bound(scope: Scope, role: str) -> Binding:
+        return Binding(subject=str(scope.principal_id), role=role, scope=scope)
+
+    avery, helper = bound(PRIMARY, "capture"), bound(COVER, "capture")
+    casey = bound(replace(PRIMARY, principal_id=CASEY, assignment_id=READS), "capture")
+    decider = bound(replace(PRIMARY, assignment_id=DECIDES), "release")
+    manager, site_only = bound(PRIMARY, "manager"), bound(SITE_ONLY, "capture")
+
+    def access(by: Binding) -> tuple[Access, str, Binding]:
+        return Access(runtime, "demo", (by,), FixedRoles()), by.subject, by
+
+    def owner_sql(sql: str, *params: object) -> None:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(sql, params)
+
+    def read(
+        value: str = "9",
+        by: Binding = casey,
+        meter: UUID = TDS,
+        unit: str = "ppm",
+        at: datetime | None = None,
+    ) -> UUID:
+        return record_reading(
+            *access(by), uuid4(),
+            ReadingRequest(
+                meter_id=meter, value=value, unit=unit,
+                captured_at=at or datetime.now(UTC),
+            ),
+        ).result.reading_id  # fmt: skip
+
+    def hold(by: Binding = casey, loop: UUID = LOOP, **more: object) -> UUID:
+        given = dict(
+            device_id=DEVICE, observed_at=datetime.now(UTC), policy_version="lab-1",
+            kind="tds", value="61", unit="ppm", limit="50",
+        )  # fmt: skip
+        request = HoldRequest.model_validate({**given, **more})
+        return record_hold(*access(by), uuid4(), loop, request).result.hold_id
+
+    def version() -> int:
+        with admin.connect() as conn:
+            found: int = conn.exec_driver_sql(
+                "SELECT version FROM centre_loop" + AT, (*OWNER, LOOP)
+            ).scalar_one()
+        return found
+
+    def proof() -> UUID:
+        at = datetime.now(UTC)
+        with scoped_transaction(runtime, decider.scope) as conn:
+            return issue_proof(
+                conn, decider.scope, "loop.release", f"loop/{LOOP}", Evidence("mfa", at)
+            ).proof_id
+
+    def release(*evidence: UUID, given: UUID | None = None) -> UUID:
+        return release_loop(
+            *access(decider), uuid4(), LOOP, version(),
+            ReleaseRequest(
+                released_at=datetime.now(UTC), policy_revision=1, readings=evidence,
+                proof_id=given or proof(), reason="lab_check",
+            ),
+        ).result.receipt.event_id  # fmt: skip
+
+    # A hold ends with a release of its own loop, not with any other event.
+    first = hold()
+    unrelated = read(meter=COUNTER, unit="h", value="1")
+    close = "UPDATE loop_hold SET release_event_id=%s WHERE operator_id=%s AND id=%s"
+    with denied("23514"), admin.begin() as conn:
+        conn.exec_driver_sql(close, (unrelated, OWNER[0], first))
+    done = release(read())
+    with admin.connect() as conn:
+        assert (
+            conn.exec_driver_sql(
+                "SELECT release_event_id FROM loop_hold WHERE id=%s", (first,)
+            ).scalar_one()
+            == done
+        )
+    # Nor does the release of one loop close a hold on the next.
+    with denied("23514"), admin.begin() as conn:
+        conn.exec_driver_sql(close, (done, OWNER[0], hold(loop=NEXT_LOOP)))
+
+    # Water from before a closed hold does not renew the release either.
+    before = datetime.now(UTC)
+    hold()
+    release(read())
+    late = read(at=before)
+    refused("evidence_incomplete", lambda: release(late))
+
+    # Whoever was covered by the reporter cannot decide, nor who read the meter.
+    hold(by=helper)
+    refused("not_independent", lambda: release(read()))
+    close_all = "UPDATE loop_hold SET release_event_id=%s" + AT
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    hold(recorded_by=str(AVERY))
+    refused("not_independent", lambda: release(read()))
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
+    # A reading of another centre is unknown here, whoever recorded it.
+    elsewhere = read(by=site_only, meter=OTHER_TDS)
+    refused("evidence_incomplete", lambda: release(elsewhere))
+
+    # The second factor has to be fresh when the decision is made, not before a wait.
+    evidence = read()
+    with ThreadPoolExecutor(1) as pool:
+        nearly_over = proof()
+        owner_sql("ALTER TABLE step_up_proof DISABLE TRIGGER USER")
+        owner_sql(
+            "UPDATE step_up_proof SET expires_at=clock_timestamp()+interval '2 seconds'"
+            " WHERE id=%s",
+            nearly_over,
+        )
+        owner_sql("ALTER TABLE step_up_proof ENABLE TRIGGER USER")
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "SELECT 1 FROM centre_loop" + AT + " FOR UPDATE", (*OWNER, LOOP)
+            )
+            slow = pool.submit(release, evidence, given=nearly_over)
+            until_waiting(admin)
+            sleep(2.5)
+        refused("step_up_required", lambda: slow.result(10))
+
+    # A hold goes only to the centre of its device.
+    centre = DeviceCentre(operator_id=OWNER[0], site_id=OWNER[1], entity_id=None)
+    refused("other_centre", lambda: hold(centre=centre))
+
+    # Two readings of one counter outside any loop take turns.
+    now = datetime.now(UTC)
+    read("80", meter=COUNTER, unit="h", at=now - timedelta(minutes=9))
+    with ThreadPoolExecutor(1) as pool:
+        with scoped_transaction(runtime, casey.scope) as conn:
+            event = _event(conn, casey.scope)
+            conn.exec_driver_sql(
+                """INSERT INTO asset_reading (operator_id,site_id,entity_id,id,meter_id,
+                       value,unit,captured_at,actor_id)
+                   VALUES (%s,%s,%s,%s,%s,100,'h',%s,%s)""",
+                (*OWNER, event, COUNTER, now - timedelta(minutes=8), CASEY),
+            )
+            lower = pool.submit(
+                read, "90", casey, COUNTER, "h", now - timedelta(minutes=7)
+            )
+            until_waiting(admin)
+        reset = lower.result(10)
+    with admin.connect() as conn:
+        assert (
+            conn.exec_driver_sql(
+                "SELECT review FROM asset_reading WHERE id=%s", (reset,)
+            ).scalar_one()
+            == "counter_reset"
+        )
+
+    writer(admin, avery, manager, access)
+    print("Verified the independence, age and origin of holds, contact and releases.")
+
+
+def _event(conn: object, scope: Scope) -> UUID:
+    event = uuid4()
+    conn.exec_driver_sql(  # type: ignore[attr-defined]
+        """INSERT INTO observation (operator_id,event_id,site_id,entity_id,actor_id,
+               event_type,schema_version,correlation_id,occurred_at,business_date,
+               site_timezone,payload)
+           VALUES (%s,%s,%s,%s,%s,'reading.recorded',1,%s,now(),current_date,'UTC','{}')""",
+        (scope.operator_id, event, scope.site_id, scope.entity_id,
+         scope.principal_id, event),
+    )  # fmt: skip
+    return event
+
+
+def writer(
+    admin: Engine,
+    nurse: Binding,
+    manager: Binding,
+    access: Callable[[Binding], tuple[Access, str, Binding]],
+) -> None:
+    """Only the designated device renews the lease, and only for what is recent."""
+
+    def contact(
+        sequence: int,
+        echo: datetime | None = None,
+        proof: str | None = SECRET,
+        pending: int = 0,
+    ) -> ContactResult:
+        return renew_contact(
+            *access(nurse), LOOP,
+            ContactRequest(
+                device_id=DEVICE, sequence=sequence, pending=pending,
+                last_contact=echo, proof=proof,
+            ),
+        )  # fmt: skip
+
+    def renewed(sequence: int) -> ContactResult:
+        return contact(sequence + 1, contact(sequence).contact_at)
+
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO writer_contact (operator_id,site_id,entity_id,loop_id,device_id)
+               VALUES (%s,%s,%s,%s,%s)""",
+            (*OWNER, LOOP, DEVICE),
+        )
+    # Without a registered proof nobody can say that this is the device.
+    refused("writer_not_proven", lambda: contact(1))
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE writer_contact SET proof_hash=%s" + AT,
+            (sha256(SECRET.encode()).hexdigest(), *OWNER, LOOP),
+        )
+    for wrong in (None, "cd" * 32):
+        refused("writer_not_proven", lambda p=wrong: contact(9, proof=p))  # type: ignore[misc]
+    # Those attempts did not use up a number of the real device.
+    asked = contact(1)
+    assert asked.readiness == "unknown" and asked.contact_at is not None
+    answer = contact(2, asked.contact_at)
+    assert answer.readiness == "released"
+    # The lease counts from the contact before, whenever this report arrives.
+    assert answer.lease_until == asked.contact_at + timedelta(seconds=30)
+    # A report that names another moment, or none, does not extend it.
+    later = datetime.now(UTC) + timedelta(hours=1)
+    for sequence, echo in ((3, asked.contact_at), (4, None), (5, later)):
+        assert contact(sequence, echo).lease_until == answer.lease_until
+    assert contact(6, pending=1).readiness == "unknown"
+    assert contact(7).readiness == "unknown"
+    assert renewed(8).readiness == "released"
+
+    # A revoked tablet cannot keep its loop open.
+    now = datetime.now(UTC)
+    enrol_device(
+        *access(manager), uuid4(), DEVICE,
+        DeviceRequest(occurred_at=now, key_ref="vault/tablet-49"),
+    )  # fmt: skip
+    assert renewed(10).readiness == "released"
+    revoke_device(
+        *access(manager), uuid4(), DEVICE, RevokeRequest(occurred_at=now, reason="lost")
+    )
+    refused("device_revoked", lambda: contact(12))

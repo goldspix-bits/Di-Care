@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import DBAPIError
 
 from app.centre.guard.service import LoopState, Readiness, combine
 from app.centre.writer.contracts import (
@@ -40,9 +41,16 @@ _WRITER = text("""
     SELECT device_id, sequence FROM public.writer_contact WHERE loop_id = :loop
     FOR UPDATE
 """)
+# The database compares these since revision 0049.
+_SHOW = text("""
+    SELECT set_config('care.writer_echo', :echo, true),
+           set_config('care.writer_proof', :proof, true)
+""")
+_RECORDER = text("SELECT set_config('care.hold_recorder', :person, true)")
+_REFUSED = {"DC094": "writer_not_proven", "DC095": "device_revoked"}
 _REPORT = text("""
     UPDATE public.writer_contact SET sequence = :sequence, pending = :pending
-    WHERE loop_id = :loop RETURNING lease_until
+    WHERE loop_id = :loop RETURNING lease_until, last_seen_at
 """)
 _RELEASED = text("""
     SELECT id FROM public.loop_hold
@@ -103,13 +111,23 @@ def record_hold(
     key: UUID,
     loop_id: UUID,
     request: HoldRequest,
+    recorded_by: UUID | None = None,
 ) -> Held:
     """Any device may report a hold. The key is the identifier it saved locally."""
     access.read(subject, binding, "loop.hold")
     scope = binding.scope
+    centre = request.centre
+    if centre is not None and (
+        centre.operator_id,
+        centre.site_id,
+        centre.entity_id,
+    ) != (scope.operator_id, scope.site_id, scope.entity_id):
+        raise Refused(409, "other_centre", ("centre",))
+    person = request.recorded_by or recorded_by
 
     def write(conn: Connection) -> None:
         _lock(conn, scope, loop_id)
+        conn.execute(_RECORDER, {"person": str(person) if person else ""})
         conn.execute(
             _HOLD,
             dict(
@@ -161,11 +179,22 @@ def renew_contact(
             raise Refused(409, "writer_not_designated")
         if request.sequence <= writer.sequence:
             raise Refused(409, "stale_contact")
-        lease = conn.execute(
-            _REPORT,
-            dict(sequence=request.sequence, pending=request.pending, loop=loop_id),
-        ).scalar_one_or_none()
-        if lease is None:  # The assignment ended while this waited.
+        echo = request.last_contact
+        conn.execute(
+            _SHOW,
+            dict(echo=echo.isoformat() if echo else "", proof=request.proof or ""),
+        )
+        try:
+            noted = conn.execute(
+                _REPORT,
+                dict(sequence=request.sequence, pending=request.pending, loop=loop_id),
+            ).one_or_none()
+        except DBAPIError as exc:
+            code = _REFUSED.get(getattr(exc.orig, "sqlstate", None) or "")
+            if code is None:
+                raise
+            raise Refused(409, code) from exc
+        if noted is None:  # The assignment ended while this waited.
             raise PermissionError
         released = set(
             conn.scalars(_RELEASED, dict(loop=loop_id, holds=list(request.holds)))
@@ -179,6 +208,7 @@ def renew_contact(
             loop_version=state.version,
             readiness=combine(state.readiness(now), blocked),
             checked_at=now,
-            lease_until=lease,
+            lease_until=noted.lease_until,
+            contact_at=noted.last_seen_at,
             released=tuple(hold for hold in request.holds if hold in released),
         )
