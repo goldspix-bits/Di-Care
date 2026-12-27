@@ -345,6 +345,13 @@ def main(
     runtime = url.set(username="sessions_http", password=password)
     serve(admin, runtime, login, "billing", (exercise, *more))
     if managed:
+        # The database shows some records to a manager only, whatever the service says.
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE assignment SET relation = 'manager'"
+                " WHERE operator_id = %s AND id = %s",
+                (A, COVER),
+            )
         serve(admin, runtime, login, "manager", managed)
     admin.dispose()
     print("Verified the roster and session journey over HTTP with named logins.")

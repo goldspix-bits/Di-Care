@@ -80,7 +80,8 @@ RUNTIME_GRANTS = """
     GRANT EXECUTE ON FUNCTION change_hardware(uuid, text, uuid, jsonb), list_hardware(),
         list_hardware_cases() TO {role};
     GRANT SELECT, INSERT ON digest_revision, digest_source, digest_delivery TO {role};
-    GRANT EXECUTE ON FUNCTION public.digest_recipients() TO {role};
+    GRANT EXECUTE ON FUNCTION public.digest_recipients(),
+        public.digest_superseded(date, integer) TO {role};
 """
 # The store keeper's login. It cannot touch sessions or billing.
 STORE_GRANTS = """
