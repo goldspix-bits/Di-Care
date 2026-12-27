@@ -171,6 +171,13 @@ export function formatApiFailure(err: unknown): {
   if (isApiFailureLike(err)) {
     const detail: ApiError | null = err.detail ?? null;
     const code = detail?.code ?? null;
+    if (code === "station_out_of_service") {
+      return {
+        message: "This station has a fault. Choose another one.",
+        retryable: "never",
+        code,
+      };
+    }
     if (code === "release_held") {
       return {
         message: "Loop is held — start blocked (do not retry automatically).",
