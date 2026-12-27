@@ -14,17 +14,14 @@ await run(async () => {
       page.waitForEvent("popup"),
       page.getByRole("button", { name: "Sign in" }).click(),
     ]);
-    // The provider may still know this person.
-    const user = popup.locator("#username");
-    await Promise.race([
-      user.waitFor().catch(() => {}),
-      page.getByRole("heading", { name: "Choose a site" }).waitFor(),
-    ]);
-    if (!popup.isClosed()) {
-      await user.fill(`${name}.demo`);
-      await popup.locator("#password").fill(`demo-login-${name}`);
-      await popup.locator("#kc-login").click();
+    // The provider always asks for the password. The name of a person whom it still
+    // knows is already there, and cannot be typed.
+    await popup.locator("#password").waitFor();
+    if (await popup.locator("#username").isVisible()) {
+      await popup.locator("#username").fill(`${name}.demo`);
     }
+    await popup.locator("#password").fill(`demo-login-${name}`);
+    await popup.locator("#kc-login").click();
     await page.getByRole("heading", { name: "Choose a site" }).waitFor();
   };
   const enter = (page, entity) =>
