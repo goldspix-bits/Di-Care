@@ -9,7 +9,6 @@ import httpx
 from sqlalchemy import Engine
 
 A, B, SITE, X = (str(UUID(int=i)) for i in (1, 2, 3, 5))
-BLAIR = "6eab261a-6fc6-4779-bd00-000000000002"
 FIRST = {"operator_id": A, "site_id": SITE, "entity_id": X}
 INBOX = "/api/v1/digests"
 
@@ -31,15 +30,6 @@ def exercise(
         path = f"{INBOX}/weeks/{start}/revisions"
         return client.post(path, json=body, headers={"Idempotency-Key": key})
 
-    # The setup makes Blair a manager for the service only. A digest goes to the
-    # people whom the database knows as managers.
-    with admin.begin() as conn:
-        conn.exec_driver_sql(
-            """INSERT INTO assignment SELECT operator_id,%s,id,%s,%s,'manager','v1',
-                now()-interval '1 hour',now()+interval '1 day'
-               FROM principal WHERE operator_id=%s AND id=%s""",
-            (uuid4(), SITE, X, A, BLAIR),
-        )
     assert client.get(INBOX).status_code == 401
     choose("blair", FIRST)
     assert client.get("/api/v1/me").json()["actions"]["digest.read"]
