@@ -181,7 +181,7 @@ def main(
     sync()
     before = contents(admin)
     with admin.connect() as conn:
-        earlier = list(
+        earlier: list[Any] = list(
             conn.exec_driver_sql("SELECT DISTINCT event_id FROM event_outbox").scalars()
         )
     people = settings.model_copy(
