@@ -251,7 +251,12 @@ Journey = Callable[[Engine, httpx.Client, Login], None]
 
 
 def serve(
-    admin: Engine, url: URL, login: Login, role: str, journeys: tuple[Journey, ...]
+    admin: Engine,
+    url: URL,
+    login: Login,
+    role: str,
+    journeys: tuple[Journey, ...],
+    held_by: str = COVER,
 ) -> None:
     bindings = [
         dict(
@@ -262,7 +267,7 @@ def serve(
         for selection, person, held, grant in (
             (FIRST, AVERY, "capture", GRANT),
             (SECOND, BLAIR, "capture", GRANT),
-            (FIRST, BLAIR, role, COVER),
+            (FIRST, BLAIR, role, held_by),
         )
     ]
     with TemporaryDirectory() as folder:
@@ -346,12 +351,14 @@ def main(
     serve(admin, runtime, login, "billing", (exercise, *more))
     if managed:
         # The database shows some records to a manager only, whatever the service says.
+        # A substitute has the role of the other person, so this is an own assignment.
+        own = str(uuid4())
         with admin.begin() as conn:
             conn.exec_driver_sql(
-                "UPDATE assignment SET relation = 'manager'"
-                " WHERE operator_id = %s AND id = %s",
-                (A, COVER),
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,'manager','v1',
+                    now()-interval '1 hour',now()+interval '1 day')""",
+                (A, own, BLAIR, SITE, X),
             )
-        serve(admin, runtime, login, "manager", managed)
+        serve(admin, runtime, login, "manager", managed, own)
     admin.dispose()
     print("Verified the roster and session journey over HTTP with named logins.")
