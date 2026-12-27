@@ -162,7 +162,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         """Let the leases of unfinished exports end."""
         with admin.begin() as conn:
             conn.exec_driver_sql(
-                """UPDATE job_lease SET lease_until = now() - interval '1 second'
+                """UPDATE job_lease SET lease_until = now()
                    WHERE finished_at IS NULL"""
             )
 
