@@ -27,9 +27,10 @@ _SESSIONS = """
 """
 # Set aside for one of these sessions, so it is there for them.
 _FOR_DAY = text(f"""
+    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_availability)
     SELECT l.item_id, sum(s.qty) AS qty
     FROM public.stock_reservation s
-    JOIN public.lot_availability l
+    JOIN lots l
       ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
          = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
     WHERE s.cancel_event_id IS NULL AND s.expires_at > clock_timestamp()
@@ -39,8 +40,9 @@ _FOR_DAY = text(f"""
 """)
 # A label that is ready for a use, also a tested one of a patient who is booked.
 _DIALYZERS = text(f"""
+    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_availability)
     SELECT count(*) FROM public.serial_unit s
-    LEFT JOIN public.lot_availability l
+    LEFT JOIN lots l
       ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
          = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
     LEFT JOIN LATERAL (
