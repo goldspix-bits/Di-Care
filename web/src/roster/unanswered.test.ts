@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPage, settle, type FakeElement } from "../testing/page.ts";
+import type { RosterOperations, SessionView } from "./types.ts";
+
+const { mountRoster, localDate } = await import("./roster.ts");
+const DAY = "2026-12-01";
+
+function session(id: string, date = DAY): SessionView {
+  return {
+    session_id: id,
+    booking_id: `booking-${id}`,
+    source_booking_id: `SOURCE-${id}`,
+    patient_ref: `patient-${id}`,
+    service_date: date,
+    shift_code: "AM",
+    state: "draft",
+    version: 1,
+    reason: null,
+    disposition: null,
+  } as unknown as SessionView;
+}
+const station = {
+  station_id: "station-1",
+  loop_id: "loop-1",
+  loop_version: 3,
+  readiness: "released",
+};
+const lost = () => Promise.reject(new Error("Connection lost"));
+
+function setup(changes: Partial<Record<keyof RosterOperations, unknown>> = {}) {
+  let keys = 0;
+  const operations = {
+    initialServiceDate: DAY,
+    createIdempotencyKey: () => `key-${++keys}`,
+    now: () => "2026-12-01T08:00:00Z",
+    readStations: async () => ({ stations: [station] }),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [session("A"), session("C")],
+      next_cursor: null,
+    }),
+    ...changes,
+  } as unknown as RosterOperations;
+  const { root, page } = createPage();
+  const dispose = mountRoster(root, operations);
+  const seen = (name: string) => page.querySelector(`[data-${name}]`);
+  const find = (name: string): FakeElement => {
+    const node = seen(name);
+    assert.ok(node, `${name} is missing`);
+    return node;
+  };
+  const type = (name: string, value: string): void => {
+    find(name).value = value;
+    find(name).dispatchEvent({ type: "input" });
+  };
+  const click = async (name: string): Promise<void> => {
+    find(name).click();
+    await settle();
+  };
+  return { page, seen, find, type, click, dispose };
+}
+
+test("a file and a patient each have their own message", async () => {
+  let answer: (value: unknown) => void = () => {};
+  const { find, seen, click } = setup({
+    preview: async () => ({
+      preview: {
+        checksum: "sum",
+        expected: 1,
+        accepted: [{ service_date: DAY }],
+        duplicates: [],
+        rejected: [],
+      },
+      last_good_import: null,
+    }),
+    commit: lost,
+    start: lost,
+    readReceipt: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await settle();
+  const input = find("roster-file") as FakeElement & { files: unknown };
+  input.files = [{ name: "day.csv", text: async () => "day" }];
+  input.dispatchEvent({ type: "change" });
+  await settle();
+  await click("roster-commit");
+  find("roster-import-error");
+  assert.equal(seen("roster-action-error"), null);
+  await click("roster-check-commit");
+  await click("roster-confirm");
+  await click("roster-start");
+  answer({ event_id: "event-file" });
+  await settle();
+  assert.match(find("roster-import-notice").textContent, /event-file/);
+  // The start is still open, and nothing says that it was saved.
+  find("roster-action-error");
+  assert.equal(seen("roster-action-notice"), null);
+  assert.match(find("roster-start").textContent, /Retry/);
+});
+
+test("an unanswered cancellation survives another patient and another screen", async () => {
+  const sent: unknown[] = [];
+  const unanswered = new Map();
+  const operations = {
+    unanswered,
+    readSerial: async () => ({
+      serial: "DZ-3",
+      lot_code: "L",
+      item_code: "DZ",
+    }),
+    findLots: async () => ({
+      lots: [{ lot_id: "lot", lot_code: "L", item_id: "dz", item_code: "DZ" }],
+    }),
+    closeUndelivered: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  first.type("roster-opened-code", "DZ-3");
+  await first.click("roster-opened-add");
+  first.type("roster-undelivered-reason", "ill");
+  await first.click("roster-undelivered-submit");
+  await first.click('session-id="C"');
+  assert.doesNotMatch(first.page.textContent, /DZ-3/);
+  assert.equal(first.seen("roster-check-receipt"), null);
+  assert.equal(first.find("roster-undelivered-submit").disabled, false);
+  await first.click('session-id="A"');
+  assert.match(first.page.textContent, /DZ-3/);
+  // It has to go out as it was, so nothing about it can change.
+  for (const name of [
+    "roster-opened-remove",
+    "roster-undelivered-reason",
+    "roster-confirm",
+    "roster-start",
+  ])
+    assert.equal(first.find(name).disabled, true, name);
+  await first.click("roster-undelivered-submit");
+  first.dispose();
+
+  const second = setup(operations);
+  await settle();
+  assert.match(second.page.textContent, /DZ-3/);
+  await second.click("roster-undelivered-submit");
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[1], sent[0]);
+  assert.deepEqual(sent[2], sent[0]);
+});
+
+test("a command that was running when the screen closed is still known", async () => {
+  const unanswered = new Map();
+  const keys: string[] = [];
+  const start = ({ key }: { key: string }) => {
+    keys.push(key);
+    return new Promise(() => {});
+  };
+  const first = setup({ unanswered, start });
+  await settle();
+  await first.click("roster-confirm");
+  await first.click("roster-start");
+  first.dispose();
+  const second = setup({ unanswered, start });
+  await settle();
+  assert.match(second.find("roster-start").textContent, /Retry/);
+  await second.click("roster-start");
+  assert.deepEqual(keys, ["key-1", "key-1"]);
+});
+
+test("a retry sends what was sent, also after the roster changed", async () => {
+  const sent: { version: number }[] = [];
+  let version = 1;
+  const { click } = setup({
+    start: (input: { version: number }) => {
+      sent.push(input);
+      return lost();
+    },
+    readRoster: async () => ({
+      counts: {},
+      sessions: [{ ...session("A"), version }],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  version = 2;
+  await click("roster-refresh");
+  await click("roster-start");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("a refused sign-in or an unsent reading settles nothing", async () => {
+  const errors: unknown[] = [
+    new Error("Connection lost"),
+    {
+      status: 409,
+      detail: { code: "readings_unsent", retry: "after_refresh" },
+    },
+    { status: 403, detail: { code: "access_denied", retry: "never" } },
+    { status: 409, detail: { code: "stale_version", retry: "after_refresh" } },
+    new Error("Connection lost"),
+  ];
+  const keys: string[] = [];
+  const { click, find } = setup({
+    start: async ({ key }: { key: string }) => {
+      keys.push(key);
+      throw errors.shift();
+    },
+  });
+  await settle();
+  await click("roster-confirm");
+  for (let n = 0; n < 5; n++) await click("roster-start");
+  // Only the fourth answer came from the command itself.
+  assert.deepEqual(keys, ["key-1", "key-1", "key-1", "key-1", "key-2"]);
+  assert.match(find("roster-start").textContent, /Retry/);
+});
+
+test("the roster does not wait for stations that never answer", async () => {
+  const { find, page, click } = setup({
+    readStations: () => new Promise(() => {}),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [{ ...session("A"), state: "started" }, session("C")],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  assert.match(page.textContent, /patient-A/);
+  assert.equal(find("roster-end-session").disabled, false);
+  await click('session-id="C"');
+  assert.equal(find("roster-undelivered-submit").disabled, false);
+  await click("roster-confirm");
+  assert.equal(find("roster-start").disabled, true);
+});
+
+test("without a day from the centre the roster opens, and is corrected later", async () => {
+  const today = localDate(new Date());
+  let answer: (value: unknown) => void = () => {};
+  const asked: string[] = [];
+  const { find } = setup({
+    initialServiceDate: undefined,
+    patience: 5,
+    readStations: () => new Promise((resolve) => (answer = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => {
+      asked.push(service_date);
+      return {
+        counts: {},
+        sessions: [session("A", service_date)],
+        next_cursor: null,
+      };
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await settle();
+  assert.deepEqual(asked, [today]);
+  assert.equal(find("roster-date").value, today);
+  answer({ stations: [station], service_date: "2020-01-02" });
+  await settle();
+  assert.deepEqual(asked, [today, "2020-01-02"]);
+  assert.equal(find("roster-date").value, "2020-01-02");
+});
