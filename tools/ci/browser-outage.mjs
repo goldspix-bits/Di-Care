@@ -17,6 +17,8 @@ await run(async () => {
   const working = () => page.getByRole("heading", { name: "Your workspace" }).waitFor();
   const signIn = async (person) => {
     // The provider may still know the last person. The tablet keeps its own cookies.
+    // Clearing takes every cookie away for a moment, also from a sign-out on its way.
+    await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     await context.clearCookies({ domain: "oidc" });
     const [popup] = await Promise.all([page.waitForEvent("popup"), press("Sign in")]);
     await popup.locator("#username").fill(`${person}.demo`);
