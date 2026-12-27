@@ -55,11 +55,13 @@ _NOW = text("""
            (clock_timestamp() AT TIME ZONE timezone)::date AS today
     FROM public.site WHERE id = :site
 """)
+# Each lot is worked out once, and not again for each item.
 _STOCK = text("""
+    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_availability)
     SELECT i.id AS item_id, i.code, i.base_unit, a.lot_id, a.lot_code, a.expiry,
            a.status, a.on_hand, a.reserved, a.usable
     FROM public.stock_item i
-    LEFT JOIN public.lot_availability a
+    LEFT JOIN lots a
       ON (a.operator_id, a.site_id, a.entity_key, a.item_id)
          = (i.operator_id, i.site_id, i.entity_key, i.id)
     ORDER BY i.code, i.id, a.expiry NULLS LAST, a.lot_code
