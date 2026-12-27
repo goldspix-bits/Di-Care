@@ -203,3 +203,60 @@ test("a dialyzer from a photo never counts as a scan", async () => {
   assert.equal(sent[0]?.body.capture, "manual");
   assert.equal(sent[0]?.body.capture_reason, "photo_of_the_label");
 });
+
+test("a recording sent during the session can be sent again after its end", async () => {
+  const sent: unknown[] = [];
+  const operations = {
+    unanswered: new Map(),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+    readReceipt: async () => {
+      throw { status: 404, detail: { code: "not_found" } };
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.record();
+  first.dispose();
+  const second = setup({ ...operations, sessionVersion: 3, ended: true });
+  await settle();
+  await second.click("scan-check-receipt");
+  await second.click("scan-submit");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("a slow read never brings back the dialyzer before the replacement", async () => {
+  let slow: (use: unknown) => void = () => {};
+  let reads = 0;
+  const unanswered = new Map();
+  const operations = {
+    unanswered,
+    readUse: () => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve(recorded);
+      if (reads === 2) return new Promise((resolve) => (slow = resolve));
+      return Promise.resolve({ ...recorded, serial: "DZ-NEW" });
+    },
+    replaceDialyzer: lost,
+    readReceipt: async () => ({ event_id: "event-2" }),
+  };
+  const first = setup(operations);
+  await settle();
+  await first.click("scan-replace");
+  await first.scan("scan-serial-input", "DZ-NEW");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.click("scan-submit");
+  first.dispose();
+  const second = setup(operations);
+  await settle();
+  await second.click("scan-check-receipt");
+  assert.match(second.page.textContent, /DZ-NEW/);
+  slow(recorded);
+  await settle();
+  assert.match(second.page.textContent, /DZ-NEW/);
+  assert.doesNotMatch(second.page.textContent, /DZ-OLD/);
+});
