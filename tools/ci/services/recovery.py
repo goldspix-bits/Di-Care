@@ -118,6 +118,18 @@ print(f"Verified restored access: 2 operators, {answered} relationship answers."
 """
 
 
+# A login that has ended, and may not take on the rights of its group.
+LIMITED = """
+CREATE ROLE drill_group NOLOGIN;
+CREATE ROLE drill_visitor LOGIN PASSWORD 'unused' VALID UNTIL '2026-01-01 00:00:00+00';
+GRANT drill_group TO drill_visitor WITH ADMIN FALSE, INHERIT FALSE, SET FALSE;
+"""
+KEPT = """SELECT pg_has_role('drill_visitor', 'drill_group', 'SET') AS may_set,
+    pg_has_role('drill_visitor', 'drill_group', 'USAGE') AS inherits,
+    pg_has_role('drill_visitor', 'drill_group', 'MEMBER') AS member,
+    rolvaliduntil < now() AS ended FROM pg_roles WHERE rolname = 'drill_visitor'"""
+
+
 def compose(
     project: str, *args: str, script: str | None = None, files: Sequence[str] = ()
 ) -> str:
@@ -206,6 +218,7 @@ def verify(project: str, database: str) -> None:
             # Without a way out here, its absence in the copy would prove nothing.
             assert original.pop("outside")["way_out"]
             compose(project, "stop", "api", "worker", "oidc", "openfga")
+            source._psql("postgres", LIMITED)
             manifest = backup(source, file, key, [REALM], ["signing-key"])
             supplied = {name: secrets.token_hex(24) for name in manifest["secrets"]}
             assert "scope_reader" in supplied
@@ -220,11 +233,14 @@ def verify(project: str, database: str) -> None:
 
             report = restore(copy, file, key, supplied, out)
             assert report["matches"] and report["tables"]["application"] > 40
+            (kept,) = copy.query("postgres", KEPT)
+            assert kept == dict(may_set=False, inherits=False, member=True, ended=True)
             assert (out / REALM.name).read_bytes() == REALM.read_bytes()
             assert json.loads((out / "report.json").read_text()) == report
             refused(Refusal, restore, copy, file, key, supplied, folder / "again")
         # The source is exactly as it was.
         assert differences(manifest["facts"], source.facts()) == []
+        source._psql("postgres", "DROP ROLE drill_visitor; DROP ROLE drill_group;")
 
         # Ready means that each service reached the database, login and access rules.
         there("up", "--build", "--wait", "--wait-timeout", "180", "api", "worker")

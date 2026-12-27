@@ -1,7 +1,9 @@
 """Back up one Compose project and restore it into another, empty one."""
 
+import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -15,7 +17,9 @@ from tools.recovery.archive import read_archive, write_archive
 from tools.recovery.compare import differences, facts
 
 ROOT = Path(__file__).resolve().parents[2]
-APPLICATION, FORMAT = "di_care", 1
+APPLICATION, FORMAT = "di_care", 2
+# What the first format did not keep about a login.
+_ABSENT_IN_1 = ["password_expiry", "membership_options"]
 # Login accounts and access relationships belong to the same moment.
 PROVIDERS = {"identity": "keycloak", "relationships": "openfga"}
 OWNER = "demo"
@@ -23,8 +27,12 @@ OWNER = "demo"
 _ROLES = """SELECT r.rolname AS name, r.rolcanlogin AS login, r.rolinherit AS inherit,
         r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
         r.rolcreaterole AS createrole, r.rolcreatedb AS createdb,
-        ARRAY(SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
-              WHERE m.member = r.oid ORDER BY 1) AS member_of
+        r.rolvaliduntil AT TIME ZONE 'UTC' AS valid_until,
+        (SELECT coalesce(jsonb_agg(to_jsonb(one) ORDER BY one.role), '[]') FROM (
+            SELECT g.rolname AS role, bool_or(m.admin_option) AS admin,
+                   bool_or(m.inherit_option) AS inherit, bool_or(m.set_option) AS set
+            FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+            WHERE m.member = r.oid GROUP BY g.rolname) AS one) AS member_of
     FROM pg_roles r WHERE r.rolname !~ '^pg_' AND r.rolname <> current_user ORDER BY 1"""
 _TABLES = """SELECT count(*) AS tables FROM pg_tables
     WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"""
@@ -56,6 +64,23 @@ def check_destination(
         raise Refusal("Start only postgres in the destination")
     if tables:
         raise Refusal("The destination already holds data")
+
+
+def _private(path: Path, content: bytes) -> None:
+    """Only its owner may read it, from the first byte on."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "wb") as file:
+        file.write(content)
+
+
+def _as_first_format(roles: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            **{key: value for key, value in role.items() if key != "valid_until"},
+            "member_of": [group["role"] for group in role["member_of"]],
+        }
+        for role in roles
+    ]
 
 
 class _Output(io.RawIOBase):
@@ -186,7 +211,11 @@ class Stack:
         def quoted(value: str, mark: str) -> str:
             return mark + value.replace(mark, mark * 2) + mark
 
-        lines = ["BEGIN;", "SET LOCAL standard_conforming_strings = on;"]
+        lines = [
+            "BEGIN;",
+            "SET LOCAL standard_conforming_strings = on;",
+            "SET LOCAL TimeZone = 'UTC';",
+        ]
         for role in roles:
             options = [
                 word if role[key] else "NO" + word
@@ -198,6 +227,8 @@ class Stack:
             ]
             if role["login"]:
                 options.append("PASSWORD " + quoted(secrets[role["name"]], "'"))
+            if role.get("valid_until"):
+                options.append("VALID UNTIL " + quoted(role["valid_until"], "'"))
             name = quoted(role["name"], '"')
             lines.append(
                 f"CREATE ROLE {name} NOSUPERUSER NOBYPASSRLS NOCREATEROLE"
@@ -205,8 +236,17 @@ class Stack:
             )
         for role in roles:
             for group in role["member_of"]:
+                # The first format has only the name.
+                given = {"role": group} if isinstance(group, str) else group
+                options = [
+                    f"{key.upper()} {'TRUE' if given[key] else 'FALSE'}"
+                    for key in ("admin", "inherit", "set")
+                    if key in given
+                ]
                 lines.append(
-                    f"GRANT {quoted(group, chr(34))} TO {quoted(role['name'], chr(34))};"
+                    f"GRANT {quoted(given['role'], chr(34))}"
+                    f" TO {quoted(role['name'], chr(34))}"
+                    + (f" WITH {', '.join(options)};" if options else ";")
                 )
         self._psql("postgres", "\n".join([*lines, "COMMIT;"]))
 
@@ -221,6 +261,11 @@ def backup(
     """Write one encrypted file. Secrets are listed by name, never by value."""
     if source.services() != ["postgres"]:
         raise Refusal("Stop every service except postgres, so that nothing changes")
+    # The report is written beside them.
+    names = ["report.json", *(file.name.lower() for file in config)]
+    if len(set(names)) != len(names):
+        raise Refusal("Each configuration file needs a name of its own")
+    contents = {file.name: file.read_bytes() for file in config}
     roles = source.query("postgres", _ROLES)
     required = sorted({r["name"] for r in roles if r["login"]} | set(secrets))
     before = source.facts()
@@ -230,19 +275,26 @@ def backup(
         "server": source.server(),
         "roles": roles,
         "secrets": required,
-        "config": [file.name for file in config],
+        "config": {
+            name: hashlib.sha256(content).hexdigest()
+            for name, content in contents.items()
+        },
         "facts": before,
     }
     check_manifest(manifest, {name: "present" for name in required})
     entries: dict[str, IO[bytes]] = {
         "manifest.json": io.BytesIO(json.dumps(manifest).encode())
     }
-    for file in config:
-        entries["config-" + file.name] = io.BytesIO(file.read_bytes())
+    for name, content in contents.items():
+        entries["config-" + name] = io.BytesIO(content)
     for name, database in source.databases.items():
         entries[name + ".dump"] = source.dump(database)
     write_archive(path, key, entries)
-    if changed := differences(before, source.facts()):
+    # Rights and memberships of the logins can change as well.
+    if changed := differences(
+        {"facts": before, "roles": roles},
+        {"facts": source.facts(), "roles": source.query("postgres", _ROLES)},
+    ):
         path.unlink()
         raise Refusal("Data changed during the backup: " + ", ".join(changed[:5]))
     return manifest
@@ -259,8 +311,17 @@ def restore(
         opened = work / "opened"
         read_archive(path, key, opened)
         manifest = json.loads((opened / "manifest.json").read_text(encoding="utf-8"))
-        if manifest["format"] != FORMAT:
+        if manifest["format"] not in (1, FORMAT):
             raise Refusal("This version cannot restore the backup")
+        first = manifest["format"] == 1
+        config = {
+            name: (opened / ("config-" + name)).read_bytes()
+            for name in manifest["config"]
+        }
+        for name, content in config.items():
+            digest = hashlib.sha256(content).hexdigest()
+            if not first and digest != manifest["config"][name]:
+                raise Refusal(f"The configuration file {name} is not the saved one")
         check_manifest(manifest, secrets)
         check_destination(manifest, target.server(), target.services(), target.tables())
         target.add_roles(manifest["roles"], secrets)
@@ -270,22 +331,22 @@ def restore(
         roles = target.query("postgres", _ROLES)
         changed = differences(
             {"facts": manifest["facts"], "roles": manifest["roles"]},
-            {"facts": found, "roles": roles},
+            {"facts": found, "roles": _as_first_format(roles) if first else roles},
         )
-        output.mkdir(parents=True)
-        for name in manifest["config"]:
-            shutil.copyfile(opened / ("config-" + name), output / name)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.mkdir(mode=0o700)
+        for name, content in config.items():
+            _private(output / name, content)
         report = {
             "taken_at": manifest["taken_at"],
             "restored_at": datetime.now(UTC).isoformat(),
             "matches": not changed,
             "differences": changed,
+            "not_recorded": _ABSENT_IN_1 if first else [],
             "tables": {name: len(part["tables"]) for name, part in found.items()},
             "totals": found["application"]["totals"],
         }
-        (output / "report.json").write_text(
-            json.dumps(report, indent=2) + "\n", encoding="utf-8"
-        )
+        _private(output / "report.json", (json.dumps(report, indent=2) + "\n").encode())
     finally:
         # The opened backup is readable. Never leave it behind.
         shutil.rmtree(work, ignore_errors=True)

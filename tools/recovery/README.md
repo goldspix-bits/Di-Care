@@ -15,7 +15,7 @@ python -m tools.recovery backup --project <project> --key-file backup.key \
     --file di-care.dcb --config identity.json --secret <name>
 ```
 
-Repeat `--config` and `--secret` as needed. The backup is refused if another service runs or any data changes meanwhile. Start the services again afterwards.
+Repeat `--config` and `--secret` as needed. Each file needs a name of its own, also if the names differ only in capitals. The backup is refused if another service runs, or if any data or any right of a login changes meanwhile. Start the services again afterwards.
 
 ## Restore
 
@@ -29,7 +29,9 @@ python -m tools.recovery restore --project <new> --key-file backup.key \
 ```
 
 4. Read `restored/report.json`. It names every difference and shows totals for each operator: sessions, stock, serial uses, stock decisions, holds, open handover tasks, invoices, expenses, metric runs, digests, roles and audit rows. Continue only when `matches` is true.
-5. Put the restored configuration in place, start the other services and sign in.
+
+   `not_recorded` is empty, except for a backup from before version 0.3. Such a backup did not keep when a password ends, nor whether a login may use the rights of its groups. Check both by hand.
+5. Only you can read the files in `restored`. Put the restored configuration in place and let the application read it, start the other services and sign in.
 
 The command ends with an error, before it changes anything, when:
 
