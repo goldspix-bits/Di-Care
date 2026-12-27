@@ -26,6 +26,8 @@ CHANGES = (
     ("di_care", "REVOKE SELECT ON site FROM scope_reader", ACCESS + "table_grants"),
     ("di_care", "ALTER TABLE site NO FORCE ROW LEVEL SECURITY",
      ACCESS + "row_security"),
+    ("di_care", "ALTER VIEW lot_availability SET (security_invoker = false)",
+     ACCESS + "views"),
     ("di_care", "SELECT nextval('event_audit_audit_id_seq')",
      "application.sequences.public.event_audit_audit_id_seq"),
     ("di_care", "UPDATE site SET timezone='Asia/Dhaka' WHERE operator_id IN"
@@ -33,9 +35,10 @@ CHANGES = (
     # A person gets another role, and with it another access binding.
     ("di_care", "UPDATE assignment SET relation='drilled' WHERE (operator_id, id) IN"
      " (SELECT operator_id, id FROM assignment WHERE revoked_at IS NULL"
+     " AND starts_at <= now() AND now() < expires_at"
      f" AND operator_id='{A}' AND relation='capture' LIMIT 1)",
-     ROWS + "public.assignment", ROWS + "public.policy_binding", TOTALS + f"access.{A} capture",
-     TOTALS + f"access.{A} drilled"),
+     ROWS + "public.assignment", ROWS + "public.policy_binding", TOTALS + f"access_in_force.{A} capture",
+     TOTALS + f"access_in_force.{A} drilled"),
     # Somebody writes to the stock ledger past every rule.
     ("di_care", "SET session_replication_role = replica;"
      " INSERT INTO stock_movement (operator_id, site_id, line, kind, lot_id,"
@@ -239,7 +242,7 @@ def verify(project: str, database: str) -> None:
             assert json.loads((out / "report.json").read_text()) == report
             refused(Refusal, restore, copy, file, key, supplied, folder / "again")
         # The source is exactly as it was.
-        assert differences(manifest["facts"], source.facts()) == []
+        assert differences(manifest["facts"], source.facts(manifest["taken_at"])) == []
         source._psql("postgres", "DROP ROLE drill_visitor; DROP ROLE drill_group;")
 
         # Ready means that each service reached the database, login and access rules.
@@ -256,11 +259,12 @@ def verify(project: str, database: str) -> None:
         print(compose(target, "exec", "-T", "api", "python", "-", script=script))
 
         # The comparison itself must notice one changed row, right, key or number.
-        before = copy.facts()
+        taken_at = manifest["taken_at"]
+        before = copy.facts(taken_at)
         for name, sql, *changed in CHANGES:
             compose(target, "exec", "-T", "postgres", "psql", "-U", "demo", "-d",
                     name, "-v", "ON_ERROR_STOP=1", "-qc", sql)  # fmt: skip
-            after = copy.facts()
+            after = copy.facts(taken_at)
             found = differences(before, after)
             assert found == sorted(changed), (changed, found)
             before = after

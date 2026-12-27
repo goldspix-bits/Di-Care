@@ -1,7 +1,9 @@
 """Facts about a database that must be the same after a restore."""
 
+import copy
 import json
 from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from typing import Any
 
 Query = Callable[[Sequence[str]], list[list[Any]]]
@@ -37,6 +39,12 @@ _ACCESS = {
     "functions": f"""SELECT pg_get_functiondef(p.oid) || pg_get_userbyid(p.proowner) AS line
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE p.prokind IN ('f', 'p') AND {_SPACE}""",
+    # A view that does not ask who is reading shows everybody's rows.
+    "views": f"""SELECT c.oid::regclass::text || ' ' || pg_get_userbyid(c.relowner) || ' '
+            || coalesce(array_to_string(c.reloptions, ','), '') || ' '
+            || pg_get_viewdef(c.oid) AS line
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('v', 'm') AND {_SPACE}""",
     "triggers": """SELECT pg_get_triggerdef(oid) || tgenabled::text AS line
         FROM pg_trigger WHERE NOT tgisinternal""",
     "constraints": f"""SELECT c.conrelid::regclass::text || ' ' || c.conname || ' '
@@ -44,22 +52,34 @@ _ACCESS = {
         FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE {_SPACE}""",
 }
-# Figures that a person can check. The digests above already cover every row.
+# Figures that a person can check. The digests above already cover every row. After a
+# change of its meaning, a figure needs a new name, because backups keep the old one.
 _TOTALS = {
     "sessions": ("care_session", "state", "count(*)"),
     "stock": ("stock_movement", "kind", "sum(qty_signed)"),
     "open_holds": ("loop_hold", "(release_event_id IS NULL)", "count(*)"),
     "invoices": ("invoice_fact", "'all'", "count(*)"),
     "metric_runs": ("metric_run", "'all'", "count(*)"),
-    "access": ("assignment", "relation", "count(*) FILTER (WHERE revoked_at IS NULL)"),
+    "access_in_force": (
+        "assignment",
+        "relation",
+        "count(*) FILTER (WHERE revoked_at IS NULL"
+        " AND starts_at <= '{at}' AND '{at}' < expires_at)",
+    ),
     "serial_uses": ("serial_use", "capture", "count(*)"),
     "stock_decisions": ("adjustment_decision", "verdict", "count(*)"),
     "open_tasks": ("handover_task", "(closed_event_id IS NULL)", "count(*)"),
-    "expenses": ("expense", "state", "sum(amount_minor)"),
+    "expenses_by_currency": (
+        "expense",
+        "state || ' ' || currency",
+        "sum(amount_minor)",
+    ),
     "digests": ("digest_revision", "freshness", "count(*)"),
     "audit": ("event_audit", "decision", "count(*)"),
     "read_audit": ("read_audit", "decision", "count(*)"),
 }
+# What earlier versions recorded under these names. Their tables are still compared.
+_RETIRED = {"access", "expenses"}
 
 
 def _digest(rows: str, column: str) -> str:
@@ -70,8 +90,13 @@ def _digest(rows: str, column: str) -> str:
               FROM {rows}) AS hashed"""
 
 
-def facts(query: Query) -> dict[str, Any]:
-    """`query` runs statements in one session and returns the rows of each."""
+def facts(query: Query, at: str) -> dict[str, Any]:
+    """`query` runs statements in one session and returns the rows of each.
+
+    `at` is the moment of the backup. Access is counted as of then, also in a copy
+    that is restored much later.
+    """
+    moment = datetime.fromisoformat(at).isoformat()
     listed, sequences = query([_TABLES, _SEQUENCES])
     tables = [row["name"] for row in listed]
     kept = {k: v for k, v in _TOTALS.items() if f"public.{v[0]}" in tables}
@@ -81,7 +106,7 @@ def facts(query: Query) -> dict[str, Any]:
             + [_digest(f"({sql}) AS rule", "rule.line") for sql in _ACCESS.values()]
             + [
                 f"SELECT operator_id AS operator, ({group})::text AS name,"
-                f" ({value})::text AS value FROM public.{table} GROUP BY 1, 2"
+                f" ({value.format(at=moment)})::text AS value FROM public.{table} GROUP BY 1, 2"
                 for table, group, value in kept.values()
             ]
         )
@@ -99,6 +124,25 @@ def facts(query: Query) -> dict[str, Any]:
             for name, found in zip(kept, rows, strict=True)
         },
     }
+
+
+def comparable(expected: Any, found: Any) -> tuple[Any, Any, list[str]]:
+    """Leave out what an older version did not record, and name it.
+
+    Rules and totals have fixed names, so a name that is only in `found` is new here.
+    A table or a sequence that is only there is a difference and stays.
+    """
+    expected, found = copy.deepcopy(expected), copy.deepcopy(found)
+    skipped = []
+    for database, part in found.items():
+        saved = expected.get(database, {})
+        for section in ("access", "totals"):
+            for name in sorted(part[section].keys() - saved.get(section, {}).keys()):
+                del part[section][name]
+                skipped.append(f"{database}.{section}.{name}")
+        for name in _RETIRED - part["totals"].keys():
+            saved.get("totals", {}).pop(name, None)
+    return expected, found, skipped
 
 
 def differences(expected: Any, found: Any, path: str = "") -> list[str]:

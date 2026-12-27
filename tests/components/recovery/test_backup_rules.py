@@ -35,7 +35,13 @@ LOGIN = {
     "member_of": [MEMBER],
 }
 SECRETS = {"visitor": "it's synthetic"}
-FACTS: dict[str, Any] = {"application": {"tables": {}, "totals": {}}}
+FACTS: dict[str, Any] = {
+    "application": {
+        "tables": {},
+        "access": {"views": [0, "aa"]},
+        "totals": {"access_in_force": {"A capture": "1"}},
+    }
+}
 
 
 class Server(Stack):
@@ -55,7 +61,7 @@ class Server(Stack):
     def tables(self) -> int:
         return 0
 
-    def facts(self) -> dict[str, Any]:
+    def facts(self, at: str) -> dict[str, Any]:
         return FACTS
 
     def query(self, database: str, sql: str) -> list[Any]:
@@ -176,8 +182,10 @@ def test_an_older_backup_says_what_it_does_not_know(tmp_path: Path) -> None:
     old["member_of"] = ["support"]
     group = {k: v for k, v in GROUP.items() if k != "valid_until"}
     manifest = {
-        "format": 1, "taken_at": "x", "server": "source", "roles": [group, old],
-        "secrets": ["visitor"], "config": ["care.json"], "facts": FACTS,
+        "format": 1, "taken_at": "2026-01-01T00:00:00+00:00", "server": "source", "roles": [group, old],
+        "secrets": ["visitor"], "config": ["care.json"],
+        "facts": {"application": {"tables": {}, "access": {},
+                                  "totals": {"access": {"A capture": "3"}}}},
     }  # fmt: skip
     entries = {
         "manifest.json": json.dumps(manifest).encode(),
@@ -193,5 +201,10 @@ def test_an_older_backup_says_what_it_does_not_know(tmp_path: Path) -> None:
     )
     report = restore(target, path, KEY, SECRETS, tmp_path / "out")
     assert report["matches"]
-    assert report["not_recorded"] == ["password_expiry", "membership_options"]
+    assert report["not_recorded"] == [
+        "password_expiry",
+        "membership_options",
+        "application.access.views",
+        "application.totals.access_in_force",
+    ]
     assert (tmp_path / "out" / "care.json").read_bytes() == b"{}"

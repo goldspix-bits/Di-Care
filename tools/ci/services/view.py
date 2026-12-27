@@ -34,7 +34,8 @@ def seen() -> dict[str, dict[str, list[object]]]:
                 text("""
                     SELECT c.relname FROM pg_class c
                     JOIN pg_attribute a ON a.attrelid = c.oid
-                    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+                    WHERE c.relnamespace = 'public'::regnamespace
+                      AND c.relkind IN ('r', 'p', 'v', 'm')
                       AND a.attname = 'operator_id'
                       AND has_table_privilege(c.oid, 'SELECT')
                     ORDER BY 1""")

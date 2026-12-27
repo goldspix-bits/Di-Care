@@ -189,6 +189,10 @@ def main() -> None:
         truth_checks = (ROOT / "tests/components/counts/verify_truth.py").read_text(
             encoding="utf-8"
         )
+        fact_checks = (ROOT / "tests/components/recovery/verify_facts.py").read_text(
+            encoding="utf-8"
+        )
+        recorded = (ROOT / "tools/recovery/compare.py").read_text(encoding="utf-8")
         access_checks = (ROOT / "tests/components/sync/verify_truth.py").read_text(
             encoding="utf-8"
         )
@@ -387,6 +391,11 @@ audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
 truth = {{"__name__": "truth_check"}}
 exec(compile({truth_checks!r}, "truth_postgres.py", "exec"), truth)
+compared = types.ModuleType("tools.recovery.compare")
+sys.modules[compared.__name__] = compared
+exec(compile({recorded!r}, "compare.py", "exec"), compared.__dict__)
+backed_up = {{"__name__": "backup_check"}}
+exec(compile({fact_checks!r}, "backup_postgres.py", "exec"), backed_up)
 access_again = {{"__name__": "access_again_check"}}
 exec(compile({access_checks!r}, "access_postgres.py", "exec"), access_again)
 double = types.ModuleType("tests.doubles.receiver")
@@ -1113,6 +1122,7 @@ runtime = create_engine(url.set(username="scope_reader", password=password), poo
 with admin.begin() as conn:
     conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.device_proven(uuid, text), public.account_assignments(text, text) TO scope_reader")
 access_again["verify"](admin, runtime)
+backed_up["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0051")

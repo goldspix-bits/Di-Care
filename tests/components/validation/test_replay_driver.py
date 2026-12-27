@@ -149,7 +149,32 @@ def test_every_export_equals_an_independent_query(tmp_path: Path) -> None:
     ):  # fmt: skip
         assert expected in printed.splitlines(), expected
     report = json.loads((out / "report.json").read_text(encoding="utf-8"))
-    assert report["totals"]["billing"]["decisions"] == 72
+    # Every total again from the raw rows, in both documents.
+    triggers = {
+        name: sum(row[n] for row in query(source, STOCK))
+        for n, name in ((2, "quantity"), (3, "value"), (4, "repeat"))
+    }
+    assert all(triggers.values())
+    raw = query(source, WEEKLY)
+    assert report["totals"] == {
+        "billing": {
+            "decisions": 72,
+            **Counter(row[2] for row in query(source, BILLING)),
+        },
+        "stock": {
+            "counts": 24,
+            "with_difference": sum(row[1] != 0 for row in query(source, STOCK)),
+            **triggers,
+        },
+        "weekly": {
+            "site_weeks": len(raw),
+            "eligible": sum(row[2] for row in raw),
+            "verified": sum(row[3] for row in raw),
+        },
+    }
+    for name, count in triggers.items():
+        assert f"Trigger {name}: {count}" in printed.splitlines()
+    assert f"Site weeks: {len(raw)}" in printed.splitlines()
     assert report["inputs"].keys() == {"bookings.jsonl", "rates.jsonl", "stock.jsonl"}
 
 
@@ -194,6 +219,22 @@ def test_nothing_is_written_from_damaged_input(
         path.write_text("\n".join([*lines, "{"]), encoding="utf-8")
     done = drive(source, tmp_path / "out")
     assert done.returncode == 1 and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "column"),
+    [("bookings", "date"), ("bookings", "outcome"), ("stock", "date"),
+     ("stock", "counted"), ("rates", "valid_from"), ("rates", "amount_inr")],
+)  # fmt: skip
+def test_a_misplaced_value_never_reaches_the_output(
+    tmp_path: Path, name: str, column: str
+) -> None:
+    given = history()
+    given[name][0][column] = "PATIENT-SYN-77"
+    done = drive(write(tmp_path / "in", given), tmp_path / "out")
+    assert done.returncode == 1 and not (tmp_path / "out").exists()
+    assert "PATIENT" not in done.stderr + done.stdout
+    assert "unclear input" in done.stderr
 
 
 def test_an_earlier_result_is_never_overwritten(tmp_path: Path) -> None:

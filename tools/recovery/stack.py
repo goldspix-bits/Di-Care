@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from tools.recovery.archive import read_archive, write_archive
-from tools.recovery.compare import differences, facts
+from tools.recovery.compare import comparable, differences, facts
 
 ROOT = Path(__file__).resolve().parents[2]
 APPLICATION, FORMAT = "di_care", 2
@@ -180,9 +180,9 @@ class Stack:
             for database in self.databases.values()
         )
 
-    def facts(self) -> dict[str, Any]:
+    def facts(self, at: str) -> dict[str, Any]:
         return {
-            name: facts(partial(self.queries, database))
+            name: facts(partial(self.queries, database), at)
             for name, database in self.databases.items()
         }
 
@@ -268,10 +268,11 @@ def backup(
     contents = {file.name: file.read_bytes() for file in config}
     roles = source.query("postgres", _ROLES)
     required = sorted({r["name"] for r in roles if r["login"]} | set(secrets))
-    before = source.facts()
+    taken_at = datetime.now(UTC).isoformat()
+    before = source.facts(taken_at)
     manifest = {
         "format": FORMAT,
-        "taken_at": datetime.now(UTC).isoformat(),
+        "taken_at": taken_at,
         "server": source.server(),
         "roles": roles,
         "secrets": required,
@@ -293,7 +294,7 @@ def backup(
     # Rights and memberships of the logins can change as well.
     if changed := differences(
         {"facts": before, "roles": roles},
-        {"facts": source.facts(), "roles": source.query("postgres", _ROLES)},
+        {"facts": source.facts(taken_at), "roles": source.query("postgres", _ROLES)},
     ):
         path.unlink()
         raise Refusal("Data changed during the backup: " + ", ".join(changed[:5]))
@@ -327,11 +328,12 @@ def restore(
         target.add_roles(manifest["roles"], secrets)
         for name, database in target.databases.items():
             target.load(database, opened / (name + ".dump"))
-        found = target.facts()
+        found = target.facts(manifest["taken_at"])
+        expected, actual, skipped = comparable(manifest["facts"], found)
         roles = target.query("postgres", _ROLES)
         changed = differences(
-            {"facts": manifest["facts"], "roles": manifest["roles"]},
-            {"facts": found, "roles": _as_first_format(roles) if first else roles},
+            {"facts": expected, "roles": manifest["roles"]},
+            {"facts": actual, "roles": _as_first_format(roles) if first else roles},
         )
         output.parent.mkdir(parents=True, exist_ok=True)
         output.mkdir(mode=0o700)
@@ -342,7 +344,7 @@ def restore(
             "restored_at": datetime.now(UTC).isoformat(),
             "matches": not changed,
             "differences": changed,
-            "not_recorded": _ABSENT_IN_1 if first else [],
+            "not_recorded": [*(_ABSENT_IN_1 if first else []), *skipped],
             "tables": {name: len(part["tables"]) for name, part in found.items()},
             "totals": found["application"]["totals"],
         }

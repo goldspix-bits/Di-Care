@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 from uuid import UUID, uuid4
@@ -167,11 +168,97 @@ def seed(admin: Engine) -> dict[tuple[UUID, UUID], Scope]:
     return scopes
 
 
+# Written without what they refer to, so the end of this proof removes them again.
+LOOSE: list[tuple[str, UUID]] = []
+
+
+def tidy(admin: Engine) -> None:
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        for table, row in LOOSE:
+            name = "link_id" if table == "follow_up" else "id"
+            conn.exec_driver_sql(f"DELETE FROM {table} WHERE {name} = %s", (row,))
+
+
+def waiting_work(admin: Engine, scope: Scope) -> None:
+    """Something of every kind that a digest counts, and something it must not count."""
+    base = dict(
+        operator=scope.operator_id, site=scope.site_id, actor=scope.principal_id
+    )
+    now = datetime.now(UTC)
+    hour = timedelta(hours=1)
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+
+        def plain(table: str, **values: object) -> None:
+            row = {"operator_id": base["operator"], "site_id": base["site"], **values}
+            names, marks = ", ".join(row), ", ".join(f"%({n})s" for n in row)
+            conn.exec_driver_sql(f"INSERT INTO {table} ({names}) VALUES ({marks})", row)
+
+        def add(table: str, **values: object) -> None:
+            plain(table, actor_id=base["actor"], **values)
+            row = values["link_id" if table == "follow_up" else "id"]
+            assert isinstance(row, UUID)
+            LOOSE.append((table, row))
+
+        def count(lot: UUID, at: datetime, off: int, cost: int | None, unit: str,
+                  due: datetime) -> None:  # fmt: skip
+            head, line = uuid4(), uuid4()
+            add("count_snapshot", id=head, event_id=uuid4(), cutoff=at,
+                business_date=at.date(), source_version="0" * 64)  # fmt: skip
+            add("count_line", id=line, snapshot_id=head, line=1, item_id=lot,
+                lot_id=lot, expected=10, observed=10 + off, unit_cost_minor=cost,
+                currency=unit if cost else None)  # fmt: skip
+            add("variance_case", id=uuid4(), line_id=line, item_id=lot,
+                business_date=at.date(), delta=off, owner=base["actor"],
+                due_at=due)  # fmt: skip
+
+        twice, dollars, unknown = uuid4(), uuid4(), uuid4()
+        for lot in (twice, dollars, unknown):
+            code = f"RC-{lot.hex[:8].upper()}"
+            add("stock_item", id=lot, code=code, base_unit="each")
+            add("stock_lot", entity_key="site", id=lot, item_id=lot, lot_code=code)
+        count(twice, now - 2 * hour, -9, 700, "INR", now + hour)
+        count(twice, now - hour, -2, 700, "INR", now - hour)
+        count(dollars, now - hour, 3, 100, "USD", now + hour)
+        count(unknown, now - hour, 1, None, "", now + hour)
+        for n in range(2):
+            add("expense", id=uuid4(), source_ref=f"RC-{n}", revision=1,
+                category="maintenance", amount_minor=5, currency="INR",
+                evidence_ref="bill", state=("open", "approved")[n])  # fmt: skip
+        add("adjustment", id=uuid4(), case_id=uuid4(), revision=1, lot_id=twice,
+            delta=-2, cause="waste", evidence_ref="note")  # fmt: skip
+        for n, due in enumerate((now - hour, now + hour, now - hour)):
+            add("handover_task", id=uuid4(), check_id=uuid4(), service_date=now.date(),
+                shift_code="AM", kind="gap", reason=("late", "gone", "done")[n], owner_id=base["actor"],
+                due_at=due, closed_event_id=uuid4() if n == 2 else None,
+                outcome="solved" if n == 2 else None)  # fmt: skip
+        done, late = uuid4(), uuid4()
+        for link, revision, state in (
+            (done, 1, "open"), (done, 2, "done"), (late, 1, "open"),
+        ):  # fmt: skip
+            add("follow_up", link_id=link, revision=revision, event_id=uuid4(),
+                owner_id=base["actor"], due_at=now - hour, action="call",
+                state=state, reason="solved" if state == "done" else None)  # fmt: skip
+        for released in (None, uuid4()):
+            add("loop_hold", id=uuid4(), loop_id=uuid4(), policy_version="v",
+                release_event_id=released)  # fmt: skip
+
+
 def recompute(admin: Engine, digest: Digest, place: UUID) -> None:
     """Without the service, its rules or its stored results."""
     week, content = digest.week_start, digest.content
     run_ = content.summary.run
-    where = {"site_id": place, "week": week, "cutoff": run_.cutoff}
+    made = content.queue.as_of
+    where = {
+        "operator": OPERATOR,
+        "site_id": place,
+        "week": week,
+        "cutoff": run_.cutoff,
+        "made": made,
+        "saved": digest.created_at,
+        "digest": digest.digest_id,
+    }
     with admin.connect() as conn:
 
         def ask(sql: str) -> Any:
@@ -189,22 +276,68 @@ def recompute(admin: Engine, digest: Digest, place: UUID) -> None:
                   BETWEEN %(week)s AND %(week)s + 6
             GROUP BY s.id""").all()
         last = ask("""
-            SELECT (SELECT max(received_at) FROM import_batch WHERE site_id=%(site_id)s),
+            SELECT (SELECT max(received_at) FROM import_batch WHERE site_id=%(site_id)s
+                    AND received_at <= %(cutoff)s),
                    (SELECT max(created_at) FROM session_event
-                    WHERE site_id=%(site_id)s AND kind <> 'drafted'),
-                   (SELECT max(created_at) FROM serial_use WHERE site_id=%(site_id)s),
-                   (SELECT max(received_at) FROM asset_reading WHERE site_id=%(site_id)s),
+                    WHERE site_id=%(site_id)s AND kind <> 'drafted'
+                    AND created_at <= %(cutoff)s),
+                   (SELECT max(created_at) FROM serial_use WHERE site_id=%(site_id)s
+                    AND created_at <= %(cutoff)s),
+                   (SELECT max(received_at) FROM asset_reading WHERE site_id=%(site_id)s
+                    AND received_at <= %(made)s),
                    (SELECT max(created_at) FROM comparison_case
-                    WHERE site_id=%(site_id)s)""").one()
+                    WHERE site_id=%(site_id)s AND created_at <= %(made)s)""").one()
+        # Every open difference of the last count of a lot, by currency.
+        cases = ask("""
+            WITH last AS (
+                SELECT DISTINCT ON (l.lot_id) l.*, s.cutoff AS counted FROM count_line l
+                JOIN count_snapshot s ON s.id = l.snapshot_id
+                WHERE l.site_id = %(site_id)s AND l.created_at <= %(cutoff)s
+                ORDER BY l.lot_id, s.cutoff DESC, l.created_at DESC)
+            SELECT c.due_at < %(cutoff)s AS late, l.currency,
+                   (l.counted AT TIME ZONE 'UTC')::date
+                       BETWEEN %(week)s AND %(week)s + 6 AS fresh,
+                   abs(l.observed - l.expected) * l.unit_cost_minor AS cost
+            FROM variance_case c JOIN last l ON l.id = c.line_id""").all()
+        bills = ask("""
+            SELECT state, count(*) FROM (
+                SELECT DISTINCT ON (session_id) state FROM comparison_case
+                WHERE site_id = %(site_id)s AND created_at <= %(cutoff)s
+                ORDER BY session_id, revision DESC) last GROUP BY 1""").all()
+        waiting = ask("""
+            WITH task AS (SELECT due_at < %(made)s AS late FROM handover_task
+                    WHERE site_id = %(site_id)s AND created_at <= %(made)s
+                      AND closed_event_id IS NULL),
+                follow AS (SELECT due_at < %(made)s AS late FROM follow_up f
+                    WHERE site_id = %(site_id)s AND created_at <= %(made)s
+                      AND state IN ('open', 'proposed') AND NOT EXISTS (
+                        SELECT FROM follow_up n WHERE n.link_id = f.link_id
+                        AND n.revision > f.revision AND n.created_at <= %(made)s))
+            SELECT (SELECT count(*) FROM task), (SELECT count(*) FROM task WHERE late),
+                   (SELECT count(*) FROM follow), (SELECT count(*) FROM follow WHERE late),
+                   (SELECT count(*) FROM care_session WHERE site_id = %(site_id)s
+                       AND state IN ('missed', 'cancelled', 'shortened')),
+                   (SELECT count(*) FROM adjustment WHERE site_id = %(site_id)s
+                       AND state = 'open' AND created_at <= %(made)s),
+                   (SELECT count(*) FROM expense WHERE site_id = %(site_id)s
+                       AND state = 'open' AND created_at <= %(made)s),
+                   (SELECT count(DISTINCT loop_id) FROM loop_hold
+                    WHERE site_id = %(site_id)s AND opened_at <= %(made)s
+                       AND release_event_id IS NULL)""").one()
+        # Nobody has a meter in this proof, so every check still misses its reading.
+        unread = ask("""SELECT loop_id, kind FROM loop_check
+            WHERE site_id = %(site_id)s ORDER BY 1, 2""").all()
         people = set(
             ask("""SELECT principal_id FROM assignment WHERE site_id = %(site_id)s
-                   AND relation = 'manager' AND revoked_at IS NULL""").scalars()
+                   AND operator_id = %(operator)s AND entity_id IS NULL
+                   AND relation = 'manager' AND starts_at <= %(saved)s
+                   AND %(saved)s < expires_at
+                   AND (revoked_at IS NULL OR revoked_at > %(saved)s)""").scalars()
         )
         got: set[UUID] = set(
-            conn.exec_driver_sql(
-                "SELECT recipient_id FROM digest_delivery WHERE digest_id = %s",
-                (digest.digest_id,),
-            ).scalars()
+            ask("""SELECT recipient_id FROM digest_delivery WHERE digest_id = %(digest)s
+                   AND operator_id = %(operator)s AND site_id = %(site_id)s
+                   AND entity_id IS NULL""").scalars()
         )
     scanned = sum(bool(c) and set(c) == {"barcode"} for _, c in delivered)
     unused = sum(not c for _, c in delivered)
@@ -216,7 +349,33 @@ def recompute(admin: Engine, digest: Digest, place: UUID) -> None:
     }
     assert (run_.week_start, run_.week_end) == (week, week + timedelta(days=6))
     assert content.summary.site_code == str(place) and run_.definition_version == 1
-    made = content.queue.as_of
+    summary, queue = content.summary, content.queue
+    exposure: dict[str, Decimal] = {}
+    for case in cases:
+        if case.cost is not None:
+            exposure[case.currency] = (
+                exposure.get(case.currency, Decimal(0)) + case.cost
+            )
+    assert {e.currency: Decimal(e.minor) for e in summary.exposure} == exposure
+    assert (
+        summary.outstanding, summary.past_due, summary.opened_in_week,
+        summary.without_cost,
+    ) == (
+        len(cases), sum(c.late for c in cases), sum(c.fresh for c in cases),
+        sum(c.cost is None for c in cases),
+    )  # fmt: skip
+    # A place without an entity has no contracts, so nothing is compared there.
+    assert bills == [] and summary.billing.outstanding == 0
+    assert set(summary.billing.week.model_dump().values()) == {0}
+    assert summary.billing.not_compared == total
+    assert (
+        queue.handover_tasks.open, queue.handover_tasks.past_due,
+        queue.follow_ups.open, queue.follow_ups.past_due, queue.unassigned_sessions,
+        queue.stock_decisions, queue.expense_decisions, len(queue.held_loops),
+    ) == tuple(waiting)  # fmt: skip
+    assert [(m.loop_id, m.kind) for m in queue.missing_readings] == [
+        tuple(row) for row in unread
+    ]
     late = [at is None or made - at > timedelta(hours=48) for at in last]
     assert [s.stale for s in content.sources] == late
     assert digest.freshness == ("stale" if any(late) else "fresh")
@@ -276,6 +435,32 @@ def verify(admin: Engine, runtime: Engine) -> None:
         sessions = book(place, week + timedelta(days=1), len(used), "RC")
         deliver(admin, scopes[PRIMARY.principal_id, place], sessions,
                 week + timedelta(days=1), used)  # fmt: skip
+    waiting_work(admin, scopes[PRIMARY.principal_id, BIG])
+    with admin.begin() as conn:
+        # Two checks of its loop, and nobody read either meter.
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """INSERT INTO loop_policy (operator_id, site_id, id, loop_id, revision,
+               release_minutes) VALUES (%s,%s,%s,%s,1,60)""",
+            (OPERATOR, BIG, uuid4(), BIG),
+        )
+        for kind in ("chlorine", "hardness"):
+            conn.exec_driver_sql(
+                """INSERT INTO loop_check (operator_id, site_id, loop_id, revision, kind,
+                   unit, maximum, max_age_minutes) VALUES (%s,%s,%s,1,%s,'x',1,60)""",
+                (OPERATOR, BIG, BIG, kind),
+            )
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        # Neither access that ended nor access to another entity gets a digest.
+        for entity, start, end in ((None, -2, -1), (uuid4(), -1, 1)):
+            person, grant = uuid4(), uuid4()
+            conn.exec_driver_sql(
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,'manager','v1',
+                   now() + %s * interval '1 day', now() + %s * interval '1 day')""",
+                (OPERATOR, grant, person, BIG, entity, start, end),
+            )
+            LOOSE.append(("assignment", grant))
     for person, place in ((EVE, BIG), (EVE, SMALL), (FAY, OTHER)):
         assert run_monday(*by(person, place)) is not None
         recompute(admin, latest(person, place), place)
@@ -330,6 +515,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
     more = book(SMALL, week + timedelta(days=2), 3, "RD")
     deliver(admin, scopes[PRIMARY.principal_id, SMALL], more,
             week + timedelta(days=2), [["manual"]] * 3)  # fmt: skip
+    # So does work that begins to wait now, and the first reading there.
+    waiting_work(admin, scopes[PRIMARY.principal_id, SMALL])
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        reading = uuid4()
+        conn.exec_driver_sql(
+            """INSERT INTO asset_reading (operator_id, site_id, id, meter_id, value, unit,
+               captured_at, actor_id) VALUES (%s,%s,%s,%s,1,'x',now(),%s)""",
+            (OPERATOR, SMALL, reading, uuid4(), PRIMARY.principal_id),
+        )
+        LOOSE.append(("asset_reading", reading))
     assert latest(EVE, SMALL) == before
     recompute(admin, before, SMALL)
     assert read_rollup(*by(EVE, BIG), week) == found
@@ -345,14 +541,54 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert {c.site_id: c.revision for c in pooled.centres}[SMALL] == 2
 
     # A changed figure cannot hide behind the stored hash or the raw rows.
-    raw = after.model_dump(mode="json")
-    raw["content"]["summary"]["run"]["values"][0]["numerator"] += 1
-    try:
-        recompute(admin, Digest.model_validate_json(json.dumps(raw)), SMALL)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("A wrong figure was accepted")
+    for *path, name in (
+        ("summary", "run", "values", 0, "numerator"),
+        ("summary", "exposure", 0, "minor"),
+        ("summary", "outstanding"),
+        ("summary", "past_due"),
+        ("summary", "without_cost"),
+        ("summary", "billing", "outstanding"),
+        ("summary", "billing", "not_compared"),
+        ("summary", "billing", "week", "overdue"),
+        ("queue", "handover_tasks", "past_due"),
+        ("queue", "follow_ups", "open"),
+        ("queue", "unassigned_sessions"),
+        ("queue", "stock_decisions"),
+        ("queue", "expense_decisions"),
+    ):
+        raw = after.model_dump(mode="json")
+        part = raw["content"]
+        for step in path:
+            part = part[step]
+        part[name] = type(part[name])(int(part[name]) + 1)
+        try:
+            recompute(admin, Digest.model_validate_json(json.dumps(raw)), SMALL)
+        except AssertionError:
+            continue
+        raise AssertionError(f"A wrong figure was accepted: {path} {name}")
+
+    # A person who missed the correction has no figure of that centre. The old one is
+    # known to be wrong, and the new one was never given to them.
+    def fay_manages(active: bool) -> None:
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE assignment SET revoked_at = CASE WHEN %s THEN NULL ELSE now() END"
+                " WHERE id = %s",
+                (active, scopes[FAY, BIG].assignment_id),
+            )
+
+    assert shown(read_rollup(*by(FAY, OTHER), week))["verified_coverage"] == (5, 11)
+    fay_manages(False)
+    revise_digest(*by(EVE, BIG), uuid4(), week, request)
+    fay_manages(True)
+    missed = read_rollup(*by(FAY, OTHER), week)
+    assert shown(missed)["verified_coverage"] == (0, 3)
+    assert not missed.complete and missed.values[0].left_out == 1
+    assert {c.site_id: (c.superseded, c.revision) for c in missed.centres} == {
+        BIG: (True, 1),
+        OTHER: (False, 1),
+    }
+    assert missed.waiting is not None and missed.waiting.expense_decisions == 0
 
     # When the role at one centre ends, it leaves the pooled week at once.
     with admin.begin() as conn:
@@ -363,4 +599,5 @@ def verify(admin: Engine, runtime: Engine) -> None:
     rest = read_rollup(*by(EVE, SMALL), week)
     assert {c.site_id for c in rest.centres} == {SMALL, LATE}
     assert shown(rest)["verified_coverage"] == (1, 4)
+    tidy(admin)
     print("Verified digests against the raw rows and one pooled week over centres.")

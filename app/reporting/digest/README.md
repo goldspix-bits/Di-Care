@@ -35,7 +35,7 @@ Everybody with a present `manager` assignment at that place when the digest is m
 The rollup adds the latest digests that the caller got, from every centre of the same operator where the caller is a manager now. It stores nothing.
 
 - A pooled rate adds the numerators and the denominators. It is never a mean of rates.
-- A centre without a digest is listed with empty figures. `left_out` counts it, and `complete` is false. A figure that no centre has is null, not zero.
+- A centre without a digest is listed with empty figures. So is one whose digest was corrected after the caller's last one, with `superseded`. `left_out` counts it, and `complete` is false. A figure that no centre has is null, not zero.
 - Figures with another metric definition are not added.
 - Amounts of money and stock quantities are not pooled, because currencies and units differ.
 - `freshness` is stale if one centre's digest is.

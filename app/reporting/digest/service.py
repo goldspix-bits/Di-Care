@@ -312,6 +312,20 @@ def _centre(
     with scoped_transaction(access.engine, binding.scope) as conn:
         row = conn.execute(text(query), {"week": week_start}).one_or_none()
     digest = None if row is None else _digest(row)
+    if digest is not None and digest.superseded:
+        # Known to be corrected, by figures that this person was not given.
+        return CentreWeek(
+            site_id=binding.scope.site_id,
+            entity_id=binding.scope.entity_id,
+            site_code=code,
+            digest_id=digest.digest_id,
+            revision=digest.revision,
+            freshness=None,
+            definition_version=None,
+            values=(),
+            queue=None,
+            superseded=True,
+        )
     run = digest.content.summary.run if digest else None
     return CentreWeek(
         site_id=binding.scope.site_id,
