@@ -718,15 +718,20 @@ def _today(work: Work, day: date) -> None:
     missed = first[4]
     _miss(work, missed)
     _call(work, missed, done=False)
+    # Before Monday's delivery the kits can run low too. Every gap needs an owner.
+    kit = work.id("kit")
+    seen = read_shift(*nurse, day, SHIFTS[1], kit).gaps
+    gaps = ["staff_short", *(gap for gap in seen if not gap.startswith("staff_"))]
     record_check(
         *nurse, uuid4(), day, SHIFTS[1],
         CheckRequest(
-            checked_at=now(), previous_revision=0, recipe_id=work.id("kit"),
+            checked_at=now(), previous_revision=0, recipe_id=kit,
             staff=StaffCount(present=2, needed=3),
-            tasks=(
-                TaskRequest(kind="gap", reason="staff_short",
+            tasks=tuple(
+                TaskRequest(kind="gap", reason=gap,
                             owner_id=manager[2].scope.principal_id,
-                            due_at=now() + timedelta(hours=2)),
+                            due_at=now() + timedelta(hours=2))
+                for gap in gaps
             ),
         ),
     )  # fmt: skip
