@@ -128,7 +128,8 @@ def seed(admin: Engine, runtime: Engine) -> None:
 def large(admin: Engine) -> None:
     """A busy centre reads its stock well before the limit of three seconds.
 
-    400 lots, 20,000 labels and 20,000 movements, which are taken back at the end.
+    400 lots, 20,000 labels, 20,000 movements and 10,000 counts, which are taken back
+    at the end.
     """
 
     def many(table: str, times: int, source: str, **changes: str) -> str:
@@ -145,11 +146,17 @@ def large(admin: Engine) -> None:
                 generate_series(1, {times}) g"""
 
     lot = "('00000000-0000-4000-9000-' || lpad((g % 400 + 1)::text, 12, '0'))::uuid"
+    number = "('00000000-0000-4000-9{}00-' || lpad(g::text, 12, '0'))::uuid"
     with admin.connect() as conn:
         run = conn.exec_driver_sql
         run("SET LOCAL session_replication_role = replica")
         run("SET LOCAL statement_timeout = '10s'")
         held, order = LOTS["held"], LOTS["order"]
+        case, head = run(
+            """SELECT c.id, l.snapshot_id FROM variance_case c
+               JOIN count_line l ON l.id = c.line_id WHERE l.lot_id = %s LIMIT 1""",
+            (LOTS["old"],),
+        ).one()
         for sql in (
             many("stock_lot", 400, f"id = '{order}'", id=lot, lot_code="'L' || g"),
             many("stock_movement", 20_000, f"lot_id = '{order}' AND kind = 'receipt'",
@@ -157,6 +164,12 @@ def large(admin: Engine) -> None:
             many("serial_unit", 20_000, f"lot_id = '{held}'", id="gen_random_uuid()",
                  serial="'S' || g", normalized_serial="'S' || g", lot_id=lot,
                  state="CASE WHEN g % 20 < 2 THEN 'HELD' ELSE 'AVAILABLE' END"),
+            many("count_snapshot", 10_000, f"id = '{head}'", id=number.format("a"),
+                 event_id="gen_random_uuid()"),
+            many("count_line", 10_000, f"snapshot_id = '{head}'", id=number.format("b"),
+                 snapshot_id=number.format("a"), lot_id=lot),
+            many("variance_case", 2_000, f"id = '{case}'", id=number.format("c"),
+                 line_id=number.format("b")),
         ):  # fmt: skip
             conn.execute(text(sql))
         for query in (_STOCK, _DIALYZERS, _FOR_DAY):
@@ -164,12 +177,14 @@ def large(admin: Engine) -> None:
             conn.execute(query, {"day": date(2098, 1, 1)}).all()
             took = monotonic() - began
             assert took < 1.5, (took, str(query))
+        began = monotonic()
+        assert cases_at(conn, now(-1))
+        assert (took := monotonic() - began) < 1.5, took
         conn.rollback()
 
 
 def verify(admin: Engine, runtime: Engine) -> None:
     seed(admin, runtime)
-    large(admin)
     avery = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
     drew, checker = (
         Binding(
@@ -368,4 +383,5 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert not {newer, older} & {c.case_id for c in page.cases}
     assert page.open_cases == len(page.cases)
     assert Decimal(stock("order")[1] or 0) == 9
+    large(admin)
     print("Verified that only stock that is there is offered, and what corrects it.")

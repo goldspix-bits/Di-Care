@@ -1,11 +1,14 @@
 -- Close the gaps that a review of counts, availability and corrections found.
 
--- A lot asks for its held labels each time that its stock is read.
+-- A lot asks for its last count and its held labels each time that its stock is read.
+CREATE INDEX count_line_lot ON public.count_line
+    (operator_id, site_id, entity_key, lot_id);
 CREATE INDEX serial_unit_held ON public.serial_unit
     (operator_id, site_id, entity_key, lot_id) WHERE state = 'HELD';
 
 -- The newest count is the one that was counted last. A small shortage and a held
 -- label are not usable.
+-- Each row is looked up by its whole key, so it stays quick without statistics too.
 CREATE OR REPLACE VIEW public.lot_availability WITH (security_invoker = true) AS
 SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id, s.item_id, s.lot_code, s.expiry,
     s.on_hand, s.reserved, s.status,
@@ -14,7 +17,11 @@ SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id, s.item_id, s.lot_code, 
 FROM (
     SELECT l.operator_id, l.site_id, l.entity_key, l.id AS lot_id, l.item_id, l.lot_code,
         l.expiry, m.on_hand, r.reserved,
-        d.held + d.missing AS absent,
+        h.held + CASE
+            -- Too little for a review, but still not there.
+            WHEN last.id IS NOT NULL AND v.id IS NULL
+                THEN greatest(last.expected - last.observed, 0)
+            ELSE 0 END AS absent,
         CASE
             WHEN l.expiry < (clock_timestamp() AT TIME ZONE t.timezone)::date THEN 'expired'
             WHEN EXISTS (
@@ -23,42 +30,27 @@ FROM (
                       = (l.operator_id, l.site_id, l.entity_key, l.id)
                   AND h.lift_event_id IS NULL
             ) THEN 'held'
-            WHEN l.expiry IS NULL OR m.on_hand IS NULL OR m.on_hand < 0 OR EXISTS (
+            WHEN l.expiry IS NULL OR m.on_hand IS NULL OR m.on_hand < 0
                 -- The last count of the lot found another quantity.
-                SELECT FROM (
-                    SELECT c.operator_id, c.site_id, c.entity_key, c.id
-                    FROM public.count_line c
-                    JOIN public.count_snapshot p
-                      ON (p.operator_id, p.site_id, p.entity_key, p.id)
-                         = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id)
-                    WHERE (c.operator_id, c.site_id, c.entity_key, c.lot_id)
+                OR v.state = 'open'
+                -- It was corrected, but something from before it arrived later.
+                OR v.id IS NOT NULL AND EXISTS (
+                    SELECT FROM public.stock_movement x
+                    WHERE (x.operator_id, x.site_id, x.entity_key, x.lot_id)
                           = (l.operator_id, l.site_id, l.entity_key, l.id)
-                    ORDER BY p.cutoff DESC, c.created_at DESC, c.id DESC LIMIT 1
-                ) last
-                JOIN public.variance_case v
-                  ON (v.operator_id, v.site_id, v.entity_key, v.line_id)
-                     = (last.operator_id, last.site_id, last.entity_key, last.id)
-                 AND (v.state = 'open' OR EXISTS (
-                     SELECT FROM public.count_line b
-                     JOIN public.count_snapshot s
-                       ON (s.operator_id, s.site_id, s.entity_key, s.id)
-                          = (b.operator_id, b.site_id, b.entity_key, b.snapshot_id)
-                     JOIN public.stock_movement x
-                       ON (x.operator_id, x.site_id, x.entity_key, x.lot_id)
-                          = (b.operator_id, b.site_id, b.entity_key, b.lot_id)
-                     LEFT JOIN public.observation o
-                       ON (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
-                     WHERE (b.operator_id, b.site_id, b.entity_key, b.id)
-                           = (v.operator_id, v.site_id, v.entity_key, v.line_id)
-                       AND x.kind <> 'adjustment'
-                       AND coalesce(o.occurred_at, x.created_at) <= s.cutoff
-                       AND NOT EXISTS (
-                           SELECT FROM public.snapshot_movement k
-                           WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id,
-                                  k.movement_id)
-                                 = (s.operator_id, s.site_id, s.entity_key, s.id, x.id))
-                 ))
-            ) THEN 'unknown'
+                      AND x.kind <> 'adjustment'
+                      AND coalesce((
+                          SELECT o.occurred_at FROM public.observation o
+                          WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
+                          LIMIT 1), x.created_at) <= last.cutoff
+                      AND (
+                          SELECT true FROM public.snapshot_movement k
+                          WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id,
+                                 k.movement_id)
+                                = (x.operator_id, x.site_id, x.entity_key,
+                                   last.snapshot_id, x.id)
+                          LIMIT 1) IS NULL
+                ) THEN 'unknown'
             ELSE 'usable'
         END AS status
     FROM public.stock_lot l
@@ -84,33 +76,33 @@ FROM (
           )
     ) r
     CROSS JOIN LATERAL (
-        SELECT (
-            -- On the shelf by its label, but nobody may use it.
-            SELECT count(*) FROM public.serial_unit u
-            WHERE (u.operator_id, u.site_id, u.entity_key, u.lot_id)
-                  = (l.operator_id, l.site_id, l.entity_key, l.id)
-              AND u.state = 'HELD' AND NOT EXISTS (
-                  SELECT FROM public.stock_movement x
-                  WHERE (x.operator_id, x.site_id, x.entity_key, x.serial_id)
-                        = (u.operator_id, u.site_id, u.entity_key, u.id))
-        ) AS held, coalesce((
-            -- Too little for a review, but still not there.
-            SELECT greatest(last.expected - last.observed, 0) FROM (
-                SELECT c.operator_id, c.site_id, c.entity_key, c.id, c.expected, c.observed
-                FROM public.count_line c
-                JOIN public.count_snapshot p
-                  ON (p.operator_id, p.site_id, p.entity_key, p.id)
-                     = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id)
-                WHERE (c.operator_id, c.site_id, c.entity_key, c.lot_id)
-                      = (l.operator_id, l.site_id, l.entity_key, l.id)
-                ORDER BY p.cutoff DESC, c.created_at DESC, c.id DESC LIMIT 1
-            ) last
-            WHERE NOT EXISTS (
-                SELECT FROM public.variance_case v
-                WHERE (v.operator_id, v.site_id, v.entity_key, v.line_id)
-                      = (last.operator_id, last.site_id, last.entity_key, last.id))
-        ), 0) AS missing
-    ) d
+        -- On the shelf by its label, but nobody may use it.
+        SELECT count(*) AS held FROM public.serial_unit u
+        WHERE (u.operator_id, u.site_id, u.entity_key, u.lot_id)
+              = (l.operator_id, l.site_id, l.entity_key, l.id)
+          AND u.state = 'HELD' AND (
+              SELECT true FROM public.stock_movement x
+              WHERE (x.operator_id, x.site_id, x.entity_key, x.serial_id)
+                    = (u.operator_id, u.site_id, u.entity_key, u.id)
+              LIMIT 1) IS NULL
+    ) h
+    LEFT JOIN LATERAL (
+        SELECT c.id, c.snapshot_id, c.expected, c.observed, p.cutoff
+        FROM public.count_line c
+        CROSS JOIN LATERAL (
+            SELECT p.cutoff FROM public.count_snapshot p
+            WHERE (p.operator_id, p.site_id, p.entity_key, p.id)
+                  = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id) LIMIT 1
+        ) p
+        WHERE (c.operator_id, c.site_id, c.entity_key, c.lot_id)
+              = (l.operator_id, l.site_id, l.entity_key, l.id)
+        ORDER BY p.cutoff DESC, c.created_at DESC, c.id DESC LIMIT 1
+    ) last ON true
+    LEFT JOIN LATERAL (
+        SELECT v.id, v.state FROM public.variance_case v
+        WHERE (v.operator_id, v.site_id, v.entity_key, v.line_id)
+              = (l.operator_id, l.site_id, l.entity_key, last.id) LIMIT 1
+    ) v ON true
 ) s;
 
 CREATE OR REPLACE FUNCTION public.check_count_line() RETURNS trigger
