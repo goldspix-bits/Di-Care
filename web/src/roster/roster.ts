@@ -10,6 +10,7 @@ import {
   type RowError,
 } from "./contract.js";
 import { keepFocus } from "../shell/focus.js";
+import { newKey } from "../shell/keys.js";
 import type {
   BookingHistory,
   LotView,
@@ -220,19 +221,12 @@ const ROSTER_STYLES = `
 }
 `;
 
-function defaultKeyGen(): () => string {
-  let seq = 0;
-  return () => {
-    seq += 1;
-    if (
-      typeof globalThis.crypto !== "undefined" &&
-      typeof globalThis.crypto.randomUUID === "function"
-    ) {
-      return globalThis.crypto.randomUUID();
-    }
-    return `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
-  };
-}
+// What a refused start says about the loop, until the stations are read again.
+const REFUSED_LOOP: Record<string, StationView["readiness"]> = {
+  release_held: "held",
+  release_stale: "stale",
+  release_unknown: "unknown",
+};
 
 type PendingCommand = {
   kind: "commit" | "start" | "finish" | "undelivered";
@@ -263,7 +257,10 @@ type RosterState = {
   openedCode: string;
   openedQty: string;
   openedMatches: LotView[];
+  // A file and a patient's command each keep their own key until answered.
+  pendingCommit: PendingCommand | null;
   pendingCommand: PendingCommand | null;
+  stationsUnread: boolean;
   actionError: string | null;
   actionErrorRetry: "same_key" | "refresh" | "never" | null;
   actionNotice: string | null;
@@ -281,7 +278,7 @@ export function mountRoster(
   const controller = new AbortController();
   const { signal } = controller;
   const focusKept = keepFocus(root);
-  const nextKey = operations.createIdempotencyKey ?? defaultKeyGen();
+  const nextKey = operations.createIdempotencyKey ?? newKey;
   const nowIso = operations.now ?? (() => new Date().toISOString());
 
   let disposed = false;
@@ -289,7 +286,8 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
 
-  const initialDate = operations.initialServiceDate ?? localDate(new Date());
+  // Empty until the server has said which day it is at the centre.
+  const initialDate = operations.initialServiceDate ?? "";
 
   const state: RosterState = {
     serviceDate: initialDate,
@@ -314,7 +312,9 @@ export function mountRoster(
     openedCode: "",
     openedQty: "1",
     openedMatches: [],
+    pendingCommit: null,
     pendingCommand: null,
+    stationsUnread: false,
     actionError: null,
     actionErrorRetry: null,
     actionNotice: null,
@@ -345,7 +345,7 @@ export function mountRoster(
 
   // An answer read before a command must not arrive after it and hide it.
   function commandsLocked(): boolean {
-    return state.busyAction || state.busyLoad;
+    return state.busyAction || state.busyLoad || state.busyCommit;
   }
 
   function selectedStation(): StationView | null {
@@ -361,8 +361,15 @@ export function mountRoster(
     const idx = state.sessions.findIndex(
       (s) => s.session_id === updated.session_id,
     );
-    if (idx >= 0) state.sessions[idx] = updated;
-    else state.sessions.push(updated);
+    if (idx < 0) {
+      state.sessions.push(updated);
+      return;
+    }
+    const before = state.sessions[idx]!.state;
+    state.sessions[idx] = updated;
+    if (before === updated.state || !(before in state.counts)) return;
+    state.counts[before]! -= 1;
+    state.counts[updated.state] = (state.counts[updated.state] ?? 0) + 1;
   }
 
   // Everything the previous patient's card held must go with it.
@@ -376,12 +383,12 @@ export function mountRoster(
     state.opened = [];
     state.openedCode = "";
     state.openedMatches = [];
-    if (state.pendingCommand?.kind !== "commit") state.pendingCommand = null;
+    state.pendingCommand = null;
   }
 
   // If the next load fails, no patient of the old date may stay on screen.
   function changeDate(date: string): void {
-    if (date === state.serviceDate) return;
+    if (!date || date === state.serviceDate) return;
     state.serviceDate = date;
     state.sessions = [];
     state.counts = {};
@@ -420,11 +427,24 @@ export function mountRoster(
     try {
       const stationsRes = await operations.readStations();
       if (disposed || seq !== loadSeq) return;
+      state.stationsUnread = false;
+      state.serviceDate ||= stationsRes.service_date ?? "";
       state.stations = byName(stationsRes.stations, (one) => one.station_id);
       if (!state.selectedStationId && state.stations.length > 0) {
         state.selectedStationId = state.stations[0]!.station_id;
       }
-
+    } catch {
+      if (disposed || seq !== loadSeq) return;
+      // This stops a start only. Ending and cancelling need no station.
+      state.stationsUnread = true;
+      state.stations = state.stations.map((one) => ({
+        ...one,
+        readiness: "unknown",
+      }));
+    }
+    // Only when the centre did not say it, the clock of this device has to do.
+    state.serviceDate ||= localDate(new Date());
+    try {
       const sessions: SessionView[] = [];
       let counts: Record<string, number> = {};
       let cursor: string | null = null;
@@ -435,7 +455,7 @@ export function mountRoster(
           limit: 100,
         });
         if (disposed || seq !== loadSeq) return;
-        counts = page.counts;
+        counts = { ...page.counts };
         sessions.push(...page.sessions);
         cursor = page.next_cursor;
       } while (cursor);
@@ -465,7 +485,7 @@ export function mountRoster(
     state.previewCsv = content;
     state.previewDate = null;
     state.preview = null;
-    if (state.pendingCommand?.kind === "commit") state.pendingCommand = null;
+    state.pendingCommit = null;
     state.previewError = null;
     state.actionError = null;
     state.actionNotice = null;
@@ -492,6 +512,8 @@ export function mountRoster(
   async function runCommit(): Promise<void> {
     if (
       disposed ||
+      state.busyAction ||
+      state.busyCommit ||
       !state.preview ||
       !state.previewCsv ||
       !state.previewDate ||
@@ -499,11 +521,11 @@ export function mountRoster(
     ) {
       return;
     }
-    const pending =
-      state.pendingCommand?.kind === "commit"
-        ? state.pendingCommand
-        : { kind: "commit" as const, key: nextKey(), occurredAt: nowIso() };
-    state.pendingCommand = pending;
+    const pending = (state.pendingCommit ??= {
+      kind: "commit",
+      key: nextKey(),
+      occurredAt: nowIso(),
+    });
     state.busyCommit = true;
     state.actionError = null;
     state.actionErrorRetry = null;
@@ -521,7 +543,7 @@ export function mountRoster(
       });
       if (disposed || seq !== actionSeq) return;
       state.busyCommit = false;
-      state.pendingCommand = null;
+      state.pendingCommit = null;
       state.lastGoodImport = {
         id: res.batch.id,
         source_date: res.batch.source_date,
@@ -536,7 +558,7 @@ export function mountRoster(
       state.busyCommit = false;
       const formatted = formatApiFailure(err);
       if (formatted.retryable !== "same_key") {
-        state.pendingCommand = null;
+        state.pendingCommit = null;
       }
       state.actionError = formatted.message;
       state.actionErrorRetry = formatted.retryable;
@@ -594,6 +616,11 @@ export function mountRoster(
       state.busyAction = false;
       const formatted = formatApiFailure(err);
       if (formatted.retryable !== "same_key") state.pendingCommand = null;
+      const loop = REFUSED_LOOP[formatted.code ?? ""];
+      if (loop)
+        state.stations = state.stations.map((one) =>
+          one.loop_id === station.loop_id ? { ...one, readiness: loop } : one,
+        );
       state.actionError = formatted.message;
       state.actionErrorRetry = formatted.retryable;
       render();
@@ -654,8 +681,12 @@ export function mountRoster(
     }
   }
 
-  function addOpenedLot(lot: LotView, serial?: string): void {
-    const quantity = serial ? "1" : state.openedQty.trim();
+  function addOpenedLot(
+    lot: LotView,
+    serial?: string,
+    amount = state.openedQty,
+  ): void {
+    const quantity = serial ? "1" : amount.trim();
     state.opened.push({
       supply: {
         line_id: nextKey(),
@@ -674,7 +705,8 @@ export function mountRoster(
 
   async function runAddOpened(): Promise<void> {
     const code = state.openedCode.trim();
-    if (disposed || state.busyAction || !code) return;
+    if (disposed || state.busyAction || state.busyCommit || !code) return;
+    const amount = state.openedQty;
     const byLabel = state.openedKind === "serial";
     const seq = ++actionSeq;
     state.busyAction = true;
@@ -697,7 +729,7 @@ export function mountRoster(
       } else {
         const { lots } = await operations.findLots({ code });
         if (disposed || seq !== actionSeq) return;
-        if (lots.length === 1) addOpenedLot(lots[0]);
+        if (lots.length === 1) addOpenedLot(lots[0], undefined, amount);
         else if (lots.length > 1) state.openedMatches = lots;
         else error = `No lot has the code ${code}.`;
       }
@@ -715,6 +747,7 @@ export function mountRoster(
     box.appendChild(el("h4", undefined, "Supplies already opened"));
     const row = el("div", "dc-row");
     const kind = el("select");
+    kind.disabled = state.busyAction;
     kind.setAttribute("data-roster-opened-kind", "true");
     kind.setAttribute("aria-label", "How the supply is identified");
     for (const [val, label] of [
@@ -738,6 +771,7 @@ export function mountRoster(
     row.appendChild(kind);
     const code = el("input");
     code.type = "text";
+    code.disabled = state.busyAction;
     code.value = state.openedCode;
     code.placeholder =
       state.openedKind === "serial" ? "Scan the label" : "Scan the lot code";
@@ -763,6 +797,7 @@ export function mountRoster(
     if (state.openedKind === "lot") {
       const qty = el("input");
       qty.type = "text";
+      qty.disabled = state.busyAction;
       qty.value = state.openedQty;
       qty.setAttribute("aria-label", "Quantity opened");
       qty.setAttribute("data-roster-opened-qty", "true");
@@ -878,21 +913,39 @@ export function mountRoster(
     }
   }
 
-  async function runCheckReceipt(): Promise<void> {
-    if (disposed || !state.pendingCommand) return;
-    const key = state.pendingCommand.key;
+  async function runCheckReceipt(
+    slot: "pendingCommand" | "pendingCommit",
+  ): Promise<void> {
+    const asked = state[slot];
+    if (disposed || !asked) return;
+    const { key } = asked;
     try {
       const receipt = await operations.readReceipt({ key });
-      if (disposed) return;
-      state.pendingCommand = null;
+      // Somebody may have gone on to another patient or command meanwhile.
+      if (disposed || state[slot] !== asked) return;
+      state[slot] = null;
       state.actionError = null;
       state.actionNotice = `Command already saved (receipt ${receipt.event_id}). Refreshing roster…`;
       await refreshAll();
     } catch (err) {
-      if (disposed) return;
+      if (disposed || state[slot] !== asked) return;
       state.actionError = `Receipt lookup for ${key}: ${formatApiFailure(err).message}`;
       render();
     }
+  }
+
+  function receiptButton(
+    slot: "pendingCommand" | "pendingCommit",
+    attribute: string,
+  ): HTMLElement {
+    const button = el("button", "dc-btn", "Check saved receipt");
+    button.type = "button";
+    button.disabled = state.busyAction || state.busyCommit;
+    button.setAttribute(attribute, "true");
+    button.addEventListener("click", () => void runCheckReceipt(slot), {
+      signal,
+    });
+    return button;
   }
 
   function buildLastImportSection(): HTMLElement {
@@ -1027,16 +1080,23 @@ export function mountRoster(
         "dc-btn dc-btn-primary",
         state.busyCommit
           ? "Committing…"
-          : state.pendingCommand?.kind === "commit"
+          : state.pendingCommit
             ? "Retry commit (same key)"
             : "Commit accepted bookings",
       );
       commitBtn.type = "button";
       commitBtn.setAttribute("data-roster-commit", "true");
       commitBtn.disabled =
-        state.busyCommit || state.busyPreview || p.accepted.length === 0;
+        state.busyCommit ||
+        state.busyAction ||
+        state.busyPreview ||
+        p.accepted.length === 0;
       commitBtn.addEventListener("click", () => void runCommit(), { signal });
       card.appendChild(commitBtn);
+      if (state.pendingCommit)
+        card.appendChild(
+          receiptButton("pendingCommit", "data-roster-check-commit"),
+        );
     }
 
     return card;
@@ -1167,13 +1227,9 @@ export function mountRoster(
     }
     if (state.pendingCommand) {
       const pRow = el("div", "dc-row");
-      const checkBtn = el("button", "dc-btn", "Check saved receipt");
-      checkBtn.type = "button";
-      checkBtn.setAttribute("data-roster-check-receipt", "true");
-      checkBtn.addEventListener("click", () => void runCheckReceipt(), {
-        signal,
-      });
-      pRow.appendChild(checkBtn);
+      pRow.appendChild(
+        receiptButton("pendingCommand", "data-roster-check-receipt"),
+      );
       card.appendChild(pRow);
     }
     if (state.actionNotice) {
@@ -1223,6 +1279,16 @@ export function mountRoster(
       ),
     );
 
+    if (session.state === "draft" && state.stationsUnread) {
+      const unread = el(
+        "div",
+        "dc-banner dc-banner-warn",
+        "The stations and their water could not be read. Nobody can start until they are. Refresh to try again.",
+      );
+      unread.setAttribute("role", "status");
+      unread.setAttribute("data-roster-stations-unread", "true");
+      card.appendChild(unread);
+    }
     if (session.state === "draft") {
       const station = selectedStation();
       const stationField = el("div", "dc-row");

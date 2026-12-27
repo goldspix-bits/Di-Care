@@ -60,6 +60,8 @@ export type SelectedSession = {
   version: number;
   service_date: string;
   label: string;
+  // The session is over, so a use needs the time it happened.
+  ended?: boolean;
   // Confirmed from a photo, so it counts as entered by hand.
   serial?: string;
 };
@@ -95,6 +97,7 @@ export type ShellViews = {
       csrf?: () => string;
       sessionId?: string;
       sessionVersion?: number;
+      ended?: boolean;
       serial?: string;
     },
   ) => Dispose;
@@ -757,6 +760,7 @@ async function workspace(context: Context): Promise<void> {
           csrf: () => (active && viewGeneration === generation ? viewCsrf : ""),
           sessionId: session.session_id,
           sessionVersion: session.version,
+          ended: session.ended ?? false,
           ...(session.serial ? { serial: session.serial } : {}),
         });
         dispose = () => {

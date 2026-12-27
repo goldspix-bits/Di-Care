@@ -57,12 +57,21 @@ const HARD_STOP_CODES = new Set([
   "session_not_delivered",
 ]);
 
-export function formatStockError(err: unknown): {
+type StockError = {
   message: string;
   retryable: "same_key" | "refresh" | "never";
   code: string | null;
   hardStop: boolean;
-} {
+};
+
+export function formatStockError(
+  err: unknown,
+): StockError & { fields: readonly string[] } {
+  const fields = isApiFailureLike(err) ? (err.detail?.fields ?? []) : [];
+  return { ...describe(err), fields };
+}
+
+function describe(err: unknown): StockError {
   if (isApiFailureLike(err)) {
     const detail: ApiError | null = err.detail ?? null;
     const code = detail?.code ?? null;
@@ -196,7 +205,12 @@ export function formatStockError(err: unknown): {
       message: code
         ? `Request failed (${err.status}: ${code}).`
         : `Request failed (HTTP ${err.status}).`,
-      retryable: detail?.retry === "after_refresh" ? "refresh" : "same_key",
+      retryable:
+        detail?.retry === "after_refresh"
+          ? "refresh"
+          : detail?.retry === "never" && err.status < 500
+            ? "never"
+            : "same_key",
       code,
       hardStop: false,
     };

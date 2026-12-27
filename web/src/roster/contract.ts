@@ -246,6 +246,14 @@ export function formatApiFailure(err: unknown): {
         code,
       };
     }
+    if (code === "before_recorded_use") {
+      return {
+        message:
+          "The dialyzer was recorded at a later time than this. Look at the clock of this device, then try again.",
+        retryable: "never",
+        code,
+      };
+    }
     if (err.status === 403 || err.status === 404) {
       return {
         message:
@@ -260,7 +268,12 @@ export function formatApiFailure(err: unknown): {
       message: code
         ? `Request failed (${err.status}: ${code}).`
         : `Request failed (HTTP ${err.status}).`,
-      retryable: detail?.retry === "after_refresh" ? "refresh" : "same_key",
+      retryable:
+        detail?.retry === "after_refresh"
+          ? "refresh"
+          : detail?.retry === "never" && err.status < 500
+            ? "never"
+            : "same_key",
       code,
     };
   }

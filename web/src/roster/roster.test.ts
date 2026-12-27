@@ -429,3 +429,233 @@ test("a dialyzer is checked before the start, for one patient only", async () =>
   await settle();
   assert.equal(page.querySelector("[data-roster-dialyzer-answer]"), null);
 });
+
+const lost = () => {
+  throw new Error("Connection lost");
+};
+
+test("a late receipt never clears another patient's command", async () => {
+  let answer: (value: unknown) => void = () => {};
+  const keys: string[] = [];
+  const { find, page } = setup({
+    start: async ({ key }: { key: string }) => {
+      keys.push(key);
+      return lost();
+    },
+    readReceipt: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find("data-roster-check-receipt").click();
+  find('data-session-id="C"').click();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  answer({ event_id: "event-A" });
+  await settle();
+  assert.doesNotMatch(page.textContent, /already saved/);
+  find("data-roster-start").click();
+  await settle();
+  assert.deepEqual(keys, ["key-1", "key-2", "key-2"]);
+});
+
+test("a file and a patient's command never run at the same time", async () => {
+  let finish: (value: unknown) => void = () => {};
+  let commits = 0;
+  const { find, page, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    start: () => new Promise((resolve) => (finish = resolve)),
+    commit: async () => {
+      commits += 1;
+      return lost();
+    },
+  });
+  await settle();
+  await chooseFile("day.csv");
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  assert.equal(find("data-roster-commit").disabled, true);
+  find("data-roster-commit").click();
+  assert.equal(commits, 0);
+  finish({
+    session: { ...session("A", "2026-12-01"), state: "started", version: 2 },
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  assert.match(page.textContent, /Started SOURCE-A/);
+  assert.equal(find("data-roster-commit").disabled, false);
+});
+
+test("a file whose answer was lost keeps its key beside a patient's command", async () => {
+  const sent: string[] = [];
+  const failing = async ({ key }: { key: string }) => {
+    sent.push(key);
+    return lost();
+  };
+  const { find, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    start: failing,
+    commit: failing,
+  });
+  await settle();
+  await chooseFile("day.csv");
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-start").click();
+  await settle();
+  assert.deepEqual(sent, ["key-1", "key-2", "key-1", "key-2"]);
+});
+
+test("a refused loop is no longer shown as ready for anybody", async () => {
+  const { find } = setup({
+    readStations: async () => ({
+      stations: [station, { ...station, station_id: "station-2" }],
+    }),
+    start: async () => {
+      throw { status: 409, detail: { code: "release_held", retry: "never" } };
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find('data-session-id="C"').click();
+  find("data-roster-confirm").click();
+  find('data-loop-readiness="held"');
+  assert.equal(find("data-roster-start").disabled, true);
+  const other = find("data-roster-station-select");
+  other.value = "station-2";
+  other.dispatchEvent({ type: "change" });
+  find('data-loop-readiness="held"');
+});
+
+test("an opened supply keeps the quantity it was added with", async () => {
+  let answer: (value: unknown) => void = () => {};
+  const { find, page, change } = setup({
+    findLots: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await settle();
+  change("data-roster-opened-kind", "lot");
+  const type = (selector: string, value: string) => {
+    find(selector).value = value;
+    find(selector).dispatchEvent({ type: "input" });
+  };
+  type("data-roster-opened-code", "L-A");
+  type("data-roster-opened-qty", "1");
+  find("data-roster-opened-add").click();
+  for (const part of ["kind", "code", "qty"])
+    assert.equal(find(`data-roster-opened-${part}`).disabled, true, part);
+  type("data-roster-opened-qty", "4");
+  answer({
+    lots: [
+      { lot_id: "lot-a", lot_code: "L-A", item_id: "item-a", item_code: "A" },
+    ],
+  });
+  await settle();
+  assert.match(page.textContent, /lot L-A · qty 1/);
+});
+
+test("a refused time is not sent again", async () => {
+  const times: string[] = [];
+  let clock = 0;
+  const { find } = setup({
+    now: () => `2026-12-01T08:00:0${++clock}Z`,
+    readRoster: async () => ({
+      counts: {},
+      sessions: [{ ...session("A", "2026-12-01"), state: "started" }],
+      next_cursor: null,
+    }),
+    finish: async ({ body }: { body: { occurred_at: string } }) => {
+      times.push(body.occurred_at);
+      throw {
+        status: 422,
+        detail: { code: "before_recorded_use", retry: "never" },
+      };
+    },
+  });
+  await settle();
+  find("data-roster-end-session").click();
+  await settle();
+  find("data-roster-end-session").click();
+  await settle();
+  assert.equal(times.length, 2);
+  assert.notEqual(times[0], times[1]);
+});
+
+test("the totals follow a session that changed", async () => {
+  const { find } = setup({
+    readRoster: async () => ({
+      counts: { draft: 2, started: 0 },
+      sessions: [session("A", "2026-12-01"), session("C", "2026-12-01")],
+      next_cursor: null,
+    }),
+    start: async () => ({
+      session: { ...session("A", "2026-12-01"), state: "started", version: 2 },
+      receipt: { event_id: "event-1" },
+    }),
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find('data-count-draft="1"');
+  find('data-count-started="1"');
+});
+
+test("the first day shown is the one the centre has now", async () => {
+  const asked: string[] = [];
+  const { find } = setup({
+    initialServiceDate: undefined,
+    readStations: async () => ({
+      stations: [station],
+      service_date: "2026-12-02",
+    }),
+    readRoster: async ({ service_date }: { service_date: string }) => {
+      asked.push(service_date);
+      return {
+        counts: {},
+        sessions: [session("B", "2026-12-02")],
+        next_cursor: null,
+      };
+    },
+  });
+  await settle();
+  assert.equal(find("data-roster-date").value, "2026-12-02");
+  find("data-roster-refresh").click();
+  await settle();
+  assert.deepEqual(asked, ["2026-12-02", "2026-12-02"]);
+});
+
+test("a session can be finished when the stations cannot be read", async () => {
+  let reads = 0;
+  const { find, page } = setup({
+    readStations: async () =>
+      ++reads === 1 ? { stations: [station] } : lost(),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [
+        { ...session("A", "2026-12-01"), state: "started" },
+        session("C", "2026-12-01"),
+      ],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  find("data-roster-refresh").click();
+  await settle();
+  assert.equal(find("data-roster-end-session").disabled, false);
+  find('data-session-id="C"').click();
+  find("data-roster-confirm").click();
+  assert.match(page.textContent, /Nobody can start/);
+  // What was known before the failure is not known now.
+  find('data-loop-readiness="unknown"');
+  assert.equal(find("data-roster-start").disabled, true);
+  assert.equal(find("data-roster-undelivered-submit").disabled, false);
+});

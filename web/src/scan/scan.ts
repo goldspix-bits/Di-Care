@@ -1,5 +1,6 @@
 import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
+import { newKey } from "../shell/keys.js";
 import {
   formatStockError,
   isByoComplete,
@@ -123,20 +124,6 @@ const SCAN_STYLES = `
 }
 `;
 
-function defaultKeyGen(): () => string {
-  let seq = 0;
-  return () => {
-    seq += 1;
-    if (
-      typeof globalThis.crypto !== "undefined" &&
-      typeof globalThis.crypto.randomUUID === "function"
-    ) {
-      return globalThis.crypto.randomUUID();
-    }
-    return `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
-  };
-}
-
 type AddedComponent = KitComponent & {
   lot_code: string;
   item_code: string;
@@ -163,6 +150,8 @@ type ScanState = {
   substitutedFor: string;
   substitutionReason: string;
   components: AddedComponent[];
+  // Local time from the form. Empty means now.
+  usedAt: string;
   pendingKey: string | null;
   pendingOccurredAt: string | null;
   lastError: string | null;
@@ -171,6 +160,8 @@ type ScanState = {
   lotRefused: boolean;
   notice: string | null;
   recordedUse: UseView | null;
+  // Whether this session has a use is asked, answered, or not known.
+  useRead: "asking" | "answered" | "unknown";
   // The next dialyzer of this session is being recorded.
   replacing: boolean;
   replaceReason: string;
@@ -190,7 +181,7 @@ export function mountScan(
   const controller = new AbortController();
   const { signal } = controller;
   const focusKept = keepFocus(root);
-  const nextKey = operations.createIdempotencyKey ?? defaultKeyGen();
+  const nextKey = operations.createIdempotencyKey ?? newKey;
   const nowIso = operations.now ?? (() => new Date().toISOString());
 
   let disposed = false;
@@ -212,10 +203,11 @@ export function mountScan(
     lotQuery: "",
     lotMatches: [],
     selectedLotId: null,
-    componentQty: "1",
+    componentQty: "",
     substitutedFor: "",
     substitutionReason: "",
     components: [],
+    usedAt: "",
     pendingKey: null,
     pendingOccurredAt: null,
     lastError: null,
@@ -224,6 +216,7 @@ export function mountScan(
     lotRefused: false,
     notice: null,
     recordedUse: null,
+    useRead: "asking",
     replacing: false,
     replaceReason: "",
     busy: false,
@@ -245,6 +238,19 @@ export function mountScan(
     state.pendingOccurredAt = null;
   }
 
+  // The server may have what was sent, so it stays as it is until that is known.
+  function unsettled(): boolean {
+    return state.pendingKey !== null && state.lastErrorRetry === "same_key";
+  }
+
+  function dropSerial(): void {
+    clearPending();
+    state.serial = null;
+    state.byoSerialMatches = false;
+    state.byoModelMatches = false;
+    state.byoNotExpired = false;
+  }
+
   function setReplacing(on: boolean): void {
     clearPending();
     Object.assign(state, {
@@ -261,6 +267,7 @@ export function mountScan(
       components: [],
       lotMatches: [],
       selectedLotId: null,
+      usedAt: "",
       lastError: null,
       lastErrorRetry: null,
       lastErrorHardStop: false,
@@ -308,10 +315,15 @@ export function mountScan(
       const use = await operations.readUse({ session_id: state.sessionId });
       if (disposed) return;
       state.recordedUse = use;
-      render();
-    } catch {
-      // No use yet, which the empty card already says.
+      state.useRead = "answered";
+    } catch (err) {
+      if (disposed) return;
+      state.useRead =
+        formatStockError(err).code === "use_not_recorded"
+          ? "answered"
+          : "unknown";
     }
+    render();
   }
 
   function selectedRecipe(): KitRecipe | null {
@@ -324,6 +336,15 @@ export function mountScan(
     return (
       state.lotMatches.find((lot) => lot.lot_id === state.selectedLotId) ?? null
     );
+  }
+
+  // The planned amount, or nothing: staff enter what the kit does not say.
+  function chooseLot(id: string | null): void {
+    state.selectedLotId = id;
+    const lot = selectedLot();
+    state.componentQty =
+      selectedRecipe()?.components.find((c) => c.item_id === lot?.item_id)
+        ?.quantity ?? "";
   }
 
   // An item outside the kit must name the planned item it stands in for.
@@ -393,7 +414,7 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       state.lotMatches = res.lots;
-      state.selectedLotId = res.lots.length === 1 ? res.lots[0].lot_id : null;
+      chooseLot(res.lots.length === 1 ? res.lots[0].lot_id : null);
       if (res.lots.length === 0) {
         state.lastError = `Unknown lot code "${trimmed}" in this scope.`;
       }
@@ -411,7 +432,13 @@ export function mountScan(
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
-    const qty = state.componentQty.trim() || "1";
+    const qty = state.componentQty.trim();
+    if (!qty) {
+      state.lastError = "Enter the quantity that was used.";
+      state.lastErrorRetry = "never";
+      render();
+      return;
+    }
     const subFor = needsSubstitution(lot) ? state.substitutedFor : "";
     const subReason = normalizeCode(state.substitutionReason);
     if (needsSubstitution(lot) && (!subFor || !subReason)) {
@@ -497,8 +524,17 @@ export function mountScan(
       return;
     }
 
+    if (operations.ended && !state.usedAt) {
+      state.lastError =
+        "This session has ended. Enter when this dialyzer was used.";
+      render();
+      return;
+    }
+
     const key = state.pendingKey ?? nextKey();
-    const occurredAt = state.pendingOccurredAt ?? nowIso();
+    const occurredAt =
+      state.pendingOccurredAt ??
+      (state.usedAt ? new Date(state.usedAt).toISOString() : nowIso());
     state.pendingKey = key;
     state.pendingOccurredAt = occurredAt;
     state.busy = true;
@@ -576,7 +612,9 @@ export function mountScan(
       state.lastError = formatted.message;
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
-      state.lotRefused = formatted.code?.startsWith("lot_") ?? false;
+      state.lotRefused =
+        (formatted.code?.startsWith("lot_") ?? false) &&
+        !formatted.fields.includes("serial");
       if (formatted.retryable !== "same_key") clearPending();
       if (formatted.code === "use_already_recorded") {
         try {
@@ -593,24 +631,25 @@ export function mountScan(
   }
 
   async function checkReceipt(): Promise<void> {
-    if (disposed || !state.pendingKey) return;
+    const key = state.pendingKey;
+    if (disposed || state.busy || !key) return;
     try {
-      const receipt = await operations.readReceipt({ key: state.pendingKey });
-      if (disposed) return;
+      const receipt = await operations.readReceipt({ key });
+      if (disposed || state.pendingKey !== key) return;
       clearPending();
       state.lastError = null;
+      state.lastErrorRetry = null;
       state.notice = `Command already saved (receipt ${receipt.event_id}).`;
-      try {
-        state.recordedUse = await operations.readUse({
-          session_id: state.sessionId,
-        });
-      } catch {
-        // Ignore if not visible yet
-      }
-      render();
+      await loadRecordedUse();
     } catch (err) {
-      if (disposed) return;
-      state.lastError = `Receipt lookup failed: ${formatStockError(err).message}`;
+      if (disposed || state.pendingKey !== key) return;
+      if ((err as { status?: unknown } | null)?.status === 404) {
+        // The key stays, so sending the same again cannot record it twice.
+        state.lastErrorRetry = "refresh";
+        state.lastError =
+          "The server does not have it. Send it again, or correct it first.";
+      } else
+        state.lastError = `Receipt lookup failed: ${formatStockError(err).message}`;
       render();
     }
   }
@@ -668,6 +707,11 @@ export function mountScan(
       (event) => {
         state.serialQuery = sInput.value;
         typing.changed(sInput.value, (event as InputEvent).inputType);
+        // Another code is on its way, so the last dialyzer is no longer meant.
+        if (state.serial && sInput.value.trim()) {
+          dropSerial();
+          render();
+        }
       },
       { signal },
     );
@@ -921,7 +965,7 @@ export function mountScan(
       mSelect.addEventListener(
         "change",
         () => {
-          state.selectedLotId = mSelect.value || null;
+          chooseLot(mSelect.value || null);
           state.substitutedFor = "";
           state.substitutionReason = "";
           render();
@@ -1026,6 +1070,30 @@ export function mountScan(
     }
     card.appendChild(lotSec);
 
+    const atField = el("div", "dc-scan-field");
+    const atLabel = el(
+      "label",
+      undefined,
+      operations.ended
+        ? "When this dialyzer was used: "
+        : "When it was used, if not now: ",
+    );
+    const at = el("input");
+    at.type = "datetime-local";
+    at.value = state.usedAt;
+    at.setAttribute("data-scan-used-at", "true");
+    at.addEventListener(
+      "input",
+      () => {
+        state.usedAt = at.value;
+        clearPending();
+      },
+      { signal },
+    );
+    atLabel.appendChild(at);
+    atField.appendChild(atLabel);
+    card.appendChild(atField);
+
     // Submit / Retry / Receipt check
     const submitRow = el("div", "dc-scan-row");
     const canRetry =
@@ -1087,6 +1155,28 @@ export function mountScan(
     const card = el("section", "dc-scan-card");
     card.setAttribute("data-scan-receipts", "true");
     card.appendChild(el("h2", undefined, "Recorded Use"));
+    if (!state.recordedUse && state.useRead !== "answered") {
+      const unknown = state.useRead === "unknown";
+      card.appendChild(
+        el(
+          "p",
+          unknown ? "dc-scan-banner dc-scan-banner-warn" : undefined,
+          unknown
+            ? "Whether a dialyzer is already recorded for this session is not known now. Check before you record one, or ask the person who was here before."
+            : "Looking for a recorded dialyzer…",
+        ),
+      );
+      if (unknown) {
+        const again = el("button", "dc-scan-btn", "Check again");
+        again.type = "button";
+        again.setAttribute("data-scan-read-use", "true");
+        again.addEventListener("click", () => void loadRecordedUse(), {
+          signal,
+        });
+        card.appendChild(again);
+      }
+      return card;
+    }
     if (!state.recordedUse) {
       card.appendChild(
         el(
@@ -1147,10 +1237,16 @@ export function mountScan(
     grid.appendChild(buildReceiptCard());
     shell.appendChild(grid);
     // What is being recorded must stay as sent until the answer is known.
-    if (state.busy)
+    if (state.busy || unsettled())
       for (const tag of ["input", "select", "button"] as const)
         for (const node of Array.from(shell.querySelectorAll(tag)))
-          node.disabled = true;
+          if (
+            state.busy ||
+            !["data-scan-submit", "data-scan-check-receipt"].some(
+              (name) => node.getAttribute(name) !== null,
+            )
+          )
+            node.disabled = true;
     focusKept(() => root.replaceChildren(style, shell));
   }
 

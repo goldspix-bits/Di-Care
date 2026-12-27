@@ -61,6 +61,7 @@ export function mountPhotosFromShell(
         session_id: session.session_id,
         version: session.version,
         service_date: session.service_date,
+        ended: session.state !== "started",
         label: session.patient_ref,
         serial,
       }),

@@ -10,6 +10,7 @@ from hashlib import sha256
 from time import monotonic, sleep
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, Engine, event, text
 
@@ -32,6 +33,7 @@ from app.sessions.service import (
     Changed,
     Committed,
     UnscannedStock,
+    centre_day,
     commit_roster,
     finish_session,
     read_roster,
@@ -262,6 +264,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def day(binding: Binding = primary, **options: Any) -> dict[str, SessionView]:
         page = read_roster(access, binding.subject, binding, DAY, **options)
         return {view.source_booking_id: view for view in page.sessions}
+
+    # The day is the one at the centre. These two zones never share a date.
+    zone = "UPDATE site SET timezone=%s WHERE operator_id=%s AND id=%s"
+    days = []
+    with admin.begin() as conn:
+        old: str = conn.exec_driver_sql(
+            "SELECT timezone FROM site WHERE operator_id=%s AND id=%s",
+            (PRIMARY.operator_id, SITE),
+        ).scalar_one()
+    for name in ("Pacific/Kiritimati", "Etc/GMT+12", old):
+        with admin.begin() as conn:
+            conn.exec_driver_sql(zone, (name, PRIMARY.operator_id, SITE))
+        earliest = datetime.now(ZoneInfo(name)).date()
+        shown = centre_day(access, primary.subject, primary)
+        assert earliest <= shown <= datetime.now(ZoneInfo(name)).date()
+        days.append(shown)
+    assert days[0] > days[1]
 
     # A booking imported before sessions existed still gets one draft.
     legacy = roster(("BK-LEGACY", "EV", "PT-1"))

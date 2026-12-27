@@ -32,6 +32,8 @@ export type {
 export type ScanOperations = {
   sessionId: string;
   sessionVersion: number;
+  // The session is over, so "now" is not when the dialyzer was used.
+  ended?: boolean;
   // Confirmed from a photo. Whoever records it still looks it up.
   serial?: string;
   readKits: () => Promise<KitList>;

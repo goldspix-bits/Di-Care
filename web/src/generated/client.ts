@@ -2116,7 +2116,10 @@ export type State =
   | "shortened"
   | "cancelled"
   | "missed";
-export type StationList = { stations: Array<StationView> };
+export type StationList = {
+  stations: Array<StationView>;
+  service_date?: string | null;
+};
 export type StationView = {
   station_id: string;
   loop_id: string;

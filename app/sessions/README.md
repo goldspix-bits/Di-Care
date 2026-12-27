@@ -12,7 +12,7 @@ This module commits an accepted roster file, gives each booking one draft sessio
 | `POST /api/v1/sessions/{session_id}/start` | `session.start` | Starts a draft under a current release |
 | `POST /api/v1/sessions/{session_id}/finish` | `session.terminate` | Records `completed` or `shortened` |
 | `POST /api/v1/bookings/{booking_id}/outcome` | `session.close_undelivered` | Records `cancelled` or `missed`, with any opened supplies |
-| `GET /api/v1/stations` | `station.read` | Stations with loop version and readiness |
+| `GET /api/v1/stations` | `station.read` | Stations with loop version and readiness, and the day it is at the centre |
 | `GET /api/v1/receipts/{key}` | `events.read` | Whether your own command was saved |
 
 Every write needs the same-origin session, `X-CSRF-Token` and `Idempotency-Key`. Session writes also need `If-Match` with the version last read. Commands additionally require the `events.submit` action.

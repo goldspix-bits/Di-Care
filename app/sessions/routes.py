@@ -261,6 +261,7 @@ def session_router(
     def station_list(request: Request) -> StationList:
         subject, binding = reader(request)
         found = stations(access, subject, binding, blocks, faulty)
+        day = service.centre_day(access, subject, binding)
         reader(request)
         return StationList(
             stations=tuple(
@@ -272,7 +273,8 @@ def session_router(
                     out_of_service=item.out_of_service,
                 )
                 for item in found
-            )
+            ),
+            service_date=day,
         )
 
     @router.get(

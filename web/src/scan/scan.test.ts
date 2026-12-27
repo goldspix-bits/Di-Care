@@ -124,6 +124,7 @@ test("an item outside the kit names the planned item it replaced", async () => {
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
   await scan("data-scan-lot-input", "other");
+  type("data-scan-component-qty", "1");
   find("data-scan-add-component").click();
   assert.match(page.textContent, /Choose the planned item/);
 
@@ -356,4 +357,151 @@ test("a replaced dialyzer needs a scan and a reason, and no whole kit", async ()
   // The form is closed again, so nothing is recorded by accident.
   assert.equal(page.querySelector("[data-scan-replace-reason]"), null);
   assert.equal(find("data-scan-submit").disabled, true);
+});
+
+test("an expired dialyzer stays stopped when the kit changes", async () => {
+  const { find, scan, page } = setup({
+    recordUse: async () => {
+      throw {
+        status: 409,
+        detail: { code: "lot_expired", fields: ["serial"] },
+      };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-remove-component").click();
+  assert.match(page.textContent, /lot_expired/);
+  assert.equal(find("data-scan-submit").disabled, true);
+});
+
+test("a new code in the field drops the dialyzer looked up before it", async () => {
+  const { find, scan, type, page, sent } = setup();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  assert.equal(find("data-scan-submit").disabled, false);
+  type("data-scan-serial-input", "DZ-2");
+  assert.equal(page.querySelector("[data-scan-serial-view]"), null);
+  assert.equal(find("data-scan-serial-input").value, "DZ-2");
+  assert.equal(find("data-scan-submit").disabled, true);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+});
+
+test("a use that cannot be read is not called missing", async () => {
+  let reads = 0;
+  const { find, page } = setup({
+    readUse: async () => {
+      if (++reads === 1) throw new Error("Connection lost");
+      return recorded;
+    },
+  });
+  await settle();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /not known/);
+  find("data-scan-read-use").click();
+  await settle();
+  find("data-recorded-use-id");
+});
+
+test("an unanswered recording cannot be changed before it is settled", async () => {
+  const sent: Sent[] = [];
+  let known = false;
+  const { find, scan, page } = setup({
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      throw new Error("Connection lost");
+    },
+    readReceipt: async () => {
+      if (!known) throw new Error("Connection lost");
+      throw { status: 404, detail: { code: "not_found" } };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(find("data-scan-serial-input").disabled, true);
+  assert.equal(find("data-scan-remove-component").disabled, true);
+  assert.equal(find("data-scan-submit").disabled, false);
+  // No answer about the receipt settles nothing.
+  find("data-scan-check-receipt").click();
+  await settle();
+  assert.equal(find("data-scan-serial-input").disabled, true);
+  known = true;
+  find("data-scan-check-receipt").click();
+  await settle();
+  assert.match(page.textContent, /The server does not have it/);
+  assert.equal(find("data-scan-serial-input").disabled, false);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 2);
+});
+
+test("a use found after the session ended needs the time it happened", async () => {
+  const { find, scan, type, page, sent } = setup({ ended: true });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.match(page.textContent, /when this dialyzer was used/i);
+  type("data-scan-used-at", "2026-12-01T09:30");
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(
+    sent[0].body.occurred_at,
+    new Date("2026-12-01T09:30").toISOString(),
+  );
+});
+
+test("a quantity is the planned one or one that staff entered", async () => {
+  const { find, scan, type, choose, page } = setup({
+    readKits: async () => ({
+      kits: [
+        {
+          recipe_id: "recipe-1",
+          code: "KIT",
+          revision: 1,
+          components: [
+            {
+              line: 1,
+              item_id: "item-BL",
+              item_code: "BL",
+              base_unit: "each",
+              quantity: "0.5",
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  await settle();
+  await scan("data-scan-lot-input", "planned");
+  assert.equal(find("data-scan-component-qty").value, "0.5");
+  type("data-scan-component-qty", "");
+  find("data-scan-add-component").click();
+  assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+  assert.match(page.textContent, /Enter the quantity/);
+  type("data-scan-component-qty", "3");
+  find("data-scan-add-component").click();
+  // The next item does not inherit it.
+  await scan("data-scan-lot-input", "both");
+  choose("data-scan-lot-match", "lot-2");
+  assert.equal(find("data-scan-component-qty").value, "");
+  choose("data-scan-lot-match", "lot-1");
+  assert.equal(find("data-scan-component-qty").value, "0.5");
 });
