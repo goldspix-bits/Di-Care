@@ -761,7 +761,7 @@ def _extras(works: dict[str, Work], day: date) -> None:
     )  # fmt: skip
     send_transfer(
         *first["nurse"], uuid4(),
-        SendRequest(sent_at=now(), lot_id=_lot(first, first.weeks, "TUBING"), quantity="20",
+        SendRequest(sent_at=now(), lot_id=_lot(first, first.weeks, "TUBING"), quantity="10",
                     to_site_id=third.centre.id, to_entity_id=third.centre.entity),
     )  # fmt: skip
     cases = read_cases(*third["manager"]).cases
