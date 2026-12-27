@@ -293,7 +293,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
         assert cases(binding) == {}
     grew(before)
 
-    # Pages cover every open case once, the earliest due first.
+    # Pages cover every open case once, the earliest due first. Three lots were counted
+    # again, so their older cases are history: still on record, and no open work.
+    with admin.connect() as conn:
+        assert (
+            conn.scalar(text("SELECT count(*) FROM variance_case WHERE state='open'"))
+            == 9
+        )
     walked: list[UUID] = []
     due: list[datetime] = []
     cursor = None
@@ -301,11 +307,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
         page = read_cases(access, primary.subject, primary, cursor=cursor, limit=2)
         walked += [c.case_id for c in page.cases]
         due += [c.due_at for c in page.cases]
-        assert page.open_cases == 9
+        assert page.open_cases == 6
         cursor = page.next_cursor
         if cursor is None:
             break
-    assert len(walked) == len(set(walked)) == 9 and due == sorted(due)
+    assert len(walked) == len(set(walked)) == 6 and due == sorted(due)
 
     # Two counts at once take turns, so exactly one sees the other as history.
     with ThreadPoolExecutor(2) as pool:
@@ -371,9 +377,12 @@ def many_cases(
     limited = create_engine(
         runtime.url, connect_args={"options": "-c statement_timeout=3000"}
     )
+    # Each copy is about a lot of its own. Of one lot, only the last count is open work.
     tables = {
+        "stock_lot": "'id', n.new_lot, 'lot_code', n.new_lot::text",
         "count_snapshot": "'id', n.new_head, 'event_id', n.new_event",
-        "count_line": "'id', n.new_line, 'snapshot_id', n.new_head",
+        "count_line": "'id', n.new_line, 'snapshot_id', n.new_head,"
+        " 'lot_id', n.new_lot",
         "variance_case": "'id', n.new_case, 'line_id', n.new_line",
         "variance_reason": "'case_id', n.new_case",
     }
@@ -383,12 +392,13 @@ def many_cases(
         run("SET LOCAL session_replication_role = replica")
         run("""CREATE TABLE copied AS SELECT gen_random_uuid() AS new_head,
                 gen_random_uuid() AS new_line, gen_random_uuid() AS new_case,
-                gen_random_uuid() AS new_event FROM generate_series(1, 800)""")
-        model = """SELECT c.id, c.line_id, l.snapshot_id FROM variance_case c
+                gen_random_uuid() AS new_event, gen_random_uuid() AS new_lot
+                FROM generate_series(1, 800)""")
+        model = """SELECT c.id, c.line_id, l.snapshot_id, l.lot_id FROM variance_case c
             JOIN count_line l ON l.id = c.line_id
             JOIN variance_reason r ON r.case_id = c.id
             WHERE c.state = 'open' AND c.entity_id = %s ORDER BY c.id LIMIT 1"""
-        case, line, head = run(model, (X,)).one()
+        case, line, head, lot = run(model, (X,)).one()
         for table, changed in tables.items():
             columns = ", ".join(
                 run(
@@ -399,6 +409,7 @@ def many_cases(
                 ).scalars()
             )
             key, value = {
+                "stock_lot": ("id", lot),
                 "count_snapshot": ("id", head),
                 "count_line": ("id", line),
                 "variance_case": ("id", case),
