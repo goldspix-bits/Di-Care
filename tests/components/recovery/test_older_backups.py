@@ -59,3 +59,23 @@ def test_everything_that_both_hold_is_still_compared() -> None:
         "application.totals.sessions.A draft",
         "application.totals.unheard_of",
     ]
+
+
+def test_rules_are_compared_by_meaning_unless_the_backup_has_only_their_text() -> None:
+    now = copy.deepcopy(NOW)
+    now["application"]["access"] = {"policies": [1, "text"], "rules": [1, "meaning"]}
+    reworded = copy.deepcopy(now)
+    reworded["application"]["access"]["policies"] = [1, "other text"]
+    expected, found, skipped = comparable(reworded, now)
+    assert (differences(expected, found), skipped) == ([], [])
+
+    changed = copy.deepcopy(now)
+    changed["application"]["access"]["rules"] = [1, "other meaning"]
+    expected, found, _ = comparable(changed, now)
+    assert differences(expected, found) == ["application.access.rules"]
+
+    old = copy.deepcopy(reworded)
+    del old["application"]["access"]["rules"]
+    expected, found, skipped = comparable(old, now)
+    assert differences(expected, found) == ["application.access.policies"]
+    assert skipped == ["application.access.rules"]
