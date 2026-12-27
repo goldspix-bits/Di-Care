@@ -26,7 +26,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX public.serial_unit_held")
+    op.execute("DROP INDEX public.serial_unit_held, public.count_line_lot")
     for file, names in BEFORE.items():
         text = (FOLDER / file).read_text(encoding="utf-8")
         for name in names:
