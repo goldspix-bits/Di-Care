@@ -7,24 +7,32 @@ from uuid import uuid4
 from sqlalchemy import Engine
 from sqlalchemy.engine import make_url
 
-from tools.ci.services.identity import AVERY, BLAIR, COVER, PRIMARY, plain_owner
+from tools.ci.services.identity import (
+    AVERY,
+    BLAIR,
+    COVER,
+    PRIMARY,
+    plain_owner,
+)
 
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 
 
 def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
     """`admin` is a database of revision 0048."""
-    hold, device, loop = uuid4(), uuid4(), uuid4()
+    hold, sent, device, loop = uuid4(), uuid4(), uuid4(), uuid4()
     with admin.begin() as conn:
         run = conn.exec_driver_sql
         run("SET LOCAL session_replication_role = replica")
         # The one who was covered read the meter, and somebody else sent it later.
-        run(
-            """INSERT INTO loop_hold (operator_id, site_id, entity_id, id, loop_id,
-                   policy_version, actor_id, release_event_id)
-               VALUES (%s,%s,%s,%s,%s,'v1',%s,%s)""",
-            (*OWNER, hold, loop, BLAIR, uuid4()),
-        )
+        # The one who covered also sent a hold that names no reader at all.
+        for key, sender in ((hold, uuid4()), (sent, COVER.principal_id)):
+            run(
+                """INSERT INTO loop_hold (operator_id, site_id, entity_id, id, loop_id,
+                       policy_version, actor_id, release_event_id)
+                   VALUES (%s,%s,%s,%s,%s,'v1',%s,%s)""",
+                (*OWNER, key, loop, sender, uuid4()),
+            )
         run(
             """INSERT INTO sync_result (operator_id, site_id, entity_id, device_id,
                    sequence, event_id, recorded_by, occurred_at, body, body_hash,
@@ -54,6 +62,8 @@ def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
             ).one()
             assert row.recorded_by == COVER.principal_id
             assert AVERY in row.recorded_for, row
+            covered = "SELECT %s = ANY (recorded_for) FROM loop_hold WHERE id = %s"
+            assert conn.exec_driver_sql(covered, (AVERY, sent)).scalar_one()
             open_leases = (
                 "SELECT count(*) FROM writer_contact WHERE lease_until > now()"
             )
@@ -61,6 +71,7 @@ def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
             # The rules hold for the owner again.
             forced = """SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN (
                 'loop_hold'::regclass, 'asset_reading'::regclass,
+                'observation'::regclass,
                 'sync_result'::regclass, 'writer_contact'::regclass)"""
             assert conn.exec_driver_sql(forced).scalar_one()
     finally:
@@ -70,7 +81,7 @@ def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
                 ("loop_hold", "id"), ("sync_result", "event_id"),
             ):  # fmt: skip
                 conn.exec_driver_sql(
-                    f"DELETE FROM {table} WHERE {column} = %s", (hold,)
+                    f"DELETE FROM {table} WHERE {column} = ANY (%s)", ([hold, sent],)
                 )
             conn.exec_driver_sql(
                 "DELETE FROM writer_contact WHERE loop_id = %s", (loop,)

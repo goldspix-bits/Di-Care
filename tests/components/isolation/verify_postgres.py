@@ -104,10 +104,13 @@ def _foreign(table: Any, scope: Scope) -> tuple[str, list[Any]]:
         keys.append("entity_key")
     wanted = {**scope.keys(), "entity_key": str(scope.entity_id or "site")}
     tests = " OR ".join(f"t.{k} IS DISTINCT FROM %s" for k in keys)
-    return (
-        f"SELECT count(*) FROM public.{table.relname} t WHERE {tests}",
-        [wanted[k] for k in keys],
-    )
+    values = [wanted[k] for k in keys]
+    if table.relname == "transfer_leg":
+        # Both ends of a transfer see it, and nobody else.
+        tests = f"""({tests}) AND (t.operator_id, t.other_site_id, t.other_entity_id)
+            IS DISTINCT FROM (%s::uuid, %s::uuid, %s::uuid)"""
+        values += [wanted[k] for k in ("operator_id", "site_id", "entity_id")]
+    return f"SELECT count(*) FROM public.{table.relname} t WHERE {tests}", values
 
 
 def verify(admin: Engine, runtime: Engine) -> None:
