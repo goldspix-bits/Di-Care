@@ -30,7 +30,7 @@ from app.network.rules import ROLES, Tally
 from app.stock.counts.service import cases_at
 
 READ = "network.read"
-_NOW = text("""
+NOW = text("""
     SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
            extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours
     FROM public.site
@@ -138,7 +138,7 @@ def each_centre(
     """The time at the selected centre, and a transaction in each centre in turn."""
     access.read(subject, binding, READ)
     with scoped_transaction(access.engine, binding.scope) as conn:
-        clock = conn.execute(_NOW).one()
+        clock = conn.execute(NOW).one()
 
     def walk() -> Iterator[tuple[Connection, Binding]]:
         seen = set()
@@ -174,7 +174,7 @@ def combine(found: Iterable[Part], clock: Any) -> Network:
     twice = {
         day: Tally(station_days=-one.station_days, fault_hours=-one.fault_hours)
         for day, one in capacity.counted_twice(
-            (one.capacity for one in centres), clock.today, clock.hours
+            (one.capacity for one in centres), clock.today
         ).items()
     }
 
@@ -225,7 +225,7 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     )
     actions = _actions(conn, binding, now, reviews, by_week)
     care = frozenset(day for day, one in days.items() if one.delivered)
-    shared = Capacity(binding.scope.site_id, has, care, faults)
+    shared = Capacity(binding.scope.site_id, has, care, faults, Decimal(clock.hours))
     return Part(centre, actions, by_week, by_month, shared)
 
 

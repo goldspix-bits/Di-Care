@@ -120,7 +120,16 @@ class Action(Model):
     owner_by: Literal["task", "role"]
 
 
-class Network(Model):
+class Prepared(Model):
+    """Set when a job keeps the figures ready. Live pages leave both as they are."""
+
+    # The oldest figures of a centre on this page.
+    oldest_at: datetime | None = None
+    # Centres that are not on this page, because their figures are not ready.
+    waiting: int = 0
+
+
+class Network(Prepared):
     as_of: datetime
     # Scans are low at or below this share, in percent.
     scan_target: int
@@ -223,7 +232,7 @@ class CareCentre(Model):
     typed: tuple[MonthRecord | None, ...]
 
 
-class NetworkCare(Model):
+class NetworkCare(Prepared):
     """The same centres and periods as in `Network`. `typed` follows `months`."""
 
     as_of: datetime
@@ -282,7 +291,7 @@ class MoneyCentre(Model):
     late: tuple[LateMoney, ...]
 
 
-class NetworkMoney(Model):
+class NetworkMoney(Prepared):
     """The same centres and periods as in `Network`. Add the centres for a total."""
 
     as_of: datetime
@@ -359,7 +368,7 @@ class SupplyCentre(Model):
     machines: tuple[Machine, ...]
 
 
-class NetworkSupply(Model):
+class NetworkSupply(Prepared):
     """The same centres and periods as in `Network`."""
 
     as_of: datetime

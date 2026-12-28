@@ -1210,6 +1210,8 @@ export type Need = {
   short: string | null;
 };
 export type Network = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   scan_target: number;
   weeks: Array<Period>;
@@ -1219,6 +1221,8 @@ export type Network = {
   actions: Array<Action>;
 };
 export type NetworkCare = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   definitions: "awaiting_approval" | "approved";
   weeks: Array<Period>;
@@ -1227,12 +1231,16 @@ export type NetworkCare = {
   centres: Array<CareCentre>;
 };
 export type NetworkMoney = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   weeks: Array<Period>;
   months: Array<Period>;
   centres: Array<MoneyCentre>;
 };
 export type NetworkSupply = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   weeks: Array<Period>;
   months: Array<Period>;

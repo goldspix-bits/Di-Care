@@ -20,14 +20,16 @@ def place(
     site: UUID, stations: set[UUID], care: set[date], *faults: tuple[UUID, float, float]
 ) -> Capacity:
     spans = [(station, at(start), at(end)) for station, start, end in faults]
-    return Capacity(site, frozenset(stations), frozenset(care), by_day(spans, DAY, UTC))
+    # Six hours of the last day have passed.
+    days = by_day(spans, DAY, UTC)
+    return Capacity(site, frozenset(stations), frozenset(care), days, Decimal(6))
 
 
 def test_a_station_of_two_entities_is_one_station() -> None:
     first = place(SITE, {S, T}, {DAY, NEXT}, (S, 1, 5))
     second = place(SITE, {S, U}, {DAY}, (S, 3, 8), (U, 1, 2))
     elsewhere = place(OTHER, {S}, {DAY}, (S, 1, 5))
-    twice = counted_twice([first, second, elsewhere], NEXT, Decimal(6))
+    twice = counted_twice([first, second, elsewhere], NEXT)
     # On the first day both use it, on the next day only one of them does.
     assert twice[DAY].station_days == 1
     assert NEXT not in twice or twice[NEXT].station_days == 0
@@ -39,13 +41,13 @@ def test_a_station_of_two_entities_is_one_station() -> None:
 
 def test_nothing_is_taken_away_from_a_place_of_one_entity() -> None:
     places = [place(SITE, {S, T}, {DAY}, (S, 1, 5)), place(OTHER, {S}, {DAY})]
-    assert counted_twice(places, NEXT, Decimal(6)) == {}
+    assert counted_twice(places, NEXT) == {}
 
 
 def test_a_station_counts_from_the_first_care_of_either_entity() -> None:
     early = place(SITE, {S}, {DAY})
     late = place(SITE, {S}, {NEXT})
-    twice = counted_twice([early, late], NEXT, Decimal(6))
+    twice = counted_twice([early, late], NEXT)
     assert [(day, one.station_hours) for day, one in twice.items()] == [(NEXT, 6)]
 
 

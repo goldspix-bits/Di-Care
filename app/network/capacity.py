@@ -36,6 +36,8 @@ class Capacity:
     stations: frozenset[UUID]
     care: frozenset[date]
     faults: dict[date, Spans]
+    # How much of today had passed when this was read.
+    hours: Decimal = Decimal(0)
 
 
 @dataclass
@@ -90,10 +92,7 @@ def hours(day: Spans) -> Decimal:
     return Decimal(seconds) / 3600
 
 
-def counted_twice(
-    places: Iterable[Capacity], today: date, so_far: Decimal
-) -> dict[date, Twice]:
-    """`so_far` is how many hours of today have passed."""
+def counted_twice(places: Iterable[Capacity], today: date) -> dict[date, Twice]:
     sites: defaultdict[UUID, list[Capacity]] = defaultdict(list)
     for place in places:
         sites[place.site].append(place)
@@ -103,9 +102,12 @@ def counted_twice(
             continue
         for day in _days_until(same, today):
             open_ = [one for one in same if one.care and min(one.care) <= day]
-            extra = sum(len(one.stations) for one in open_) - len(_all(open_))
-            length = so_far if day == today else Decimal(24)
-            found[day].station_hours += extra * length
+            length = {
+                id(one): one.hours if day == today else Decimal(24) for one in open_
+            }
+            found[day].station_hours += sum(
+                (len(one.stations) * length[id(one)] for one in open_), Decimal(0)
+            ) - len(_all(open_)) * max(length.values(), default=Decimal(0))
             busy = [one for one in same if day in one.care]
             found[day].station_days += sum(len(one.stations) for one in busy) - len(
                 _all(busy)

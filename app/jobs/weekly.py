@@ -41,10 +41,8 @@ def make_due(access: Access) -> tuple[int, int]:
     return made, waiting
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="app.jobs.weekly", description=__doc__)
-    parser.add_argument("--every", type=int, help="Seconds between two rounds")
-    every = parser.parse_args().every
+def connect() -> Access:
+    """The database and the access rules of this job, from its environment."""
     settings = Settings.model_validate_json(
         Path(os.environ["DI_CARE_IDENTITY_CONFIG"]).read_bytes()
     )
@@ -55,12 +53,19 @@ def main() -> None:
         if settings.relationships
         else FixedRoles()
     )
-    access = Access(
+    return Access(
         create_engine(os.environ["JOBS_DATABASE_URL"], pool_pre_ping=True),
         settings.issuer, (), policy,
         policy.model if isinstance(policy, RelationshipPolicy) else None,
         from_database=True,
     )  # fmt: skip
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="app.jobs.weekly", description=__doc__)
+    parser.add_argument("--every", type=int, help="Seconds between two rounds")
+    every = parser.parse_args().every
+    access = connect()
     while True:
         try:
             made, waiting = make_due(access)

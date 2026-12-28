@@ -1,5 +1,6 @@
 """Who may do what. Bindings come from the server file, or from the database."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import UUID
@@ -337,6 +338,14 @@ class Access:
         """Every later transaction of this binding also needs this role and model."""
         scope = replace(scope, relation=role, policy_model=self.policy_model)
         return Binding(subject=subject, role=role, scope=scope)
+
+    def allowed(self, bindings: Sequence[Binding], action: str) -> list[Binding]:
+        """Ask for many bindings at once. The database still checks each of them."""
+        many = getattr(self.policy, "allows_each", None)
+        if many is None:
+            return [one for one in bindings if self.policy.allows(one, action) is True]
+        answers = many(bindings, action)
+        return [one for one, yes in zip(bindings, answers, strict=True) if yes is True]
 
     def read(self, subject: str, binding: Binding, action: str) -> str:
         if binding.subject != subject or binding not in self.held(subject):

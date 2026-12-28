@@ -1162,7 +1162,9 @@ patients["verify"](admin, runtime)
 seals["verify"](admin, runtime)
 command.upgrade(cfg, "0054")
 command.downgrade(cfg, "0053")
-command.upgrade(cfg, "0054")
+command.upgrade(cfg, "0055")
+command.downgrade(cfg, "0054")
+command.upgrade(cfg, "0055")
 outage["verify"](admin, runtime)
 shared["verify"](admin, runtime)
 ledger_check["verify"](admin, runtime)
@@ -1188,6 +1190,9 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         view_checks = (ROOT / "tests/components/network/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        prepared_checks = (
+            ROOT / "tests/components/network/verify_prepared.py"
+        ).read_text(encoding="utf-8")
         demo_runner = f"""
 import os, secrets, sys
 sys.path.insert(0, "/srv/di-care")
@@ -1211,6 +1216,9 @@ checks["verify"](create_engine(url), runtime, "demo_app")
 view = {{"__name__": "network_check"}}
 exec(compile({view_checks!r}, "network_postgres.py", "exec"), view)
 view["verify"](create_engine(url), runtime)
+ready = {{"__name__": "prepared_check"}}
+exec(compile({prepared_checks!r}, "prepared_postgres.py", "exec"), ready)
+ready["verify"](create_engine(url), runtime, "demo_app")
 """
         compose("exec", "-T", "api", "python", "-", input_text=demo_runner)
         # An empty database, set up with the commands of the install guide.

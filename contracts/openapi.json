@@ -8578,12 +8578,29 @@
             "title": "Months",
             "type": "array"
           },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest At"
+          },
           "scan_target": {
             "title": "Scan Target",
             "type": "integer"
           },
           "total": {
             "$ref": "#/components/schemas/Trend"
+          },
+          "waiting": {
+            "default": 0,
+            "title": "Waiting",
+            "type": "integer"
           },
           "weeks": {
             "items": {
@@ -8636,8 +8653,25 @@
             "title": "Months",
             "type": "array"
           },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest At"
+          },
           "total": {
             "$ref": "#/components/schemas/CareTrend"
+          },
+          "waiting": {
+            "default": 0,
+            "title": "Waiting",
+            "type": "integer"
           },
           "weeks": {
             "items": {
@@ -8681,6 +8715,23 @@
             "title": "Months",
             "type": "array"
           },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest At"
+          },
+          "waiting": {
+            "default": 0,
+            "title": "Waiting",
+            "type": "integer"
+          },
           "weeks": {
             "items": {
               "$ref": "#/components/schemas/Period"
@@ -8721,8 +8772,25 @@
             "title": "Months",
             "type": "array"
           },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest At"
+          },
           "total": {
             "$ref": "#/components/schemas/SupplyTrend"
+          },
+          "waiting": {
+            "default": 0,
+            "title": "Waiting",
+            "type": "integer"
           },
           "weeks": {
             "items": {

@@ -263,7 +263,7 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
         ),
         typed=tuple(typed.get(one.start) for one in months),
     )
-    shared = Capacity(binding.scope.site_id, has, care, faults)
+    shared = Capacity(binding.scope.site_id, has, care, faults, Decimal(clock.hours))
     return Part(centre, by_week, by_month, shared)
 
 
@@ -274,7 +274,7 @@ def combine(found: Iterable[Part], clock: Any) -> NetworkCare:
     twice = {
         day: Tally(station_hours=-one.station_hours, fault_hours=-one.fault_hours)
         for day, one in capacity.counted_twice(
-            (one.capacity for one in parts), clock.today, clock.hours
+            (one.capacity for one in parts), clock.today
         ).items()
     }
 

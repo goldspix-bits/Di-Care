@@ -348,7 +348,7 @@ def create_identity_app(
     app.include_router(count_router(access, reader, writer, settings.variance))
     app.include_router(metric_router(access, reader, writer))
     app.include_router(name_router(access, reader))
-    app.include_router(network_router(access, reader))
+    app.include_router(network_router(access, reader, settings.head_office))
     app.include_router(monthly_router(access, reader, writer))
     app.include_router(summary_router(access, reader, synthetic))
     app.include_router(digest_router(access, reader, writer, synthetic))
