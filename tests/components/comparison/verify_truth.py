@@ -622,6 +622,35 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "UPDATE job_lease SET finished_at = clock_timestamp() WHERE job_key = %s",
             (f"export:{line}",),
         )
+    # Nor that a bill needs no try, or that one is done which has no answer.
+    for name, state in (("clerk", "running"), ("nurse", "running"), ("clerk", "done")):
+        with denied("23514"), scoped_transaction(runtime, scope(name)) as conn:
+            conn.exec_driver_sql(
+                """INSERT INTO job_lease (operator_id,site_id,entity_id,job_key,fence,
+                       attempt,lease_until,finished_at,actor_id)
+                   VALUES (%s,%s,%s,%s,1,1,now()+interval '1 minute',
+                           CASE WHEN %s = 'done' THEN now() END,%s)""",
+                (OPERATOR, PLACE, X, f"export:{uuid4()}", state, AVERY),
+            )
+            if name == "clerk":
+                conn.exec_driver_sql(
+                    """UPDATE job_lease SET finished_at = clock_timestamp()
+                       WHERE job_key LIKE 'export:%%' AND finished_at IS NULL
+                         AND lease_until > clock_timestamp()"""
+                )
+    # A lease from before the upgrade names nobody, so nobody ends it early.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """UPDATE job_lease SET taken_by = NULL,
+                   lease_until = now() + interval '1 second' WHERE job_key = %s""",
+            (f"export:{line}",),
+        )
+    with denied("23514"), scoped_transaction(runtime, colleague) as conn:
+        conn.exec_driver_sql(
+            "UPDATE job_lease SET lease_until = now() WHERE job_key = %s",
+            (f"export:{line}",),
+        )
     owner_sql("DELETE FROM assignment WHERE id=%s", cover)
     # Also not while it is being sent, not even who may send it.
     invent("nurse")
