@@ -58,11 +58,11 @@ A worker calls `export_pending` in `exporter.py` with an HTTP client for the led
 
 `erpnext.py` is an example of such a ledger. It turns each line into a draft of a Journal Entry in [ERPNext](https://docs.frappe.io/erpnext/user/manual/en/journal-entry), through its [REST API](https://docs.frappe.io/framework/user/en/api/rest). Give `export_pending` a client with `ErpNext(settings, "api_key:api_secret")` as its transport. It has only been tested with a stand-in, never with a real ERPNext.
 
-- An accountant submits or cancels the draft in ERPNext. Until then the line is `delayed`. Submitted means `accepted`, and cancelled means `rejected`.
+- An accountant submits or cancels the draft in ERPNext. Until then the line is `delayed`. Submitted means `accepted`, and cancelled means `rejected`. That is the end: if somebody cancels an entry after it was accepted, the line does not notice.
 - ERPNext needs a custom field `di_care_key` on Journal Entry: type Data, unique, and not copied to other documents. The translator looks for the key there before it writes.
 - Use an own user in ERPNext that can only read and create journal entries, and cannot submit them.
 - Only the currency of the company is sent. A bill in another currency, or of a category without an account, stays `pending`.
-- If somebody changes the amount of the draft, the line stays `pending`, because it is no longer the approved bill.
+- If somebody changes the amount of the draft, the line stays as it was, `pending` or `delayed`, because the draft is no longer the approved bill.
 - A reversal waits until the original is submitted.
 
 The downgrade is refused once an expense exists.

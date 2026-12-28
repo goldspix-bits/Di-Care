@@ -70,7 +70,7 @@ docker compose run --rm setup first /config/centre.json --admin asha.admin --adm
 docker compose up -d --build --wait --wait-timeout 600
 ```
 
-The first command also makes the keys that encrypt patient references. Save them now, away from the server and from the backups. Without them nobody can read the references again.
+The first command also makes the keys that encrypt patient references and files of bills. Save them now, away from the server and from the backups. Without them nobody can read either again.
 
 ```
 docker compose cp api:/keys/patient-keys.json patient-keys.json
