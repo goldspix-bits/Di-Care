@@ -361,6 +361,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
         kits = read_plan(*access(avery), day).kits
     assert [k.lines[0].usable for k in kits if k.code == "TRUTH-KIT"] == ["7"]
     assert there() == ("7", 7)
+    # Nor does what was set aside for them vanish because it expires in between.
+    reserve(
+        *access(avery), uuid4(),
+        ReserveRequest(
+            reserved_at=now(), lot_id=lot, quantity="5", source_ref=booked.session_id,
+            expires_at=now(-2 / 60),
+        ),
+    )  # fmt: skip
+
+    def then_expire(*given: Any) -> Any:
+        found = free(*given)
+        sleep(2.2)
+        return found
+
+    with patch.object(planning, "stock_at", then_expire):
+        kits = read_plan(*access(avery), day).kits
+    assert [k.lines[0].usable for k in kits if k.code == "TRUTH-KIT"] == ["7"]
 
     # An older count that arrives later hides nothing.
     _, noon = count("late", "2")
@@ -470,6 +487,35 @@ def verify(admin: Engine, runtime: Engine) -> None:
     body = CountRequest.model_validate({"counted_at": now(), "lines": [line]})
     record_count(*access(drew), uuid4(), body, POLICY)
     assert read_plan(*access(avery), day).dialyzers_ready == planned - 1
+
+    # Two patients are booked, and both dialyzers there belong to one of them.
+    pair = date(2098, 3, 4)
+    roster = (
+        HEADER
+        + "".join(
+            f"pair-{n},{PRIMARY.site_id},{pair},AM,P-{n},HD,PAYER\n" for n in "ab"
+        )
+    ).encode()
+    digest = sha256(roster).hexdigest()
+    commit_roster(*access(avery), uuid4(), roster, digest, pair, now())
+    (one_of,) = (
+        view.session_id
+        for view in read_roster(*access(avery), pair).sessions
+        if view.source_booking_id == "pair-a"
+    )
+    planned = read_plan(*access(avery), pair).dialyzers_ready
+    for n in range(2):
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                """INSERT INTO serial_unit (operator_id,site_id,entity_id,id,serial,owner,
+                       patient_ref,provenance_ref,issued_location,max_uses,actor_id)
+                   SELECT operator_id,site_id,entity_id,gen_random_uuid(),%s,'BYO',
+                       patient_ref,'form/1','HOME',5,%s
+                   FROM care_session WHERE id=%s""",
+                (f"TRUTH-OWN-{n}", DREW, one_of),
+            )
+        assert read_plan(*access(avery), pair).dialyzers_ready == planned + 1
 
     # The clock of a tablet runs four minutes ahead. What it sent is gone all the same
     # when somebody counts a minute later, and so is its own count when it is repeated.

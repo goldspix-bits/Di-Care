@@ -339,11 +339,17 @@ def _other_limit(record: dict[str, Any], out: Path) -> None:
     record["value_threshold_inr"] = 15_000
 
 
+def _other_revision(record: dict[str, Any], out: Path) -> None:
+    # Somebody writes the present revision into a rehearsal of an older one.
+    page = out / "operator-checklist.md"
+    page.write_text(page.read_text(encoding="utf-8").replace(HEAD, "b" * 40))
+
+
 @pytest.mark.parametrize(
     "change",
     [
         _empty, _no_scenarios, _no_suites, _other_log, _other_result, _failed,
-        _other_limit,
+        _other_limit, _other_revision,
     ],
 )  # fmt: skip
 def test_evidence_that_nothing_supports_opens_nothing(

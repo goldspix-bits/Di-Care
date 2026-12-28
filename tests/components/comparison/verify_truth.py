@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import httpx
 from sqlalchemy import Connection, Engine
 
 from app.finance.comparison.contracts import CompareRequest, InvoiceImport
@@ -572,12 +573,28 @@ def verify(admin: Engine, runtime: Engine) -> None:
             return list(export_pending(*by("clerk"), client, seconds=1, most=1))
 
     assert export() == [(line, "unknown")]
-    # Also not while it is being sent.
+    # Also not while it is being sent, not even who may send it.
     invent("nurse")
+    invent("clerk")
     sleep(1.1)
     # The answer of the receiver never came, and the time for it is over.
     invent("clerk")
     approve(bills[1])
     approve(bills[2])
     assert export() == [(line, "accepted")]
+
+    # An answer that is late is none, and it keeps no other line back.
+    def slowly(request: httpx.Request) -> httpx.Response:
+        first = not receiver.requests[known:]
+        receiver.requests.append({"key": request.headers["Idempotency-Key"]})
+        if first:
+            sleep(1.3)
+        return httpx.Response(202, json={"status": "delayed"})
+
+    known = len(receiver.requests)
+    with httpx.Client(
+        base_url="https://ledger.test", transport=httpx.MockTransport(slowly)
+    ) as client:
+        sent = export_pending(*by("clerk"), client, seconds=1, most=2)
+    assert [status for _, status in sent] == ["unknown", "delayed"], sent
     print("Verified billing, follow-ups and reports after their review.")

@@ -388,6 +388,30 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "UPDATE sync_device SET proof_hash=%s WHERE device_id=%s", ("0" * 64, ONE)
         )
 
+    # The server stops between saving an event and carrying it out. The tablet is revoked
+    # before it asks again, so the use stays undone.
+    third = UUID(int=190_922)
+    SECRETS[third] = "5" * 64
+    enrol_device(
+        *by("lead"), uuid4(), third,
+        DeviceRequest(
+            occurred_at=now(), key_ref="vault/third",
+            proof_hash=sha256(SECRETS[third].encode()).hexdigest(),
+        ),
+    )  # fmt: skip
+    cut = event(1, use("later-4", "L5"))
+    with patch.object(service, "_run", side_effect=ConnectionError):
+        try:
+            send(cut, device=third)
+        except ConnectionError:
+            pass
+    revoke_device(
+        *by("lead"), uuid4(), third, RevokeRequest(occurred_at=now(), reason="lost")
+    )
+    before = stock("stock_movement")
+    assert send(cut, device=third) == [("quarantined", "device_revoked")]
+    assert stock("stock_movement") == before
+
     # A report from the future is no evidence, also for a session that never was.
     body = UndeliveredRequest(occurred_at=now(), outcome="missed", reason="ill")
     record_undelivered(
@@ -436,7 +460,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         else:
             raise AssertionError("Expected a stop")
     assert send(hold, who="blair") == [("accepted", None)]
-    assert read_quarantine(*by("lead")).total == 2
+    assert read_quarantine(*by("lead")).total == 3
 
     # Something else was saved under the number of this event. It stays what it is,
     # and nobody is told that the dangerous value arrived.

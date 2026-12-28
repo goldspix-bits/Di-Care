@@ -842,3 +842,32 @@ test("a reading becomes too old while the page stays open", async () => {
   // The server refuses a start by now, whatever its last answer said.
   assert.ok(at("start", "blocked"));
 });
+
+test("an outage without an answer takes back the permission to start", async () => {
+  const slow = later<LoopView>();
+  let looks = 0;
+  const { at, click, type } = setup({
+    readLoop: () => (++looks === 1 ? Promise.resolve(loop()) : slow.promise),
+    openOutage: () => Promise.reject(new Error("lost")),
+  });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  type("asset", "chair");
+  type("station", "station-1");
+  type("reason", "broken");
+  type("due-fault", DUE);
+  await click("owner-me", "fault");
+  await click("save-fault");
+  assert.equal(at("start", "allowed"), null);
+});
+
+test("a loop with a reading that became too old is not called released", async () => {
+  const { at, pass } = setup({
+    readLoop: async () => loop({ checks: [CHECKED] }),
+  });
+  await settle();
+  assert.ok(at("loop", "loop-1/released"));
+  await pass(31 * 60);
+  assert.equal(at("loop", "loop-1/released"), null);
+  assert.ok(at("loop", "loop-1/stale"));
+});
