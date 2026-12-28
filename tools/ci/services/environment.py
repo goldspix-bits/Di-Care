@@ -192,6 +192,9 @@ def main() -> None:
         hold_upgrade = (ROOT / "tests/components/hold/verify_upgrade.py").read_text(
             encoding="utf-8"
         )
+        count_upgrade = (ROOT / "tests/components/counts/verify_upgrade.py").read_text(
+            encoding="utf-8"
+        )
         fact_checks = (ROOT / "tests/components/recovery/verify_facts.py").read_text(
             encoding="utf-8"
         )
@@ -411,6 +414,8 @@ sys.modules[compared.__name__] = compared
 exec(compile({recorded!r}, "compare.py", "exec"), compared.__dict__)
 hold_before = {{"__name__": "hold_upgrade"}}
 exec(compile({hold_upgrade!r}, "hold_upgrade.py", "exec"), hold_before)
+counts_before = {{"__name__": "count_upgrade"}}
+exec(compile({count_upgrade!r}, "count_upgrade.py", "exec"), counts_before)
 backed_up = {{"__name__": "backup_check"}}
 exec(compile({fact_checks!r}, "backup_postgres.py", "exec"), backed_up)
 access_again = {{"__name__": "access_again_check"}}
@@ -1126,6 +1131,7 @@ else:
 with admin.begin() as conn:
     conn.exec_driver_sql("DROP VIEW public.lot_stock")
 moved = ledger()
+counts_before["verify"](admin, lambda: command.upgrade(cfg, "0050"), lambda: command.downgrade(cfg, "0049"))
 command.upgrade(cfg, "0050")
 command.downgrade(cfg, "0049")
 command.upgrade(cfg, "0050")

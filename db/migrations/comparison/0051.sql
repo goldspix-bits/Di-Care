@@ -123,7 +123,9 @@ BEGIN
 END
 $$;
 
--- Only who exports can record an answer, and only for a line that is being sent.
+-- Only who exports can record an answer, and only the try that sends the line now. A
+-- worker that woke up late names an older fence. This stops mistakes and other roles.
+-- What the receiver really said, only the exporter can know.
 CREATE POLICY exporter ON public.export_ack AS RESTRICTIVE FOR INSERT WITH CHECK (
     public.holds_relation('billing') AND EXISTS (
         SELECT FROM public.job_lease j
@@ -131,6 +133,7 @@ CREATE POLICY exporter ON public.export_ack AS RESTRICTIVE FOR INSERT WITH CHECK
               = (export_ack.operator_id, export_ack.site_id,
                  coalesce(export_ack.entity_id::text, 'site'),
                  'export:' || export_ack.line_id)
+          AND j.fence::text = current_setting('care.job_fence', true)
           AND j.finished_at IS NULL AND j.lease_until > clock_timestamp()));
 
 CREATE OR REPLACE FUNCTION public.check_follow_up() RETURNS trigger

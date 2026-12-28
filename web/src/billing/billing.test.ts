@@ -416,3 +416,26 @@ test("an amount that this browser cannot hold gives no difference", async () => 
   assert.match(at("billing-drawer")!.textContent, /too large to show exactly/);
   assert.equal(at("billing-difference"), null);
 });
+
+test("a repeated read never shows two results meanwhile", async () => {
+  const slow = later<unknown>();
+  let lists = 0;
+  const old = { counts: {}, reviews: [review("A")], next_cursor: null };
+  const { at, click } = setup({
+    readBillingReviews: () =>
+      ++lists < 3 ? Promise.resolve(old) : slow.promise,
+    readBillingReview: async () =>
+      detail(
+        lists < 2
+          ? review("A")
+          : review("A", { state: "matched", reasons: [], revision: 9 }),
+      ),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  await click("billing-refresh");
+  assert.equal(lists, 3);
+  // Both are still those of the last moment that fitted.
+  assert.equal(at("review-state", "matched"), null);
+  assert.ok(at("review-state", "mismatch"));
+});
