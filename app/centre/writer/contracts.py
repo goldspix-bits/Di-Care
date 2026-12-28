@@ -45,6 +45,14 @@ class HoldRequest(Model):
         UUID | None,
         Field(description="Who read the meter", exclude_if=lambda v: v is None),
     ] = None
+    also_recorded_by: Annotated[
+        UUID | None,
+        Field(
+            description="Somebody else whom the device names as the reader. Neither"
+            " can release the hold",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class HoldResult(Model):
