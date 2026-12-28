@@ -674,7 +674,7 @@ assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 # The application calls this since 0049. Before that, no hold had room for a name.
 with admin.begin() as conn:
-    conn.exec_driver_sql("CREATE FUNCTION public.name_hold_reader(uuid, uuid) RETURNS boolean LANGUAGE sql AS 'SELECT true'")
+    conn.exec_driver_sql("CREATE FUNCTION public.name_hold_reader(uuid, uuid) RETURNS void LANGUAGE sql AS ''")
 hold["verify"](admin, runtime)
 runtime.dispose()
 try:

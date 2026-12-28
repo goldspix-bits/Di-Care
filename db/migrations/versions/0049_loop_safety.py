@@ -15,7 +15,7 @@ BEFORE = {
 }
 
 
-TABLES = ("loop_hold", "asset_reading", "sync_result", "writer_contact")
+TABLES = ("loop_hold", "asset_reading", "observation", "sync_result", "writer_contact")
 
 
 def _rules(force: str) -> str:
@@ -28,19 +28,25 @@ def upgrade() -> None:
     op.execute((FOLDER / "loops" / "0049.sql").read_text(encoding="utf-8"))
     # The owner may be an ordinary login, and then the rules of each row hold for it too.
     op.execute(_rules("NO FORCE"))
-    # A hold that a reading caused was reported by whoever took that reading.
+    # Everybody who took part in an earlier hold. A hold that a reading caused was
+    # reported by whoever took that reading. One that came from a device says there who
+    # read the meter. Whom these people covered, only the assignments still say.
     op.execute("""
         ALTER TABLE public.loop_hold DISABLE TRIGGER hold_change;
-        UPDATE public.loop_hold h SET acting_for = r.acting_for
-        FROM public.asset_reading r
-        WHERE (r.operator_id, r.id) = (h.operator_id, h.id)
-          AND r.acting_for IS NOT NULL;
-        -- One that came from a device says there who read the meter.
-        UPDATE public.loop_hold h SET recorded_by = s.recorded_by,
+        UPDATE public.loop_hold h SET acting_for = r.acting_for,
+            recorded_by = s.recorded_by,
             recorded_for = public.covered_since(
-                h.operator_id, h.site_id, h.entity_id, s.recorded_by, s.occurred_at)
-        FROM public.sync_result s
-        WHERE (s.operator_id, s.event_id) = (h.operator_id, h.id);
+                    h.operator_id, h.site_id, h.entity_id, s.recorded_by, s.occurred_at)
+                || public.covered_since(
+                    h.operator_id, h.site_id, h.entity_id, h.actor_id,
+                    least(h.opened_at, o.occurred_at))
+        FROM public.loop_hold k
+        LEFT JOIN public.asset_reading r ON (r.operator_id, r.id) = (k.operator_id, k.id)
+        LEFT JOIN public.sync_result s
+          ON (s.operator_id, s.event_id) = (k.operator_id, k.id)
+        LEFT JOIN public.observation o
+          ON (o.operator_id, o.event_id) = (k.operator_id, k.id)
+        WHERE (k.operator_id, k.id) = (h.operator_id, h.id);
         ALTER TABLE public.loop_hold ENABLE TRIGGER hold_change;
     """)
     # No writer has a proof yet, so no earlier lease counts any longer.
