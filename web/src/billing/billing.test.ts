@@ -439,3 +439,27 @@ test("a repeated read never shows two results meanwhile", async () => {
   assert.equal(at("review-state", "matched"), null);
   assert.ok(at("review-state", "mismatch"));
 });
+
+test("a booking that left the queue keeps no old difference open", async () => {
+  let lists = 0;
+  let details = 0;
+  const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: ++lists < 2 ? [review("A")] : [],
+      next_cursor: null,
+    }),
+    // The correction is saved just after this booking was read again.
+    readBillingReview: async () =>
+      detail(
+        ++details < 3
+          ? review("A")
+          : review("A", { state: "matched", reasons: [], revision: 9 }),
+      ),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  await click("billing-refresh");
+  assert.equal(details, 3);
+  assert.equal(at("review-state", "mismatch"), null);
+});

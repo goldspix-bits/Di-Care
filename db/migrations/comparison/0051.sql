@@ -123,9 +123,29 @@ BEGIN
 END
 $$;
 
--- Only who exports can record an answer, and only the try that sends the line now. A
--- worker that woke up late names an older fence. This stops mistakes and other roles.
--- What the receiver really said, only the exporter can know.
+-- Who has the job now. Only the server writes it, and nobody takes a running one.
+ALTER TABLE public.job_lease ADD COLUMN taken_by uuid,
+    ADD FOREIGN KEY (operator_id, taken_by) REFERENCES public.principal;
+CREATE FUNCTION public.name_lease_holder() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.fence = OLD.fence THEN
+            RETURN NEW;
+        ELSIF OLD.lease_until > clock_timestamp() THEN
+            RAISE EXCEPTION 'Somebody else has this job' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    NEW.taken_by := nullif(current_setting('care.principal_id', true), '')::uuid;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER next_step_holder BEFORE INSERT OR UPDATE ON public.job_lease
+    FOR EACH ROW EXECUTE FUNCTION public.name_lease_holder();
+
+-- Only who exports can record an answer, and only whoever sends the line now, for the
+-- try that runs. A worker that woke up late names an older fence. What the receiver
+-- really said, only this exporter can know.
 CREATE POLICY exporter ON public.export_ack AS RESTRICTIVE FOR INSERT WITH CHECK (
     public.holds_relation('billing') AND EXISTS (
         SELECT FROM public.job_lease j
@@ -133,6 +153,7 @@ CREATE POLICY exporter ON public.export_ack AS RESTRICTIVE FOR INSERT WITH CHECK
               = (export_ack.operator_id, export_ack.site_id,
                  coalesce(export_ack.entity_id::text, 'site'),
                  'export:' || export_ack.line_id)
+          AND j.taken_by::text = current_setting('care.principal_id', true)
           AND j.fence::text = current_setting('care.job_fence', true)
           AND j.finished_at IS NULL AND j.lease_until > clock_timestamp()));
 

@@ -1,4 +1,4 @@
-import type { UnansweredCard } from "./roster.ts";
+import type { UnansweredCard, UnansweredFile } from "./roster.ts";
 import type {
   BookingHistory,
   CommandReceipt,
@@ -89,6 +89,10 @@ export type RosterOperations = {
   initialLastImport?: LastImport | null;
   // By session. It outlives the screen, so that nothing sent is forgotten.
   unanswered?: Map<string, UnansweredCard>;
+  // The file that has no answer yet. It outlives the screen too.
+  unansweredFile?: Map<string, UnansweredFile>;
+  // Looks again whether the water is still released. The result ends that.
+  every?: (milliseconds: number, action: () => void) => () => void;
   // How long the centre has to say which day it is, in milliseconds.
   patience?: number;
 };

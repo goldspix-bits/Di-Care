@@ -1,9 +1,9 @@
 """Compare what a day needs with what can be used, and list what is set aside."""
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -70,6 +70,9 @@ _DIALYZERS = text(f"""
         WHERE s.state = 'AVAILABLE'
           AND (s.lot_id IS NULL
                OR l.status = 'usable' AND l.expiry >= CAST(:day AS date))
+          -- The policy can have ended, or become stricter, since it was tested.
+          AND CASE WHEN u.patient_ref IS NULL THEN true
+              ELSE public.reuse_block(s.id, clock_timestamp()) IS NULL END
     ), own AS (
         SELECT least(r.labels, b.sessions) AS qty
         FROM (SELECT patient, count(*) AS labels FROM ready
@@ -123,6 +126,10 @@ def _short(needed: Decimal, usable: Decimal | None) -> str | None:
     return None if usable is None else exact(max(needed - usable, Decimal(0)))
 
 
+def _expired(conn: Connection, since: datetime) -> bool:
+    return bool(conn.scalar(_EXPIRED, {"since": since}))
+
+
 def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayPlan:
     """Counts sessions only. It never says who is booked."""
     access.read(subject, binding, "stock.read")
@@ -131,13 +138,13 @@ def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayP
         values = {"day": day.isoformat()}
         sessions = len(conn.execute(text(_SESSIONS), values).all())
         # The rows stay as they were, but the clock goes on. Ask again if it ended a
-        # reservation between these questions.
-        for _ in range(5):
+        # reservation between these questions. Each ends once, so this ends too.
+        while True:
             since = conn.scalar(text("SELECT clock_timestamp()"))
             stock = stock_at(conn, binding.scope.site_id, day)
             ready: int = conn.execute(_DIALYZERS, values).scalar_one()
             kept = {row.item_id: row.qty for row in conn.execute(_FOR_DAY, values)}
-            if not conn.scalar(_EXPIRED, {"since": since}):
+            if not _expired(conn, since):
                 break
         kits = load_kits(conn).kits
     usable = {
