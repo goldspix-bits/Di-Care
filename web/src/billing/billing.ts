@@ -248,9 +248,12 @@ export function mountBilling(
   }
 
   /** True if the queue shows another result of the open booking. */
-  function apart(): boolean {
-    const open = state.detail?.review;
-    const row = state.loaded?.reviews.find(
+  function apart(
+    loaded: BillingState["loaded"] = state.loaded,
+    detail: BillingState["detail"] = state.detail,
+  ): boolean {
+    const open = detail?.review;
+    const row = loaded?.reviews.find(
       (one) => one.session_id === open?.session_id,
     );
     return row !== undefined && row.revision !== open?.revision;
@@ -276,14 +279,17 @@ export function mountBilling(
       answer.status === "rejected"
         ? formatBillingError(answer.reason).message
         : null;
-    state.loaded = list.status === "fulfilled" ? list.value : null;
+    const loaded = list.status === "fulfilled" ? list.value : null;
+    const open = detail.status === "fulfilled" ? detail.value : null;
+    // A comparison may have been saved between the two answers. What is on screen
+    // stays until both fit.
+    if (again && apart(loaded, open)) return reload(again - 1);
+    state.loaded = loaded;
     state.listError = wrong(list);
-    state.detail = detail.status === "fulfilled" ? detail.value : null;
+    state.detail = open;
     state.detailError = wrong(detail);
     state.loading = false;
-    // A comparison may have been saved between the two answers.
     if (apart()) {
-      if (again) return reload(again - 1);
       state.detail = null;
       state.detailError =
         "This booking changed while it was read. Refresh, and open it again.";

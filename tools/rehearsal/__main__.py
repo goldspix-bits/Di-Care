@@ -187,6 +187,10 @@ def _confirm(
         record: dict[str, Any] = json.loads(evidence.read_text(encoding="utf-8"))
         if record["version"] != VERSION or record["revision"] != revision:
             raise Stopped("Another revision was rehearsed")
+        # The rehearsal wrote this page for its own revision, and people work from it.
+        page = (folder / "operator-checklist.md").read_text(encoding="utf-8")
+        if f"Revision: {revision}" not in page.splitlines():
+            raise Stopped("The checklist belongs to another rehearsal")
         ran = {
             name: Ran(
                 record["suites"][name]["exit"],

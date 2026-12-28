@@ -304,7 +304,8 @@ export function mountCentre(
       result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
-        const state = known ? loop.readiness : "unknown";
+        const old = loop.readiness === "released" && loop.checks.some(late);
+        const state = !known ? "unknown" : old ? "stale" : loop.readiness;
         mark(item, "loop", `${loop.loop_id}/${state}`);
         item.appendChild(
           el("strong", undefined, `${loop.loop_id}: ${READINESS[state]}`),
@@ -600,7 +601,13 @@ export function mountCentre(
       due_at: new Date(fault.due).toISOString(),
     };
     void submit("faults", async (key) => {
-      await operations.openOutage({ asset_id, key, body });
+      try {
+        await operations.openOutage({ asset_id, key, body });
+      } catch (error) {
+        // Without an answer, the station may be out of service already.
+        if (refusal(error) === null) doubt();
+        throw error;
+      }
       doubt();
       Object.assign(fault, { asset: "", station: "", reason: "", due: "" });
       return "Out of service. New sessions on its station are blocked.";

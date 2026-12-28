@@ -41,13 +41,33 @@ def _lot_stock(text: str) -> str:
     )
 
 
+def _order_counts(cutoff: str) -> None:
+    """The owner may be an ordinary login, and then the rules of each row hold for it."""
+    for table in ("count_snapshot", "observation"):
+        op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
+    op.execute(f"""
+        ALTER TABLE public.count_snapshot DISABLE TRIGGER count_snapshot_immutable;
+        UPDATE public.count_snapshot s SET cutoff = {cutoff}
+        FROM public.observation o
+        WHERE (o.operator_id, o.event_id) = (s.operator_id, s.event_id)
+          AND s.cutoff <> {cutoff};
+        ALTER TABLE public.count_snapshot ENABLE TRIGGER count_snapshot_immutable
+    """)
+    for table in ("count_snapshot", "observation"):
+        op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")
+
+
 def upgrade() -> None:
     text = (FOLDER / "counts" / "0050.sql").read_text(encoding="utf-8")
     op.execute(text)
     op.execute(_lot_stock(text))
+    # A clock that ran ahead would keep an earlier count newer than a recount. What it
+    # said stays in the event.
+    _order_counts("least(o.occurred_at, o.received_at)")
 
 
 def downgrade() -> None:
+    _order_counts("o.occurred_at")
     op.execute("DROP INDEX public.serial_unit_held, public.count_line_lot")
     for file, names in BEFORE.items():
         text = (FOLDER / file).read_text(encoding="utf-8")

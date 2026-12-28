@@ -260,3 +260,26 @@ test("a slow read never brings back the dialyzer before the replacement", async 
   assert.match(second.page.textContent, /DZ-NEW/);
   assert.doesNotMatch(second.page.textContent, /DZ-OLD/);
 });
+
+test("a dialyzer from before the screen was left is not called the present one", async () => {
+  let reads = 0;
+  const operations = {
+    unanswered: new Map(),
+    readUse: () => (++reads === 1 ? Promise.resolve(recorded) : lost()),
+    replaceDialyzer: lost,
+  };
+  const first = setup(operations);
+  await settle();
+  await first.click("scan-replace");
+  await first.scan("scan-serial-input", "DZ-NEW");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.click("scan-submit");
+  first.dispose();
+  const second = setup(operations);
+  await settle();
+  assert.equal(second.seen("recorded-use-id"), null);
+  assert.match(second.page.textContent, /not known/);
+  // What has no answer can still be sent again.
+  assert.equal(second.find("scan-submit").disabled, false);
+});

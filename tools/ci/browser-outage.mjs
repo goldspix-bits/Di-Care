@@ -27,10 +27,10 @@ await run(async () => {
     await page.getByRole("button", { name: new RegExp(`Entity ${ENTITY}`) }).click();
     await working();
   };
-  const enter = async (code) => {
-    await at("person", "Blair").click();
-    await at("field-code").fill(code);
-    await at("unlock").click();
+  const enter = async (code, tab = page) => {
+    await tab.locator('[data-person="Blair"]').click();
+    await tab.locator("[data-field-code]").fill(code);
+    await tab.locator("[data-unlock]").click();
   };
 
   await page.goto("http://127.0.0.1:8765/", { waitUntil: "networkidle" });
@@ -115,7 +115,10 @@ await run(async () => {
   // Somebody signs in through another tab of this tablet. The names go at once.
   const other = await context.newPage();
   await other.goto(page.url());
-  await other.evaluate(() => new BroadcastChannel("di-care-session").postMessage("changed"));
+  // Also without a connection: they unlock what the tablet holds.
+  await other.getByText("No connection. You can go on with your code").waitFor();
+  await enter(CODE, other);
+  await other.getByRole("heading", { name: "Working without a connection" }).waitFor();
   await page.getByText("This browser was used in another tab.").waitFor();
   assert.equal(await at("field-outage-session").count(), 0);
   await other.close();

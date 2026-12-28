@@ -17,6 +17,14 @@ BEFORE = {
 
 TABLES = ("loop_hold", "asset_reading", "observation", "sync_result", "writer_contact")
 
+# The command of a device that became this hold. A number alone proves nothing: a
+# refused command, or one from another centre, can carry the same one.
+FROM_DEVICE = """(s.operator_id, s.site_id, s.event_id)
+        = ({hold}.operator_id, {hold}.site_id, {hold}.id)
+    AND s.entity_id IS NOT DISTINCT FROM {hold}.entity_id
+    AND s.status IN ('received', 'accepted')
+    AND s.body ->> 'kind' = 'hold' AND s.body ->> 'loop_id' = {hold}.loop_id::text"""
+
 
 def _rules(force: str) -> str:
     return ";".join(
@@ -31,7 +39,7 @@ def upgrade() -> None:
     # Everybody who took part in an earlier hold. A hold that a reading caused was
     # reported by whoever took that reading. One that came from a device says there who
     # read the meter. Whom these people covered, only the assignments still say.
-    op.execute("""
+    op.execute(f"""
         ALTER TABLE public.loop_hold DISABLE TRIGGER hold_change;
         UPDATE public.loop_hold h SET acting_for = r.acting_for,
             recorded_by = s.recorded_by,
@@ -43,7 +51,7 @@ def upgrade() -> None:
         FROM public.loop_hold k
         LEFT JOIN public.asset_reading r ON (r.operator_id, r.id) = (k.operator_id, k.id)
         LEFT JOIN public.sync_result s
-          ON (s.operator_id, s.event_id) = (k.operator_id, k.id)
+          ON {FROM_DEVICE.format(hold="k")}
         LEFT JOIN public.observation o
           ON (o.operator_id, o.event_id) = (k.operator_id, k.id)
         WHERE (k.operator_id, k.id) = (h.operator_id, h.id);
@@ -60,15 +68,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(_rules("NO FORCE"))
-    op.execute("""
+    op.execute(f"""
         DO $$ BEGIN
             -- What a device sent still names the reader after a downgrade.
             IF EXISTS (SELECT FROM public.loop_hold h
                        WHERE h.acting_for IS NOT NULL
                           OR h.recorded_by IS NOT NULL AND NOT EXISTS (
                               SELECT FROM public.sync_result s
-                              WHERE (s.operator_id, s.event_id, s.recorded_by)
-                                    = (h.operator_id, h.id, h.recorded_by))
+                              WHERE {FROM_DEVICE.format(hold="h")}
+                                AND s.recorded_by = h.recorded_by)
                           -- The assignments still say whom the reader or the sender
                           -- covered. Every other name is kept only here.
                           OR NOT h.recorded_for <@ (
