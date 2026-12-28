@@ -34,6 +34,50 @@ def _still(page: Any) -> Any:
     return [_still(one) for one in page] if isinstance(page, list) else page
 
 
+def verify_lookups(admin: Engine, runtime: Engine) -> None:
+    """The ward finds its own records at once, however many centres there are.
+
+    The rules of access compare the centre as text, so an index that begins with the
+    plain number of the centre never helps them.
+    """
+    with admin.connect() as conn:
+        person, issuer, site, session, booking, batch = conn.exec_driver_sql(
+            """SELECT p.subject, p.issuer, s.site_id, s.id, s.booking_id, s.batch_id
+               FROM care_session s
+               JOIN assignment a USING (operator_id, site_id, entity_id)
+               JOIN principal p ON p.id = a.principal_id
+               WHERE a.relation = 'capture' AND a.revoked_at IS NULL LIMIT 1"""
+        ).one()
+    access = Access(runtime, issuer, (), FixedRoles(), from_database=True)
+    binding = next(
+        one
+        for one in access.held(person)
+        if (one.role, one.scope.site_id) == ("capture", site)
+    )
+    wanted = {
+        "care_session_number": f"FROM care_session WHERE id = '{session}'",
+        "care_session_booking": f"FROM care_session WHERE booking_id = '{booking}'",
+        "care_session_line": f"FROM care_session WHERE batch_id = '{batch}' AND line = 2",
+        "follow_up_link": f"FROM follow_up WHERE link_id = '{session}'",
+    } | {
+        f"{table}_centre": f"FROM {table}"
+        for table in (
+            "care_session", "external_booking", "follow_up", "import_batch",
+            "shift_check", "stock_movement",
+        )
+    }  # fmt: skip
+    missed = []
+    with scoped_transaction(runtime, binding.scope) as conn:
+        # A small table is read whole. This asks for the way of a large one.
+        conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+        for index, rest in wanted.items():
+            plan = conn.exec_driver_sql("EXPLAIN (COSTS OFF) SELECT * " + rest)
+            if index not in "\n".join(plan.scalars()):
+                missed.append(index)
+    assert not missed, missed
+    print("Verified that a centre finds its records without reading the others.")
+
+
 def verify(admin: Engine, runtime: Engine, role: str) -> None:
     access = Access(
         runtime, ISSUER, (), FixedRoles(), from_database=True,
@@ -175,3 +219,4 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     assert (len(sites()), read("network").waiting) == (4, 1)
     assert make_due(access) == (1, 0) and len(sites()) == 5
     print("Verified prepared figures against the live pages, with access and changes.")
+    verify_lookups(admin, runtime)
