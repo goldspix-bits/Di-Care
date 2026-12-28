@@ -2,8 +2,11 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
+
+from sqlalchemy import Connection
 
 from app.finance.comparison.service import reviews_at
 from app.identity.access import Access, Binding
@@ -94,35 +97,50 @@ def late(reviews: Iterable[Any], today: date) -> tuple[LateMoney, ...]:
     )
 
 
+@dataclass
+class Part:
+    """What one centre gives to the page."""
+
+    centre: MoneyCentre
+
+
 def read_money(access: Access, subject: str, binding: Binding) -> NetworkMoney:
     clock, scopes = each_centre(access, subject, binding)
-    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
-    centres = []
-    for conn, other in scopes:
-        reviews = reviews_at(conn, clock.now)
+    return combine([part(conn, other, clock) for conn, other in scopes], clock)
 
-        def each(periods: tuple[Period, ...], of: Any = reviews) -> Any:
-            return tuple(
-                figures(
-                    one
-                    for one in of
-                    if period.start
-                    <= (one.delivered_on or one.booked_date)
-                    <= period.end
-                )
-                for period in periods
-            )
 
-        centres.append(
-            MoneyCentre(
-                site_id=other.scope.site_id,
-                entity_id=other.scope.entity_id,
-                name=conn.execute(PLACE).one().name,
-                trend=MoneyTrend(weeks=each(weeks), months=each(months)),
-                late=late(reviews, clock.today),
+def part(conn: Connection, binding: Binding, clock: Any) -> Part:
+    reviews = reviews_at(conn, clock.now)
+
+    def each(periods: tuple[Period, ...]) -> tuple[MoneyFigures, ...]:
+        return tuple(
+            figures(
+                one
+                for one in reviews
+                if period.start <= (one.delivered_on or one.booked_date) <= period.end
             )
+            for period in periods
         )
-    centres.sort(key=lambda one: one.name.casefold())
+
+    return Part(
+        MoneyCentre(
+            site_id=binding.scope.site_id,
+            entity_id=binding.scope.entity_id,
+            name=conn.execute(PLACE).one().name,
+            trend=MoneyTrend(
+                weeks=each(rules.weeks(clock.today)),
+                months=each(rules.months(clock.today)),
+            ),
+            late=late(reviews, clock.today),
+        )
+    )
+
+
+def combine(found: Iterable[Part], clock: Any) -> NetworkMoney:
+    parts = sorted(found, key=lambda one: one.centre.name.casefold())
     return NetworkMoney(
-        as_of=clock.now, weeks=weeks, months=months, centres=tuple(centres)
+        as_of=clock.now,
+        weeks=rules.weeks(clock.today),
+        months=rules.months(clock.today),
+        centres=tuple(one.centre for one in parts),
     )

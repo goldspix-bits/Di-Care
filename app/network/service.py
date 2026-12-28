@@ -1,7 +1,7 @@
 """Read every centre where the caller works for the head office. Nothing here writes."""
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -122,7 +122,9 @@ _OPEN_EXPENSES = text("""
 
 
 @dataclass
-class _Found:
+class Part:
+    """What one centre gives to the page."""
+
     centre: Centre
     actions: list[Action]
     weeks: list[Tally]
@@ -162,14 +164,17 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
     If the access service gives no answer, the whole request fails.
     """
     clock, scopes = each_centre(access, subject, binding)
+    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+
+
+def combine(found: Iterable[Part], clock: Any) -> Network:
     weeks, months = rules.weeks(clock.today), rules.months(clock.today)
-    found = [_centre(conn, other, clock.now, weeks, months) for conn, other in scopes]
     centres = sorted(found, key=lambda one: one.centre.name.casefold())
     # A station of two entities at one site is one station of the total.
     twice = {
         day: Tally(station_days=-one.station_days, fault_hours=-one.fault_hours)
         for day, one in capacity.counted_twice(
-            (one.capacity for one in found), clock.today, clock.hours
+            (one.capacity for one in centres), clock.today, clock.hours
         ).items()
     }
 
@@ -199,13 +204,8 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
     )
 
 
-def _centre(
-    conn: Connection,
-    binding: Binding,
-    now: datetime,
-    weeks: tuple[Period, ...],
-    months: tuple[Period, ...],
-) -> _Found:
+def part(conn: Connection, binding: Binding, clock: Any) -> Part:
+    weeks, months, now = rules.weeks(clock.today), rules.months(clock.today), clock.now
     first, last = min(weeks[0].start, months[0].start), months[-1].end
     place = conn.execute(PLACE).one()
     reviews = reviews_at(conn, now)
@@ -226,7 +226,7 @@ def _centre(
     actions = _actions(conn, binding, now, reviews, by_week)
     care = frozenset(day for day, one in days.items() if one.delivered)
     shared = Capacity(binding.scope.site_id, has, care, faults)
-    return _Found(centre, actions, by_week, by_month, shared)
+    return Part(centre, actions, by_week, by_month, shared)
 
 
 def _days(

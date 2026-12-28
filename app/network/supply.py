@@ -185,23 +185,38 @@ def short_on(
     return found
 
 
+@dataclass
+class Part:
+    """What one centre gives to the page."""
+
+    centre: SupplyCentre
+    weeks: list[Tally]
+    months: list[Tally]
+
+
 def read_supply(access: Access, subject: str, binding: Binding) -> NetworkSupply:
     clock, scopes = each_centre(access, subject, binding)
-    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
-    found = [_centre(conn, other, clock, weeks, months) for conn, other in scopes]
-    found.sort(key=lambda one: one[0].name.casefold())
+    return combine([part(conn, other, clock) for conn, other in scopes], clock)
 
-    def total(which: int, periods: tuple[Period, ...]) -> tuple[SupplyFigures, ...]:
-        return tuple(
-            _sum(one[1][which][n] for one in found) for n in range(len(periods))
-        )
+
+def combine(found: Iterable[Part], clock: Any) -> NetworkSupply:
+    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
+    parts = sorted(found, key=lambda one: one.centre.name.casefold())
+
+    def total(
+        each: list[list[Tally]], periods: tuple[Period, ...]
+    ) -> tuple[SupplyFigures, ...]:
+        return tuple(_sum(one[n] for one in each) for n in range(len(periods)))
 
     return NetworkSupply(
         as_of=clock.now,
         weeks=weeks,
         months=months,
-        total=SupplyTrend(weeks=total(0, weeks), months=total(1, months)),
-        centres=tuple(one[0] for one in found),
+        total=SupplyTrend(
+            weeks=total([one.weeks for one in parts], weeks),
+            months=total([one.months for one in parts], months),
+        ),
+        centres=tuple(one.centre for one in parts),
     )
 
 
@@ -216,13 +231,8 @@ def _gather(days: dict[date, Tally], periods: Sequence[Period]) -> list[Tally]:
     return found
 
 
-def _centre(
-    conn: Connection,
-    binding: Binding,
-    clock: Any,
-    weeks: tuple[Period, ...],
-    months: tuple[Period, ...],
-) -> tuple[SupplyCentre, tuple[list[Tally], list[Tally]]]:
+def part(conn: Connection, binding: Binding, clock: Any) -> Part:
+    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
     today: date = clock.today
     first = min(weeks[0].start, months[0].start)
     booked = conn.execute(_BOOKED, {"first": first, "today": today}).all()
@@ -311,7 +321,7 @@ def _centre(
             )
         ),
     )
-    return centre, (by_week, by_month)
+    return Part(centre, by_week, by_month)
 
 
 def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSearch:
