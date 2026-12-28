@@ -845,12 +845,18 @@ test("a task names whom it is about", async () => {
 });
 
 test("a reading becomes too old while the page stays open", async () => {
+  let minutes = 0;
   const { at, pass } = setup({
-    readLoop: async () => loop({ checks: [CHECKED] }),
+    readLoop: async () =>
+      loop({
+        checked_at: new Date(START + minutes * 60_000).toISOString(),
+        checks: [CHECKED],
+      }),
   });
   await settle();
   assert.ok(at("check", "tds/read"));
   assert.ok(at("start", "allowed"));
+  minutes = 31;
   await pass(31 * 60);
   assert.ok(at("check", "tds/old"));
   // The server refuses a start by now, whatever its last answer said.
@@ -876,12 +882,42 @@ test("an outage without an answer takes back the permission to start", async () 
 });
 
 test("a loop with a reading that became too old is not called released", async () => {
+  let minutes = 0;
   const { at, pass } = setup({
-    readLoop: async () => loop({ checks: [CHECKED] }),
+    readLoop: async () =>
+      loop({
+        checked_at: new Date(START + minutes * 60_000).toISOString(),
+        checks: [CHECKED],
+      }),
   });
   await settle();
   assert.ok(at("loop", "loop-1/released"));
+  minutes = 31;
   await pass(31 * 60);
   assert.equal(at("loop", "loop-1/released"), null);
+  assert.ok(at("loop", "loop-1/stale"));
+});
+
+test("the age of a reading does not depend on the clock of the tablet", async () => {
+  // The tablet is five minutes slow. The server looked five seconds before the end.
+  const { at, pass } = setup({
+    readLoop: async () =>
+      loop({
+        checked_at: new Date(START + 5 * 60_000).toISOString(),
+        checks: [
+          {
+            ...CHECKED,
+            captured_at: new Date(
+              START + 5 * 60_000 - 30 * 60_000 + 5_000,
+            ).toISOString(),
+          },
+        ],
+      } as Partial<LoopView>),
+  });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  // No other look has come back yet.
+  await pass(6, 1_000);
+  assert.ok(at("start", "blocked"));
   assert.ok(at("loop", "loop-1/stale"));
 });
