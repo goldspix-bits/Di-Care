@@ -123,8 +123,9 @@ BEGIN
 END
 $$;
 
--- Who has the job now. Only the server writes it, and while the time runs, nobody
--- else changes anything about it.
+-- Who has the job now. Only the server writes it. A new try starts when the time of
+-- the last one is up. Anything else about a try changes only while it runs, and only
+-- by who runs it.
 ALTER TABLE public.job_lease ADD COLUMN taken_by uuid,
     ADD FOREIGN KEY (operator_id, taken_by) REFERENCES public.principal;
 CREATE FUNCTION public.name_lease_holder() RETURNS trigger
@@ -132,11 +133,13 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE me uuid := nullif(current_setting('care.principal_id', true), '')::uuid;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        IF OLD.lease_until > clock_timestamp()
-           AND (NEW.fence <> OLD.fence OR OLD.taken_by <> me) THEN
+        IF NEW.fence = OLD.fence THEN
+            IF OLD.lease_until > clock_timestamp() AND (OLD.taken_by <> me) IS NOT TRUE THEN
+                RETURN NEW;
+            END IF;
+            RAISE EXCEPTION 'This try is over, or not yours' USING ERRCODE = '23514';
+        ELSIF OLD.lease_until > clock_timestamp() OR NEW.finished_at IS NOT NULL THEN
             RAISE EXCEPTION 'Somebody else has this job' USING ERRCODE = '23514';
-        ELSIF NEW.fence = OLD.fence THEN
-            RETURN NEW;
         END IF;
     END IF;
     NEW.taken_by := me;

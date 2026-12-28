@@ -9,3 +9,22 @@ export function tabletZone(at = new Date()): string {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   return `${timeZone}, UTC${ahead < 0 ? "-" : "+"}${two(size / 60)}:${two(size % 60)}`;
 }
+
+/**
+ * The moments that a typed local time can mean. When the clocks go back, an hour comes
+ * twice, and when they go forward, one never comes.
+ */
+export function momentsOf(typed: string): Date[] {
+  const guess = new Date(typed).getTime();
+  const local = (at: number): number => {
+    const there = new Date(at);
+    return at - there.getTimezoneOffset() * 60_000;
+  };
+  // The same digits, read as if they were in UTC.
+  const digits = Date.parse(`${typed}Z`);
+  const steps = [-120, -60, -30, 0, 30, 60, 120];
+  return steps
+    .map((minutes) => guess + minutes * 60_000)
+    .filter((at) => local(at) === digits)
+    .map((at) => new Date(at));
+}

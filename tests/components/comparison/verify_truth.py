@@ -604,6 +604,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 f"UPDATE job_lease SET {change} WHERE job_key = %s",
                 (f"export:{line}",),
             )
+    # When it is up, they can start another try, but not say that this one is done.
+    sleep(1.1)
+    with denied("23514"), scoped_transaction(runtime, colleague) as conn:
+        conn.exec_driver_sql(
+            "UPDATE job_lease SET finished_at = clock_timestamp() WHERE job_key = %s",
+            (f"export:{line}",),
+        )
     owner_sql("DELETE FROM assignment WHERE id=%s", cover)
     # Also not while it is being sent, not even who may send it.
     invent("nurse")
