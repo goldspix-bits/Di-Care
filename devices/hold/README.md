@@ -12,7 +12,7 @@ This is a test client for synthetic data. It proves that a hold survives a crash
 - `may_start` is true only with a current answer from the server and no doubt on the device. Never save an answer. The server decides again when the session starts.
 - Only a release that the server names clears a hold here.
 - A device belongs to one centre. Give it to `Store.create`, or call `bind` once. Without a centre it sends no hold, so its loop stays blocked.
-- A hold is sent only with the person who read the meter. Give `recorded_by` to `record`. After an upgrade from version 1 or 2, `unpublished` can list holds without one. Ask who read the meter, and call `name_recorder`. Until then the loop stays blocked.
+- A hold is sent only with the person who read the meter. Give `recorded_by` to `record`. If the meter names somebody else, the hold names both. After an upgrade from version 1 or 2, `unpublished` can list holds without one. Ask who read the meter, and call `name_recorder`. Until then the loop stays blocked.
 - `proof_hash` is what the site registers when it designates the device. `proof` is the secret itself. Never write it down or log it.
 - Use `Store.open` for an existing device. A missing file means that holds may be lost, so never replace it with `Store.create`. Set up a new device, and have the site designate it.
 - An event keeps its number and identifier until the server gives a final answer. Without one, the device waits longer after every attempt, for at most five minutes.

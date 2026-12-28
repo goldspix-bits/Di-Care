@@ -890,6 +890,7 @@ export type HoldRequest = {
   limit: string;
   centre?: DeviceCentre | null;
   recorded_by?: string | null;
+  also_recorded_by?: string | null;
 };
 export type HoldResult = {
   receipt: CommandReceipt;

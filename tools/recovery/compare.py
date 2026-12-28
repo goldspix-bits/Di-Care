@@ -78,7 +78,16 @@ _TOTALS = {
         "assignment",
         "relation",
         "count(*) FILTER (WHERE revoked_at IS NULL"
-        " AND starts_at <= '{at}' AND '{at}' < expires_at)",
+        " AND starts_at <= '{at}' AND '{at}' < expires_at"
+        # Cover also needs its own grant and the access that it came from.
+        " AND (delegated_from IS NULL OR EXISTS (SELECT FROM public.assignment o"
+        " JOIN public.cover_grant c ON (c.operator_id, c.assignment_id)"
+        " = (assignment.operator_id, assignment.id)"
+        " WHERE (o.operator_id, o.id)"
+        " = (assignment.operator_id, assignment.delegated_from)"
+        " AND o.revoked_at IS NULL AND c.revoked_at IS NULL"
+        " AND o.starts_at <= '{at}' AND '{at}' < o.expires_at"
+        " AND c.starts_at <= '{at}' AND '{at}' < c.ends_at)))",
     ),
     "serial_uses": ("serial_use", "capture", "count(*)"),
     "stock_decisions": ("adjustment_decision", "verdict", "count(*)"),
