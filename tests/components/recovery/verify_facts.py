@@ -76,6 +76,34 @@ def check(run: Callable[[str], Any]) -> None:
         run(grant.format(lasts, A))
     assert now()["totals"]["access_in_force"][f"{A} drilled"] == "1"
 
+    # Nor does cover count once it has ended, or the grant that it came from.
+    cover = """WITH held AS (
+            INSERT INTO assignment SELECT operator_id, gen_random_uuid(),
+                gen_random_uuid(), site_id, entity_id, 'covered', model_version,
+                now() - interval '1 day', now() + interval '1 day'
+            FROM assignment WHERE operator_id = '{0}' LIMIT 1 RETURNING *),
+        stood AS (
+            INSERT INTO assignment (operator_id, id, principal_id, site_id, entity_id,
+                relation, model_version, starts_at, expires_at, delegated_from)
+            SELECT operator_id, gen_random_uuid(), gen_random_uuid(), site_id, entity_id,
+                'covers', model_version, starts_at, expires_at, id
+            FROM held RETURNING *)
+        INSERT INTO cover_grant (operator_id, assignment_id, delegate_id, starts_at, ends_at)
+        SELECT operator_id, id, principal_id, starts_at, now() + interval '{1}' FROM stood"""
+    for lasts in ("1 hour", "1 hour", "-1 hour"):
+        run(cover.format(A, lasts))
+
+    def covers() -> str | None:
+        found: dict[str, str] = now()["totals"]["access_in_force"]
+        return found.get(f"{A} covers")
+
+    assert covers() == "2"
+    run("""UPDATE assignment SET revoked_at = now() WHERE id = (
+        SELECT a.delegated_from FROM assignment a JOIN cover_grant c
+            ON (c.operator_id, c.assignment_id) = (a.operator_id, a.id)
+        WHERE a.relation = 'covers' AND c.ends_at > now() LIMIT 1)""")
+    assert covers() == "1"
+
     # Two currencies are never one sum.
     for currency in ("INR", "USD"):
         run(

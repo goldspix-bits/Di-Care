@@ -6129,6 +6129,19 @@
         "additionalProperties": false,
         "description": "A reading that a device already judged to be over the limit it held.\n\nThe server accepts the hold without judging the reading again. A normal\nreading is no reason to send one, and never closes one.",
         "properties": {
+          "also_recorded_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Somebody else whom the device names as the reader. Neither can release the hold",
+            "title": "Also Recorded By"
+          },
           "centre": {
             "anyOf": [
               {
