@@ -41,6 +41,7 @@ RUNTIME_GRANTS = """
     GRANT SELECT, UPDATE (state, version) ON serial_unit TO {role};
     GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO {role};
     GRANT SELECT, INSERT ON loop_hold TO {role};
+    GRANT EXECUTE ON FUNCTION public.name_hold_reader(uuid, uuid) TO {role};
     GRANT SELECT, UPDATE (sequence, pending) ON writer_contact TO {role};
     GRANT SELECT, INSERT ON asset_reading TO {role};
     GRANT SELECT ON asset_meter, loop_policy, loop_check, release_evidence, release_check TO {role};
