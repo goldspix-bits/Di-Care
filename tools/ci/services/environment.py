@@ -192,6 +192,9 @@ def main() -> None:
         fact_checks = (ROOT / "tests/components/recovery/verify_facts.py").read_text(
             encoding="utf-8"
         )
+        cut_checks = (
+            ROOT / "tests/components/recovery/verify_interrupted.py"
+        ).read_text(encoding="utf-8")
         recorded = (ROOT / "tools/recovery/compare.py").read_text(encoding="utf-8")
         access_checks = (ROOT / "tests/components/sync/verify_truth.py").read_text(
             encoding="utf-8"
@@ -412,6 +415,8 @@ sys.modules[compared.__name__] = compared
 exec(compile({recorded!r}, "compare.py", "exec"), compared.__dict__)
 backed_up = {{"__name__": "backup_check"}}
 exec(compile({fact_checks!r}, "backup_postgres.py", "exec"), backed_up)
+cut_off = {{"__name__": "cut_check"}}
+exec(compile({cut_checks!r}, "cut_postgres.py", "exec"), cut_off)
 access_again = {{"__name__": "access_again_check"}}
 exec(compile({access_checks!r}, "access_postgres.py", "exec"), access_again)
 double = types.ModuleType("tests.doubles.receiver")
@@ -1108,6 +1113,19 @@ except Exception as error:
     assert "Totals of a month exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased the totals of a month")
+# An installation of this version with everything so far, in a database of its own.
+admin.dispose()
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE scope_cut TEMPLATE scope_roster")
+filled = create_engine(url.set(database="scope_cut"))
+with filled.begin() as conn:
+    conn.exec_driver_sql("DROP VIEW public.lot_stock; DROP FUNCTION public.digest_superseded(date, integer), public.device_proven(uuid, text)")
+os.environ["DATABASE_URL"] = filled.url.render_as_string(hide_password=False)
+cut_off["verify"](filled, lambda: command.upgrade(cfg, "head"))
+filled.dispose()
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("DROP DATABASE scope_cut")
 moved = ledger()
 command.upgrade(cfg, "0049")
 command.downgrade(cfg, "0048")
