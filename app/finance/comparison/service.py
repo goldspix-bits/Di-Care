@@ -400,7 +400,11 @@ def _compare_one(
 
 
 def _review_sql(
-    moment: str, kept: str = "", zone: str = "w.timezone", day: str = "c.delivered_on"
+    moment: str,
+    kept: str = "",
+    zone: str = "w.timezone",
+    day: str = "c.delivered_on",
+    several: str = "false",
 ) -> str:
     """The latest comparison of each session, with overdue worked out for a moment."""
     return f"""
@@ -413,7 +417,7 @@ def _review_sql(
                      AND timezone({zone}, {moment})::date > c.due_on
                 THEN 'overdue' ELSE c.state END AS shown,
            p.amount_minor AS expected_amount_minor, p.currency AS expected_currency,
-           to_jsonb(f) AS invoice
+           to_jsonb(f) AS invoice, {several} AS several
     FROM public.comparison_case c
     JOIN public.care_session s ON (s.operator_id, s.site_id, s.entity_key, s.id)
          = (c.operator_id, c.site_id, c.entity_key, c.session_id)
@@ -429,7 +433,14 @@ def _review_sql(
 """
 
 
-_REVIEW = _review_sql("statement_timestamp()")
+# An earlier comparison did not always say so. The figures of a past day stay as they were.
+_REVIEW = _review_sql(
+    "statement_timestamp()",
+    several="""c.invoice_fact IS NULL AND 1 < (
+           SELECT count(DISTINCT (n.source, n.line_ref)) FROM public.invoice_fact n
+           WHERE (n.operator_id, n.site_id, n.entity_key, n.session_id)
+                 = (c.operator_id, c.site_id, c.entity_key, c.session_id))""",
+)
 _REVIEW_THEN = _review_sql(
     "CAST(:cutoff AS timestamptz)",
     "WHERE c.created_at <= :cutoff",
@@ -471,6 +482,7 @@ def _reviews(conn: Connection, where: str, **params: object) -> list[Review]:
 
 
 def _review(row: Any) -> Review:
+    unnamed = row.several and "multiple_invoices" not in row.reasons
     return Review(
         session_id=row.session_id,
         source_booking_id=row.source_booking_id,
@@ -481,7 +493,7 @@ def _review(row: Any) -> Review:
         ownership=row.ownership,
         revision=row.revision,
         state=row.shown,
-        reasons=tuple(row.reasons),
+        reasons=(*row.reasons, *(("multiple_invoices",) if unnamed else ())),
         notes=tuple(note for note in row.notes if note == "booking_date"),
         dialyzer_replaced="dialyzer_replaced" in row.notes,
         due_on=row.due_on,

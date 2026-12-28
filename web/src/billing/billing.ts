@@ -230,36 +230,31 @@ export function mountBilling(
     return node;
   }
 
-  async function readReviews(
-    again = 2,
-  ): Promise<NonNullable<BillingState["loaded"]>> {
-    const reviews = new Map<string, Review>();
-    let counts: Record<string, number> = {};
-    let cursor: string | null = null;
-    let pages = 0;
-    do {
-      const page = await operations.readBillingReviews({
-        state: state.filter || null,
-        cursor,
-        limit: 100,
-      });
-      counts = page.counts;
-      pages += 1;
-      for (const review of page.reviews) reviews.set(review.session_id, review);
-      cursor = page.next_cursor;
-    } while (cursor && !disposed);
-    // One page is one moment. Several fit together if they hold what was counted.
-    const listed = [...reviews.values()];
-    const fits = Object.entries(counts).every(
-      ([name, count]) =>
-        (state.filter ? name !== state.filter : name === "matched") ||
-        listed.filter((one) => one.state === name).length === count,
-    );
-    if (pages > 1 && !fits && !disposed) {
-      if (again) return readReviews(again - 1);
-      throw { status: 409, detail: { code: "changed_while_read" } };
+  /** One page is one moment. Several are, if a second look finds the same. */
+  async function readReviews(): Promise<NonNullable<BillingState["loaded"]>> {
+    let before = "";
+    for (let look = 0; look < 4; look++) {
+      const reviews = new Map<string, Review>();
+      let counts: Record<string, number> = {};
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const page = await operations.readBillingReviews({
+          state: state.filter || null,
+          cursor,
+          limit: 100,
+        });
+        counts = page.counts;
+        pages += 1;
+        for (const one of page.reviews) reviews.set(one.session_id, one);
+        cursor = page.next_cursor;
+      } while (cursor && !disposed);
+      const found = { counts, reviews: [...reviews.values()] };
+      const now = JSON.stringify(found);
+      if (pages === 1 || now === before || disposed) return found;
+      before = now;
     }
-    return { counts, reviews: [...reviews.values()] };
+    throw { status: 409, detail: { code: "changed_while_read" } };
   }
 
   /** True if the queue and the open booking show two different moments. */
@@ -381,10 +376,7 @@ export function mountBilling(
             review.invoice.amount_minor,
             review.invoice.currency,
           )
-        : // A comparison from before does not always name them. An undelivered session
-          // is only in question if it has an invoice.
-          review.reasons.includes("multiple_invoices") ||
-            review.reasons.includes("not_delivered")
+        : review.reasons.includes("multiple_invoices")
           ? "Several invoices"
           : "No invoice",
     ];

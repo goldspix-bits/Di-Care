@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import IntegrityError
 
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -98,5 +99,10 @@ def finish_job(
     with scoped_transaction(access.engine, binding.scope) as conn:
         _still_mine(conn, lease)
         work(conn)
-        if conn.execute(_FINISH, {"job": lease.job_key}).rowcount != 1:
+        try:
+            finished = conn.execute(_FINISH, {"job": lease.job_key}).rowcount
+        except IntegrityError as error:
+            # The time ended between the two looks at the clock.
+            raise LostLease(lease.job_key) from error
+        if finished != 1:
             raise LostLease(lease.job_key)
