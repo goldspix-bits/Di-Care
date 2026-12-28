@@ -48,10 +48,10 @@ def verify_lookups(admin: Engine, runtime: Engine) -> None:
                JOIN principal p ON p.id = a.principal_id
                WHERE a.relation = 'capture' AND a.revoked_at IS NULL LIMIT 1"""
         ).one()
-    access = Access(runtime, issuer, (), FixedRoles(), from_database=True)
+    access = Access(runtime, str(issuer), (), FixedRoles(), from_database=True)
     binding = next(
         one
-        for one in access.held(person)
+        for one in access.held(str(person))
         if (one.role, one.scope.site_id) == ("capture", site)
     )
     wanted = {
