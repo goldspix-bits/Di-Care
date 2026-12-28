@@ -221,8 +221,15 @@ def verify(owner: URL) -> None:
             for device in (ONE, TWO):
                 enrol_device(
                     access, manager.subject, manager, uuid4(), device,
-                    DeviceRequest(occurred_at=datetime.now(UTC), key_ref="lab/safe"),
+                    DeviceRequest(
+                        occurred_at=datetime.now(UTC), key_ref="lab/safe",
+                        proof_hash="a" * 64,
+                    ),
                 )  # fmt: skip
+            # As if from before a device had to prove itself. Its first proof stays.
+            with admin.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+                conn.exec_driver_sql("UPDATE sync_device SET proof_hash = NULL")
             sessions = shift(access, nurse)
             drill(admin, online, sessions, Path(folder), devices)
     finally:

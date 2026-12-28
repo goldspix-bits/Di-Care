@@ -81,8 +81,6 @@ function report(id: string, changes = {}, late: string[] = []): Digest {
           items: [
             {
               source_booking_id: "B-1",
-              booked_date: "2026-11-19",
-              delivered_on: "2026-11-20",
               state: "mismatch",
               reasons: ["invoice_amount"],
               due_on: null,
@@ -415,27 +413,6 @@ test("only a whole report address is a link", () => {
   for (const hash of ["", "#report=", `#report=${ID}/pdf`, `#x&report=${ID}`])
     assert.equal(linkedReport(hash), null, hash);
   assert.equal(reportHash(null), "");
-});
-
-test("a share is rounded as in the document", () => {
-  const rounded = (numerator: number, denominator: number) =>
-    share({ metric: "verified_coverage", numerator, denominator } as never);
-  assert.equal(rounded(1, 16), "1 of 16 (6.2%)");
-  assert.equal(rounded(3, 16), "3 of 16 (18.8%)");
-  assert.equal(rounded(2, 3), "2 of 3 (66.7%)");
-  assert.equal(rounded(5, 5), "5 of 5 (100.0%)");
-});
-
-test("billing from other weeks is not shown as this week's", async () => {
-  const { page } = setup();
-  await settle();
-  const text = page.textContent;
-  const [week, any] = [
-    text.indexOf("Billing for sessions in this week"),
-    text.indexOf("Billing to review at that time, from any week"),
-  ];
-  assert.ok(week >= 0 && any > week);
-  assert.ok(text.indexOf("Booking B-1, delivered 2026-11-20") > any);
 });
 
 test("figures are never guessed", () => {

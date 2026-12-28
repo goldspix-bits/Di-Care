@@ -43,6 +43,7 @@ LOOP, STATION, RECIPE, METER = (UUID(int=100_000 + n) for n in range(1, 5))
 DIALYZER, TUBING = (UUID(int=100_010 + n) for n in (0, 1))
 LOTS = {DIALYZER: UUID(int=100_020), TUBING: UUID(int=100_021)}
 ONE, TWO, LOST = (UUID(int=100_030 + n) for n in range(3))
+SECRET = "a" * 64
 TABLES = (
     "serial_use", "stock_movement", "serial_claim", "dispute", "asset_reading",
     "loop_hold", "observation", "command_receipt", "sync_result",
@@ -207,7 +208,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         )  # fmt: skip
 
     # Only a manager enrols devices. The raw key never reaches the server.
-    enrol = DeviceRequest(occurred_at=now(), key_ref="safe/device-one")
+    enrol = DeviceRequest(
+        occurred_at=now(), key_ref="safe/device-one", proof_hash="b" * 64
+    )
     try:
         enrol_device(*who, uuid4(), ONE, enrol)
     except PermissionError:
@@ -350,7 +353,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     stop = RevokeRequest(occurred_at=now(), reason="lost")
     key = uuid4()
     # Until then it may hold what a scan needs, and nothing that cannot be used.
-    copy = read_copy(*who, LOST)
+    copy = read_copy(*who, LOST, SECRET)
     known = {serial.serial for serial in copy.serials}
     assert "SYNC-2" in known and "SYNC-1" not in known, known
     mine = {s.source_booking_id: s for s in copy.sessions if s.service_date == DAY}
@@ -369,14 +372,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
         conn.exec_driver_sql(
             "UPDATE stock_lot SET expiry='2020-01-01' WHERE id=%s", (LOTS[TUBING],)
         )
-    assert LOTS[TUBING] not in {lot.lot_id for lot in read_copy(*who, LOST).lots}
+    assert LOTS[TUBING] not in {
+        lot.lot_id for lot in read_copy(*who, LOST, SECRET).lots
+    }
     with admin.begin() as conn:
         conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
         conn.exec_driver_sql(
             "UPDATE stock_lot SET expiry='2099-01-01' WHERE id=%s", (LOTS[TUBING],)
         )
-    refused("unknown_device", lambda: read_copy(*who, uuid4()))
-    for denied in (lambda: read_copy(*boss, LOST), lambda: list_devices(*who)):
+    refused("unknown_device", lambda: read_copy(*who, uuid4(), SECRET))
+    for denied in (lambda: read_copy(*boss, LOST, SECRET), lambda: list_devices(*who)):
         try:
             denied()
         except PermissionError:
@@ -386,7 +391,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     revoke_device(*boss, key, LOST, stop)
     revoke_device(*boss, key, LOST, stop)
     refused("already_revoked", lambda: revoke_device(*boss, uuid4(), LOST, stop))
-    refused("device_revoked", lambda: read_copy(*who, LOST))
+    refused("device_revoked", lambda: read_copy(*who, LOST, SECRET))
     listed = {d.device_id: d for d in list_devices(*boss).devices}
     assert listed[LOST].revoked_at and not listed[ONE].revoked_at
     assert listed[LOST].enrolled_by == PRIMARY.principal_id

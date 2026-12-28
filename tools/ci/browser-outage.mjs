@@ -55,6 +55,9 @@ await run(async () => {
   await enter(CODE);
   await working();
   assert.equal((await listed).status(), 200);
+  // The list holds names, so the tablet proves which one it is, also when idle.
+  const sent = await (await listed).request().allHeaders();
+  assert.match(sent["x-device-proof"], /^[\w-]{32,}$/);
   await at("tablet", "ready").waitFor();
   const before = JSON.parse(await control("/offline/verify"));
   // Playwright's switch does not reach the service worker, so cut its network as well.

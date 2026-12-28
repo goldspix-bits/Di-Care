@@ -4459,11 +4459,12 @@ function connected(): void {
 export async function apiGet<T>(
   path: string,
   signal?: AbortSignal,
+  headers: Record<string, string> = {},
 ): Promise<T> {
   connected();
   const response = await fetch(path, {
     credentials: "same-origin",
-    headers: asked(),
+    headers: { ...headers, ...asked() },
     signal,
     cache: "no-store",
   });

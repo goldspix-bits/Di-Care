@@ -9,7 +9,7 @@ from hashlib import sha256
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 from sqlalchemy.exc import DBAPIError
 
 from app.followup.contracts import (
@@ -19,7 +19,7 @@ from app.followup.contracts import (
 )
 from app.followup.service import open_incident, resolve_follow_up
 from app.identity.access import Access, Binding, FixedRoles
-from app.identity.scope import Scope
+from app.identity.scope import Scope, scoped_transaction
 from app.patients.keys import PatientKeys
 from app.reporting.digest import service
 from app.reporting.digest.contracts import Digest, RevisionRequest
@@ -210,6 +210,19 @@ def verify(admin: Engine, runtime: Engine) -> None:
     denied(lambda: list_digests(*care))
     denied(lambda: read_digest(*care, mine.digest_id))
     refused("not_found", lambda: read_digest(*manage, uuid4()))
+
+    # A reading that arrives and closes a hold while the digest is made cannot fall
+    # between two looks: both come from one statement.
+    seen: list[str] = []
+
+    def note(conn: object, cursor: object, sql: str, *rest: object) -> None:
+        seen.append(sql)
+
+    event.listen(runtime, "before_cursor_execute", note)
+    with scoped_transaction(runtime, manage[2].scope) as conn:
+        service._collect(conn, mine.digest_id)
+    event.remove(runtime, "before_cursor_execute", note)
+    assert len([s for s in seen if "loop_check" in s or "loop_hold" in s]) == 1
 
     first = read_digest(*manage, mine.digest_id)
     found = first.content

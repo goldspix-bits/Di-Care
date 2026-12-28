@@ -218,6 +218,36 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
+    # Nor somebody whom the reader of the meter covered, whoever sends the hold.
+    hold(recorded_by=str(COVER.principal_id))
+    refused("not_independent", lambda: release(read()))
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
+    # The answer to a hold was lost before the device learned to name its centre and
+    # the reader. The same hold then arrives with both, also from somebody else.
+    again, seen = uuid4(), datetime.now(UTC)
+    old = dict(
+        device_id=DEVICE, observed_at=seen, policy_version="lab-1", kind="tds",
+        value="61", unit="ppm", limit="50",
+    )  # fmt: skip
+    more = dict(
+        old, recorded_by=CASEY,
+        centre=dict(operator_id=OWNER[0], site_id=OWNER[1], entity_id=OWNER[2]),
+    )  # fmt: skip
+
+    def same(by: Binding, given: dict[str, object]) -> bool:
+        body = HoldRequest.model_validate(given)
+        held = record_hold(*access(by), again, LOOP, body)
+        assert held.result.hold_id == again
+        return held.created
+
+    assert same(casey, old)
+    assert not same(casey, more) and not same(avery, more)
+    # Another content under the same number is still refused.
+    for wrong in ({"value": "62"}, {"device_id": uuid4()}, {"observed_at": before}):
+        refused("command_conflict", lambda w=wrong: same(casey, {**more, **w}))  # type: ignore[misc]
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)
     refused("evidence_incomplete", lambda: release(elsewhere))
@@ -347,7 +377,9 @@ def writer(
     now = datetime.now(UTC)
     enrol_device(
         *access(manager), uuid4(), DEVICE,
-        DeviceRequest(occurred_at=now, key_ref="vault/tablet-49"),
+        DeviceRequest(
+            occurred_at=now, key_ref="vault/tablet-49", proof_hash="a" * 64
+        ),
     )  # fmt: skip
     assert renewed(10).readiness == "released"
     revoke_device(

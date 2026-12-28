@@ -17,14 +17,14 @@ from sqlalchemy import Connection, Row, text
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app.centre.readings.service import record_reading
-from app.centre.writer.service import record_hold
-from app.events.service import CommandDenied
+from app.centre.writer.service import hold_content, record_hold
+from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 from app.stock.availability.service import exact
-from app.stock.conflicts.service import submit_claim
+from app.stock.conflicts.service import claim_content, submit_claim
 from app.stock.issue.service import load_kits, load_lots, load_serials
 from app.sync.contracts import (
     CopiedBooking,
@@ -249,6 +249,9 @@ def enrol_device(
     request: DeviceRequest,
 ) -> Changed:
     access.read(subject, binding, "device.enrol")
+    if request.proof_hash is None:
+        # Only a device from before this rule can be without one.
+        raise Refused(422, "proof_required", ("proof_hash",))
     return _change(access, subject, binding, key, device_id, "device.enrolled", request)
 
 
@@ -381,6 +384,18 @@ def _run(
     return "accepted", None
 
 
+def _content(event: DeviceEvent) -> tuple[str, datetime, dict[str, Any]]:
+    """The type, time and content that the event leaves when it is carried out."""
+    body = event.body
+    if isinstance(body, UseEvent):
+        found = "session.use_claimed", claim_content(body.session_id, body.request)
+    elif isinstance(body, ReadingEvent):
+        found = "reading.recorded", body.request.model_dump(mode="json")
+    else:
+        found = "loop.held", hold_content(body.loop_id, body.request)
+    return found[0], _moment(event), found[1]
+
+
 def _settle(
     access: Access,
     binding: Binding,
@@ -405,7 +420,8 @@ def _settle(
         done = conn.execute(
             _EFFECTS[body.kind], {"event": event.event_id, "target": target}
         ).one_or_none()
-        if done is not None:
+        # Something else under the same number is not this event.
+        if done is not None and read_saved(conn, event.event_id) == _content(event):
             status, reason = done.decision, done.reason
         conn.execute(_SETTLE, dict(**place, status=status, reason=reason))
         return conn.execute(_SAVED, place).one()
@@ -483,9 +499,16 @@ def _opened(row: Mapping[Any, Any], access: Access) -> dict[str, Any]:
 
 
 def read_copy(
-    access: Access, subject: str, binding: Binding, device_id: UUID
+    access: Access,
+    subject: str,
+    binding: Binding,
+    device_id: UUID,
+    proof: str | None = None,
 ) -> WorkingCopy:
-    """Only a device that still works gets one. A lost one must stop knowing."""
+    """Only a device that still works gets one. A lost one must stop knowing.
+
+    It proves which one it is, because the copy holds the names of patients.
+    """
     for action in ("device.sync", "session.read", "stock.read"):
         access.read(subject, binding, action)
     limit: dict[str, object] = {"limit": MAX_COPY + 1}
@@ -495,6 +518,9 @@ def read_copy(
             raise Refused(404, "unknown_device")
         if device.revoked_at is not None:
             raise Refused(409, "device_revoked")
+        # A device from before the rule registers its first proof with this look.
+        if not proof or not conn.scalar(_PROVEN, {"device": device_id, "proof": proof}):
+            raise Refused(403, "device_not_proven")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
         sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()

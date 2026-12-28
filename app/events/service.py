@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TypeAlias
+from typing import Any, TypeAlias
 from uuid import UUID
 
 from sqlalchemy import Connection, text
@@ -115,6 +115,10 @@ _OBSERVE = text("""
     WHERE s.operator_id = :operator AND s.id = :site
     ON CONFLICT DO NOTHING
 """)
+_SAVED = text("""
+    SELECT event_type, occurred_at, payload FROM public.observation
+    WHERE event_id = :key
+""")
 _ENQUEUE = text("""
     INSERT INTO public.event_outbox
         (operator_id, site_id, entity_id, actor_id, event_id, destination)
@@ -212,6 +216,17 @@ def submit(
     except PermissionError:
         _audit_denial(access, subject, binding, command.command_key, "submit")
         raise
+
+
+def read_saved(
+    conn: Connection, key: UUID
+) -> tuple[str, datetime, dict[str, Any]] | None:
+    """The type, time and content of an event, on the caller's scoped transaction.
+
+    A receipt belongs to one person. What was saved belongs to the place.
+    """
+    row = conn.execute(_SAVED, {"key": key}).one_or_none()
+    return None if row is None else (row.event_type, row.occurred_at, row.payload)
 
 
 def read_receipt(access: Access, subject: str, binding: Binding, key: UUID) -> Receipt:
