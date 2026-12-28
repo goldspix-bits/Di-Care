@@ -69,6 +69,7 @@ _BLOCKS = text("""
     SELECT loop_id, 'stale' FROM public.centre_loop
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
 """)
+_READER = text("SELECT public.name_hold_reader(:hold, :person)")
 # Fields that a hold from before migration 0049 does not have.
 _NAMED_LATER = ("centre", "recorded_by")
 _STRENGTH: dict[Readiness, int] = {"held": 3, "unknown": 2, "stale": 1, "released": 0}
@@ -115,18 +116,27 @@ def hold_content(loop_id: UUID, request: HoldRequest) -> dict[str, Any]:
 
 
 def _held_before(
-    access: Access, scope: Scope, key: UUID, at: datetime, content: dict[str, Any]
+    access: Access,
+    scope: Scope,
+    key: UUID,
+    at: datetime,
+    content: dict[str, Any],
+    person: UUID | None,
 ) -> CommandReceipt | None:
     with scoped_transaction(access.engine, scope) as conn:
         saved = read_saved(conn, key)
         opened = conn.scalar(
             text("SELECT opened_at FROM public.loop_hold WHERE id = :key"), {"key": key}
         )
-    if saved is None or opened is None or saved[:2] != ("loop.held", at):
-        return None
-    late = {k: v for k, v in content.items() if k in _NAMED_LATER and k not in saved[2]}
-    if {**saved[2], **late} != content:
-        return None
+        if saved is None or opened is None or saved[:2] != ("loop.held", at):
+            return None
+        late = {
+            k: v for k, v in content.items() if k in _NAMED_LATER and k not in saved[2]
+        }
+        if {**saved[2], **late} != content:
+            return None
+        # The release asks who read the meter, so an earlier hold learns it now.
+        conn.execute(_READER, {"hold": key, "person": person})
     return CommandReceipt(event_id=key, accepted_at=opened)
 
 
@@ -187,7 +197,7 @@ def record_hold(
             raise
         # The answer may have been lost, before the device named its centre and the
         # reader, or while somebody else was signed in. The same hold is held already.
-        found = _held_before(access, scope, key, request.observed_at, content)
+        found = _held_before(access, scope, key, request.observed_at, content, person)
         if found is None:
             raise
         return Held(HoldResult(receipt=found, hold_id=key, loop_id=loop_id), False)

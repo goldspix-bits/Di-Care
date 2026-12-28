@@ -65,6 +65,10 @@ def seed(admin: Engine) -> None:
     with admin.begin() as conn:
         run = conn.exec_driver_sql
         run("GRANT SELECT ON public.sync_device TO scope_reader")
+        run(
+            "GRANT EXECUTE ON FUNCTION public.name_hold_reader(uuid, uuid)"
+            " TO scope_reader"
+        )
         for scope, loop, meter in (
             (PRIMARY, LOOP, TDS),
             (SITE_ONLY, LOOP, OTHER_TDS),
@@ -231,7 +235,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         value="61", unit="ppm", limit="50",
     )  # fmt: skip
     more = dict(
-        old, recorded_by=CASEY,
+        old, recorded_by=AVERY,
         centre=dict(operator_id=OWNER[0], site_id=OWNER[1], entity_id=OWNER[2]),
     )  # fmt: skip
 
@@ -246,6 +250,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Another content under the same number is still refused.
     for wrong in ({"value": "62"}, {"device_id": uuid4()}, {"observed_at": before}):
         refused("command_conflict", lambda w=wrong: same(casey, {**more, **w}))  # type: ignore[misc]
+    # Now it names its reader, who cannot release the loop. A later name changes nothing.
+    refused("not_independent", lambda: release(read()))
+    assert not same(casey, dict(more, recorded_by=CASEY))
+    refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
     # A reading of another centre is unknown here, whoever recorded it.
