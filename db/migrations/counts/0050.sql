@@ -19,9 +19,10 @@ FROM (
     SELECT l.operator_id, l.site_id, l.entity_key, l.id AS lot_id, l.item_id, l.lot_code,
         l.expiry, m.on_hand, r.reserved,
         h.held + CASE
-            -- Too little for a review, but still not there.
+            -- Too little for a review, but still not there. What was moved before the
+            -- count and recorded after it was in the lot, or gone, when they counted.
             WHEN last.id IS NOT NULL AND v.id IS NULL
-                THEN greatest(last.expected - last.observed, 0)
+                THEN greatest(last.expected + late.qty - last.observed, 0)
             ELSE 0 END AS absent,
         CASE
             WHEN l.expiry < (clock_timestamp() AT TIME ZONE t.timezone)::date THEN 'expired'
@@ -35,23 +36,7 @@ FROM (
                 -- The last count of the lot found another quantity.
                 OR v.state = 'open'
                 -- It was corrected, but something from before it arrived later.
-                OR v.id IS NOT NULL AND EXISTS (
-                    SELECT FROM public.stock_movement x
-                    WHERE (x.operator_id, x.site_id, x.entity_key, x.lot_id)
-                          = (l.operator_id, l.site_id, l.entity_key, l.id)
-                      AND x.kind <> 'adjustment'
-                      AND coalesce((
-                          SELECT o.occurred_at FROM public.observation o
-                          WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
-                          LIMIT 1), x.created_at) <= last.cutoff
-                      AND (
-                          SELECT true FROM public.snapshot_movement k
-                          WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id,
-                                 k.movement_id)
-                                = (x.operator_id, x.site_id, x.entity_key,
-                                   last.snapshot_id, x.id)
-                          LIMIT 1) IS NULL
-                ) THEN 'unknown'
+                OR v.id IS NOT NULL AND late.moved > 0 THEN 'unknown'
             ELSE 'usable'
         END AS status
     FROM public.stock_lot l
@@ -104,6 +89,23 @@ FROM (
         WHERE (v.operator_id, v.site_id, v.entity_key, v.line_id)
               = (l.operator_id, l.site_id, l.entity_key, last.id) LIMIT 1
     ) v ON true
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS moved, coalesce(sum(x.qty_signed), 0) AS qty
+        FROM public.stock_movement x
+        WHERE last.id IS NOT NULL
+          AND (x.operator_id, x.site_id, x.entity_key, x.lot_id)
+              = (l.operator_id, l.site_id, l.entity_key, l.id)
+          AND x.kind <> 'adjustment'
+          AND coalesce((
+              SELECT o.occurred_at FROM public.observation o
+              WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
+              LIMIT 1), x.created_at) <= last.cutoff
+          AND (
+              SELECT true FROM public.snapshot_movement k
+              WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id, k.movement_id)
+                    = (x.operator_id, x.site_id, x.entity_key, last.snapshot_id, x.id)
+              LIMIT 1) IS NULL
+    ) late
 ) s;
 
 CREATE OR REPLACE FUNCTION public.check_count_line() RETURNS trigger
