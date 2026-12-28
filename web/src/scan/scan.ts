@@ -2,6 +2,7 @@ import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
 import { judged } from "../shell/unanswered.js";
+import { tabletZone } from "../shell/zone.js";
 import {
   formatStockError,
   isByoComplete,
@@ -1126,6 +1127,13 @@ export function mountScan(
     );
     atLabel.appendChild(at);
     atField.appendChild(atLabel);
+    const zone = el(
+      "span",
+      undefined,
+      `This tablet reads it as ${tabletZone()}. If the clock at the centre shows another time, correct the tablet first.`,
+    );
+    zone.setAttribute("data-scan-zone", "true");
+    atField.appendChild(zone);
     card.appendChild(atField);
 
     // Submit / Retry / Receipt check
@@ -1190,6 +1198,23 @@ export function mountScan(
     const card = el("section", "dc-scan-card");
     card.setAttribute("data-scan-receipts", "true");
     card.appendChild(el("h2", undefined, "Recorded Use"));
+    // Sent, and maybe saved. What was on record before says nothing now.
+    if (
+      state.pendingKey &&
+      (state.busy || unsettled()) &&
+      (state.replacing || !state.recordedUse)
+    ) {
+      card.appendChild(
+        el(
+          "p",
+          "dc-scan-banner dc-scan-banner-warn",
+          state.replacing
+            ? "The replacement has no answer yet. Until then it is not known which dialyzer is on record."
+            : "This recording has no answer yet. Until then it is not known whether it is on record.",
+        ),
+      );
+      return card;
+    }
     if (!state.recordedUse && state.useRead !== "answered") {
       const unknown = state.useRead === "unknown";
       card.appendChild(

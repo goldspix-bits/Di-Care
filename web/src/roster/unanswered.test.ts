@@ -386,3 +386,50 @@ test("another station never takes the place of the chosen one", async () => {
   assert.equal(seen("station-ready"), null);
   assert.equal(find("roster-start").disabled, true);
 });
+
+test("a file without an answer is still there after leaving the screen", async () => {
+  const sent: unknown[] = [];
+  const operations = {
+    unansweredFile: new Map(),
+    preview: async () => ({
+      preview: {
+        checksum: "sum",
+        expected: 1,
+        accepted: [{ service_date: DAY }],
+        duplicates: [],
+        rejected: [],
+      },
+      last_good_import: null,
+    }),
+    commit: async (input: unknown) => {
+      sent.push(input);
+      if (sent.length === 1) throw new Error("Connection lost");
+      return {
+        batch: { id: "batch" },
+        bookings: 1,
+        receipt: { event_id: "e" },
+      };
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  const file = first.find("roster-file") as FakeElement & { files: unknown };
+  file.files = [{ name: "day.csv", text: async () => "the bookings" }];
+  file.dispatchEvent({ type: "change" });
+  await settle();
+  await first.click("roster-commit");
+  first.dispose();
+
+  const second = setup(operations);
+  await settle();
+  assert.equal(second.find("roster-file").disabled, true);
+  second.find("roster-check-commit");
+  await second.click("roster-commit");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+  second.dispose();
+  // It has its answer, so nothing of it comes back.
+  const third = setup(operations);
+  await settle();
+  assert.equal(third.find("roster-file").disabled, false);
+});

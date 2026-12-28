@@ -2,6 +2,7 @@ import { keepFocus } from "./focus.js";
 import { named, people } from "./names.js";
 import { CODE_TEXT, fromCode, refusal, toCode } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
+import { tabletZone } from "./zone.js";
 
 // One command. It keeps its key and its content until an answer settles it.
 type Sent = {
@@ -96,6 +97,14 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     if (options.changed)
       node.addEventListener("change", options.changed, { signal });
     label.appendChild(node);
+    if (node.type === "datetime-local")
+      label.appendChild(
+        el(
+          "span",
+          "dc-work-small",
+          `Time zone of this tablet: ${tabletZone()}`,
+        ),
+      );
     if (options.code) {
       node.maxLength = CODE_TEXT;
       const hint = el("span", "dc-work-small");
