@@ -2,9 +2,11 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import time
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 
 from app.identity.access import Access
@@ -87,3 +89,22 @@ def test_logout_invalidates_concurrently_rotated_cookie() -> None:
         task.result(timeout=10)
     with pytest.raises(InvalidLogin):
         sessions.current(newest)
+
+
+def test_a_centre_has_one_limit_for_its_counts() -> None:
+    one = dict(
+        operator_id=UUID(int=1), site_id=UUID(int=2), currency="INR",
+        value_threshold_minor=12_000,
+    )  # fmt: skip
+    given = dict(
+        issuer="https://id.example", client_id="client", origin="https://app.example",
+        assignments="database",
+    )  # fmt: skip
+    entity = {**one, "entity_id": UUID(int=3)}
+    assert (
+        len(Settings.model_validate({**given, "variance": [one, entity]}).variance) == 2
+    )
+    with pytest.raises(ValidationError, match="two entries"):
+        Settings.model_validate(
+            {**given, "variance": [one, {**one, "value_threshold_minor": 500}]}
+        )

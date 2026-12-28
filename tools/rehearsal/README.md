@@ -19,7 +19,7 @@ OUT holds the logs, the replay results, `evidence.json` with the revision and al
 - It accepts only the revision that the evidence names. It judges the scenarios again from the logs and results beside the evidence, so keep that folder as it is. A missing or changed part stops it.
 - It refuses inputs that the rehearsal used, and a folder that holds anything but the three input files. It never sees an answer.
 - It writes `opened.json` before it starts. If it stops, that note stays.
-- It also notes the hashes of the inputs in `.di-care/locked-openings` in your home folder. The same inputs never open twice on this computer, whatever the output folder, also after a failure. Another computer does not know about it, so one person keeps the locked inputs.
+- It also notes the hashes of the inputs in `.di-care/locked-openings` in your home folder. The same inputs never open twice from your account on this computer, whatever the output folder, also after a failure. Another account or computer does not know about it, so one person keeps the locked inputs.
 
 Do not change code or limits after you have seen these results. Use new inputs if you do. The comparison with the answers happens elsewhere, by somebody else.
 

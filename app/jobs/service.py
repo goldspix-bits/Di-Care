@@ -37,7 +37,8 @@ _LOCK = text("""
       AND lease_until > clock_timestamp() FOR UPDATE
 """)
 _FINISH = text("""
-    UPDATE public.job_lease SET finished_at = clock_timestamp() WHERE job_key = :job
+    UPDATE public.job_lease SET finished_at = clock_timestamp()
+    WHERE job_key = :job AND lease_until > clock_timestamp()
 """)
 
 
@@ -78,4 +79,5 @@ def finish_job(
         if conn.scalar(_LOCK, {"job": lease.job_key}) != lease.fence:
             raise LostLease(lease.job_key)
         work(conn)
-        conn.execute(_FINISH, {"job": lease.job_key})
+        if conn.execute(_FINISH, {"job": lease.job_key}).rowcount != 1:
+            raise LostLease(lease.job_key)

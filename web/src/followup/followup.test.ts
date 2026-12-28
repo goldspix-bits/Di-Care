@@ -448,3 +448,22 @@ test("a decision made before somebody else's change is not sent for it", async (
   await click("save-end");
   assert.equal(sent[0]!.body.previous_revision, 2);
 });
+
+test("a decision for a session that has changed since is not sent", async () => {
+  let now = follow("A", { session: booked("A", "draft") });
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [now] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-reason", "Family agreed");
+  now = follow("A", { session: booked("A") });
+  await click("refresh");
+  assert.match(at("follow-changed")!.textContent, /changed/);
+  assert.equal(at("save-end")!.disabled, true);
+  await click("follow-keep");
+  await click("save-end");
+  assert.equal(sent[0]!.body.session_state, "missed");
+});

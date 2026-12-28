@@ -539,7 +539,9 @@ def read_copy(
         access.read(subject, binding, action)
     limit: dict[str, object] = {"limit": MAX_COPY + 1}
     with scoped_transaction(access.engine, binding.scope) as conn:
-        device = conn.execute(text(_DEVICE), {"device": device_id}).one_or_none()
+        # Nobody can revoke it between this look and the names.
+        locked = text(f"{_DEVICE} FOR UPDATE")
+        device = conn.execute(locked, {"device": device_id}).one_or_none()
         if device is None:
             raise Refused(404, "unknown_device")
         if device.revoked_at is not None:

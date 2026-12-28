@@ -298,7 +298,11 @@ export function mountCounts(
             ]),
           ],
           (value) => {
+            // The figures belong to the lot for which somebody typed them.
+            if (count.lot && count.lot !== value)
+              Object.assign(count, { observed: "", cost: "", cause: "" });
             count.lot = value;
+            render();
           },
           busy,
         ),

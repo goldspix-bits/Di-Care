@@ -165,6 +165,10 @@ export function mountCentre(
     render();
   }
 
+  const late = (check: LoopView["checks"][number]): boolean =>
+    check.captured_at !== null &&
+    now() - Date.parse(check.captured_at) > check.max_age_minutes * 60_000;
+
   // What stops a new session on this station, or null. The server decides again.
   function blocked(station: StationView): string | null {
     if (!fresh() || !seen) return "Unknown";
@@ -175,6 +179,8 @@ export function mountCentre(
     const loop = seen.loops.get(station.loop_id);
     if (loop && loop.readiness !== "released") return READINESS[loop.readiness];
     if (loop && loop.holds.length > 0) return READINESS.held;
+    // A reading ends its use between two looks as well.
+    if (loop?.checks.some(late)) return READINESS.stale;
     return null;
   }
 
@@ -292,9 +298,6 @@ export function mountCentre(
       checked_at: "",
     }));
     const known = fresh();
-    const late = (check: LoopView["checks"][number]): boolean =>
-      check.captured_at !== null &&
-      now() - Date.parse(check.captured_at) > check.max_age_minutes * 60_000;
     const ages = loops.map((loop) => loop.checks.map(late));
     part("loops", [loops, ages, known, confirming], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
@@ -477,7 +480,7 @@ export function mountCentre(
         if (refusal(error) === null) doubt();
         throw error;
       }
-      if (savedHere(saved) || saved.held) doubt();
+      if (savedHere(saved) || saved.held || saved.review) doubt();
       reading.value = "";
       if (savedHere(saved))
         return "Saved on this tablet only. Nobody else can see it, and no water loop was stopped. If the value is above the limit, stop the loop yourself now.";

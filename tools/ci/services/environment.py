@@ -1119,7 +1119,7 @@ else:
 moved = ledger()
 with admin.begin() as conn:
     conn.exec_driver_sql("DROP FUNCTION public.name_hold_reader(uuid, uuid)")
-hold_before["verify"](admin, lambda: command.upgrade(cfg, "0049"))
+hold_before["verify"](admin, lambda: command.upgrade(cfg, "0049"), lambda: command.downgrade(cfg, "0048"))
 command.downgrade(cfg, "0048")
 command.upgrade(cfg, "0049")
 assert ledger() == moved
