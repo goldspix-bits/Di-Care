@@ -49,6 +49,14 @@ function shift(changes: Partial<ShiftReadiness> = {}): ShiftReadiness {
 }
 
 type Changes = Partial<Record<keyof CentreOperations, unknown>>;
+const STATION = {
+  station_id: "station-1",
+  loop_id: "loop-1",
+  loop_version: 3,
+  readiness: "released",
+  out_of_service: false,
+};
+
 function setup(changes: Changes = {}, denied: string[] = []) {
   let keys = 0;
   let time = START;
@@ -65,15 +73,7 @@ function setup(changes: Changes = {}, denied: string[] = []) {
       return () => timers.splice(timers.indexOf(timer), 1);
     },
     readStations: async () => ({
-      stations: [
-        {
-          station_id: "station-1",
-          loop_id: "loop-1",
-          loop_version: 3,
-          readiness: "released",
-          out_of_service: false,
-        },
-      ],
+      stations: [STATION],
     }),
     readLoop: async () => loop(),
     readOutages: async () => ({ faults: [] }),
@@ -646,12 +646,26 @@ test("a check that is not in order names the patients too", async () => {
 
 test("a reading that waits on this tablet blocks its starts", async () => {
   let waits = true;
-  const { at, pass, page } = setup({ readingsWait: () => waits });
+  let looks = 0;
+  let slow: (value: unknown) => void = () => {};
+  const { at, pass, page } = setup({
+    readingsWait: () => waits,
+    readStations: () =>
+      ++looks === 1
+        ? Promise.resolve({ stations: [STATION] })
+        : new Promise((resolve) => (slow = resolve)),
+  });
   await settle();
   assert.equal(at("start", "allowed"), null);
   assert.match(page.textContent, /waits on this tablet/);
+  // It arrived, and may have put the water on hold since the last look.
   waits = false;
-  await pass(10);
+  const before = looks;
+  await pass(1, 1000);
+  assert.equal(looks, before + 1);
+  assert.equal(at("start", "allowed"), null);
+  slow({ stations: [STATION] });
+  await settle();
   assert.ok(at("start", "allowed"));
 });
 
