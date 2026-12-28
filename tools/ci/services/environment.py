@@ -1216,6 +1216,10 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         prepared_checks = (
             ROOT / "tests/components/network/verify_prepared.py"
         ).read_text(encoding="utf-8")
+        burst_checks = (ROOT / "tests/components/sync/verify_burst.py").read_text(
+            encoding="utf-8"
+        )
+        burst_tool = (ROOT / "tools/scale/burst.py").read_text(encoding="utf-8")
         demo_runner = f"""
 import os, secrets, sys, types
 sys.path.insert(0, "/srv/di-care")
@@ -1247,6 +1251,13 @@ exec(compile({identity!r}, "identity.py", "exec"), helpers.__dict__)
 ready = {{"__name__": "prepared_check"}}
 exec(compile({prepared_checks!r}, "prepared_postgres.py", "exec"), ready)
 ready["verify"](create_engine(url), runtime, "demo_app")
+sys.modules["tools.scale"] = types.ModuleType("tools.scale")
+sender = types.ModuleType("tools.scale.burst")
+sys.modules[sender.__name__] = sender
+exec(compile({burst_tool!r}, "burst.py", "exec"), sender.__dict__)
+sent = {{"__name__": "burst_check"}}
+exec(compile({burst_checks!r}, "burst_postgres.py", "exec"), sent)
+sent["verify"](create_engine(url), runtime)
 """
         compose("exec", "-T", "api", "python", "-", input_text=demo_runner)
         # An empty database, set up with the commands of the install guide.
