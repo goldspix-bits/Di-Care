@@ -15,7 +15,11 @@ import { sendReadingsFirst } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
 import { unansweredOf } from "../shell/unanswered.js";
-import { mountRoster, type UnansweredCard } from "./roster.js";
+import {
+  mountRoster,
+  type UnansweredCard,
+  type UnansweredFile,
+} from "./roster.js";
 
 type ShellOperation = (...args: never[]) => Promise<unknown>;
 
@@ -45,6 +49,14 @@ export function mountRosterFromShell(
 
   const unmount = mountRoster(root, {
     unanswered: unansweredOf<UnansweredCard>("roster", operations.owner),
+    unansweredFile: unansweredOf<UnansweredFile>(
+      "roster-file",
+      operations.owner,
+    ),
+    every: (milliseconds, action) => {
+      const timer = setInterval(action, milliseconds);
+      return () => clearInterval(timer);
+    },
     initialServiceDate: selected?.service_date,
     initialSessionId: selected?.session_id,
     openScan: openScan

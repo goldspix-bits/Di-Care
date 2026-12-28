@@ -260,6 +260,20 @@ type Card = {
 };
 /** A card with a command that has no answer yet. */
 export type UnansweredCard = Card & { label: string };
+/** The file whose bookings may be on record already. */
+export type UnansweredFile = Pick<
+  RosterState,
+  | "preview"
+  | "previewCsv"
+  | "previewDate"
+  | "previewFileName"
+  | "pendingCommit"
+  | "importError"
+>;
+
+const LOOK_EVERY = 20_000;
+// Longer than this, no answer about the water holds.
+const STATIONS_LAST = 60_000;
 
 const emptyCard = (): Card => ({
   confirmedPatient: false,
@@ -319,10 +333,13 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
   let stationSeq = 0;
+  let stationsAt = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   // The day on screen came from the clock of this device.
   let guessed = false;
   const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
+  const unansweredFile =
+    operations.unansweredFile ?? new Map<string, UnansweredFile>();
 
   // Empty until the server has said which day it is at the centre.
   const initialDate = operations.initialServiceDate ?? "";
@@ -507,14 +524,40 @@ export function mountRoster(
     return true;
   }
 
-  /** Only a start needs the stations, so nothing else waits for them. */
-  async function askStations(): Promise<void> {
+  /** This stops a start only. Ending and cancelling need no station. */
+  function forgetStations(): void {
+    state.stationsUnread = true;
+    state.stations = state.stations.map((one) => ({
+      ...one,
+      readiness: "unknown",
+    }));
+  }
+
+  /** Water that was released can be on hold a minute later. */
+  async function lookAgain(): Promise<void> {
+    if (disposed || state.stationsAsking) return;
+    const shown = () => JSON.stringify([state.stations, state.stationsUnread]);
+    const before = shown();
+    // This tablet was asleep.
+    if (Date.now() - stationsAt > STATIONS_LAST) forgetStations();
+    if (shown() !== before) render();
+    const last = shown();
+    await askStations(true);
+    if (!disposed && shown() !== last) render();
+  }
+
+  /**
+   * Only a start needs the stations, so nothing else waits for them. A quiet look
+   * leaves the screen to its caller.
+   */
+  async function askStations(quiet = false): Promise<void> {
     const seq = ++stationSeq;
-    state.stationsAsking = true;
+    if (!quiet) state.stationsAsking = true;
     try {
       const found = await operations.readStations();
       if (disposed || seq !== stationSeq) return;
       state.stationsUnread = false;
+      stationsAt = Date.now();
       state.stations = byName(found.stations, (one) => one.station_id);
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
@@ -525,13 +568,9 @@ export function mountRoster(
       if (correctDay()) return;
     } catch {
       if (disposed || seq !== stationSeq) return;
-      // This stops a start only. Ending and cancelling need no station.
-      state.stationsUnread = true;
-      state.stations = state.stations.map((one) => ({
-        ...one,
-        readiness: "unknown",
-      }));
+      forgetStations();
     }
+    if (quiet) return;
     state.stationsAsking = false;
     render();
   }
@@ -1461,6 +1500,8 @@ export function mountRoster(
         "change",
         () => {
           state.selectedStationId = sSelect.value;
+          // Somebody else may sit there.
+          state.confirmedPatient = false;
           render();
         },
         { signal },
@@ -1830,12 +1871,27 @@ export function mountRoster(
     state.selectedSessionId = null;
     changeSelection(first);
   }
+  Object.assign(state, unansweredFile.get("file"));
   render();
   void refreshAll();
+  const stopLooking = operations.every?.(LOOK_EVERY, () => void lookAgain());
 
   return () => {
     if (disposed) return;
     keepUnanswered();
+    stopLooking?.();
+    const { preview, previewCsv, previewDate, previewFileName, pendingCommit } =
+      state;
+    if (pendingCommit)
+      unansweredFile.set("file", {
+        preview,
+        previewCsv,
+        previewDate,
+        previewFileName,
+        pendingCommit,
+        importError: state.importError ?? "No answer came.",
+      });
+    else unansweredFile.delete("file");
     clearTimeout(waiting);
     disposed = true;
     previewSeq += 1;

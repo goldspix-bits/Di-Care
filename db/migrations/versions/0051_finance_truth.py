@@ -27,6 +27,9 @@ def downgrade() -> None:
         DROP POLICY own_read ON public.digest_source;
         DROP POLICY own_read ON public.digest_revision;
         DROP POLICY exporter ON public.export_ack;
+        DROP TRIGGER next_step_holder ON public.job_lease;
+        DROP FUNCTION public.name_lease_holder();
+        ALTER TABLE public.job_lease DROP COLUMN taken_by;
         DROP FUNCTION public.digest_superseded(date, integer);
         DROP TRIGGER digest_delivery_made ON public.digest_delivery;
         DROP FUNCTION public.check_digest_delivery();
