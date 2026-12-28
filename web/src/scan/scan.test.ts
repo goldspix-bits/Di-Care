@@ -578,3 +578,67 @@ test("a repeat that is accepted after its receipt leaves nothing locked", async 
   await scan("data-scan-serial-input", "DZ-1");
   assert.equal(find("data-scan-submit").disabled, false);
 });
+
+test("a problem with a component never hides why the dialyzer is stopped", async () => {
+  const { find, scan, type, page } = setup({
+    recordUse: async () => {
+      throw {
+        status: 409,
+        detail: { code: "lot_expired", fields: ["serial"] },
+      };
+    },
+    findLots: async ({ code }: { code: string }) => {
+      if (code === "broken") throw new Error("Connection lost");
+      if (code === "none") return { lots: [] };
+      return { lots: [code === "other" ? lot("2", "AVF") : lot("1", "BL")] };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  const both = (problem: RegExp): void => {
+    assert.match(page.textContent, problem);
+    assert.match(page.textContent, /lot_expired/);
+    assert.equal(
+      find("data-scan-error").getAttribute("data-scan-error"),
+      "hard-stop",
+    );
+    assert.equal(find("data-scan-submit").disabled, true);
+  };
+  await scan("data-scan-lot-input", "other");
+  find("data-scan-add-component").click();
+  both(/Enter the quantity/);
+  type("data-scan-component-qty", "1");
+  find("data-scan-add-component").click();
+  both(/Choose the planned item/);
+  await scan("data-scan-lot-input", "none");
+  both(/Unknown lot code/);
+  await scan("data-scan-lot-input", "broken");
+  both(/./);
+  assert.ok(find("data-scan-kit-problem"));
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  both(/./);
+  assert.equal(page.querySelector("[data-scan-kit-problem]"), null);
+});
+
+test("the reason for one substitution never goes on to another lot", async () => {
+  const { find, scan, choose, type, page } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [lot(code, code)],
+    }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "AVF");
+  choose("data-scan-substituted-for", "item-BL");
+  type("data-scan-substitution-reason", "Out of stock");
+  await scan("data-scan-lot-input", "TUBE");
+  type("data-scan-component-qty", "1");
+  find("data-scan-add-component").click();
+  assert.match(page.textContent, /Choose the planned item/);
+  assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+});
