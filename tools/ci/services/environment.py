@@ -677,6 +677,9 @@ command.downgrade(cfg, "0014")
 command.upgrade(cfg, "0015")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application calls this since 0049. Before that, no hold had room for a name.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE FUNCTION public.name_hold_reader(uuid, uuid) RETURNS void LANGUAGE sql AS ''")
 hold["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -1132,6 +1135,8 @@ os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("DROP DATABASE scope_cut")
 moved = ledger()
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.name_hold_reader(uuid, uuid)")
 hold_before["verify"](admin, lambda: command.upgrade(cfg, "0049"))
 command.downgrade(cfg, "0048")
 command.upgrade(cfg, "0049")
