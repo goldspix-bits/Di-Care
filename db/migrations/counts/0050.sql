@@ -36,7 +36,9 @@ FROM (
                 -- The last count of the lot found another quantity.
                 OR v.state = 'open'
                 -- It was corrected, but something from before it arrived later.
-                OR v.id IS NOT NULL AND late.moved > 0 THEN 'unknown'
+                OR v.id IS NOT NULL AND late.moved > 0
+                -- A correction from an older count that this one did not know.
+                OR late.corrected <> 0 THEN 'unknown'
             ELSE 'usable'
         END AS status
     FROM public.stock_lot l
@@ -73,7 +75,7 @@ FROM (
               LIMIT 1) IS NULL
     ) h
     LEFT JOIN LATERAL (
-        SELECT c.id, c.snapshot_id, c.expected, c.observed, p.cutoff
+        SELECT c.id, c.snapshot_id, c.expected, c.observed, c.created_at, p.cutoff
         FROM public.count_line c
         CROSS JOIN LATERAL (
             SELECT p.cutoff FROM public.count_snapshot p
@@ -90,16 +92,19 @@ FROM (
               = (l.operator_id, l.site_id, l.entity_key, last.id) LIMIT 1
     ) v ON true
     CROSS JOIN LATERAL (
-        SELECT count(*) AS moved, coalesce(sum(x.qty_signed), 0) AS qty
+        SELECT count(*) FILTER (WHERE x.kind <> 'adjustment') AS moved,
+            coalesce(sum(x.qty_signed) FILTER (WHERE x.kind <> 'adjustment'), 0) AS qty,
+            coalesce(sum(x.qty_signed) FILTER (WHERE x.kind = 'adjustment'), 0) AS corrected
         FROM public.stock_movement x
         WHERE last.id IS NOT NULL
           AND (x.operator_id, x.site_id, x.entity_key, x.lot_id)
               = (l.operator_id, l.site_id, l.entity_key, l.id)
-          AND x.kind <> 'adjustment'
-          AND coalesce((
-              SELECT o.occurred_at FROM public.observation o
-              WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
-              LIMIT 1), x.created_at) <= last.cutoff
+          -- One that came after the count can only be its own.
+          AND CASE x.kind WHEN 'adjustment' THEN x.created_at < last.created_at
+              ELSE coalesce((
+                  SELECT o.occurred_at FROM public.observation o
+                  WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
+                  LIMIT 1), x.created_at) <= last.cutoff END
           AND (
               SELECT true FROM public.snapshot_movement k
               WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id, k.movement_id)

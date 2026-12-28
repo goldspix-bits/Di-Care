@@ -50,7 +50,10 @@ _SHOW = text("""
     SELECT set_config('care.writer_echo', :echo, true),
            set_config('care.writer_proof', :proof, true)
 """)
-_RECORDER = text("SELECT set_config('care.hold_recorder', :person, true)")
+_RECORDER = text("""
+    SELECT set_config('care.hold_recorder', :person, true),
+           set_config('care.hold_also', :also, true)
+""")
 _REFUSED = {"DC094": "writer_not_proven", "DC095": "device_revoked"}
 _REPORT = text("""
     UPDATE public.writer_contact SET sequence = :sequence, pending = :pending
@@ -135,8 +138,10 @@ def _held_before(
         }
         if {**saved[2], **late} != content:
             return None
-        # The release asks who read the meter, so an earlier hold learns it now.
-        conn.execute(_READER, {"hold": key, "person": person})
+        # The release asks who read the meter, so an earlier hold learns it now. One that
+        # names somebody else already is another hold.
+        if person and not conn.scalar(_READER, {"hold": key, "person": person}):
+            return None
     return CommandReceipt(event_id=key, accepted_at=opened)
 
 
@@ -161,12 +166,14 @@ def record_hold(
     ) != (scope.operator_id, scope.site_id, scope.entity_id):
         raise Refused(409, "other_centre", ("centre",))
     person = request.recorded_by or recorded_by
+    # A wrong name never keeps a hold out. If two are named, neither may release it.
+    also = recorded_by if recorded_by != person else None
 
     def write(conn: Connection) -> None:
         if before is not None:
             before(conn)
         _lock(conn, scope, loop_id)
-        conn.execute(_RECORDER, {"person": str(person) if person else ""})
+        conn.execute(_RECORDER, {"person": str(person or ""), "also": str(also or "")})
         conn.execute(
             _HOLD,
             dict(

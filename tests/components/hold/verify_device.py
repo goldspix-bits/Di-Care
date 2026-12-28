@@ -71,14 +71,15 @@ for line in sys.stdin:
     ask = json.loads(line)
     loop = UUID(ask["loop"])
     if "value" in ask:
-        saved = store.record(loop, "tds", ask["value"], "ppm", datetime.now(UTC))
+        saved = store.record(loop, "tds", ask["value"], "ppm", datetime.now(UTC), None,
+                             UUID("PERSON"))
         print(json.dumps(saved.judgement), flush=True)
         continue
     with httpx.Client(base_url=ask["server"], timeout=5, trust_env=False) as http:
         answer = getattr(Link(store, http), ask["ask"])(loop)
     allowed = store.may_start(loop, answer, now=datetime.now(UTC), clock=time.monotonic())
     print(json.dumps([answer and answer.readiness, allowed]), flush=True)
-"""
+""".replace("PERSON", str(PRIMARY.principal_id))
 
 
 class Device:
