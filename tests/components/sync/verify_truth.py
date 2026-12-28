@@ -14,6 +14,8 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import Engine, text
 
+from app.centre.readings.contracts import ReadingRequest
+from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.relationships import Relationships
 from app.identity.scope import Scope, scoped_transaction
@@ -33,7 +35,13 @@ from app.stock.conflicts.service import read_disputes
 from app.stock.issue.service import read_serial
 from app.sync import service
 from app.sync.contracts import DeviceRequest, EventResult, RevokeRequest, SyncRequest
-from app.sync.service import enrol_device, read_quarantine, revoke_device, sync
+from app.sync.service import (
+    enrol_device,
+    read_copy,
+    read_quarantine,
+    revoke_device,
+    sync,
+)
 from tools.ci.services.identity import AVERY, BLAIR, PRIMARY, REGION, X, denied
 
 OPERATOR = PRIMARY.operator_id
@@ -300,10 +308,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
             proof_hash=sha256(SECRETS[ONE].encode()).hexdigest(),
         ),
     )  # fmt: skip
+    # A new device cannot leave its proof out. Only one from before has none.
+    bare = DeviceRequest(occurred_at=now(), key_ref="vault/lost")
+    refused("proof_required", lambda: enrol_device(*by("lead"), uuid4(), LOST, bare))
     enrol_device(
-        *by("lead"), uuid4(), LOST,
-        DeviceRequest(occurred_at=now(), key_ref="vault/lost"),
-    )  # fmt: skip
+        *by("lead"), uuid4(), LOST, bare.model_copy(update={"proof_hash": "c" * 64})
+    )
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE sync_device SET proof_hash=NULL WHERE device_id=%s", (LOST,)
+        )
     for name in ("L1", "L2", "L5"):
         begin(name)
     assert send(event(1, use("later-1", "L1")), device=LOST) == [("accepted", None)]
@@ -317,6 +332,21 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("device_not_proven", partial(send, stolen, proof=wrong))
     empty = SyncRequest.model_validate({"events": [stolen]})
     refused("device_not_proven", lambda: sync(*by("avery"), ONE, empty))
+    # Nor can it have the names and bookings that the other one keeps.
+    for claim in (SECRETS[LOST], "3" * 64, None):
+        refused("device_not_proven", lambda c=claim: read_copy(*by("avery"), ONE, c))  # type: ignore[misc]
+    assert read_copy(*by("avery"), ONE, SECRETS[ONE]).sessions
+
+    # A tablet from before has no proof yet. Without one it gets nothing, and the
+    # first look brings one, also when the tablet has nothing to send.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE sync_device SET proof_hash=NULL WHERE device_id=%s", (ONE,)
+        )
+    refused("device_not_proven", lambda: read_copy(*by("avery"), ONE))
+    read_copy(*by("avery"), ONE, SECRETS[ONE])
+    refused("device_not_proven", lambda: read_copy(*by("avery"), ONE, "3" * 64))
     assert stock("stock_movement") == moved and stock("sync_result") == 1
     assert send(event(2, use("later-2", "L2")), device=LOST) == [
         ("quarantined", "device_revoked")
@@ -375,6 +405,21 @@ def verify(admin: Engine, runtime: Engine) -> None:
             raise AssertionError("Expected a stop")
     assert send(hold, who="blair") == [("accepted", None)]
     assert read_quarantine(*by("lead")).total == 2
+
+    # Something else was saved under the number of this event. It stays what it is,
+    # and nobody is told that the dangerous value arrived.
+    for sequence, value, outcome in (
+        (8, "95", ("quarantined", "command_conflict")),
+        (9, "9", ("accepted", None)),
+    ):
+        number = uuid4()
+        normal = ReadingRequest(
+            meter_id=METER, value="9", unit="ppm", captured_at=now()
+        )
+        record_reading(*by("avery"), number, normal)
+        given = {**normal.model_dump(mode="json"), "value": value}
+        sent = event(sequence, dict(kind="reading", request=given))
+        assert send({**sent, "event_id": number}) == [outcome]
 
     # Two tries of one event at the same time. The first refuses it, because the
     # session is a draft. Then the session starts, and the second one could go on.

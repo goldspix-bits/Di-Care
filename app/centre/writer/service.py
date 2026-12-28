@@ -6,6 +6,8 @@ here can release a loop.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, text
@@ -18,6 +20,7 @@ from app.centre.writer.contracts import (
     HoldRequest,
     HoldResult,
 )
+from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.contracts import CommandReceipt
@@ -66,6 +69,8 @@ _BLOCKS = text("""
     SELECT loop_id, 'stale' FROM public.centre_loop
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
 """)
+# Fields that a hold from before migration 0049 does not have.
+_NAMED_LATER = ("centre", "recorded_by")
 _STRENGTH: dict[Readiness, int] = {"held": 3, "unknown": 2, "stale": 1, "released": 0}
 
 
@@ -103,6 +108,26 @@ def _lock(conn: Connection, scope: Scope, loop_id: UUID) -> LoopState:
     if row is None:
         raise Refused(404, "unknown_loop")
     return LoopState(**row)
+
+
+def hold_content(loop_id: UUID, request: HoldRequest) -> dict[str, Any]:
+    return {"loop_id": str(loop_id), **request.model_dump(mode="json")}
+
+
+def _held_before(
+    access: Access, scope: Scope, key: UUID, at: datetime, content: dict[str, Any]
+) -> CommandReceipt | None:
+    with scoped_transaction(access.engine, scope) as conn:
+        saved = read_saved(conn, key)
+        opened = conn.scalar(
+            text("SELECT opened_at FROM public.loop_hold WHERE id = :key"), {"key": key}
+        )
+    if saved is None or opened is None or saved[:2] != ("loop.held", at):
+        return None
+    late = {k: v for k, v in content.items() if k in _NAMED_LATER and k not in saved[2]}
+    if {**saved[2], **late} != content:
+        return None
+    return CommandReceipt(event_id=key, accepted_at=opened)
 
 
 def record_hold(
@@ -145,16 +170,27 @@ def record_hold(
             ),
         )
 
-    receipt, created = run_command(
-        access,
-        subject,
-        binding,
-        key,
-        "loop.held",
-        request.observed_at,
-        {"loop_id": str(loop_id), **request.model_dump(mode="json")},
-        write,
-    )
+    content = hold_content(loop_id, request)
+    try:
+        receipt, created = run_command(
+            access,
+            subject,
+            binding,
+            key,
+            "loop.held",
+            request.observed_at,
+            content,
+            write,
+        )
+    except (CommandDenied, Refused) as refusal:
+        if isinstance(refusal, Refused) and refusal.code != "command_conflict":
+            raise
+        # The answer may have been lost, before the device named its centre and the
+        # reader, or while somebody else was signed in. The same hold is held already.
+        found = _held_before(access, scope, key, request.observed_at, content)
+        if found is None:
+            raise
+        return Held(HoldResult(receipt=found, hold_id=key, loop_id=loop_id), False)
     return Held(
         HoldResult(
             receipt=CommandReceipt(

@@ -51,7 +51,7 @@ _LOOPS = text("""
            confirmed_version, confirmed_at, confirmed_until
     FROM public.centre_loop WHERE loop_id = ANY(:loops) ORDER BY loop_id
 """)
-_MISSING = text("""
+MISSING = """
     SELECT c.loop_id, c.kind FROM public.loop_check c
     WHERE c.loop_id = ANY(:loops) AND c.revision = (
         SELECT max(p.revision) FROM public.loop_policy p WHERE p.loop_id = c.loop_id)
@@ -62,16 +62,17 @@ _MISSING = text("""
         WHERE m.loop_id = c.loop_id AND m.kind = c.kind
         ORDER BY r.received_at DESC LIMIT 1), false)
     ORDER BY c.loop_id, c.kind
-""")
+"""
 _RECIPE = text("""
     SELECT item_id, sum(qty) AS qty FROM public.recipe_component
     WHERE recipe_id = :recipe GROUP BY item_id
 """)
 # What was set aside for a session of this shift is there for this shift.
 _STOCK = text(f"""
-    SELECT a.item_id, a.status, a.late, a.usable, coalesce(o.qty, 0) AS own
+    SELECT a.item_id, a.status, a.late,
+           greatest(a.on_hand - a.reserved - a.absent + coalesce(o.qty, 0), 0) AS there
     FROM (SELECT l.*, l.status = 'usable' AND l.expiry < CAST(:on AS date) AS late
-          FROM public.lot_availability l) a
+          FROM public.lot_stock l) a
     LEFT JOIN LATERAL (
         SELECT sum(r.qty) AS qty FROM public.stock_reservation r
         WHERE r.lot_id = a.lot_id AND r.cancel_event_id IS NULL
@@ -141,7 +142,7 @@ def missing_readings(
     """Checks without a current reading, on the caller's scoped transaction."""
     return tuple(
         MissingReading(loop_id=row.loop_id, kind=row.kind)
-        for row in conn.execute(_MISSING, {"loops": list(loop_ids)})
+        for row in conn.execute(text(MISSING), {"loops": list(loop_ids)})
     )
 
 
@@ -191,7 +192,7 @@ def _look(
         before = stock.get(lot.item_id, rules.Stock(Decimal(0), True))
         # A lot that expires before the shift is known to be of no use to it.
         good = lot.status == "usable" and not lot.late
-        there = lot.usable + lot.own if good else Decimal(0)
+        there = lot.there if good else Decimal(0)
         stock[lot.item_id] = rules.Stock(
             before.quantity + there, before.complete and lot.status != "unknown"
         )

@@ -8,10 +8,10 @@
 - The manager of a centre types totals once a month, such as infections and complaints. Migration 0048.
 - The demonstration has made-up names, and can use the free tier of Gemini for made-up pictures and the Monday text. Nothing else can use it.
 - A water loop stays unknown until its tablet proves who it is, and only the hold's own release ends it. Migration 0049. A tablet that writes for a loop has to be bound to its centre once more after the upgrade.
-- Only stock that is there is offered: small shortages, held labels and late counts no longer look usable. Missing labelled units are discarded by their label. Migration 0050.
+- Only stock that is there is offered: small shortages, held labels and late counts no longer look usable, also not for a session that they were set aside for. Missing labelled units are discarded by their label. Migration 0050.
 - In the settings, `variance` is now a list with one entry for each centre. An installation with the old form does not start. Write `operator_id`, `site_id` and `entity_id` into it.
 - Reports keep the time zone and the moment they were made for. A manager reads only the weekly reports that they got or made. Migration 0051.
-- Access ends at once when its role changes. A tablet proves which one it is when it sends entries. Migration 0052. Open the page once on each tablet after the upgrade, so that its proof is registered.
+- Access ends at once when its role changes. A tablet proves which one it is when it sends entries and when it fetches its list for an outage. Migration 0052. Open the page once on each tablet after the upgrade, so that its proof is registered.
 - A backup also keeps when a password ends and what a login may do with its groups. Older backups can still be restored, and their report says what they do not know. Restored files can be read by their owner only.
 
 ## 0.2.0

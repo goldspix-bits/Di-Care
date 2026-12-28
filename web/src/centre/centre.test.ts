@@ -733,26 +733,29 @@ test("nothing is released without a proof, a policy or every reading", async () 
   assert.equal(nurse.at("release"), null);
 });
 
-for (const [what, answer] of [
-  ["a reading above the limit", async () => ({ review: null, held: true })],
-  ["a reading without an answer", () => Promise.reject(new Error("lost"))],
-] as const)
-  test(`${what} takes back every permission to start until the next look`, async () => {
-    const slow = later<LoopView>();
-    let looks = 0;
-    const { at, click, type } = setup({
-      readLoop: () => (++looks === 1 ? Promise.resolve(loop()) : slow.promise),
-      recordReading: answer,
-    });
-    await settle();
-    assert.ok(at("start", "allowed"));
-    type("meter", "meter-1");
-    type("value", "900");
-    type("unit", "ppm");
-    await click("save-reading");
-    assert.equal(at("start", "allowed"), null);
-    assert.ok(at("centre-unknown"));
+// Every permission to start goes at once, and stays away until the next look.
+async function takesBack(answer: () => Promise<unknown>) {
+  const slow = later<LoopView>();
+  let looks = 0;
+  const { at, click, type } = setup({
+    readLoop: () => (++looks === 1 ? Promise.resolve(loop()) : slow.promise),
+    recordReading: answer,
   });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  assert.equal(at("start", "allowed"), null);
+  assert.ok(at("centre-unknown"));
+}
+
+test("a reading above the limit takes back the permission to start", () =>
+  takesBack(async () => ({ review: null, held: true })));
+
+test("a reading without an answer takes back the permission to start", () =>
+  takesBack(() => Promise.reject(new Error("lost"))));
 
 test("staff numbers, kit and owners stay with their own shift", async () => {
   const sent: { shift_code: string; body: Record<string, unknown> }[] = [];
