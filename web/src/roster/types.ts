@@ -93,6 +93,10 @@ export type RosterOperations = {
   unansweredFile?: Map<string, UnansweredFile>;
   // Looks again whether the water is still released. The result ends that.
   every?: (milliseconds: number, action: () => void) => () => void;
+  // Whether a water reading on this tablet has not reached the server yet.
+  readingsWait?: () => boolean;
+  // Calls `act` after each change of what waits here, until the result is called.
+  watchHere?: (act: () => void) => () => void;
   // How long the centre has to say which day it is, in milliseconds.
   patience?: number;
 };

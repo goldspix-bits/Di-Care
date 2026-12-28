@@ -407,6 +407,19 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert (same.result.added, same.result.unchanged) == (0, 1)
     grew(before, **accepted)
 
+    # A comparison from before did not name several invoices of a running session.
+    send(line("DRAFT", "INV-DRAFT-B"))
+    both = ("not_finished", "multiple_invoices")
+    assert review("DRAFT").reasons == both
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """UPDATE comparison_case SET reasons = '{not_finished}'
+               WHERE 'not_finished' = ANY (reasons)"""
+        )
+    assert review("DRAFT").reasons == both
+    assert read_review(*billing, drafts["DRAFT"].session_id).review.reasons == both
+
     # A corrected revision is checked again and closes the review once.
     before = counts()
     fixed = send(line("AMOUNT", revision=2))

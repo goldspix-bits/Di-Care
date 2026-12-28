@@ -397,10 +397,16 @@ export function mountRoster(
 
   /** Its water is released, and the station itself has no known fault. */
   function isReady(station: StationView): boolean {
-    return isLoopReleased(station.readiness) && !station.out_of_service;
+    return (
+      isLoopReleased(station.readiness) &&
+      !station.out_of_service &&
+      !operations.readingsWait?.()
+    );
   }
 
   function stationText(station: StationView): string {
+    if (operations.readingsWait?.())
+      return "A water reading waits on this tablet. Send it first";
     return station.out_of_service
       ? "Station out of service"
       : READINESS_LABELS[station.readiness];
@@ -559,12 +565,15 @@ export function mountRoster(
   async function askStations(quiet = false): Promise<void> {
     const seq = ++stationSeq;
     if (!quiet) state.stationsAsking = true;
+    const asked = Date.now();
     try {
       const found = await operations.readStations();
       if (disposed || seq !== stationSeq) return;
       state.stationsUnread = false;
-      stationsAt = Date.now();
+      // It says how the water was when somebody asked.
+      stationsAt = asked;
       state.stations = byName(found.stations, (one) => one.station_id);
+      if (Date.now() - asked > STATIONS_LAST) forgetStations();
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";
@@ -1877,12 +1886,14 @@ export function mountRoster(
   Object.assign(state, unansweredFile.get("file"));
   render();
   void refreshAll();
+  const unwatch = operations.watchHere?.(render);
   const stopLooking = operations.every?.(LOOK_EVERY, () => void lookAgain());
 
   return () => {
     if (disposed) return;
     keepUnanswered();
     stopLooking?.();
+    unwatch?.();
     const { preview, previewCsv, previewDate, previewFileName, pendingCommit } =
       state;
     if (pendingCommit)

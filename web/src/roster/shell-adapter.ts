@@ -11,7 +11,11 @@ import {
   recordUndelivered,
   startSession,
 } from "../generated/client.js";
-import { sendReadingsFirst } from "../offline/offline.js";
+import {
+  readingsWait,
+  sendReadingsFirst,
+  watchTablet,
+} from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
 import { unansweredOf } from "../shell/unanswered.js";
@@ -53,6 +57,8 @@ export function mountRosterFromShell(
       "roster-file",
       operations.owner,
     ),
+    readingsWait,
+    watchHere: watchTablet,
     every: (milliseconds, action) => {
       const timer = setInterval(action, milliseconds);
       return () => clearInterval(timer);
