@@ -1223,7 +1223,7 @@ print("Verified scoped roster previews, start guard, command receipts, session o
             ROOT / "tests/components/network/verify_prepared.py"
         ).read_text(encoding="utf-8")
         demo_runner = f"""
-import os, secrets, sys
+import os, secrets, sys, types
 sys.path.insert(0, "/srv/di-care")
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
@@ -1245,6 +1245,11 @@ checks["verify"](create_engine(url), runtime, "demo_app")
 view = {{"__name__": "network_check"}}
 exec(compile({view_checks!r}, "network_postgres.py", "exec"), view)
 view["verify"](create_engine(url), runtime)
+for name in ("tools.ci", "tools.ci.services"):
+    sys.modules[name] = types.ModuleType(name)
+helpers = types.ModuleType("tools.ci.services.identity")
+sys.modules[helpers.__name__] = helpers
+exec(compile({identity!r}, "identity.py", "exec"), helpers.__dict__)
 ready = {{"__name__": "prepared_check"}}
 exec(compile({prepared_checks!r}, "prepared_postgres.py", "exec"), ready)
 ready["verify"](create_engine(url), runtime, "demo_app")
