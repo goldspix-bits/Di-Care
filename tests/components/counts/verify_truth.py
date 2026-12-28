@@ -7,6 +7,7 @@ from decimal import Decimal
 from hashlib import sha256
 from time import monotonic, sleep
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
@@ -18,6 +19,7 @@ from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import (
+    CancelRequest,
     LiftRequest,
     ReceiveRequest,
     ReserveRequest,
@@ -26,12 +28,14 @@ from app.stock.availability.contracts import (
 )
 from app.stock.availability.service import (
     _STOCK,
+    cancel_reservation,
     hold_lot,
     lift_hold,
     read_availability,
     receive_transfer,
     reserve,
     send_transfer,
+    stock_at,
 )
 from app.stock.catalogue.service import Catalogue
 from app.stock.counts.contracts import CountRequest
@@ -39,6 +43,7 @@ from app.stock.counts.rules import VariancePolicy
 from app.stock.counts.service import cases_at, read_cases, record_count
 from app.stock.decisions.contracts import AdjustmentRequest, DecisionRequest
 from app.stock.decisions.service import decide_adjustment, request_adjustment
+from app.stock.planning import service as planning
 from app.stock.planning.service import _DIALYZERS, _FOR_DAY, read_plan
 from app.stock.reuse.contracts import DiscardRequest
 from app.stock.reuse.service import discard
@@ -279,16 +284,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ((line,),) = (k.lines for k in kits if k.code == "TRUTH-KIT")
         return line.usable, read_shift(*access(avery), day, "AM", kit).kits.have
 
-    def keep(quantity: str, source: UUID) -> None:
-        reserve(
+    def keep(quantity: str, source: UUID) -> UUID:
+        return reserve(
             *access(avery), uuid4(),
             ReserveRequest(
                 reserved_at=now(), lot_id=lot, quantity=quantity, source_ref=source,
                 expires_at=now(-60),
             ),
-        )  # fmt: skip
+        ).result.id  # fmt: skip
 
-    keep("8", booked.session_id)
+    kept = keep("8", booked.session_id)
     assert there() == ("10", 10)
     keep("2", uuid4())
     assert there() == ("8", 8)
@@ -297,6 +302,59 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     body = CountRequest.model_validate({"counted_at": now(), "lines": [line]})
     record_count(*access(drew), uuid4(), body, POLICY)
+    assert there() == ("7", 7)
+
+    # Three more had come before that count, and their delivery is entered only now.
+    # The nine already hold them, so there is still nothing more to promise.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        columns = ", ".join(
+            conn.exec_driver_sql(
+                """SELECT column_name FROM information_schema.columns
+                   WHERE table_schema = 'public' AND table_name = 'stock_movement'
+                     AND is_generated = 'NEVER' AND is_identity = 'NO'"""
+            ).scalars()
+        )
+        conn.exec_driver_sql(
+            f"""CREATE TEMP TABLE late ON COMMIT DROP AS
+                SELECT {columns} FROM stock_movement WHERE lot_id = '{lot}';
+                UPDATE late SET id = gen_random_uuid(), source_ref = gen_random_uuid(),
+                    qty_signed = 3,
+                    created_at = now() - interval '1 hour';
+                INSERT INTO stock_movement ({columns}) SELECT {columns} FROM late"""
+        )
+    assert there() == ("7", 7)
+    # A use from before the count that arrives later was already missing on the shelf.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """UPDATE stock_movement SET qty_signed = -1, kind = 'return',
+                   event_id = gen_random_uuid()
+               WHERE lot_id = %s AND qty_signed = 3""",
+            (lot,),
+        )
+    assert there() == ("7", 7)
+    # Neither has a record of its own, so they do not stay in the ledger.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "DELETE FROM stock_movement WHERE lot_id = %s AND qty_signed = -1", (lot,)
+        )
+
+    # The free units and the reserved ones of a plan come from one moment. Somebody
+    # gives the units of this session back between the two questions.
+    free = stock_at
+
+    def then_cancel(*given: Any) -> Any:
+        found = free(*given)
+        cancel_reservation(
+            *access(avery), uuid4(), kept, CancelRequest(cancelled_at=now())
+        )
+        return found
+
+    with patch.object(planning, "stock_at", then_cancel):
+        kits = read_plan(*access(avery), day).kits
+    assert [k.lines[0].usable for k in kits if k.code == "TRUTH-KIT"] == ["7"]
     assert there() == ("7", 7)
 
     # An older count that arrives later hides nothing.

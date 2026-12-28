@@ -11,33 +11,77 @@ ALTER TABLE public.loop_hold ADD COLUMN recorded_for uuid[];
 ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
     CHECK (proof_hash ~ '^[0-9a-f]{64}$');
 
+-- Whom a person covered at a place at any time since a moment.
+CREATE FUNCTION public.covered_since(
+    op uuid, place uuid, entity uuid, person uuid, since timestamptz
+) RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT ARRAY(
+        SELECT DISTINCT original.principal_id
+        FROM public.assignment a
+        JOIN public.assignment original
+          ON (original.operator_id, original.id) = (a.operator_id, a.delegated_from)
+        WHERE a.operator_id = op AND a.principal_id = person
+          AND a.site_id = place AND a.entity_id IS NOT DISTINCT FROM entity
+          AND a.starts_at <= clock_timestamp()
+          AND least(a.expires_at, a.revoked_at) >= least(clock_timestamp(), since))
+$$;
+REVOKE ALL ON FUNCTION public.covered_since(uuid, uuid, uuid, uuid, timestamptz) FROM PUBLIC;
+
 CREATE FUNCTION public.name_hold_cover() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     NEW.acting_for := public.acting_for();
     NEW.recorded_by := nullif(current_setting('care.hold_recorder', true), '')::uuid;
-    NEW.recorded_for := ARRAY(
-        SELECT DISTINCT original.principal_id
-        FROM public.assignment a
-        JOIN public.assignment original
-          ON (original.operator_id, original.id) = (a.operator_id, a.delegated_from)
-        WHERE a.operator_id = NEW.operator_id AND a.principal_id = NEW.recorded_by
-          AND a.site_id = NEW.site_id AND a.entity_id IS NOT DISTINCT FROM NEW.entity_id
-          AND a.starts_at <= clock_timestamp()
-          AND least(a.expires_at, a.revoked_at) >= least(clock_timestamp(), (
-              SELECT o.occurred_at FROM public.observation o
-              WHERE (o.operator_id, o.event_id) = (NEW.operator_id, NEW.id))));
+    NEW.recorded_for := public.covered_since(
+        NEW.operator_id, NEW.site_id, NEW.entity_id, NEW.recorded_by,
+        (SELECT o.occurred_at FROM public.observation o
+         WHERE (o.operator_id, o.event_id) = (NEW.operator_id, NEW.id)));
     RETURN NEW;
 END
 $$;
 CREATE TRIGGER hold_cover BEFORE INSERT ON public.loop_hold
     FOR EACH ROW EXECUTE FUNCTION public.name_hold_cover();
 
+-- A hold from before did not name its reader. When its device sends it again, it does.
+CREATE FUNCTION public.name_hold_reader(hold uuid, person uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    found public.loop_hold;
+BEGIN
+    SELECT h.* INTO found FROM public.loop_hold h
+    WHERE h.operator_id::text = current_setting('care.operator_id', true)
+      AND h.site_id::text = current_setting('care.site_id', true)
+      AND h.entity_key = current_setting('care.entity_id', true) AND h.id = hold;
+    IF found.id IS NULL OR person IS NULL OR NOT public.scope_active() THEN
+        RETURN;
+    END IF;
+    -- A release of this loop waits, and then sees the name.
+    PERFORM 1 FROM public.centre_loop l
+    WHERE (l.operator_id, l.site_id, l.entity_key, l.loop_id)
+          = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
+    FOR UPDATE;
+    UPDATE public.loop_hold h SET recorded_by = person,
+        recorded_for = public.covered_since(
+            h.operator_id, h.site_id, h.entity_id, person,
+            (SELECT o.occurred_at FROM public.observation o
+             WHERE (o.operator_id, o.event_id) = (h.operator_id, h.id)))
+    WHERE (h.operator_id, h.id) = (found.operator_id, hold) AND h.recorded_by IS NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;
+
 -- A hold ends with a release of the same loop, and with nothing else.
 CREATE OR REPLACE FUNCTION public.check_hold_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
+        IF OLD.recorded_by IS NULL AND NEW.recorded_by IS NOT NULL
+            -- The key of the entity follows its id, and is not known yet here.
+            AND to_jsonb(NEW) - '{recorded_by,recorded_for,entity_key}'::text[]
+              = to_jsonb(OLD) - '{recorded_by,recorded_for,entity_key}'::text[] THEN
+            RETURN NEW;
+        END IF;
         IF OLD.release_event_id IS NULL AND NEW.release_event_id IS NOT NULL
             AND (OLD.operator_id, OLD.site_id, OLD.id, OLD.loop_id, OLD.policy_version,
                  OLD.opened_at, OLD.actor_id)
