@@ -117,7 +117,9 @@ _ORIGIN = """
     );
     CREATE TABLE recorder (
         reading_id text PRIMARY KEY REFERENCES reading (id),
-        person text NOT NULL
+        person text NOT NULL,
+        -- Two people can be named for one reading. Neither may release the hold.
+        also text
     );
     CREATE TRIGGER centre_kept BEFORE DELETE ON centre
         BEGIN SELECT RAISE(ABORT, 'A centre cannot be removed'); END;
@@ -184,6 +186,7 @@ class Hold:
     unit: str
     maximum: str
     recorded_by: UUID | None = None
+    also_recorded_by: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -436,11 +439,12 @@ class Store:
                     "INSERT INTO hold (reading_id, loop_id) VALUES (?, ?)",
                     (str(reading), str(loop_id)),
                 )
-                person = recorded_by or (meter and meter.recorded_by)
-                if person:
+                named = (recorded_by, meter and meter.recorded_by)
+                people = list(dict.fromkeys(str(one) for one in named if one))
+                if people:
                     self.connection.execute(
-                        "INSERT INTO recorder VALUES (?, ?)",
-                        (str(reading), str(person)),
+                        "INSERT INTO recorder VALUES (?, ?, ?)",
+                        (str(reading), people[0], people[1] if people[1:] else None),
                     )
             elif meter is not None:
                 request = dict(
@@ -539,7 +543,7 @@ class Store:
         """
         with self._write():
             added = self.connection.execute(
-                """INSERT INTO recorder SELECT reading_id, ? FROM hold
+                """INSERT INTO recorder SELECT reading_id, ?, NULL FROM hold
                    WHERE reading_id = ? AND accepted_at IS NULL
                      AND reading_id NOT IN (SELECT reading_id FROM recorder)""",
                 (str(person), str(hold_id)),
@@ -554,7 +558,7 @@ class Store:
         """
         rows = self.connection.execute(
             """SELECT r.id, r.loop_id, r.observed_at, r.policy_version, r.kind, r.value,
-                      r.unit, r.maximum, p.person
+                      r.unit, r.maximum, p.person, p.also
                FROM hold h JOIN reading r ON r.id = h.reading_id
                LEFT JOIN recorder p ON p.reading_id = r.id
                WHERE h.accepted_at IS NULL ORDER BY r.sequence"""
@@ -570,8 +574,9 @@ class Store:
                 unit,
                 maximum,
                 UUID(person) if person else None,
+                UUID(also) if also else None,
             )
-            for hold, loop, observed, policy, kind, value, unit, maximum, person in rows
+            for hold, loop, observed, policy, kind, value, unit, maximum, person, also in rows
         )
 
     def pending(self, loop_id: UUID) -> int:
