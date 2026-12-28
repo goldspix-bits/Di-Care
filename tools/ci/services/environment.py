@@ -189,6 +189,9 @@ def main() -> None:
         truth_checks = (ROOT / "tests/components/counts/verify_truth.py").read_text(
             encoding="utf-8"
         )
+        hold_upgrade = (ROOT / "tests/components/hold/verify_upgrade.py").read_text(
+            encoding="utf-8"
+        )
         fact_checks = (ROOT / "tests/components/recovery/verify_facts.py").read_text(
             encoding="utf-8"
         )
@@ -406,6 +409,8 @@ exec(compile({truth_checks!r}, "truth_postgres.py", "exec"), truth)
 compared = types.ModuleType("tools.recovery.compare")
 sys.modules[compared.__name__] = compared
 exec(compile({recorded!r}, "compare.py", "exec"), compared.__dict__)
+hold_before = {{"__name__": "hold_upgrade"}}
+exec(compile({hold_upgrade!r}, "hold_upgrade.py", "exec"), hold_before)
 backed_up = {{"__name__": "backup_check"}}
 exec(compile({fact_checks!r}, "backup_postgres.py", "exec"), backed_up)
 access_again = {{"__name__": "access_again_check"}}
@@ -1100,7 +1105,7 @@ except Exception as error:
 else:
     raise AssertionError("Downgrade erased the totals of a month")
 moved = ledger()
-command.upgrade(cfg, "0049")
+hold_before["verify"](admin, lambda: command.upgrade(cfg, "0049"))
 command.downgrade(cfg, "0048")
 command.upgrade(cfg, "0049")
 assert ledger() == moved
