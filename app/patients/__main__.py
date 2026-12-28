@@ -170,7 +170,7 @@ def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> Resealed:
             # Kept before the operator had a lookup key, or since.
             if old.fingerprint not in (plain, keys.mark(operator, plain)):
                 raise SystemExit(
-                    f"File {old.id} is not what was kept. Nothing changed."
+                    f"File {old.id} is not what was kept. It was not changed."
                 )
             conn.execute(
                 _RESEAL_FILE,

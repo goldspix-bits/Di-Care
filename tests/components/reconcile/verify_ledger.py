@@ -1,6 +1,6 @@
 """Work out every lot of this database again, from the records and not the movements.
 
-It runs last, so it covers whatever all earlier proofs received, used, wasted, moved,
+It runs after the proofs that move stock, so it covers whatever all earlier proofs received, used, wasted, moved,
 sent back, counted and corrected.
 """
 
@@ -32,7 +32,8 @@ SOURCES = {
           ON (k.operator_id, k.site_id, k.entity_key, k.adjustment_id)
              = (a.operator_id, a.site_id, a.entity_key, a.id)""",
 }
-# Opened by mistake or discarded: the movement itself is the record.
+# Opened by mistake or discarded: the movement itself is the record. Nothing here can
+# check these.
 OWN_RECORD = ("waste", "discard")
 
 
@@ -67,19 +68,21 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 OR count(*) FILTER (WHERE kind = 'out') <> 1""")
         # A reversal takes back exactly the movement that it names, which stays.
         reversed_ = rows("""
-            SELECT m.qty_signed, o.qty_signed FROM movement_link k
+            SELECT m.lot_id, m.qty_signed, o.lot_id, o.qty_signed FROM movement_link k
             JOIN stock_movement m ON (m.operator_id, m.site_id, m.entity_key, m.id)
                 = (k.operator_id, k.site_id, k.entity_key, k.movement_id)
             JOIN stock_movement o ON (o.operator_id, o.site_id, o.entity_key, o.id)
                 = (k.operator_id, k.site_id, k.entity_key, k.reverses_movement_id)""")
-        assert reversed_ and all(new == -old for new, old in reversed_), reversed_
-        # The screens read the same balance.
+        assert reversed_ and all(
+            (lot, new) == (before, -old) for lot, new, before, old in reversed_
+        ), reversed_
+        # The view that the screens read adds up the same movements, and leaves out no lot.
         assert not rows("""
-            SELECT a.lot_id FROM lot_availability a LEFT JOIN (
+            SELECT lot_id FROM lot_availability a FULL JOIN (
                 SELECT operator_id, site_id, entity_key, lot_id, sum(qty_signed) AS total
                 FROM stock_movement GROUP BY 1, 2, 3, 4) m
                 USING (operator_id, site_id, entity_key, lot_id)
-            WHERE a.on_hand IS DISTINCT FROM m.total""")
+            WHERE coalesce(a.on_hand, 0) <> coalesce(m.total, 0)""")
         ((lots, moves),) = rows(
             "SELECT count(DISTINCT (operator_id, site_id, entity_key, lot_id)),"
             " count(*) FROM stock_movement"

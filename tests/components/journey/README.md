@@ -19,7 +19,7 @@ This proof installs into an empty database, works one shift over real HTTP and c
 | SHIFT-5 | Missed | None | None |
 | SHIFT-6 | Completed | SYN-DZ-4, typed by hand | None yet |
 
-The file is imported twice. Every accepted command is sent twice, as after a lost reply, and once more with another content under the same key, which is refused. The sessions end while billing is down and while somebody turns the pages of the roster. The dialyzer count then finds two instead of six.
+The file is imported twice. Every later command that is accepted is sent twice, as after a lost reply, and once more with another time under the same key, which is refused. The sessions end while the service cannot reach the invoices, comparisons and figures, and while somebody turns the pages of the roster. The dialyzer count then finds two instead of six.
 
 ## In the browser
 

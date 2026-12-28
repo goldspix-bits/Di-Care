@@ -63,14 +63,15 @@ class Desk:
     def save(self, path: str, body: dict[str, Any], version: int | None = None) -> Any:
         """Send, lose the reply and send again. Both must give the same result.
 
-        Something else under the same key is refused, and changes nothing.
+        Another time under the same key is refused, and changes nothing.
         """
         key = str(uuid4())
         first = self.send(path, body, version, key)
         assert first.status_code == 201, (path, first.text)
         again = self.send(path, body, version, key)
         assert again.status_code == 200 and again.json() == first.json(), path
-        other = self.send(path, {**body, "occurred_at": now()}, version, key)
+        at = "counted_at" if "counted_at" in body else "occurred_at"
+        other = self.send(path, {**body, at: now()}, version, key)
         refused(other, 409, "command_conflict")
         return first.json()
 
@@ -185,7 +186,7 @@ def nurse(
 
     ends = {n: {"outcome": "completed"} for n in (1, 3, 6)}
     ends[2] = {"outcome": "shortened", "reason": "power_failure"}
-    # Billing is down, so the service reaches none of its tables. Care ends anyway.
+    # The service cannot reach the invoices, comparisons and figures. Care ends anyway.
     # Meanwhile somebody turns the pages of the roster, two sessions at a time.
     down = "ON invoice_fact, comparison_case, metric_run"
     with admin.begin() as conn:
