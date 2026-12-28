@@ -1,5 +1,7 @@
 """Proposals, confirmations and the limits of the photo bot, under real grants."""
 
+import hmac
+import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -9,6 +11,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Engine
 from sqlalchemy.exc import DBAPIError
 
+from app.assist.bot import webhook
 from app.assist.bot.contracts import PhoneEndRequest, PhoneRequest
 from app.assist.bot.service import end_phone, enrol_phone, read_board, receive
 from app.assist.gateway import Kind, StandIn, dot, hide
@@ -231,6 +234,41 @@ def verify(admin: Engine, runtime: Engine) -> None:
         "admitted": 5, "ended_sender": 1, "group_message": 1,
         "over_limit": 1, "unknown_sender": 1,
     }  # fmt: skip
+
+    # The same rules hold for a signed delivery in the form of the real service, also
+    # when it comes twice. Its pictures come from a stand-in.
+    def deliver(body: bytes, signature: str) -> list[str]:
+        return [
+            receive(
+                access, nurse.subject, nurse, reader, one.message_id, one.sent_at,
+                one.number, one.group, label(f"HOOK-{one.media_id}"),
+            ).outcome
+            for one in webhook.read("made-up", body, signature)
+        ]  # fmt: skip
+
+    given = [
+        dict(id=f"wamid.{name}", timestamp=str(int(now().timestamp())),
+             type="image", image={"id": name}, **more, **{"from": number[1:]})
+        for name, number, more in (
+            ("w1", STRANGER, {}), ("w2", BOB, {}), ("w3", ANN, {"group_id": "G"}),
+            ("w4", ANN, {}),
+        )
+    ]  # fmt: skip
+    change = dict(field="messages", value={"messages": given})
+    hook = json.dumps({"entry": [{"changes": [change]}]}).encode()
+    signature = "sha256=" + hmac.new(b"made-up", hook, "sha256").hexdigest()
+    asked = reader.asked
+    for _ in range(2):
+        assert deliver(hook, signature) == [
+            "unknown_sender", "ended_sender", "group_message", "over_limit",
+        ]  # fmt: skip
+    try:
+        deliver(hook.replace(b"w4", b"w5"), signature)
+    except webhook.NotSigned:
+        pass
+    else:
+        raise AssertionError("A changed delivery was taken")
+    assert reader.asked == asked
 
     # The database holds the limit by itself, and never the number of a phone.
     with admin.connect() as conn:

@@ -24,5 +24,5 @@ A machine proposes. A person decides, and the usual rules still hold. Without a 
 
 ## Known gaps
 
-- Nothing is connected to WhatsApp. `POST /api/v1/bot/messages` takes what a connector would send.
+- Nothing is connected to WhatsApp. `POST /api/v1/bot/messages` takes what a connector would send. `bot/webhook.py` checks the signature of a delivery in WhatsApp's own form and names its messages. It is tested with made-up deliveries only, and no route uses it. The official page does not say how a message from a group is marked, so check `group_id` before a real connection.
 - A camera needs an account of its own. The crop on the camera is not checked here.
