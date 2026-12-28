@@ -98,7 +98,7 @@ export function mountFollowUps(
   const next = { owner: "", due: "", action: "", date: "", session: "" };
   const end = { resolution: "done", reason: "" };
   // The state of the follow-up that the entries below were made for.
-  let entered: number | null = null;
+  let entered: string | null = null;
   function clearEntries(): void {
     Object.assign(next, {
       owner: "",
@@ -115,7 +115,10 @@ export function mountFollowUps(
     Object.values(next).every((value) => !value) &&
     end.resolution === "done" &&
     !end.reason;
-  const changed = (follow: FollowUp): boolean => entered !== follow.revision;
+  // The step and the state of the session that somebody saw when they began.
+  const seenIn = (follow: FollowUp): string =>
+    `${follow.revision}/${follow.session.state}`;
+  const changed = (follow: FollowUp): boolean => entered !== seenIn(follow);
 
   const wrong = (error: unknown): string =>
     refusal(error, REFUSALS) ?? "No connection to the server.";
@@ -156,7 +159,7 @@ export function mountFollowUps(
         : null;
       if (work.closed() || turn !== detailTurn) return;
       detail = { follow, patient };
-      if (entered === null || untouched()) entered = follow.revision;
+      if (entered === null || untouched()) entered = seenIn(follow);
     } catch (error) {
       if (work.closed() || turn !== detailTurn) return;
       detail = null;
@@ -491,11 +494,11 @@ export function mountFollowUps(
         alarm(
           card,
           "follow-changed",
-          "Somebody changed this follow-up after you began. Look at the last step before you go on.",
+          "Somebody changed this follow-up or its session after you began. Look at the last step before you go on.",
         );
         card.appendChild(
           button("My entries still hold", "follow-keep", "true", () => {
-            entered = follow.revision;
+            entered = seenIn(follow);
             render();
           }),
         );

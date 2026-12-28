@@ -14,6 +14,7 @@ BEFORE = {
     "expenses/0022.sql": ("decide_expense",),
     "followup/0023.sql": ("check_follow_up",),
     "digest/0024.sql": ("check_digest", "digest_recipients"),
+    "readings/0016.sql": ("works_here",),
 }
 
 
@@ -27,6 +28,8 @@ def downgrade() -> None:
         DROP POLICY own_read ON public.digest_revision;
         DROP POLICY exporter ON public.export_ack;
         DROP FUNCTION public.digest_superseded(date, integer);
+        DROP TRIGGER digest_delivery_made ON public.digest_delivery;
+        DROP FUNCTION public.check_digest_delivery();
     """)
     for file, names in BEFORE.items():
         text = (FOLDER / file).read_text(encoding="utf-8")

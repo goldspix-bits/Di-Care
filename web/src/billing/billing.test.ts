@@ -199,6 +199,11 @@ test("another day is another request", async () => {
 test("a corrected line shows both revisions and the new result", async () => {
   let corrected = false;
   const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: [review("A", corrected ? { revision: 2 } : {})],
+      next_cursor: null,
+    }),
     readBillingReview: async () =>
       corrected
         ? detail(
@@ -376,6 +381,24 @@ test("a refresh shows the queue and the booking of one moment", async () => {
   assert.ok(at("review-state", "matched"));
   assert.match(at("review-session-id", "A")!.textContent, /Agrees/);
   assert.equal(at("billing-reading"), null);
+});
+
+test("two results of one booking are never shown beside each other", async () => {
+  const old = review("A");
+  const fixed = review("A", { state: "matched", reasons: [], revision: 9 });
+  const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: [old],
+      next_cursor: null,
+    }),
+    readBillingReview: async () => detail(fixed),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  await click("billing-refresh");
+  assert.equal(at("review-state", "matched"), null);
+  assert.match(at("billing-drawer")!.textContent, /changed while/);
 });
 
 test("an amount that this browser cannot hold gives no difference", async () => {

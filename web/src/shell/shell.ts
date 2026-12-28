@@ -19,6 +19,8 @@ import { ownerOf } from "./unanswered.js";
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing application root");
 let csrf = "";
+// Somebody works with what the tablet holds. They have no session, but see names.
+let outage = false;
 /** From now on, this page shows that session, or none. */
 function hold(session: string): void {
   csrf = session;
@@ -26,7 +28,7 @@ function hold(session: string): void {
 }
 // Another tab changed the person or the place, so nothing here is theirs to see.
 function elsewhere(): void {
-  if (!csrf) return;
+  if (!csrf && !outage) return;
   forgetLink();
   signedOut("This browser was used in another tab. Sign in again here.");
 }
@@ -197,6 +199,7 @@ function clear(): number {
   generation++;
   cutOff(false);
   window.clearInterval(watchTimer);
+  outage = false;
   working = false;
   window.clearTimeout(idleTimer);
   disposeCode?.();
@@ -349,6 +352,7 @@ async function offerOutage(root: HTMLElement): Promise<void> {
 function outageWorkspace(person: Kept): void {
   clear();
   cutOff(true);
+  outage = true;
   working = true;
   stillHere();
   const main = frame("Working without a connection", person.place);

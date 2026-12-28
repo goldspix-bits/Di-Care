@@ -112,6 +112,17 @@ await run(async () => {
   assert.equal(await page.locator("[data-unsent]").count(), 3);
   await page.screenshot({ path: "/browser/outage.png", fullPage: true });
   assert.deepEqual(JSON.parse(await control("/offline/verify")), before);
+  // Somebody signs in through another tab of this tablet. The names go at once.
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.evaluate(() => new BroadcastChannel("di-care-session").postMessage("changed"));
+  await page.getByText("This browser was used in another tab.").waitFor();
+  assert.equal(await at("field-outage-session").count(), 0);
+  await other.close();
+  await page.getByText("No connection. You can go on with your code").waitFor();
+  await enter(CODE);
+  await page.getByRole("heading", { name: "Working without a connection" }).waitFor();
+  assert.equal(await page.locator("[data-unsent]").count(), 3);
   await connected(true);
   await press("Unlock and send");
   await enter(CODE);

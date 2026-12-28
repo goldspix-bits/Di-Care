@@ -446,7 +446,9 @@ export function mountRoster(
   function changeSelection(sessionId: string | null): void {
     keepUnanswered();
     state.selectedSessionId = sessionId;
+    state.openedKind = "serial";
     state.openedCode = "";
+    state.openedQty = "1";
     state.openedMatches = [];
     state.actionNotice = null;
     const kept = sessionId ? unanswered.get(sessionId) : undefined;
@@ -715,6 +717,10 @@ export function mountRoster(
       state.actionError = formatted.message;
     }
     keepUnanswered();
+    // An answer that is still on its way was asked for before this command. It could
+    // bring back a draft that has started, or a station that was just refused.
+    if (state.busyLoad) void refreshAll();
+    else if (state.stationsAsking) void askStations();
     render();
   }
 

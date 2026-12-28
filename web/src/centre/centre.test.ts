@@ -754,6 +754,9 @@ async function takesBack(answer: () => Promise<unknown>) {
 test("a reading above the limit takes back the permission to start", () =>
   takesBack(async () => ({ review: null, held: true })));
 
+test("a reading that cannot be used takes back the permission to start", () =>
+  takesBack(async () => ({ review: "wrong_unit", held: false })));
+
 test("a reading without an answer takes back the permission to start", () =>
   takesBack(() => Promise.reject(new Error("lost"))));
 
@@ -833,6 +836,9 @@ test("a reading becomes too old while the page stays open", async () => {
   });
   await settle();
   assert.ok(at("check", "tds/read"));
+  assert.ok(at("start", "allowed"));
   await pass(31 * 60);
   assert.ok(at("check", "tds/old"));
+  // The server refuses a start by now, whatever its last answer said.
+  assert.ok(at("start", "blocked"));
 });

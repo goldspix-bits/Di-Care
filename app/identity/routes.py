@@ -494,7 +494,7 @@ def create_identity_app(
 
     @app.get("/api/v1/me/contexts")
     def contexts(request: Request) -> list[Selection]:
-        session = sessions.current(token(request))
+        session = shown(request)
         choices = access.contexts(session.identity.subject)
         sessions.current(token(request))
         return choices
@@ -502,7 +502,7 @@ def create_identity_app(
     @app.get("/api/v1/me/places")
     def places(request: Request) -> tuple[NamedPlace, ...]:
         """The names of the contexts. Without them, a person can still choose by ID."""
-        session = sessions.current(token(request))
+        session = shown(request)
         subject = session.identity.subject
         found = named_places(access, subject, access.contexts(subject))
         sessions.current(token(request))

@@ -336,6 +336,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
     far = RunRequest(occurred_at=now(), week_start=date(9999, 12, 27))
     refused("week_not_started", lambda: run_week(*by("lead"), uuid4(), far))
 
+    # Whoever stands in here can get a task only while the cover lasts.
+    def works_here(person: UUID) -> bool:
+        with scoped_transaction(runtime, scope("lead")) as conn:
+            found: bool = conn.exec_driver_sql(
+                "SELECT public.works_here(%s)", (person,)
+            ).scalar_one()
+        return found
+
+    assert works_here(BLAIR) and not works_here(DREW)
+
     # Compared again after the care, it counts as every other one.
     body = CompareRequest(occurred_at=now(), service_date=week - timedelta(days=1))
     scanned("EARLY", OLD_RATE)
@@ -343,6 +353,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert read_summary(*by("lead"), first) == before[2]
     found = read_summary(*by("lead"), run()).summary.billing
     assert (found.week.matched, found.not_compared) == (2, 0)
+
+    # With another time zone, the care was on the Sunday before. The bill moves along.
+    owner_sql("UPDATE site SET timezone='Etc/GMT+12' WHERE id=%s", PLACE)
+    moved = uuid4()
+    earlier = RunRequest(occurred_at=now(), week_start=week - timedelta(days=7))
+    run_week(*by("lead"), moved, earlier)
+    billed = read_summary(*by("lead"), moved).summary.billing
+    owner_sql("UPDATE site SET timezone='UTC' WHERE id=%s", PLACE)
+    assert (billed.week.matched, billed.not_compared) == (1, 0), billed
 
     # A run waits for a comparison that already has its time, but is not saved yet.
     thursday = week + timedelta(days=3)
@@ -462,6 +481,14 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     assert visible("lead") == (1, 5)
     assert visible("nurse") == visible("covering") == (0, 0)
+    assert works_here(DREW)
+    # Nobody delivers an earlier report to themselves.
+    with denied("42501"), scoped_transaction(runtime, scope("covering")) as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO digest_delivery (operator_id,site_id,entity_id,digest_id,
+                   recipient_id,actor_id) VALUES (%s,%s,%s,%s,%s,%s)""",
+            (OPERATOR, PLACE, X, one, DREW, DREW),
+        )
     two = revise(1)
     refused("stale_revision", lambda: revise(1))
     assert visible("lead")[0] == 2 and visible("covering")[0] == 1
@@ -548,6 +575,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Also not while it is being sent.
     invent("nurse")
     sleep(1.1)
+    # The answer of the receiver never came, and the time for it is over.
+    invent("clerk")
     approve(bills[1])
     approve(bills[2])
     assert export() == [(line, "accepted")]
