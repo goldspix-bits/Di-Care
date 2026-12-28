@@ -60,6 +60,7 @@ CREATE FUNCTION public.name_hold_reader(hold uuid, person uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     found public.loop_hold;
+    names uuid[];
 BEGIN
     SELECT h.* INTO found FROM public.loop_hold h
     WHERE h.operator_id::text = current_setting('care.operator_id', true)
@@ -73,14 +74,18 @@ BEGIN
     WHERE (l.operator_id, l.site_id, l.entity_key, l.loop_id)
           = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
     FOR UPDATE;
+    names := person || public.covered_since(
+        found.operator_id, found.site_id, found.entity_id, person,
+        (SELECT o.occurred_at FROM public.observation o
+         WHERE (o.operator_id, o.event_id) = (found.operator_id, hold)));
+    -- Whoever is known already can still bring somebody whom they covered.
     UPDATE public.loop_hold h SET recorded_by = coalesce(h.recorded_by, person),
-        recorded_for = coalesce(h.recorded_for, '{}') || person || public.covered_since(
-            h.operator_id, h.site_id, h.entity_id, person,
-            (SELECT o.occurred_at FROM public.observation o
-             WHERE (o.operator_id, o.event_id) = (h.operator_id, h.id)))
+        recorded_for = coalesce(h.recorded_for, '{}') || ARRAY(
+            SELECT DISTINCT n FROM unnest(names) n
+            WHERE n <> ALL (coalesce(h.recorded_for, '{}')))
     WHERE (h.operator_id, h.id) = (found.operator_id, hold)
-      AND h.recorded_by IS DISTINCT FROM person
-      AND person <> ALL (coalesce(h.recorded_for, '{}'));
+      AND NOT (coalesce(h.recorded_for, '{}') || coalesce(h.recorded_by, person)
+               @> names AND h.recorded_by IS NOT NULL);
 END
 $$;
 REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;

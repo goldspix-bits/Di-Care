@@ -50,7 +50,8 @@ class Counted:
 
 
 # A movement counts from when it happened. A receipt has no separate event time.
-_HAPPENED = "coalesce(o.occurred_at, m.created_at)"
+# A clock can run ahead. What is recorded has happened.
+_HAPPENED = "least(o.occurred_at, m.created_at)"
 _MOVEMENTS = text(f"""
     SELECT m.id, m.lot_id, m.qty_signed
     FROM public.stock_movement m
@@ -136,12 +137,14 @@ def _write_count(
         {"key": f"count:{scope.operator_id}:{scope.site_id}:{scope.entity_id}"},
     )
     recorded = conn.execute(
-        text("""SELECT clock_timestamp() AS now, business_date AS day
+        text("""SELECT clock_timestamp() AS now, received_at, business_date AS day
             FROM public.observation WHERE event_id = :event"""),
         {"event": key},
     ).one()
     day: date = recorded.day
     require_time(request.counted_at, recorded.now, None, "counted_at")
+    # A clock can run ahead. Without this, the next count would look older than this one.
+    cutoff = min(request.counted_at, recorded.received_at)
     lots = [line.lot_id for line in request.lines]
     known = {
         (row.id, row.item_id)
@@ -167,9 +170,7 @@ def _write_count(
             ),
         )
     # One statement decides membership. Everything below uses its rows.
-    members = conn.execute(
-        _MOVEMENTS, {"lots": lots, "cutoff": request.counted_at}
-    ).all()
+    members = conn.execute(_MOVEMENTS, {"lots": lots, "cutoff": cutoff}).all()
     expected = dict.fromkeys(lots, Decimal(0))
     for row in members:
         expected[row.lot_id] += row.qty_signed
@@ -185,7 +186,7 @@ def _write_count(
         _ADD_SNAPSHOT,
         dict(
             **base,
-            cutoff=request.counted_at,
+            cutoff=cutoff,
             source=sha256(
                 "\n".join(str(row.id) for row in members).encode()
             ).hexdigest(),
@@ -206,7 +207,7 @@ def _write_count(
             WHERE v.item_id = ANY(:items) AND v.business_date BETWEEN :first AND :day
               AND s.cutoff <= :cutoff"""),
         {
-            "cutoff": request.counted_at,
+            "cutoff": cutoff,
             "items": [line.item_id for line in request.lines],
             "first": day - timedelta(days=REPEAT_DAYS),
             "day": day,

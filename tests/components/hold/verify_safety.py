@@ -279,6 +279,27 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("not_independent", lambda: release(read()))
         owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
+    # Somebody was named only as covered by another. As the reader of the meter, they
+    # also bring those whom they covered.
+    again = uuid4()
+    body = HoldRequest.model_validate(dict(old, recorded_by=CASEY))
+    record_hold(*access(casey), again, LOOP, body)
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE loop_hold SET recorded_for=%s WHERE id=%s",
+            ([COVER.principal_id], again),
+        )
+    for _ in range(2):
+        record_hold(*access(casey), again, LOOP, body, COVER.principal_id)
+    with admin.connect() as conn:
+        names: list[UUID] = conn.exec_driver_sql(
+            "SELECT recorded_for FROM loop_hold WHERE id=%s", (again,)
+        ).scalar_one()
+    assert AVERY in names and len(names) < 6, names
+    refused("not_independent", lambda: release(read()))
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)
     refused("evidence_incomplete", lambda: release(elsewhere))

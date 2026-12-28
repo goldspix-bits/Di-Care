@@ -68,7 +68,18 @@ def downgrade() -> None:
                           OR h.recorded_by IS NOT NULL AND NOT EXISTS (
                               SELECT FROM public.sync_result s
                               WHERE (s.operator_id, s.event_id, s.recorded_by)
-                                    = (h.operator_id, h.id, h.recorded_by)))
+                                    = (h.operator_id, h.id, h.recorded_by))
+                          -- The assignments still say whom the reader or the sender
+                          -- covered. Every other name is kept only here.
+                          OR NOT h.recorded_for <@ (
+                              SELECT public.covered_since(h.operator_id, h.site_id,
+                                         h.entity_id, h.recorded_by, o.occurred_at)
+                                  || public.covered_since(h.operator_id, h.site_id,
+                                         h.entity_id, h.actor_id, o.occurred_at)
+                              FROM (SELECT least(h.opened_at, (
+                                  SELECT o.occurred_at FROM public.observation o
+                                  WHERE (o.operator_id, o.event_id)
+                                        = (h.operator_id, h.id))) AS occurred_at) o))
                 OR EXISTS (SELECT FROM public.writer_contact
                            WHERE proof_hash IS NOT NULL) THEN
                 RAISE EXCEPTION 'Holds name more people, or a writer has a proof. '

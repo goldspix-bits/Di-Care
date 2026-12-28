@@ -399,10 +399,12 @@ def _compare_one(
     )
 
 
-def _review_sql(moment: str, kept: str = "", zone: str = "w.timezone") -> str:
+def _review_sql(
+    moment: str, kept: str = "", zone: str = "w.timezone", day: str = "c.delivered_on"
+) -> str:
     """The latest comparison of each session, with overdue worked out for a moment."""
     return f"""
-    SELECT DISTINCT ON (c.session_id) c.*,
+    SELECT DISTINCT ON (c.session_id) c.*, {day} AS care_day,
            r.payload->>'source_booking_id' AS source_booking_id,
            r.payload->>'booked_service' AS booked_service,
            r.payload->>'payer_code' AS payer_code,
@@ -432,6 +434,13 @@ _REVIEW_THEN = _review_sql(
     "CAST(:cutoff AS timestamptz)",
     "WHERE c.created_at <= :cutoff",
     "coalesce(CAST(:zone AS text), w.timezone)",
+    # The same day as in the figures, also if the time zone was corrected since.
+    """CASE WHEN c.delivered_on IS NOT NULL THEN coalesce((
+           SELECT timezone(CAST(:zone AS text), e.observed_at)::date
+           FROM public.session_event e
+           WHERE (e.operator_id, e.site_id, e.entity_key, e.session_id)
+                 = (c.operator_id, c.site_id, c.entity_key, c.session_id)
+             AND e.kind = 'started'), c.delivered_on) END""",
 )
 
 
@@ -468,7 +477,7 @@ def _review(row: Any) -> Review:
         booked_service=row.booked_service,
         payer_code=row.payer_code,
         booked_date=row.booked_date,
-        delivered_on=row.delivered_on,
+        delivered_on=row.care_day,
         ownership=row.ownership,
         revision=row.revision,
         state=row.shown,

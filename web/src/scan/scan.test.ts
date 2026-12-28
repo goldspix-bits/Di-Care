@@ -506,3 +506,75 @@ test("a quantity is the planned one or one that staff entered", async () => {
   choose("data-scan-lot-match", "lot-1");
   assert.equal(find("data-scan-component-qty").value, "0.5");
 });
+
+test("a use that the server took from this tablet is never called missing", async () => {
+  let waits = true;
+  let moved = () => {};
+  let reads = 0;
+  const { page } = setup({
+    waitsHere: () => waits,
+    watchHere: (changed: () => void) => ((moved = changed), () => {}),
+    readUse: async () => {
+      if (++reads === 1)
+        throw { status: 404, detail: { code: "use_not_recorded" } };
+      throw new Error("Connection lost");
+    },
+  });
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+  waits = false;
+  moved();
+  await settle();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /not known/);
+});
+
+test("a code from a photo that somebody corrects was entered by hand", async () => {
+  const { find, scan, page } = setup({ serial: "DZ-7" });
+  await settle();
+  const input = find("data-scan-serial-input");
+  input.value = "DZ-";
+  input.dispatchEvent({ type: "input" });
+  input.value = "DZ-1";
+  input.dispatchEvent({ type: "input" });
+  await scan("data-scan-serial-input", "DZ-1");
+  find("data-scan-typed");
+  // A scan in its place is a scan.
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(page.querySelector("[data-scan-typed]"), null);
+});
+
+test("a repeat that is accepted after its receipt leaves nothing locked", async () => {
+  let accept: (value: unknown) => void = () => {};
+  let tries = 0;
+  let known: (value: unknown) => void = () => {};
+  const { find, scan, page } = setup({
+    recordUse: () =>
+      ++tries === 1
+        ? Promise.reject(new Error("Connection lost"))
+        : new Promise((resolve) => (accept = resolve)),
+    readReceipt: () => new Promise((resolve) => (known = resolve)),
+    replaceDialyzer: async () => ({}),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  find("data-scan-check-receipt").click();
+  find("data-scan-submit").click();
+  known({ event_id: "event-1" });
+  await settle();
+  accept({
+    use: recorded,
+    session: { version: 3 },
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  find("data-recorded-use-id");
+  assert.doesNotMatch(page.textContent, /not known/);
+  find("data-scan-replace").click();
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, false);
+});

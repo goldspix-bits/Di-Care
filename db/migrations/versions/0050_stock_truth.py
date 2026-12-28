@@ -11,7 +11,11 @@ down_revision = "0049"
 
 FOLDER = Path(__file__).parents[1]
 BEFORE = {
-    "counts/0011.sql": ("check_count_line",),
+    "counts/0011.sql": (
+        "check_count_line",
+        "check_count_snapshot",
+        "check_snapshot_movement",
+    ),
     "availability/0017.sql": ("check_reservation", "check_stock_close"),
     "decisions/0021.sql": (
         "require_current_case",

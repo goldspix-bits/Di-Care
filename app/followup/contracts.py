@@ -73,7 +73,9 @@ class ResolveRequest(Model):
         Field(
             description="The state of the original session that the person saw. "
             "If it is another one by now, nothing is saved. Without it, a follow-up "
-            "ends only if the session was not lost after its last step."
+            "ends only if the session was not lost after its last step.",
+            # So that a request from before keeps its exact content.
+            exclude_if=lambda v: v is None,
         ),
     ] = None
 

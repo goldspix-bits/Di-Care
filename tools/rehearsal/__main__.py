@@ -210,15 +210,17 @@ def _confirm(
                 )
             ):
                 raise Stopped(f"The {name} results are not the rehearsed ones")
-        if type(record["value_threshold_inr"]) is not int:
-            raise Stopped("The rehearsal names no limit")
+            report = json.loads((folder / name / "report.json").read_bytes())
+            limit = record["value_threshold_inr"]
+            if type(limit) is not int or report["value_threshold_inr"] != limit:
+                raise Stopped(f"The {name} replay had another limit")
     except (KeyError, TypeError, ValueError, OSError) as error:
         raise Stopped("The evidence is incomplete") from error
     return record
 
 
 def _claim(openings: Path, inputs: Mapping[str, str], note: Mapping[str, Any]) -> None:
-    """Note the opening where every later run on this computer finds it."""
+    """Note the opening where every later run of this account finds it."""
     openings.mkdir(parents=True, exist_ok=True)
     # Rates alone can be the same in two histories.
     for name in ("bookings.jsonl", "stock.jsonl"):

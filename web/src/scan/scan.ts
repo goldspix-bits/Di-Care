@@ -494,17 +494,12 @@ export function mountScan(
   const unwatch = operations.watchHere?.(() => {
     const before = waited;
     waited = waitsHere();
-    if (before && !waited) void showSent();
+    if (!before || waited) return;
+    // If it did not count, the tablet's own list says why.
+    state.useRead = "asking";
+    render();
+    void loadRecordedUse();
   });
-  async function showSent(): Promise<void> {
-    try {
-      const use = await operations.readUse({ session_id: state.sessionId });
-      if (!disposed) state.recordedUse = use;
-    } catch {
-      // It did not count. The tablet's own list says why.
-    }
-    if (!disposed) render();
-  }
 
   async function submitUse(): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
@@ -625,6 +620,7 @@ export function mountScan(
       useSeq += 1;
       state.recordedUse = res.use;
       state.useRead = "answered";
+      state.savedUnseen = false;
       state.sessionVersion = res.session.version;
       state.notice = replaced
         ? "The new dialyzer is recorded."
@@ -730,7 +726,8 @@ export function mountScan(
       "input",
       (event) => {
         state.serialQuery = sInput.value;
-        if (photo) {
+        // As long as something of the photo's code is left, somebody corrects it.
+        if (photo && sInput.value.length <= 1) {
           photo = false;
           state.captureReason = "";
         }
