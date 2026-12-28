@@ -964,7 +964,9 @@ test("nobody confirms a patient before a station is known", async () => {
 test("a water reading that waits on this tablet stops a start", async () => {
   let waits = true;
   let changed: () => void = () => {};
+  let readiness = "released";
   const { find } = setup({
+    readStations: async () => ({ stations: [{ ...station, readiness }] }),
     readingsWait: () => waits,
     watchHere: (act: () => void) => {
       changed = act;
@@ -979,9 +981,20 @@ test("a water reading that waits on this tablet stops a start", async () => {
     "false",
   );
   assert.match(find("data-loop-readiness").textContent, /waits on this tablet/);
+  // It arrived, and put the water on hold. What was known before that is worth nothing.
+  readiness = "held";
   waits = false;
   changed();
-  assert.equal(find("data-roster-start").disabled, false);
+  assert.equal(find("data-roster-start").disabled, true);
+  assert.equal(
+    find("data-loop-readiness").getAttribute("data-loop-readiness"),
+    "unknown",
+  );
+  await settle();
+  assert.equal(
+    find("data-loop-readiness").getAttribute("data-loop-readiness"),
+    "held",
+  );
 });
 
 test("an answer about the water that is old when it arrives releases nothing", async () => {

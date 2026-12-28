@@ -903,8 +903,17 @@ export function mountCentre(
     });
   }
 
+  let waited = false;
   function render(): void {
     if (work.closed()) return;
+    const waits = operations.readingsWait?.() ?? false;
+    const arrived = waited && !waits;
+    waited = waits;
+    if (arrived) {
+      // The reading can have put the water on hold since the last look.
+      doubt();
+      void look();
+    }
     drawBanner();
     drawStations();
     drawLoops();
