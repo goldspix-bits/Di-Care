@@ -1304,3 +1304,24 @@ test("the end of a release is drawn without a touch", async () => {
   assert.ok(find('data-loop-readiness="unknown"'));
   dispose();
 });
+
+test("each station's release ends on screen, not only the first", async () => {
+  const { find, dispose } = setup({
+    readStations: async () => ({
+      stations: [
+        { ...station, ready_for_seconds: 1 },
+        {
+          ...station,
+          station_id: "station-2",
+          loop_id: "loop-2",
+          ready_for_seconds: 0,
+        },
+      ],
+    }),
+  });
+  await settle();
+  assert.ok(find('data-loop-readiness="released"'));
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  assert.ok(find('data-loop-readiness="unknown"'));
+  dispose();
+});

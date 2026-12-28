@@ -414,6 +414,22 @@ export function mountRoster(
       : station.readiness;
   }
 
+  /** Draws again when the next release ends. The next look comes before a later one. */
+  function watchEnds(): void {
+    clearTimeout(ending);
+    const left = state.stations
+      .map((one) => (one.ready_for_seconds ?? Infinity) * 1000 - stationsAge())
+      .filter((ms) => ms >= 0 && ms < LOOK_EVERY);
+    if (left.length === 0) return;
+    ending = setTimeout(
+      () => {
+        render();
+        watchEnds();
+      },
+      Math.min(...left) + 50,
+    );
+  }
+
   /** Its water is released, and the station itself has no known fault. */
   function isReady(station: StationView): boolean {
     return (
@@ -606,13 +622,7 @@ export function mountRoster(
       stationsAge = age;
       state.stations = byName(found.stations, (one) => one.station_id);
       if (stationsOld()) forgetStations();
-      clearTimeout(ending);
-      const ends = Math.min(
-        ...state.stations.map((one) => one.ready_for_seconds ?? Infinity),
-      );
-      // The next look comes before any other end.
-      if (ends * 1000 < LOOK_EVERY)
-        ending = setTimeout(render, ends * 1000 + 50);
+      watchEnds();
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";

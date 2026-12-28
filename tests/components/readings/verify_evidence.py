@@ -137,14 +137,24 @@ def verify(admin: Engine, runtime: Engine) -> None:
     goes()
     seconds = left()
     assert seconds is not None and 0 < seconds <= 60
-    # The device that writes for this loop is heard for another ten seconds.
+    # A device that was never heard says nothing, and no start can rely on it.
     with admin.begin() as conn:
         conn.exec_driver_sql(
             """INSERT INTO writer_contact (operator_id,site_id,entity_id,loop_id,
-                   device_id,sequence,pending,last_seen_at,lease_until)
-               VALUES (%s,%s,%s,%s,%s,1,0,now(),now()+interval '10 seconds')""",
+                   device_id) VALUES (%s,%s,%s,%s,%s)""",
             (*OWNER, LOOP, uuid4()),
         )
+    assert shown() == {"unknown"} and left() is None
+    # It is heard, and for ten seconds more. The database itself sets this time.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE writer_contact DISABLE TRIGGER USER")
+        conn.exec_driver_sql(
+            """UPDATE writer_contact SET sequence=1, last_seen_at=now(),
+                   lease_until=now()+interval '10 seconds' WHERE loop_id=%s""",
+            (LOOP,),
+        )
+        conn.exec_driver_sql("ALTER TABLE writer_contact ENABLE TRIGGER USER")
+    assert shown() == {"released"}
     seconds = left()
     assert seconds is not None and 0 <= seconds <= 10
     with admin.begin() as conn:
