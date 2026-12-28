@@ -398,7 +398,7 @@ await run(async () => {
   await at("unanswered").waitFor();
   assert.equal(await at("saved").count(), 0);
   await at("retry").click();
-  await says("the loop is on hold now");
+  await says("it put the loop on hold");
   await readingSeen();
   await at("hold").waitFor();
   await starting("blocked");

@@ -345,11 +345,14 @@ export function mountScan(
     }
   }
 
+  // Counts what was read, so that a slower answer to a command does not replace it.
+  let usesRead = 0;
   async function loadRecordedUse(): Promise<void> {
     const mine = ++useSeq;
     try {
       const use = await operations.readUse({ session_id: state.sessionId });
       if (disposed || mine !== useSeq) return;
+      usesRead += 1;
       state.recordedUse = use;
       state.useRead = "answered";
       state.savedUnseen = false;
@@ -361,6 +364,15 @@ export function mountScan(
           : "unknown";
     }
     render();
+  }
+
+  /** It is saved, and only the server knows which dialyzer is on record by now. */
+  async function readAfterSaving(): Promise<void> {
+    state.recordedUse = null;
+    state.useRead = "asking";
+    state.savedUnseen = true;
+    render();
+    await loadRecordedUse();
   }
 
   function selectedRecipe(): KitRecipe | null {
@@ -532,6 +544,7 @@ export function mountScan(
   async function submitUse(): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
     const retry = unsettled();
+    const readBefore = usesRead;
     if (state.recordedUse && !state.replacing && !retry) return;
     if (state.savedUnseen) return;
     if (!state.serial || !state.selectedRecipeId) return;
@@ -675,6 +688,12 @@ export function mountScan(
       }
       const replaced = state.replacing;
       if (replaced) setReplacing(false);
+      if (usesRead !== readBefore || state.useRead === "asking") {
+        // Somebody may have recorded another one since the server answered this.
+        state.notice = `Your entry is saved (receipt ${res.receipt.event_id}).`;
+        await readAfterSaving();
+        return;
+      }
       useSeq += 1;
       state.recordedUse = res.use;
       state.useRead = "answered";
@@ -716,12 +735,8 @@ export function mountScan(
       state.busy = false;
       // What is on record now is no longer what this screen showed before.
       setReplacing(false);
-      state.recordedUse = null;
-      state.useRead = "asking";
-      state.savedUnseen = true;
       state.notice = `Command already saved (receipt ${receipt.event_id}).`;
-      render();
-      await loadRecordedUse();
+      await readAfterSaving();
     } catch (err) {
       if (disposed || state.pendingKey !== key) return;
       if ((err as { status?: unknown } | null)?.status === 404) {
@@ -770,7 +785,7 @@ export function mountScan(
       const kept = el(
         "div",
         "dc-scan-banner dc-scan-banner-warn",
-        "Saved on this tablet only. Do not enter it again. Another tablet may have used the same dialyzer, so the server decides when it arrives.",
+        "Saved on this tablet. Whether the server has it already is not known until it was sent. Do not enter it again. Another tablet may have used the same dialyzer, so the server decides when it arrives.",
       );
       kept.setAttribute("role", "status");
       kept.setAttribute("data-scan-saved-here", "true");

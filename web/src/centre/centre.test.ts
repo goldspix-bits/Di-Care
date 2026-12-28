@@ -261,7 +261,7 @@ test("a reading is saved only when the server says so", async () => {
   assert.equal(at("saved"), null);
   answer.resolve({ review: null, held: true });
   await settle();
-  assert.match(at("saved", "reading")!.textContent, /on hold now/);
+  assert.match(at("saved", "reading")!.textContent, /put the loop on hold/);
   assert.equal(at("field-value")!.value, "");
 });
 
@@ -710,7 +710,12 @@ test("a release sends the readings that were on the screen, with a proof", async
       },
     },
   ]);
-  assert.match(page.textContent, /is released/);
+  // It says what was accepted. What the water is now stands beside the loop.
+  assert.match(
+    page.textContent,
+    /The release of water loop loop-1 was accepted/,
+  );
+  assert.doesNotMatch(page.textContent, /is released/);
 });
 
 test("nothing is released without a proof, a policy or every reading", async () => {
@@ -1182,4 +1187,19 @@ test("a reading on its way stops a start until its answer is known", async () =>
   answer.resolve({ review: null, held: false });
   await settle();
   assert.ok(at("start", "allowed"));
+});
+
+test("a reading without an answer may have stopped the loop already", async () => {
+  const { at, click, type } = setup({
+    recordReading: async () => ({ saved_here: true }),
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  const text = at("saved", "reading")!.textContent;
+  assert.match(text, /not known/);
+  assert.match(text, /stop the loop yourself/);
+  assert.doesNotMatch(text, /Nobody else can see|no water loop was stopped/);
 });

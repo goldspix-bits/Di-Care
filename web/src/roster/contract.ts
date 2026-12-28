@@ -196,7 +196,7 @@ export function formatApiFailure(err: unknown): {
     if (code === "readings_unsent") {
       return {
         message:
-          "A water reading is saved on this tablet only. The person who took it has to send it before a start.",
+          "A water reading waits on this tablet. The person who took it has to send it before a start.",
         retryable: "refresh",
         code,
       };

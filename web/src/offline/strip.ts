@@ -134,7 +134,7 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
       if (waiting.length) {
         say(
           "waiting",
-          `${waiting.length} saved on this tablet only. Nobody else can see ${waiting.length === 1 ? "it" : "them"} yet. ${view.reached ? "Sending." : "No connection."} Stay signed in until it is sent.`,
+          `${waiting.length} saved on this tablet only, as far as it knows. The server may not have ${waiting.length === 1 ? "it" : "them"} yet. ${view.reached ? "Sending." : "No connection."} Stay signed in until it is sent.`,
           true,
         );
         const list = el("ul", "dc-work-list");

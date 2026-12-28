@@ -489,7 +489,7 @@ export function mountCentre(
     void submit("loops", async (key) => {
       await operations.releaseLoop({ loop_id, version, key, body });
       release.reason = "";
-      return `Water loop ${loop_id} is released.`;
+      return `The release of water loop ${loop_id} was accepted. Its state now stands beside it.`;
     });
   }
 
@@ -550,9 +550,9 @@ export function mountCentre(
       if (savedHere(saved) || saved.held || saved.review) doubt();
       reading.value = "";
       if (savedHere(saved))
-        return "Saved on this tablet only. Nobody else can see it, and no water loop was stopped. If the value is above the limit, stop the loop yourself now.";
+        return "Saved on this tablet, because no answer came. Whether the server has it, and stopped the loop, is not known until it was sent. If the value is above the limit, stop the loop yourself now.";
       if (saved.held)
-        return "Saved. The value is above the limit, so the loop is on hold now.";
+        return "Saved. The value is above the limit, so it put the loop on hold.";
       if (saved.review)
         return `Saved, but it cannot be used, because ${REVIEWS[saved.review]}. Read the meter again.`;
       return "Saved. A reading never ends a hold.";
@@ -595,7 +595,7 @@ export function mountCentre(
                     key,
                     body,
                   });
-                  return "Back in service. This releases no water loop.";
+                  return "The return to service was accepted. It released no water loop.";
                 });
               },
               busy,
@@ -676,7 +676,7 @@ export function mountCentre(
       }
       doubt();
       Object.assign(fault, { asset: "", station: "", reason: "", due: "" });
-      return "Out of service. New sessions on its station are blocked.";
+      return "The fault was accepted. It blocked new sessions on its station.";
     });
   }
 

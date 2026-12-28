@@ -50,7 +50,7 @@ const tablet = async (name) => {
     await at("field-value").fill(value);
     await at("field-unit").fill("ppm");
     await at("save-reading").click();
-    await at("saved", "reading").getByText("Saved on this tablet only").waitFor();
+    await at("saved", "reading").getByText("Saved on this tablet, because no answer came").waitFor();
   };
   // Everything that needs the server happens before the connection is lost.
   const scan = async (booking, serial) => {

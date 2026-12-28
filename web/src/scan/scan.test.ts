@@ -750,3 +750,51 @@ test("a late answer to a repeat never replaces what was read after the receipt",
   assert.match(page.textContent, /DZ-NEW/);
   assert.doesNotMatch(page.textContent, /DZ-OLD/);
 });
+
+test("a late answer to a repeat never replaces what the screen read by itself", async () => {
+  // The first read is still on its way, or it is there already.
+  for (const early of [true, false]) {
+    let reads = 0;
+    let first: (value: unknown) => void = () => {};
+    let late: (value: unknown) => void = () => {};
+    let sent = 0;
+    const newest = { ...recorded, use_id: "use-new", serial: "DZ-NEW" };
+    const { find, scan, page } = setup({
+      recordUse: () => {
+        if (++sent === 1) throw new Error("Connection lost");
+        return new Promise((resolve) => (late = resolve));
+      },
+      readUse: () => {
+        if (++reads === 1) return new Promise((resolve) => (first = resolve));
+        return Promise.resolve(newest);
+      },
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent, 2);
+    if (early) first(newest);
+    await settle();
+    late({
+      use: { ...recorded, serial: "DZ-OLD" },
+      session: { version: 3 },
+      receipt: { event_id: "event-1" },
+    });
+    await settle();
+    assert.match(page.textContent, /DZ-NEW/);
+    assert.doesNotMatch(page.textContent, /DZ-OLD/);
+  }
+});
+
+test("an entry that waits here is never said to be here only", async () => {
+  const { find } = setup({ waitsHere: () => true });
+  await settle();
+  const text = find("data-scan-saved-here").textContent;
+  assert.doesNotMatch(text, /only/);
+  assert.match(text, /not known/);
+});

@@ -1325,3 +1325,82 @@ test("each station's release ends on screen, not only the first", async () => {
   assert.ok(find('data-loop-readiness="unknown"'));
   dispose();
 });
+
+test("a release ends on screen although the next look hangs", async () => {
+  // Without a timer of its own, only a look would draw the end.
+  const ends: number[] = [];
+  const real = globalThis.setTimeout;
+  const { find, dispose } = setup({
+    readStations: async () => ({
+      stations: [{ ...station, ready_for_seconds: 22 }],
+    }),
+  });
+  try {
+    globalThis.setTimeout = ((run: () => void, ms?: number) => {
+      if ((ms ?? 0) > 5_000) ends.push(ms!);
+      return real(run, ms);
+    }) as typeof setTimeout;
+    await settle();
+    assert.ok(find('data-loop-readiness="released"'));
+    assert.equal(ends.length, 1);
+    assert.ok(ends[0]! > 21_000 && ends[0]! < 23_000);
+  } finally {
+    globalThis.setTimeout = real;
+    dispose();
+  }
+});
+
+test("a look that restores a release is drawn, and one that changes nothing is not", async () => {
+  let look: () => void = () => {};
+  let left = 0;
+  const { find, dispose } = setup({
+    checkDialyzer: async () => new Promise(() => {}),
+    every: (_ms: number, run: () => void) => ((look = run), () => {}),
+    readStations: async () => ({
+      stations: [{ ...station, ready_for_seconds: left }],
+    }),
+  });
+  await settle();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.ok(find('data-loop-readiness="unknown"'));
+  // The same time is left again, but counted from now.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  left = 3_000;
+  look();
+  await settle();
+  assert.ok(find('data-loop-readiness="released"'));
+  const field = find("data-roster-dialyzer");
+  left = 2_980;
+  look();
+  await settle();
+  assert.equal(find("data-roster-dialyzer"), field);
+  dispose();
+});
+
+test("a serial that is half typed survives a new look, but not another patient", async () => {
+  let look: () => void = () => {};
+  let readiness = "released";
+  const { find, dispose, page } = setup({
+    checkDialyzer: async () => new Promise(() => {}),
+    every: (_ms: number, run: () => void) => ((look = run), () => {}),
+    readStations: async () => ({ stations: [{ ...station, readiness }] }),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [session("A", service_date), session("B", service_date)],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  const field = find("data-roster-dialyzer");
+  field.value = "SER-1";
+  field.dispatchEvent({ type: "input" });
+  readiness = "held";
+  look();
+  await settle();
+  assert.notEqual(find("data-roster-dialyzer"), field);
+  assert.equal(find("data-roster-dialyzer").value, "SER-1");
+  page.querySelector('[data-session-id="B"]')?.click();
+  await settle();
+  assert.equal(find("data-roster-dialyzer").value, "");
+  dispose();
+});

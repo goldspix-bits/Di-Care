@@ -344,3 +344,11 @@ test("a reading of anybody on this tablet has to be sent before a start", async 
   }
   useTablet(undefined);
 });
+
+test("the strip never says that the server lacks an entry", () => {
+  // Its answer can be lost after the server saved it.
+  const waiting = [{ event_id: "event-1", body: use(), saved_at: "" }];
+  const { text } = shown({ waiting } as never);
+  assert.doesNotMatch(text(), /Nobody else can see/);
+  assert.match(text(), /as far as it knows/);
+});

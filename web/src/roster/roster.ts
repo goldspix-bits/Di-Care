@@ -345,6 +345,8 @@ export function mountRoster(
   let guessed = false;
   // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
   let checked: { session: string; ok: boolean; text: string } | null = null;
+  // Half a serial, which survives when the card is drawn again.
+  let typedDialyzer = "";
   let checking = 0;
   const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
   const unansweredFile =
@@ -414,12 +416,17 @@ export function mountRoster(
       : station.readiness;
   }
 
-  /** Draws again when the next release ends. The next look comes before a later one. */
+  /** Draws again when the next release ends, also if every look hangs. */
   function watchEnds(): void {
     clearTimeout(ending);
     const left = state.stations
-      .map((one) => (one.ready_for_seconds ?? Infinity) * 1000 - stationsAge())
-      .filter((ms) => ms >= 0 && ms < LOOK_EVERY);
+      .filter((one) => one.ready_for_seconds != null)
+      .map(
+        (one) =>
+          Math.min(STATIONS_LAST, one.ready_for_seconds! * 1000) -
+          stationsAge(),
+      )
+      .filter((ms) => ms >= 0);
     if (left.length === 0) return;
     ending = setTimeout(
       () => {
@@ -523,6 +530,7 @@ export function mountRoster(
     keepUnanswered();
     checked = null;
     checking += 1;
+    typedDialyzer = "";
     state.selectedSessionId = sessionId;
     state.openedKind = "serial";
     state.openedCode = "";
@@ -590,18 +598,28 @@ export function mountRoster(
 
   const stationsOld = (): boolean => stationsAge() > STATIONS_LAST;
 
+  // What the screen says about the stations, and what it said when it was drawn.
+  // The seconds that are left change on every look, and nobody sees them.
+  const stationsNow = (): string =>
+    JSON.stringify([
+      state.stations.map((one) => ({
+        ...one,
+        readiness: readinessOf(one),
+        ready_for_seconds: null,
+      })),
+      state.stationsUnread,
+      guessed,
+    ]);
+  let stationsDrawn = "";
+
   /** Water that was released can be on hold a minute later. */
   async function lookAgain(): Promise<void> {
     if (disposed || state.stationsAsking) return;
-    const shown = () =>
-      JSON.stringify([state.stations, state.stationsUnread, guessed]);
-    const before = shown();
     // This tablet was asleep.
     if (stationsOld()) forgetStations();
-    if (shown() !== before) render();
-    const last = shown();
+    if (stationsNow() !== stationsDrawn) render();
     await askStations(true);
-    if (!disposed && shown() !== last) render();
+    if (!disposed && stationsNow() !== stationsDrawn) render();
   }
 
   /**
@@ -1875,6 +1893,8 @@ export function mountRoster(
     const serial = code.trim();
     if (!serial || !operations.checkDialyzer) return;
     const mine = ++checking;
+    // The next scan starts with an empty field.
+    typedDialyzer = "";
     // The last answer was about another dialyzer.
     checked = null;
     render();
@@ -1906,6 +1926,10 @@ export function mountRoster(
     const input = el("input");
     input.type = "text";
     input.setAttribute("data-roster-dialyzer", "true");
+    input.value = typedDialyzer;
+    input.addEventListener("input", () => (typedDialyzer = input.value), {
+      signal,
+    });
     const check = () => void runDialyzerCheck(session, input.value);
     input.addEventListener(
       "keydown",
@@ -1943,6 +1967,7 @@ export function mountRoster(
   function render(): void {
     if (disposed) return;
     if (state.stations.length > 0 && stationsOld()) forgetStations();
+    stationsDrawn = stationsNow();
     const style = el("style", undefined, ROSTER_STYLES);
     const shell = el("div", "dc-roster");
     const grid = el("div", "dc-roster-grid");
