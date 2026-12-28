@@ -125,22 +125,34 @@ $$;
 
 -- Who has the job now. Only the server writes it. A new try starts when the time of
 -- the last one is up. Anything else about a try changes only while it runs, and only
--- by who runs it.
+-- by who runs it. Only who may send bills tries to send one, and that is done when
+-- the receiver has answered.
 ALTER TABLE public.job_lease ADD COLUMN taken_by uuid,
     ADD FOREIGN KEY (operator_id, taken_by) REFERENCES public.principal;
 CREATE FUNCTION public.name_lease_holder() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
-DECLARE me uuid := nullif(current_setting('care.principal_id', true), '')::uuid;
+DECLARE
+    me uuid := nullif(current_setting('care.principal_id', true), '')::uuid;
+    export boolean := starts_with(NEW.job_key, 'export:');
 BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        IF NEW.fence = OLD.fence THEN
-            IF OLD.lease_until > clock_timestamp() AND (OLD.taken_by <> me) IS NOT TRUE THEN
-                RETURN NEW;
-            END IF;
-            RAISE EXCEPTION 'This try is over, or not yours' USING ERRCODE = '23514';
-        ELSIF OLD.lease_until > clock_timestamp() OR NEW.finished_at IS NOT NULL THEN
-            RAISE EXCEPTION 'Somebody else has this job' USING ERRCODE = '23514';
+    IF export AND NOT public.holds_relation('billing') THEN
+        RAISE EXCEPTION 'Not allowed to send bills' USING ERRCODE = '23514';
+    ELSIF TG_OP = 'UPDATE' AND NEW.fence = OLD.fence THEN
+        IF OLD.lease_until > clock_timestamp() AND OLD.taken_by = me AND (
+            NOT export OR NEW.finished_at IS NULL OR EXISTS (
+                SELECT FROM public.export_ack k
+                WHERE (k.operator_id, k.site_id, k.entity_key, 'export:' || k.line_id)
+                      = (NEW.operator_id, NEW.site_id,
+                         coalesce(NEW.entity_id::text, 'site'), NEW.job_key)
+                  AND k.status <> 'delayed')
+        ) THEN
+            RETURN NEW;
         END IF;
+        RAISE EXCEPTION 'This try is over, not yours, or has no answer'
+            USING ERRCODE = '23514';
+    ELSIF NEW.finished_at IS NOT NULL
+          OR TG_OP = 'UPDATE' AND OLD.lease_until > clock_timestamp() THEN
+        RAISE EXCEPTION 'Somebody else has this job' USING ERRCODE = '23514';
     END IF;
     NEW.taken_by := me;
     RETURN NEW;
