@@ -263,8 +263,11 @@ $$;
 REVOKE ALL ON FUNCTION public.digest_superseded(date, integer) FROM PUBLIC;
 
 -- A manager sees what they made or got, and nothing from before their time.
+-- The owner still sees every one, because `digest_superseded` runs as the owner.
 CREATE POLICY own_read ON public.digest_revision AS RESTRICTIVE FOR SELECT USING (
-    public.holds_relation('manager') AND (
+    current_user = pg_get_userbyid(
+        (SELECT relowner FROM pg_class WHERE oid = 'public.digest_revision'::regclass))
+    OR public.holds_relation('manager') AND (
         actor_id::text = current_setting('care.principal_id', true) OR EXISTS (
             SELECT FROM public.digest_delivery i
             WHERE (i.operator_id, i.site_id, i.entity_key, i.digest_id)

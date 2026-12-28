@@ -5,7 +5,8 @@ ALTER TABLE public.loop_hold ADD COLUMN acting_for uuid;
 -- Who read the meter, if somebody else was signed in when the device sent it. Only
 -- the device says so, and a wrong name must never keep a hold out.
 ALTER TABLE public.loop_hold ADD COLUMN recorded_by uuid;
--- Whom that person covered here, between the reading and its arrival.
+-- Whom that person covered here, between the reading and its arrival. If the device
+-- names two readers, the other one and whom they covered are here too.
 ALTER TABLE public.loop_hold ADD COLUMN recorded_for uuid[];
 -- The device keeps a secret, and the site registers the SHA-256 of it here.
 ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
@@ -30,13 +31,20 @@ REVOKE ALL ON FUNCTION public.covered_since(uuid, uuid, uuid, uuid, timestamptz)
 
 CREATE FUNCTION public.name_hold_cover() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    also uuid := nullif(current_setting('care.hold_also', true), '')::uuid;
+    since timestamptz;
 BEGIN
+    SELECT o.occurred_at INTO since FROM public.observation o
+    WHERE (o.operator_id, o.event_id) = (NEW.operator_id, NEW.id);
     NEW.acting_for := public.acting_for();
     NEW.recorded_by := nullif(current_setting('care.hold_recorder', true), '')::uuid;
     NEW.recorded_for := public.covered_since(
-        NEW.operator_id, NEW.site_id, NEW.entity_id, NEW.recorded_by,
-        (SELECT o.occurred_at FROM public.observation o
-         WHERE (o.operator_id, o.event_id) = (NEW.operator_id, NEW.id)));
+        NEW.operator_id, NEW.site_id, NEW.entity_id, NEW.recorded_by, since);
+    IF also IS NOT NULL THEN
+        NEW.recorded_for := NEW.recorded_for || also || public.covered_since(
+            NEW.operator_id, NEW.site_id, NEW.entity_id, also, since);
+    END IF;
     RETURN NEW;
 END
 $$;
@@ -44,7 +52,8 @@ CREATE TRIGGER hold_cover BEFORE INSERT ON public.loop_hold
     FOR EACH ROW EXECUTE FUNCTION public.name_hold_cover();
 
 -- A hold from before did not name its reader. When its device sends it again, it does.
-CREATE FUNCTION public.name_hold_reader(hold uuid, person uuid) RETURNS void
+-- The answer says whether the hold names this person now.
+CREATE FUNCTION public.name_hold_reader(hold uuid, person uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     found public.loop_hold;
@@ -54,7 +63,7 @@ BEGIN
       AND h.site_id::text = current_setting('care.site_id', true)
       AND h.entity_key = current_setting('care.entity_id', true) AND h.id = hold;
     IF found.id IS NULL OR person IS NULL OR NOT public.scope_active() THEN
-        RETURN;
+        RETURN false;
     END IF;
     -- A release of this loop waits, and then sees the name.
     PERFORM 1 FROM public.centre_loop l
@@ -67,6 +76,9 @@ BEGIN
             (SELECT o.occurred_at FROM public.observation o
              WHERE (o.operator_id, o.event_id) = (h.operator_id, h.id)))
     WHERE (h.operator_id, h.id) = (found.operator_id, hold) AND h.recorded_by IS NULL;
+    RETURN EXISTS (
+        SELECT FROM public.loop_hold h
+        WHERE (h.operator_id, h.id, h.recorded_by) = (found.operator_id, hold, person));
 END
 $$;
 REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;

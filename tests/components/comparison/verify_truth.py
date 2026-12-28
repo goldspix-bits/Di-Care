@@ -55,7 +55,15 @@ from app.sessions.service import (
     record_undelivered,
 )
 from tests.doubles.receiver import Receiver
-from tools.ci.services.identity import AVERY, BLAIR, PRIMARY, REGION, X, denied
+from tools.ci.services.identity import (
+    AVERY,
+    BLAIR,
+    PRIMARY,
+    REGION,
+    X,
+    denied,
+    plain_owner,
+)
 
 OPERATOR = PRIMARY.operator_id
 PLACE, DREW, ELLIS = (UUID(int=n) for n in (180_900, 180_901, 180_902))
@@ -473,6 +481,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
     owner_sql("UPDATE digest_revision SET actor_id=%s WHERE id=%s", DREW, two)
     (entry,) = list_digests(*by("lead")).digests
     assert entry.digest_id == one and entry.superseded
+    with plain_owner(admin):
+        (entry,) = list_digests(*by("lead")).digests
+        assert entry.digest_id == one and entry.superseded
+        assert visible("lead")[0] == 1
     queue = read_digest(*by("lead"), one).content.queue
     lost = read_follow_ups(*by("lead"))
     assert queue.follow_ups.open == len(lost.follow_ups)
