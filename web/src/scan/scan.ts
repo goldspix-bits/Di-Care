@@ -2,7 +2,7 @@ import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
 import { judged } from "../shell/unanswered.js";
-import { momentsOf, tabletZone } from "../shell/zone.js";
+import { momentsOf, tabletZone, typedZone } from "../shell/zone.js";
 import {
   formatStockError,
   isByoComplete,
@@ -313,7 +313,6 @@ export function mountScan(
   // A refused lot stops only that kit. Any other stop is about the dialyzer.
   function kitChanged(): void {
     clearPending();
-    state.kitProblem = null;
     if (state.lastErrorHardStop && !state.lotRefused) return;
     state.lastError = null;
     state.lastErrorRetry = null;
@@ -513,12 +512,25 @@ export function mountScan(
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
     });
-    state.lotQuery = "";
-    state.lotMatches = [];
-    chooseLot(null);
+    leaveOut();
     kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
+  }
+
+  /** A lot that somebody looked up or typed, and that is not in the list yet. */
+  function halfAdded(): boolean {
+    return (
+      state.kitProblem !== null ||
+      state.lotMatches.length > 0 ||
+      state.lotQuery.trim() !== ""
+    );
+  }
+  function leaveOut(): void {
+    state.lotQuery = "";
+    state.lotMatches = [];
+    state.kitProblem = null;
+    chooseLot(null);
   }
 
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
@@ -552,6 +564,16 @@ export function mountScan(
     const reason = normalizeCode(state.replaceReason);
     if (state.replacing && !reason) {
       state.lastError = "Say why the dialyzer is replaced.";
+      render();
+      return;
+    }
+    // Without this, the stock of that lot would never be deducted. A repeat sends
+    // what was sent.
+    if (!retry && halfAdded()) {
+      const left =
+        "The last lot was not added. Add it, or leave it out if it was not used.";
+      if (!state.kitProblem?.includes(left))
+        state.kitProblem = [state.kitProblem, left].filter(Boolean).join(" ");
       render();
       return;
     }
@@ -1210,11 +1232,12 @@ export function mountScan(
     );
     atLabel.appendChild(at);
     atField.appendChild(atLabel);
-    const zone = el(
-      "span",
-      undefined,
-      `This tablet reads it as ${tabletZone()}. If the clock at the centre shows another time, correct the tablet first.`,
-    );
+    const zone = el("span");
+    const showZone = (): void => {
+      zone.textContent = `This tablet reads it as ${typedZone(at.value)}. If the clock at the centre shows another time, correct the tablet first.`;
+    };
+    showZone();
+    at.addEventListener("input", showZone, { signal });
     zone.setAttribute("data-scan-zone", "true");
     atField.appendChild(zone);
     const moments = state.usedAt ? momentsOf(state.usedAt) : [];
@@ -1280,6 +1303,21 @@ export function mountScan(
       checkBtn.setAttribute("data-scan-check-receipt", "true");
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
+    }
+    if (state.kitProblem) {
+      const leave = el("button", "dc-scan-btn", "Leave this lot out");
+      leave.type = "button";
+      leave.disabled = state.busy;
+      leave.setAttribute("data-scan-leave-out", "true");
+      leave.addEventListener(
+        "click",
+        () => {
+          leaveOut();
+          render();
+        },
+        { signal },
+      );
+      submitRow.appendChild(leave);
     }
     if (state.components.length === 0 && !state.recordedUse)
       submitRow.appendChild(

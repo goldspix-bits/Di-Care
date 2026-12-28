@@ -798,3 +798,50 @@ test("an entry that waits here is never said to be here only", async () => {
   assert.doesNotMatch(text, /only/);
   assert.match(text, /not known/);
 });
+
+test("a lot that was not added is settled before the use is recorded", async () => {
+  // Found but without an amount, not known at all, or typed and never looked up.
+  for (const code of ["other", "none", "half"]) {
+    const { find, scan, type, sent, page } = setup({
+      findLots: async ({ code }: { code: string }) => ({
+        lots:
+          code === "none"
+            ? []
+            : [code === "other" ? lot("2", "AVF") : lot("1", "BL")],
+      }),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    if (code === "half") type("data-scan-lot-input", "L-9");
+    else await scan("data-scan-lot-input", code);
+    if (code === "other") find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0, code);
+    assert.match(page.textContent, /was not added/);
+    find("data-scan-leave-out").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 1, code);
+    assert.equal(sent[0]!.body.kit!.components.length, 1);
+  }
+});
+
+test("removing another lot does not settle one that is unknown", async () => {
+  const { find, scan } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: code === "none" ? [] : [lot("1", "BL")],
+    }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  for (let n = 0; n < 2; n++) {
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+  }
+  await scan("data-scan-lot-input", "none");
+  find("data-scan-remove-component").click();
+  find("data-scan-leave-out");
+});

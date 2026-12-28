@@ -1404,3 +1404,87 @@ test("a serial that is half typed survives a new look, but not another patient",
   assert.equal(find("data-roster-dialyzer").value, "");
   dispose();
 });
+
+test("an opened supply that was not added is settled before the booking is closed", async () => {
+  const closed: unknown[] = [];
+  const { find } = setup({
+    closeUndelivered: async (input: unknown) => {
+      closed.push(input);
+      return {
+        session: { ...session("A", "2026-12-01"), state: "missed" },
+        receipt: { event_id: "event-1" },
+      };
+    },
+  });
+  const type = (name: string, value: string): void => {
+    find(name).value = value;
+    find(name).dispatchEvent({ type: "input" });
+  };
+  await settle();
+  type("data-roster-undelivered-reason", "ill");
+  type("data-roster-opened-code", "L-A");
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  assert.equal(closed.length, 0);
+  assert.match(find("data-roster-action-error").textContent, /was not added/);
+  type("data-roster-opened-code", "");
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  assert.equal(closed.length, 1);
+});
+
+test("a saved file tells which bookings wait, also after a lost answer", async () => {
+  const keys: string[] = [];
+  let tries = 0;
+  const { find, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    commit: async ({ key }: { key: string }) => {
+      keys.push(key);
+      // The repeat for the details can be lost as well.
+      if (++tries < 3) throw new Error("Connection lost");
+      return {
+        batch: { id: "b", source_date: "2026-12-01", checksum: "sum" },
+        bookings: 3,
+        waiting: 1,
+        receipt: { event_id: "file" },
+      };
+    },
+    readReceipt: async () => ({ event_id: "file" }),
+  });
+  await settle();
+  await chooseFile("day.csv");
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-check-commit").click();
+  await settle();
+  assert.match(find("data-roster-import-notice").textContent, /file/);
+  assert.match(find("data-roster-import-error").textContent, /Walk-ins/);
+  find("data-roster-check-commit").click();
+  await settle();
+  assert.match(find("data-roster-import-notice").textContent, /manager/);
+  assert.equal(new Set(keys).size, 1);
+});
+
+test("no scan opens for a session that changed since the list was read", async () => {
+  let reads = 0;
+  const { find } = setup({
+    openScan: () => {},
+    finish: () => Promise.reject(new Error("Connection lost")),
+    readReceipt: async () => ({ event_id: "event-1" }),
+    readRoster: async () => {
+      if (++reads > 1) throw new Error("Connection lost");
+      return {
+        counts: {},
+        sessions: [{ ...session("A", "2026-12-01"), state: "started" }],
+        next_cursor: null,
+      };
+    },
+  });
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, false);
+  find("data-roster-end-session").click();
+  await settle();
+  find("data-roster-check-receipt").click();
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, true);
+});

@@ -744,6 +744,47 @@ export function mountRoster(
     }
   }
 
+  function showCommitted(
+    res: Awaited<ReturnType<RosterOperations["commit"]>>,
+  ): void {
+    state.lastGoodImport = {
+      id: res.batch.id,
+      source_date: res.batch.source_date,
+      received_at: res.batch.received_at,
+      checksum: res.batch.checksum,
+    };
+    state.importNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
+  }
+
+  /** The file is saved. Only its own answer says which bookings wait for a manager. */
+  async function readCommitted(
+    asked: NonNullable<typeof state.pendingCommit>,
+    event_id: string,
+  ): Promise<void> {
+    state.importError = null;
+    state.importNotice = `Command already saved (receipt ${event_id}).`;
+    render();
+    try {
+      const res = await operations.commit({
+        source_date: state.previewDate!,
+        occurred_at: asked.occurredAt,
+        key: asked.key,
+        checksum: state.preview!.checksum,
+        body: state.previewCsv!,
+      });
+      if (disposed || state.pendingCommit !== asked) return;
+      state.pendingCommit = null;
+      showCommitted(res);
+    } catch (err) {
+      if (disposed || state.pendingCommit !== asked) return;
+      // The file is saved either way, so a refusal must not keep the next one out.
+      if (judged(err)) state.pendingCommit = null;
+      state.importError =
+        "The file is saved, but its details cannot be shown now. Check again, or look under Walk-ins whether a booking waits for a manager.";
+    }
+    await refreshAll();
+  }
+
   async function runCommit(): Promise<void> {
     if (
       disposed ||
@@ -778,14 +819,8 @@ export function mountRoster(
       if (disposed || seq !== actionSeq) return;
       state.busyCommit = false;
       state.pendingCommit = null;
-      state.lastGoodImport = {
-        id: res.batch.id,
-        source_date: res.batch.source_date,
-        received_at: res.batch.received_at,
-        checksum: res.batch.checksum,
-      };
       if (state.previewDate) changeDate(state.previewDate);
-      state.importNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
+      showCommitted(res);
       await refreshAll();
     } catch (err) {
       if (disposed || seq !== actionSeq) return;
@@ -1118,6 +1153,12 @@ export function mountRoster(
       render();
       return;
     }
+    if (state.openedCode.trim() || state.openedMatches.length > 0) {
+      state.actionError =
+        "The last opened supply was not added. Add it, or empty its field if it was not opened.";
+      render();
+      return;
+    }
     return runPatientCommand({
       kind: "undelivered",
       input: {
@@ -1154,11 +1195,10 @@ export function mountRoster(
       const receipt = await operations.readReceipt({ key });
       // Somebody may have gone on to another patient or command meanwhile.
       if (disposed || state[slot] !== asked) return;
+      if ("occurredAt" in asked) return readCommitted(asked, receipt.event_id);
       state[slot] = null;
-      if (!file) {
-        keepUnanswered();
-        if (state.selectedSessionId) outdated.add(state.selectedSessionId);
-      }
+      keepUnanswered();
+      if (state.selectedSessionId) outdated.add(state.selectedSessionId);
       say(null, `Command already saved (receipt ${receipt.event_id}).`);
       await refreshAll();
     } catch (err) {
@@ -1773,7 +1813,8 @@ export function mountRoster(
     ) {
       const scan = el("button", "dc-btn", "Scan dialyzer and kit");
       scan.type = "button";
-      scan.disabled = state.busyAction || guessed;
+      scan.disabled =
+        state.busyAction || guessed || outdated.has(session.session_id);
       scan.setAttribute("data-roster-open-scan", "true");
       scan.addEventListener("click", () => openScan(session), { signal });
       card.appendChild(scan);

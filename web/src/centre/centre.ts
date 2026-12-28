@@ -354,20 +354,24 @@ export function mountCentre(
       ended(loop),
       ...loop.checks.map((check) => late(loop, check)),
     ]);
+    // The server judged the water without this reading.
+    const unsent = waiting("reading") || (operations.readingsWait?.() ?? false);
     // The time of the look changes on every look, and nobody sees it.
     const drawn = loops.map((loop) => ({
       ...loop,
       checked_at: "",
       ready_for_seconds: null,
     }));
-    part("loops", [drawn, ages, known, confirming], (card) => {
+    part("loops", [drawn, ages, known, confirming, unsent], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
       result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
         const old = loop.readiness === "released" && anyLate(loop);
         const state =
-          !known || (!old && ended(loop))
+          !known ||
+          (!old && ended(loop)) ||
+          (unsent && loop.readiness === "released")
             ? "unknown"
             : old
               ? "stale"

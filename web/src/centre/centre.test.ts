@@ -1203,3 +1203,29 @@ test("a reading without an answer may have stopped the loop already", async () =
   assert.match(text, /stop the loop yourself/);
   assert.doesNotMatch(text, /Nobody else can see|no water loop was stopped/);
 });
+
+test("no loop shows released while a reading has not reached the server", async () => {
+  const answer = later<unknown>();
+  let waits = false;
+  const { at, click, type, pass } = setup({
+    readingsWait: () => waits,
+    recordReading: () => answer.promise,
+  });
+  await settle();
+  assert.ok(at("loop", "loop-1/released"));
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  assert.equal(at("loop", "loop-1/released"), null);
+  waits = true;
+  answer.resolve({ saved_here: true });
+  await settle();
+  // The server answers looks again, but does not know this reading yet.
+  await pass(10);
+  assert.equal(at("loop", "loop-1/released"), null);
+  assert.ok(at("loop", "loop-1/unknown"));
+  waits = false;
+  await pass(10);
+  assert.ok(at("loop", "loop-1/released"));
+});
