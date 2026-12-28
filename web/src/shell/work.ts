@@ -26,7 +26,10 @@ export type WorkOptions = {
 function savedAs(text: string): string {
   const typed = text.trim();
   const kept = fromCode(toCode(typed));
-  if (typed && !kept) return "Use letters a to z and numbers.";
+  if (typed && !kept)
+    return /[a-z0-9]/i.test(typed)
+      ? `Too long. Use at most ${CODE_TEXT} characters.`
+      : "Use letters a to z and numbers.";
   return kept.toLowerCase() === typed.toLowerCase() ? "" : `Saved as: ${kept}`;
 }
 
@@ -97,16 +100,20 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     if (options.changed)
       node.addEventListener("change", options.changed, { signal });
     label.appendChild(node);
-    if (node.type === "datetime-local")
-      label.appendChild(
-        el(
-          "span",
-          "dc-work-small",
-          `Time zone of this tablet: ${tabletZone()}`,
-        ),
-      );
+    if (node.type === "datetime-local") {
+      const zone = el("span", "dc-work-small");
+      // Half a time has no value, so it must not look like one.
+      const show = (): void => {
+        zone.textContent = node.validity?.badInput
+          ? "This time is not complete, so it does not count."
+          : `Time zone of this tablet: ${tabletZone()}`;
+      };
+      show();
+      for (const event of ["input", "blur"])
+        node.addEventListener(event, show, { signal });
+      label.appendChild(zone);
+    }
     if (options.code) {
-      node.maxLength = CODE_TEXT;
       const hint = el("span", "dc-work-small");
       mark(hint, "saved-as", name);
       const show = (): void => {

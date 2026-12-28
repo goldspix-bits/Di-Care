@@ -65,6 +65,13 @@ export function formatBillingError(err: unknown): {
         code,
       };
     }
+    if (code === "changed_while_read") {
+      return {
+        message: "The list changed while it was read. Refresh it.",
+        retryable: "refresh",
+        code,
+      };
+    }
     if (code === "revision_conflict") {
       return {
         message:

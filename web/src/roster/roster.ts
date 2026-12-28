@@ -249,7 +249,8 @@ const RETRY = {
 
 /** What the card of one patient holds. */
 type Card = {
-  confirmedPatient: boolean;
+  // The station where somebody looked at this patient. It counts for no other one.
+  confirmedAt: string | null;
   finishOutcome: "completed" | "shortened";
   finishReason: string;
   undeliveredOutcome: "cancelled" | "missed";
@@ -276,7 +277,7 @@ const LOOK_EVERY = 20_000;
 const STATIONS_LAST = 60_000;
 
 const emptyCard = (): Card => ({
-  confirmedPatient: false,
+  confirmedAt: null,
   finishOutcome: "completed",
   finishReason: "",
   undeliveredOutcome: "cancelled",
@@ -429,6 +430,11 @@ export function mountRoster(
     );
   }
 
+  function confirmed(): boolean {
+    const station = selectedStation()?.station_id;
+    return station !== undefined && station === state.confirmedAt;
+  }
+
   function replaceSession(updated: SessionView): void {
     const idx = state.sessions.findIndex(
       (s) => s.session_id === updated.session_id,
@@ -454,7 +460,7 @@ export function mountRoster(
     }
     const session = selectedSession();
     unanswered.set(id, {
-      confirmedPatient: state.confirmedPatient,
+      confirmedAt: state.confirmedAt,
       finishOutcome: state.finishOutcome,
       finishReason: state.finishReason,
       undeliveredOutcome: state.undeliveredOutcome,
@@ -754,13 +760,6 @@ export function mountRoster(
       const formatted = formatApiFailure(err);
       if (settled(err, formatted.retryable, retry)) state.pendingCommand = null;
       const loop = REFUSED_LOOP[formatted.code ?? ""];
-      // Who sits at another station has to be looked at again.
-      if (
-        !state.pendingCommand &&
-        command.kind === "start" &&
-        command.input.body.station_id !== selectedStation()?.station_id
-      )
-        state.confirmedPatient = false;
       if (loop && command.kind === "start") {
         const { loop_id } = command.input.body;
         state.stations = state.stations.map((one) =>
@@ -786,6 +785,8 @@ export function mountRoster(
     if (correctDay()) return;
     if (state.busyLoad) void refreshAll();
     else if (state.stationsAsking) void askStations();
+    // A quiet look too. The next one comes soon.
+    else stationSeq += 1;
     render();
   }
 
@@ -797,7 +798,7 @@ export function mountRoster(
       session?.state !== "draft" ||
       !station ||
       state.stationsAsking ||
-      !state.confirmedPatient ||
+      !confirmed() ||
       !isReady(station)
     )
       return;
@@ -1500,8 +1501,7 @@ export function mountRoster(
         "change",
         () => {
           state.selectedStationId = sSelect.value;
-          // Somebody else may sit there.
-          state.confirmedPatient = false;
+          state.confirmedAt = null;
           render();
         },
         { signal },
@@ -1538,12 +1538,15 @@ export function mountRoster(
       const confirmLabel = el("label");
       const confirmBox = el("input");
       confirmBox.type = "checkbox";
-      confirmBox.checked = state.confirmedPatient;
+      confirmBox.checked = confirmed();
+      confirmBox.disabled = !station;
       confirmBox.setAttribute("data-roster-confirm", "true");
       confirmBox.addEventListener(
         "change",
         () => {
-          state.confirmedPatient = confirmBox.checked;
+          state.confirmedAt = confirmBox.checked
+            ? (selectedStation()?.station_id ?? null)
+            : null;
           render();
         },
         { signal },
@@ -1573,7 +1576,7 @@ export function mountRoster(
           (!station ||
             state.stationsAsking ||
             !isReady(station) ||
-            !state.confirmedPatient));
+            !confirmed()));
       startBtn.addEventListener("click", () => void runStart(), { signal });
       card.appendChild(startBtn);
 
