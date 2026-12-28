@@ -126,7 +126,8 @@ $$;
 -- Who has the job now. Only the server writes it. A new try starts when the time of
 -- the last one is up. Anything else about a try changes only while it runs, and only
 -- by who runs it. Only who may send bills tries to send one, and that is done when
--- the receiver has answered.
+-- the receiver has answered. In the same way only a manager makes the report of a
+-- week, and that is done when the report exists.
 ALTER TABLE public.job_lease ADD COLUMN taken_by uuid,
     ADD FOREIGN KEY (operator_id, taken_by) REFERENCES public.principal;
 CREATE FUNCTION public.name_lease_holder() RETURNS trigger
@@ -134,9 +135,12 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     me uuid := nullif(current_setting('care.principal_id', true), '')::uuid;
     export boolean := starts_with(NEW.job_key, 'export:');
+    report boolean := starts_with(NEW.job_key, 'digest:');
 BEGIN
     IF export AND NOT public.holds_relation('billing') THEN
         RAISE EXCEPTION 'Not allowed to send bills' USING ERRCODE = '23514';
+    ELSIF report AND NOT public.holds_relation('manager') THEN
+        RAISE EXCEPTION 'Not allowed to make reports' USING ERRCODE = '23514';
     ELSIF TG_OP = 'UPDATE' AND NEW.fence = OLD.fence THEN
         IF OLD.lease_until > clock_timestamp() AND OLD.taken_by = me AND (
             NOT export OR NEW.finished_at IS NULL OR EXISTS (
@@ -145,6 +149,10 @@ BEGIN
                       = (NEW.operator_id, NEW.site_id,
                          coalesce(NEW.entity_id::text, 'site'), NEW.job_key)
                   AND k.status <> 'delayed')
+        ) AND (
+            -- Whoever ends the job may not see a report that somebody else made.
+            NOT report OR NEW.finished_at IS NULL
+            OR public.digest_superseded(substr(NEW.job_key, 8)::date, 0)
         ) THEN
             RETURN NEW;
         END IF;
@@ -250,6 +258,9 @@ DECLARE
     scope_key text := coalesce(NEW.entity_id::text, 'site');
     last integer;
 BEGIN
+    IF NOT public.holds_relation('manager') THEN
+        RAISE EXCEPTION 'Not allowed to make reports' USING ERRCODE = '42501';
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(concat_ws(':', 'digest',
         NEW.operator_id, NEW.site_id, scope_key, NEW.week_start), 0));
     -- A new statement, so it sees everything that this waited for.

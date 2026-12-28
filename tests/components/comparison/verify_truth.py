@@ -463,6 +463,30 @@ def verify(admin: Engine, runtime: Engine) -> None:
         (shown,) = read_incident(*by("nurse"), links["R3"][1]).follow_ups
     assert (shown.revision, shown.history[-1].revision) == (1, 1)
 
+    # Only a manager makes the report of a week, and says that it is made.
+    monday = f"digest:{week}"
+    take = """INSERT INTO job_lease (operator_id,site_id,entity_id,job_key,fence,
+                  attempt,lease_until,actor_id)
+              VALUES (%s,%s,%s,%s,1,1,now()+interval '1 minute',%s)"""
+    done = "UPDATE job_lease SET finished_at = clock_timestamp() WHERE job_key = %s"
+    for name in ("nurse", "clerk", "lead"):
+        with denied("23514"), scoped_transaction(runtime, scope(name)) as conn:
+            who = GRANTS[name][0]
+            conn.exec_driver_sql(take, (OPERATOR, PLACE, X, monday, who))
+            assert name == "lead"
+            # There is no report yet.
+            conn.exec_driver_sql(done, (monday,))
+    made_up = "{}"
+    for name in ("nurse", "clerk"):
+        with denied("42501"), scoped_transaction(runtime, scope(name)) as conn:
+            conn.exec_driver_sql(
+                """INSERT INTO digest_revision (operator_id,site_id,entity_id,id,
+                       week_start,revision,content,content_hash,freshness,actor_id)
+                   SELECT operator_id,site_id,entity_id,id,week_start,1,%s,%s,'fresh',%s
+                   FROM metric_run LIMIT 1""",
+                (made_up, sha256(made_up.encode()).hexdigest(), GRANTS[name][0]),
+            )
+
     # A digest reaches who manages the place now, and nobody else can read it.
     def revise(previous: int) -> UUID:
         key = uuid4()

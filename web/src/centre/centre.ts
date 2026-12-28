@@ -165,9 +165,17 @@ export function mountCentre(
     render();
   }
 
-  const late = (check: LoopView["checks"][number]): boolean =>
+  // The clock of the server, and what went by here since somebody asked it. The clock
+  // of this tablet can be wrong.
+  const late = (loop: LoopView, check: LoopView["checks"][number]): boolean =>
+    seen !== null &&
     check.captured_at !== null &&
-    now() - Date.parse(check.captured_at) > check.max_age_minutes * 60_000;
+    Date.parse(loop.checked_at) +
+      (now() - seen.at) -
+      Date.parse(check.captured_at) >
+      check.max_age_minutes * 60_000;
+  const anyLate = (loop: LoopView): boolean =>
+    loop.checks.some((check) => late(loop, check));
 
   // What stops a new session on this station, or null. The server decides again.
   function blocked(station: StationView): string | null {
@@ -180,7 +188,7 @@ export function mountCentre(
     if (loop && loop.readiness !== "released") return READINESS[loop.readiness];
     if (loop && loop.holds.length > 0) return READINESS.held;
     // A reading ends its use between two looks as well.
-    if (loop?.checks.some(late)) return READINESS.stale;
+    if (loop && anyLate(loop)) return READINESS.stale;
     return null;
   }
 
@@ -293,18 +301,19 @@ export function mountCentre(
 
   function drawLoops(): void {
     if (!can("loop.read")) return;
-    const loops = [...(seen?.loops.values() ?? [])].map((loop) => ({
-      ...loop,
-      checked_at: "",
-    }));
+    const loops = [...(seen?.loops.values() ?? [])];
     const known = fresh();
-    const ages = loops.map((loop) => loop.checks.map(late));
-    part("loops", [loops, ages, known, confirming], (card) => {
+    const ages = loops.map((loop) =>
+      loop.checks.map((check) => late(loop, check)),
+    );
+    // The time of the look changes on every look, and nobody sees it.
+    const drawn = loops.map((loop) => ({ ...loop, checked_at: "" }));
+    part("loops", [drawn, ages, known, confirming], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
       result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
-        const old = loop.readiness === "released" && loop.checks.some(late);
+        const old = loop.readiness === "released" && anyLate(loop);
         const state = !known ? "unknown" : old ? "stale" : loop.readiness;
         mark(item, "loop", `${loop.loop_id}/${state}`);
         item.appendChild(
@@ -323,7 +332,7 @@ export function mountCentre(
             ? `Cannot be used, because ${REVIEWS[check.review]}.`
             : over(check)
               ? "Above the limit."
-              : late(check)
+              : late(loop, check)
                 ? "Too old."
                 : "";
           const line = el(
@@ -334,7 +343,7 @@ export function mountCentre(
           mark(
             line,
             "check",
-            `${check.kind}/${check.value === null ? "missing" : check.review ? "review" : over(check) ? "over" : late(check) ? "old" : "read"}`,
+            `${check.kind}/${check.value === null ? "missing" : check.review ? "review" : over(check) ? "over" : late(loop, check) ? "old" : "read"}`,
           );
           item.appendChild(line);
         }
