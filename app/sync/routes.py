@@ -1,9 +1,11 @@
 """HTTP routes for devices and what they recorded offline."""
 
+from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from anyio import Semaphore
+from fastapi import APIRouter, Depends, Request, Response
 
 from app.hardware.service import note_contact
 from app.identity.access import Access
@@ -23,10 +25,19 @@ from app.sync.contracts import (
 EARLIER: dict[int | str, dict[str, Any]] = {
     200: {"model": DeviceResult, "description": "Earlier result"}
 }
+# After an outage the tablets of many centres send at once, and one process serves all.
+# Two at a time empty the queue soonest, and a save at the ward hardly waits for them.
+AT_ONCE = 2
 
 
 def sync_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["sync"], responses=ERRORS)
+    places = Semaphore(AT_ONCE)
+
+    async def in_turn() -> AsyncIterator[None]:
+        """The others wait here, where they hold no thread and no connection."""
+        async with places:
+            yield
 
     # Authenticate again after the work, as the session routes do.
 
@@ -74,6 +85,7 @@ def sync_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
         "/devices/{device_id}/sync",
         operation_id="syncDevice",
         response_model=SyncResult,
+        dependencies=[Depends(in_turn)],
     )
     def sync(request: Request, device_id: UUID, body: SyncRequest) -> SyncResult:
         subject, binding = writer(request)
