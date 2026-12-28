@@ -27,15 +27,21 @@ _SESSIONS = """
 """
 # Set aside for one of these sessions, so it is there for them.
 _FOR_DAY = text(f"""
-    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_availability)
-    SELECT l.item_id, sum(s.qty) AS qty
-    FROM public.stock_reservation s
+    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_stock)
+    -- What is missing in a lot is also missing for whom it was set aside.
+    SELECT l.item_id, sum(greatest(
+               l.on_hand - l.reserved - l.absent + s.qty, 0) - l.usable) AS qty
+    FROM (
+        SELECT operator_id, site_id, entity_key, lot_id, sum(qty) AS qty
+        FROM public.stock_reservation
+        WHERE cancel_event_id IS NULL AND expires_at > clock_timestamp()
+          AND source_ref IN ({_SESSIONS})
+        GROUP BY 1, 2, 3, 4
+    ) s
     JOIN lots l
       ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
          = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
-    WHERE s.cancel_event_id IS NULL AND s.expires_at > clock_timestamp()
-      AND l.status = 'usable' AND (l.expiry IS NULL OR l.expiry >= CAST(:day AS date))
-      AND s.source_ref IN ({_SESSIONS})
+    WHERE l.status = 'usable' AND (l.expiry IS NULL OR l.expiry >= CAST(:day AS date))
     GROUP BY l.item_id
 """)
 # A label that is ready for a use, also a tested one of a patient who is booked.

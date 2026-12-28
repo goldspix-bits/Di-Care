@@ -1,10 +1,10 @@
 import {
   ApiFailure,
+  apiGet,
   enrolDevice,
   enterFromPaper,
   finishSession,
   readReceipt,
-  readWorkingCopy,
   syncDevice,
   type Context,
   type WorkingCopy,
@@ -71,7 +71,12 @@ export function mountTabletFromShell(
         keepCopy: shelf.keepCopy,
         fetch: async (device_id) => {
           try {
-            return await readWorkingCopy({ device_id, signal: patient() });
+            // The first look also registers the proof of a tablet from before.
+            return await apiGet<WorkingCopy>(
+              `/api/v1/devices/${encodeURIComponent(device_id)}/copy`,
+              patient(),
+              { "x-device-proof": await shelf.proof() },
+            );
           } catch (error) {
             if (
               error instanceof ApiFailure &&

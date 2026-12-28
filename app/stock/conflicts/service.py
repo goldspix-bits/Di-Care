@@ -7,6 +7,7 @@ and groups the claims. No stock moves for a contested claim.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, text
@@ -98,6 +99,13 @@ class Claimed:
     created: bool
 
 
+def claim_content(session_id: UUID, request: UseRequest) -> dict[str, Any]:
+    return {
+        "session_id": str(session_id),
+        **request.model_dump(mode="json", exclude={"occurred_at"}),
+    }
+
+
 def submit_claim(
     access: Access,
     subject: str,
@@ -141,10 +149,7 @@ def submit_claim(
         key,
         "session.use_claimed",
         request.occurred_at,
-        {
-            "session_id": str(session_id),
-            **request.model_dump(mode="json", exclude={"occurred_at"}),
-        },
+        claim_content(session_id, request),
         write,
     )
     with scoped_transaction(access.engine, scope) as conn:

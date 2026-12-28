@@ -9,11 +9,13 @@ CREATE INDEX serial_unit_held ON public.serial_unit
 -- The newest count is the one that was counted last. A small shortage and a held
 -- label are not usable.
 -- Each row is looked up by its whole key, so it stays quick without statistics too.
-CREATE OR REPLACE VIEW public.lot_availability WITH (security_invoker = true) AS
+CREATE VIEW public.lot_stock WITH (security_invoker = true) AS
 SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id, s.item_id, s.lot_code, s.expiry,
     s.on_hand, s.reserved, s.status,
     CASE s.status WHEN 'usable' THEN greatest(s.on_hand - s.reserved - s.absent, 0)
-        WHEN 'unknown' THEN NULL ELSE 0 END AS usable
+        WHEN 'unknown' THEN NULL ELSE 0 END AS usable,
+    -- Held labels and small shortages. Whoever adds a reservation back needs it.
+    s.absent
 FROM (
     SELECT l.operator_id, l.site_id, l.entity_key, l.id AS lot_id, l.item_id, l.lot_code,
         l.expiry, m.on_hand, r.reserved,
@@ -104,6 +106,10 @@ FROM (
               = (l.operator_id, l.site_id, l.entity_key, last.id) LIMIT 1
     ) v ON true
 ) s;
+CREATE OR REPLACE VIEW public.lot_availability WITH (security_invoker = true) AS
+SELECT operator_id, site_id, entity_key, lot_id, item_id, lot_code, expiry, on_hand,
+    reserved, status, usable
+FROM public.lot_stock;
 
 CREATE OR REPLACE FUNCTION public.check_count_line() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$

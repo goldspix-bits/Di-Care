@@ -38,9 +38,9 @@ A hold can only stop a loop. So it counts whoever is signed in and whatever the 
 
 ## The proof of a device
 
-Each device makes a secret and keeps it. Enrolment registers its SHA-256 as `proof_hash`, and every batch brings the secret as `proof`. A batch without the right one gets 403 `device_not_proven`, and nothing of it is saved. So a stopped device cannot send under the name of another one.
+Each device makes a secret and keeps it. Enrolment registers its SHA-256 as `proof_hash`, and without it the answer is 422 `proof_required`. Every batch brings the secret as `proof`, and every request for a working copy brings it in the header `X-Device-Proof`. Without the right one the answer is 403 `device_not_proven`, nothing is saved, and no names are given. So a stopped device can neither send nor read under the name of another one.
 
-A device that was enrolled before this has no proof yet. The first secret that it sends is registered for good. **Known gap:** until then it can still send without one, and whoever is first decides. Open the page once on each tablet after the upgrade, or stop the tablet and enrol it again.
+A device that was enrolled before this has no proof yet. The first secret that it sends is registered for good, with a batch or with the first working copy after the upgrade. **Known gap:** until then it can still send without one, and whoever is first decides. Open the page once on each tablet after the upgrade, or stop the tablet and enrol it again.
 
 ## The working copy
 

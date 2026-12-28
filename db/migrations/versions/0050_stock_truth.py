@@ -42,3 +42,4 @@ def downgrade() -> None:
     earlier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(earlier)
     op.execute(earlier._availability(only_open=True))
+    op.execute("DROP VIEW public.lot_stock")

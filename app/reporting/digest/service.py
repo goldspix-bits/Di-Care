@@ -9,7 +9,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 
-from app.centre.handover.service import missing_readings
+from app.centre.handover.contracts import MissingReading
+from app.centre.handover.service import MISSING
 from app.followup.service import COUNT_UNASSIGNED
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -59,6 +60,10 @@ _QUEUE = text(f"""
               AND due_at < statement_timestamp()) AS late_tasks,
            (SELECT count(*) FROM public.adjustment WHERE state = 'open') AS adjustments,
            (SELECT count(*) FROM public.expense WHERE state = 'open') AS expenses,
+           -- In the same moment as the holds, or a check could be in neither.
+           (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'loop_id', m.loop_id, 'kind', m.kind)), '[]')
+            FROM ({MISSING}) m) AS missing,
            (SELECT max(received_at) FROM public.asset_reading) AS readings,
            (SELECT max(created_at) FROM public.comparison_case) AS billing
 """)
@@ -107,7 +112,7 @@ def _collect(conn: Connection, run_id: UUID) -> DigestContent:
     summary = load_summary(conn, run_id)
     assert summary is not None
     loops = conn.scalars(text("SELECT DISTINCT loop_id FROM public.centre_station"))
-    row = conn.execute(_QUEUE).one()
+    row = conn.execute(_QUEUE, {"loops": sorted(loops)}).one()
     now: datetime = row.now
     seen = summary.run.sources
     found: list[tuple[SourceKind, datetime | None]] = [
@@ -122,7 +127,7 @@ def _collect(conn: Connection, run_id: UUID) -> DigestContent:
         summary=summary,
         queue=Queue(
             as_of=now,
-            missing_readings=missing_readings(conn, sorted(loops)),
+            missing_readings=tuple(MissingReading(**one) for one in row.missing),
             held_loops=tuple(row.held),
             handover_tasks=Workload(open=row.tasks, past_due=row.late_tasks),
             follow_ups=Workload(open=row.follow, past_due=row.late_follow),
