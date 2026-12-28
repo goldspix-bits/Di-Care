@@ -1127,7 +1127,7 @@ with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_cut TEMPLATE scope_roster")
 filled = create_engine(url.set(database="scope_cut"))
 with filled.begin() as conn:
-    conn.exec_driver_sql("DROP VIEW public.lot_stock; DROP FUNCTION public.digest_superseded(date, integer), public.device_proven(uuid, text)")
+    conn.exec_driver_sql("DROP VIEW public.lot_stock; DROP FUNCTION public.digest_superseded(date, integer), public.device_proven(uuid, text), public.name_hold_reader(uuid, uuid)")
 os.environ["DATABASE_URL"] = filled.url.render_as_string(hide_password=False)
 cut_off["verify"](filled, lambda: command.upgrade(cfg, "head"))
 filled.dispose()

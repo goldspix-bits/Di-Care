@@ -14,7 +14,7 @@ This guide takes an administrator from an empty server to a first centre, and th
 | Port | 443, from your own network only. Nothing else is open |
 | Second factor | An authenticator app for each person who approves something |
 
-The disk has to be encrypted. The application encrypts patient references and files of bills itself, but not session outcomes, reasons, and which dialyzer belongs to which patient number. Only the encrypted disk, the encrypted backup and the access rules protect those. [Details](../../app/patients/README.md)
+The disk has to be encrypted. The application encrypts patient references and files of bills itself, but not session outcomes, reasons, booked services, payers and dates, nor which dialyzer belongs to which patient number. Only the encrypted disk, the encrypted backup and the access rules protect those. [Details](../../app/patients/README.md)
 
 The first build downloads its parts from public registries. After that, only the job for usage reports can reach the internet.
 
@@ -150,7 +150,7 @@ sh upgrade.sh
 docker compose up -d --build --wait --wait-timeout 600
 ```
 
-The start changes the database first, all in one step. If that fails or is cut off, for example by a power cut, the application does not start and the database stays as it was. Read `docker compose logs prepare`, and run the same command again.
+The start first changes the tables, all in one step, and then the rights of the logins, in a second one. If either fails or is cut off, for example by a power cut, that step leaves nothing behind and the application does not start. Read `docker compose logs prepare`, and run the same command again.
 
 To go back, remove the new installation and restore the backup with the old release.
 
