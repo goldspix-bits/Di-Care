@@ -388,9 +388,19 @@ export function mountRoster(
       : READINESS_LABELS[station.readiness];
   }
 
+  // The server has a command for these, but the list is still the one from before it.
+  const outdated = new Set<string>();
+  // The day at the centre, if it came while this screen was busy.
+  let centreDay = "";
+
   // An answer read before a command must not arrive after it and hide it.
   function commandsLocked(): boolean {
-    return state.busyAction || state.busyLoad || state.busyCommit;
+    return (
+      state.busyAction ||
+      state.busyLoad ||
+      state.busyCommit ||
+      outdated.has(state.selectedSessionId ?? "")
+    );
   }
 
   function selectedStation(): StationView | null {
@@ -487,6 +497,16 @@ export function mountRoster(
     }
   }
 
+  /** True if the list of the right day is on its way. A running action comes first. */
+  function correctDay(): boolean {
+    if (!guessed || !centreDay || state.busyAction || state.busyCommit)
+      return false;
+    if (centreDay === state.serviceDate) return false;
+    changeDate(centreDay);
+    void refreshAll();
+    return true;
+  }
+
   /** Only a start needs the stations, so nothing else waits for them. */
   async function askStations(): Promise<void> {
     const seq = ++stationSeq;
@@ -501,11 +521,8 @@ export function mountRoster(
       const day = found.service_date ?? "";
       state.serviceDate ||= day;
       // The clock of this device was wrong, and nobody chose this day.
-      if (guessed && day && day !== state.serviceDate && !state.busyAction) {
-        changeDate(day);
-        void refreshAll();
-        return;
-      }
+      centreDay = day;
+      if (correctDay()) return;
     } catch {
       if (disposed || seq !== stationSeq) return;
       // This stops a start only. Ending and cancelling need no station.
@@ -558,6 +575,7 @@ export function mountRoster(
       } while (cursor);
 
       state.busyLoad = false;
+      outdated.clear();
       state.counts = counts;
       state.sessions = sessions;
       if (!sessions.some((s) => s.session_id === state.selectedSessionId)) {
@@ -653,7 +671,7 @@ export function mountRoster(
       const formatted = formatApiFailure(err);
       if (settled(err, formatted.retryable, retry)) state.pendingCommit = null;
       state.importError = formatted.message;
-      render();
+      if (!correctDay()) render();
     }
   }
 
@@ -697,6 +715,13 @@ export function mountRoster(
       const formatted = formatApiFailure(err);
       if (settled(err, formatted.retryable, retry)) state.pendingCommand = null;
       const loop = REFUSED_LOOP[formatted.code ?? ""];
+      // Who sits at another station has to be looked at again.
+      if (
+        !state.pendingCommand &&
+        command.kind === "start" &&
+        command.input.body.station_id !== selectedStation()?.station_id
+      )
+        state.confirmedPatient = false;
       if (loop && command.kind === "start") {
         const { loop_id } = command.input.body;
         state.stations = state.stations.map((one) =>
@@ -719,6 +744,7 @@ export function mountRoster(
     keepUnanswered();
     // An answer that is still on its way was asked for before this command. It could
     // bring back a draft that has started, or a station that was just refused.
+    if (correctDay()) return;
     if (state.busyLoad) void refreshAll();
     else if (state.stationsAsking) void askStations();
     render();
@@ -834,7 +860,7 @@ export function mountRoster(
     }
     state.busyAction = false;
     state.actionError = error;
-    render();
+    if (!correctDay()) render();
   }
 
   function buildOpenedSection(): HTMLElement {
@@ -997,7 +1023,10 @@ export function mountRoster(
       // Somebody may have gone on to another patient or command meanwhile.
       if (disposed || state[slot] !== asked) return;
       state[slot] = null;
-      if (!file) keepUnanswered();
+      if (!file) {
+        keepUnanswered();
+        if (state.selectedSessionId) outdated.add(state.selectedSessionId);
+      }
       say(null, `Command already saved (receipt ${receipt.event_id}).`);
       await refreshAll();
     } catch (err) {
