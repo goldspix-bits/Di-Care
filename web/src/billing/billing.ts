@@ -260,7 +260,7 @@ export function mountBilling(
    * Reads the queue and the open booking, and shows both answers at once. Until
    * then, both stay as they were, so they never show two different moments.
    */
-  async function reload(again = true): Promise<void> {
+  async function reload(again = 2): Promise<void> {
     const turn = ++turns;
     state.loading = true;
     state.listError = null;
@@ -282,7 +282,12 @@ export function mountBilling(
     state.detailError = wrong(detail);
     state.loading = false;
     // A comparison may have been saved between the two answers.
-    if (again && apart()) return reload(false);
+    if (apart()) {
+      if (again) return reload(again - 1);
+      state.detail = null;
+      state.detailError =
+        "This booking changed while it was read. Refresh, and open it again.";
+    }
     render();
   }
 
@@ -305,7 +310,7 @@ export function mountBilling(
       state.detail = null;
       state.detailError = formatBillingError(error).message;
     }
-    if (apart()) return reload(false);
+    if (apart()) return reload();
     render();
   }
 

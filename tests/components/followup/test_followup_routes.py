@@ -190,3 +190,10 @@ def test_the_way_of_a_booking_is_read_live() -> None:
     assert answer.headers["cache-control"] == "no-store"
     assert run.call_args.args[1:] == ("synthetic", BINDING, SESSION)
     assert calls == ["read"] * 2
+
+
+def test_a_resolution_from_before_keeps_its_exact_content() -> None:
+    body = ResolveRequest.model_validate(RESOLVE).model_dump(mode="json")
+    assert ("session_state" in body) == ("session_state" in RESOLVE)
+    seen = ResolveRequest.model_validate({**RESOLVE, "session_state": "missed"})
+    assert seen.model_dump(mode="json")["session_state"] == "missed"

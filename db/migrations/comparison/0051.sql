@@ -131,7 +131,7 @@ CREATE POLICY exporter ON public.export_ack AS RESTRICTIVE FOR INSERT WITH CHECK
               = (export_ack.operator_id, export_ack.site_id,
                  coalesce(export_ack.entity_id::text, 'site'),
                  'export:' || export_ack.line_id)
-          AND j.finished_at IS NULL));
+          AND j.finished_at IS NULL AND j.lease_until > clock_timestamp()));
 
 CREATE OR REPLACE FUNCTION public.check_follow_up() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -250,6 +250,55 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
           AND cover.starts_at <= statement_timestamp()
           AND statement_timestamp() < cover.ends_at))
 $$;
+
+-- Whoever gets a task can also do it. A substitute can only while the cover lasts.
+CREATE OR REPLACE FUNCTION public.works_here(person uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT public.scope_active() AND EXISTS (SELECT FROM public.assignment a
+    LEFT JOIN public.assignment original
+      ON (original.operator_id, original.id) = (a.operator_id, a.delegated_from)
+    LEFT JOIN public.cover_grant cover
+      ON (cover.operator_id, cover.assignment_id) = (a.operator_id, a.id)
+    WHERE a.operator_id::text = current_setting('care.operator_id', true)
+      AND a.site_id::text = current_setting('care.site_id', true)
+      AND coalesce(a.entity_id::text, 'site') = current_setting('care.entity_id', true)
+      AND a.principal_id = person AND a.revoked_at IS NULL
+      AND a.starts_at <= statement_timestamp() AND statement_timestamp() < a.expires_at
+      -- A substitute only while the cover lasts, as in scope_active.
+      AND (a.delegated_from IS NULL OR (
+          original.delegated_from IS NULL
+          AND original.principal_id <> a.principal_id
+          AND original.site_id = a.site_id
+          AND original.entity_id IS NOT DISTINCT FROM a.entity_id
+          AND original.relation = a.relation
+          AND original.model_version = a.model_version
+          AND original.revoked_at IS NULL
+          AND original.starts_at <= statement_timestamp()
+          AND statement_timestamp() < original.expires_at
+          AND cover.delegate_id = a.principal_id
+          AND cover.revoked_at IS NULL
+          AND cover.starts_at <= statement_timestamp()
+          AND statement_timestamp() < cover.ends_at)))
+$$;
+
+-- A delivery lets somebody read a report, so it belongs to the moment the report is made.
+CREATE FUNCTION public.check_digest_delivery() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM public.digest_revision d
+        WHERE (d.operator_id, d.site_id, d.entity_key, d.id)
+              = (NEW.operator_id, NEW.site_id, coalesce(NEW.entity_id::text, 'site'),
+                 NEW.digest_id)
+          AND d.actor_id = NEW.actor_id AND d.xmin = pg_current_xact_id()::xid
+    ) THEN
+        RAISE EXCEPTION 'A report is delivered when it is made' USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER digest_delivery_made BEFORE INSERT ON public.digest_delivery
+    FOR EACH ROW EXECUTE FUNCTION public.check_digest_delivery();
 
 CREATE FUNCTION public.digest_superseded(week date, seen integer) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

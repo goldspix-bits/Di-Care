@@ -59,7 +59,7 @@ ITEM, UNIT, DREW, COUNTS, CHECKS, STANDS_IN = (
 )
 NAMES = (
     "small", "late", "send", "hold", "wait", "held", "labels", "cover", "order", "old",
-    "race", "behind",
+    "race", "behind", "soon",
 )  # fmt: skip
 LOTS = {name: UUID(int=185_020 + n) for n, name in enumerate(NAMES)}
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
@@ -453,6 +453,47 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     assert stock("held") == ("usable", "1")
     refused("insufficient_stock", lambda: set_aside("held", "2"))
+
+    # Two labels are free, and the count finds one dialyzer. The plan has one, too.
+    glass, tray, one, receipt = (uuid4() for _ in range(4))
+    catalogue.add_item(PRIMARY, glass, "TRUTH-DZ", "each")
+    catalogue.add_conversion(PRIMARY, one, glass, 1, "each", "1")
+    catalogue.receive(
+        PRIMARY, uuid4(), "supplier", "TRUTH-DZ", uuid4(), glass, one, "2",
+        tray, "TRUTH-DZ", date(2099, 1, 1), receipt,
+    )  # fmt: skip
+    for k in range(2):
+        catalogue.issue_label(
+            PRIMARY, uuid4(), f"TRUTH-DZ-{k}", "OPERATOR", 1, "WAREHOUSE", tray, receipt
+        )
+    planned = read_plan(*access(avery), day).dialyzers_ready
+    line = dict(
+        item_id=glass,
+        lot_id=tray,
+        observed="1",
+        unit_cost=dict(minor=1, currency="INR"),
+    )
+    body = CountRequest.model_validate({"counted_at": now(), "lines": [line]})
+    record_count(*access(drew), uuid4(), body, POLICY)
+    assert read_plan(*access(avery), day).dialyzers_ready == planned - 1
+
+    # The clock of a tablet runs four minutes ahead. What it sent is gone all the same
+    # when somebody counts a minute later, and so is its own count when it is repeated.
+    early = SendRequest.model_validate(
+        dict(sent_at=now(-4), lot_id=LOTS["soon"], quantity="4", to_site_id=OWNER[1],
+             to_entity_id=None)
+    )  # fmt: skip
+    send_transfer(*access(avery), uuid4(), early)
+    line = dict(
+        item_id=ITEM, lot_id=LOTS["soon"], observed="6",
+        unit_cost=dict(minor=100, currency="INR"),
+    )  # fmt: skip
+    body = CountRequest.model_validate({"counted_at": now(), "lines": [line]})
+    seen = record_count(*access(drew), uuid4(), body, POLICY).result.count.lines[0]
+    assert (seen.expected, seen.case_id) == ("6", None), seen
+    count("soon", "5", ago=-4)
+    count("soon", "6")
+    assert stock("soon") == ("usable", "6")
 
     # A number cannot say which label is gone. Its discard can.
     strict = VariancePolicy(value_threshold_minor=1, currency="INR")
