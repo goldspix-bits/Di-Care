@@ -17,7 +17,7 @@ GRANT SELECT, UPDATE (sequence, pending) ON writer_contact TO {role};
 GRANT SELECT, INSERT ON asset_reading TO {role};
 GRANT SELECT ON asset_meter, loop_policy, loop_check, release_evidence, release_check TO {role};
 GRANT SELECT, INSERT, UPDATE (return_event_id) ON asset_fault TO {role};
-GRANT SELECT ON lot_availability TO {role};
+GRANT SELECT ON lot_availability, lot_stock TO {role};
 GRANT SELECT, INSERT, UPDATE (cancel_event_id) ON stock_reservation TO {role};
 GRANT SELECT, INSERT, UPDATE (lift_event_id) ON stock_hold TO {role};
 GRANT SELECT, INSERT ON transfer_leg, serial_claim, dispute, dispute_member TO {role};
@@ -58,7 +58,7 @@ GRANT EXECUTE ON FUNCTION public.digest_recipients(),
 
 -- Figures that a job keeps ready for the head office.
 GRANT SELECT ON network_figure TO {role};
-GRANT EXECUTE ON FUNCTION public.network_figures(text, text, text) TO {role};
+GRANT EXECUTE ON FUNCTION public.network_figures(text, text, text, boolean) TO {role};
 
 -- Receiving, labels, the first count, transfers and returns.
 GRANT SELECT, INSERT ON stock_item, unit_conversion, goods_receipt, receipt_line,

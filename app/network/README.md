@@ -60,4 +60,6 @@ A measure that is not recorded is named as a gap, and never shown as zero. "Coun
 
 For many centres, `app.jobs.network` keeps the figures of each centre ready, and `"head_office": "prepared"` in the settings lets the first four pages read them. The job and the live pages share their code. It makes a centre again after a new record, after midnight, and at least once an hour. A stored figure holds no reference to a patient. Access is still decided for each centre at the moment of reading. The page says from when its oldest figures are, and how many centres are not ready. To go back, set `live`: nothing depends on the stored figures, and they can be deleted at any time.
 
+Readers of exactly the same centres share one answer for a minute, so a page can be up to a minute older than the figures of the job. Who may see which centre is still asked for every reader.
+
 Migration 0047 lets administrators give the role on the screen. No other setup is needed.

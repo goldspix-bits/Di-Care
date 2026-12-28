@@ -88,7 +88,9 @@ def sync_router(access: Access, reader: Caller, writer: Caller) -> APIRouter:
     )
     def copy(request: Request, response: Response, device_id: UUID) -> WorkingCopy:
         subject, binding = reader(request)
-        found = service.read_copy(access, subject, binding, device_id)
+        # Not in the contract, like the session that a page shows.
+        proof = request.headers.get("x-device-proof")
+        found = service.read_copy(access, subject, binding, device_id, proof)
         note_contact(access, binding, device_id)
         reader(request)
         response.headers["cache-control"] = "no-store"

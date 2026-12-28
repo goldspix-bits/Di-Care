@@ -4,9 +4,11 @@ The job and the live pages use the same code for the part of one centre and for 
 """
 
 import json
+from threading import Lock
+from time import monotonic
 from typing import Any, Literal
 
-from sqlalchemy import Connection, text
+from sqlalchemy import text
 
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -21,7 +23,11 @@ PAGES: dict[Page, Any] = {
 }
 # Raise it when a part changes its shape or its meaning.
 FORMAT = 1
-_FIGURES = text("SELECT * FROM public.network_figures(:page, :issuer, :subject)")
+# Answers for different sets of centres that stay in memory, for each page.
+KEPT = 3
+_FIGURES = text(
+    "SELECT * FROM public.network_figures(:page, :issuer, :subject, :bodies)"
+)
 _KEEP = text("""
     INSERT INTO public.network_figure AS f
         (operator_id, site_id, entity_id, page, format, day, computed_at, body)
@@ -56,11 +62,10 @@ def make(access: Access, subject: str, binding: Binding) -> None:
             )
 
 
-def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
-    """One page. Each centre needs its own valid assignment at this moment.
-
-    A centre without figures for today's periods is not shown. The page counts it.
-    """
+def _places(
+    access: Access, subject: str, binding: Binding, page: Page, bodies: bool
+) -> tuple[Any, list[Any]]:
+    """Each centre needs its own valid assignment at this moment."""
     access.read(subject, binding, service.READ)
     allowed = {
         one.scope.assignment_id
@@ -73,9 +78,15 @@ def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
             service.READ,
         )
     }
+    given = dict(page=page, issuer=access.issuer, subject=subject, bodies=bodies)
     with scoped_transaction(access.engine, binding.scope) as conn:
         clock = conn.execute(service.NOW).one()
-        rows = [row for row in _rows(conn, access, subject, page) if row[0] in allowed]
+        rows = list(conn.execute(_FIGURES, given))
+    return clock, [row for row in rows if row.assignment_id in allowed]
+
+
+def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
+    """A centre without figures for today's periods is not shown. The page counts it."""
     periods = rules.weeks(clock.today), rules.months(clock.today)
     ready = [
         row
@@ -93,6 +104,35 @@ def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
     )
 
 
-def _rows(conn: Connection, access: Access, subject: str, page: Page) -> list[Any]:
-    given = {"page": page, "issuer": access.issuer, "subject": subject}
-    return list(conn.execute(_FIGURES, given))
+def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
+    return _combined(page, *_places(access, subject, binding, page, bodies=True))
+
+
+class Shared:
+    """One answer for everybody who may see exactly the same centres, for a minute.
+
+    With hundreds of centres, adding them up takes seconds. Whoever asks meanwhile
+    waits for that one answer. Who may see what is still asked for each person.
+    """
+
+    def __init__(self, seconds: float = 60) -> None:
+        self._seconds = seconds
+        self._locks = {page: Lock() for page in PAGES}
+        self._kept: dict[Any, tuple[float, bytes]] = {}
+
+    def read(self, access: Access, subject: str, binding: Binding, page: Page) -> bytes:
+        clock, rows = _places(access, subject, binding, page, bodies=False)
+        places = frozenset((row.site_id, row.entity_id) for row in rows)
+        wanted = page, binding.scope.operator_id, clock.today, places
+        with self._locks[page]:
+            kept = self._kept.get(wanted)
+            if kept is None or kept[0] < monotonic():
+                clock, rows = _places(access, subject, binding, page, bodies=True)
+                rows = [row for row in rows if (row.site_id, row.entity_id) in places]
+                answer = _combined(page, clock, rows).model_dump_json().encode()
+                kept = monotonic() + self._seconds, answer
+                self._kept[wanted] = kept
+                # A few groups of readers for each page. The oldest answer goes first.
+                for old in [one for one in self._kept if one[0] == page][:-KEPT]:
+                    del self._kept[old]
+            return kept[1]

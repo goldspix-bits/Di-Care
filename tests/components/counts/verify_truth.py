@@ -4,16 +4,19 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from time import monotonic, sleep
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
 
+from app.centre.handover.service import read_shift
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
+from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import (
     LiftRequest,
     ReceiveRequest,
@@ -36,7 +39,7 @@ from app.stock.counts.rules import VariancePolicy
 from app.stock.counts.service import cases_at, read_cases, record_count
 from app.stock.decisions.contracts import AdjustmentRequest, DecisionRequest
 from app.stock.decisions.service import decide_adjustment, request_adjustment
-from app.stock.planning.service import _DIALYZERS, _FOR_DAY
+from app.stock.planning.service import _DIALYZERS, _FOR_DAY, read_plan
 from app.stock.reuse.contracts import DiscardRequest
 from app.stock.reuse.service import discard
 from tools.ci.services.identity import BLAIR, PRIMARY, denied
@@ -51,6 +54,7 @@ LOTS = {name: UUID(int=185_020 + n) for n, name in enumerate(NAMES)}
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 # High enough that a small difference opens no case.
 POLICY = VariancePolicy(value_threshold_minor=1_000_000, currency="INR")
+HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
 WAITING = """SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event_type = 'Lock'"""
 
@@ -253,6 +257,47 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert case is None and stock("small") == ("usable", "9")
     refused("insufficient_stock", lambda: set_aside("small", "10"))
     set_aside("small", "9")
+
+    # Ten bags are set aside for one session, and then the count finds only nine.
+    # The plan and the shift of that day have nine, for that session too.
+    day, bags, lot, unit, kit = date(2098, 3, 3), *(uuid4() for _ in range(4))
+    catalogue = Catalogue(runtime)
+    catalogue.add_item(PRIMARY, bags, "TRUTH-BAG", "each")
+    catalogue.add_conversion(PRIMARY, unit, bags, 1, "each", "1")
+    catalogue.receive(
+        PRIMARY, uuid4(), "supplier", "TRUTH-BAG", uuid4(), bags, unit, "10",
+        lot, "TRUTH-BAG", date(2099, 1, 1), uuid4(),
+    )  # fmt: skip
+    catalogue.add_recipe(PRIMARY, kit, "TRUTH-KIT", 1, [(uuid4(), bags, "1")])
+    roster = f"{HEADER}truth-1,{PRIMARY.site_id},{day},AM,P-truth,HD,PAYER\n".encode()
+    hash = sha256(roster).hexdigest()
+    commit_roster(*access(avery), uuid4(), roster, hash, day, now())
+    (booked,) = read_roster(*access(avery), day).sessions
+
+    def there() -> tuple[str | None, int | None]:
+        kits = read_plan(*access(avery), day).kits
+        ((line,),) = (k.lines for k in kits if k.code == "TRUTH-KIT")
+        return line.usable, read_shift(*access(avery), day, "AM", kit).kits.have
+
+    def keep(quantity: str, source: UUID) -> None:
+        reserve(
+            *access(avery), uuid4(),
+            ReserveRequest(
+                reserved_at=now(), lot_id=lot, quantity=quantity, source_ref=source,
+                expires_at=now(-60),
+            ),
+        )  # fmt: skip
+
+    keep("8", booked.session_id)
+    assert there() == ("10", 10)
+    keep("2", uuid4())
+    assert there() == ("8", 8)
+    line = dict(
+        item_id=bags, lot_id=lot, observed="9", unit_cost=dict(minor=1, currency="INR")
+    )
+    body = CountRequest.model_validate({"counted_at": now(), "lines": [line]})
+    record_count(*access(drew), uuid4(), body, POLICY)
+    assert there() == ("7", 7)
 
     # An older count that arrives later hides nothing.
     _, noon = count("late", "2")

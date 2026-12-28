@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
 
-from app.identity.access import Access, Binding
+from app.identity.access import Access
 from app.network import prepared
 from app.network.care import read_care
 from app.network.contracts import (
@@ -31,52 +31,45 @@ LIVE: dict[Page, Any] = {
 def network_router(
     access: Access, reader: Caller, figures: Literal["live", "prepared"] = "live"
 ) -> APIRouter:
-    def page(name: Page, subject: str, binding: Binding) -> Any:
+    shared = prepared.Shared()
+
+    def page(name: Page, request: Request, response: Response) -> Any:
+        subject, binding = reader(request)
+        found: Any
         if figures == "prepared":
-            return prepared.read(access, subject, binding, name)
-        return LIVE[name](access, subject, binding)
+            body = shared.read(access, subject, binding, name)
+            found = response = Response(body, media_type="application/json")
+        else:
+            found = LIVE[name](access, subject, binding)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return found
 
     router = APIRouter(prefix="/api/v1", tags=["network"], responses=ERRORS)
 
     @router.get("/network", operation_id="readNetwork", response_model=Network)
-    def network(request: Request, response: Response) -> Network:
-        subject, binding = reader(request)
-        found: Network = page("network", subject, binding)
-        reader(request)
-        response.headers["cache-control"] = "no-store"
-        return found
+    def network(request: Request, response: Response) -> Any:
+        return page("network", request, response)
 
     @router.get(
         "/network/care", operation_id="readNetworkCare", response_model=NetworkCare
     )
-    def care(request: Request, response: Response) -> NetworkCare:
-        subject, binding = reader(request)
-        found: NetworkCare = page("care", subject, binding)
-        reader(request)
-        response.headers["cache-control"] = "no-store"
-        return found
+    def care(request: Request, response: Response) -> Any:
+        return page("care", request, response)
 
     @router.get(
         "/network/money", operation_id="readNetworkMoney", response_model=NetworkMoney
     )
-    def money(request: Request, response: Response) -> NetworkMoney:
-        subject, binding = reader(request)
-        found: NetworkMoney = page("money", subject, binding)
-        reader(request)
-        response.headers["cache-control"] = "no-store"
-        return found
+    def money(request: Request, response: Response) -> Any:
+        return page("money", request, response)
 
     @router.get(
         "/network/supply",
         operation_id="readNetworkSupply",
         response_model=NetworkSupply,
     )
-    def supply(request: Request, response: Response) -> NetworkSupply:
-        subject, binding = reader(request)
-        found: NetworkSupply = page("supply", subject, binding)
-        reader(request)
-        response.headers["cache-control"] = "no-store"
-        return found
+    def supply(request: Request, response: Response) -> Any:
+        return page("supply", request, response)
 
     @router.get(
         "/network/lots", operation_id="findNetworkLot", response_model=LotSearch

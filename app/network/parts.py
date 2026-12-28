@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from dataclasses import fields
+from functools import cache
 from typing import Any, TypeVar, cast, get_args, get_type_hints
 
 from pydantic import BaseModel, TypeAdapter
@@ -14,6 +15,17 @@ T = TypeVar("T")
 _PAIRS = ("money", "used", "causes")
 _CAPACITY: TypeAdapter[Capacity] = TypeAdapter(Capacity)
 _PERSONS = ("people", "people_missed")
+
+
+# The same for every centre, and slow to find out.
+@cache
+def _hints(kind: Any) -> dict[str, Any]:
+    return get_type_hints(kind)
+
+
+@cache
+def _fields(kind: Any) -> Any:
+    return fields(kind)
 
 
 def pack(one: Any) -> dict[str, Any]:
@@ -36,7 +48,7 @@ def unpack(kind: type[T], stored: dict[str, Any]) -> T:
     if kind is Capacity:
         return cast(T, _CAPACITY.validate_python(stored))
     one = kind()
-    for field in fields(kind):  # type: ignore[arg-type]
+    for field in _fields(cast(Any, kind)):
         if field.name in _PERSONS:
             continue
         value, kept = stored[field.name], getattr(one, field.name)
@@ -63,8 +75,12 @@ def _plain(value: Any) -> Any:
 
 
 def load(kind: type[T], stored: dict[str, Any]) -> T:
-    hints = get_type_hints(kind)
-    return kind(**{name: _typed(hint, stored[name]) for name, hint in hints.items()})
+    return kind(
+        **{
+            name: _typed(hint, stored[name])
+            for name, hint in _hints(cast(Any, kind)).items()
+        }
+    )
 
 
 def _typed(hint: Any, value: Any) -> Any:

@@ -5,6 +5,8 @@ ALTER TABLE public.loop_hold ADD COLUMN acting_for uuid;
 -- Who read the meter, if somebody else was signed in when the device sent it. Only
 -- the device says so, and a wrong name must never keep a hold out.
 ALTER TABLE public.loop_hold ADD COLUMN recorded_by uuid;
+-- Whom that person covered here, between the reading and its arrival.
+ALTER TABLE public.loop_hold ADD COLUMN recorded_for uuid[];
 -- The device keeps a secret, and the site registers the SHA-256 of it here.
 ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
     CHECK (proof_hash ~ '^[0-9a-f]{64}$');
@@ -14,6 +16,17 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     NEW.acting_for := public.acting_for();
     NEW.recorded_by := nullif(current_setting('care.hold_recorder', true), '')::uuid;
+    NEW.recorded_for := ARRAY(
+        SELECT DISTINCT original.principal_id
+        FROM public.assignment a
+        JOIN public.assignment original
+          ON (original.operator_id, original.id) = (a.operator_id, a.delegated_from)
+        WHERE a.operator_id = NEW.operator_id AND a.principal_id = NEW.recorded_by
+          AND a.site_id = NEW.site_id AND a.entity_id IS NOT DISTINCT FROM NEW.entity_id
+          AND a.starts_at <= clock_timestamp()
+          AND least(a.expires_at, a.revoked_at) >= least(clock_timestamp(), (
+              SELECT o.occurred_at FROM public.observation o
+              WHERE (o.operator_id, o.event_id) = (NEW.operator_id, NEW.id))));
     RETURN NEW;
 END
 $$;
@@ -33,6 +46,7 @@ BEGIN
             AND OLD.entity_id IS NOT DISTINCT FROM NEW.entity_id
             AND OLD.acting_for IS NOT DISTINCT FROM NEW.acting_for
             AND OLD.recorded_by IS NOT DISTINCT FROM NEW.recorded_by
+            AND OLD.recorded_for IS NOT DISTINCT FROM NEW.recorded_for
             AND EXISTS (
                 SELECT FROM public.release_evidence e
                 WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id, e.id)
@@ -207,7 +221,8 @@ BEGIN
         WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id) = (op, place, ekey, target)
           AND h.release_event_id IS NULL
           AND (h.actor_id IN (me, behind) OR h.acting_for IN (me, behind)
-               OR h.recorded_by IN (me, behind))
+               OR h.recorded_by IN (me, behind)
+               OR h.recorded_for && ARRAY[me, behind])
     ) THEN
         RAISE EXCEPTION 'Somebody else has to decide' USING ERRCODE = 'DC014';
     END IF;

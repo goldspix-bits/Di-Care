@@ -736,6 +736,9 @@ command.downgrade(cfg, "0018")
 command.upgrade(cfg, "0019")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application reads this since 0050. Before that, nothing was ever absent.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE VIEW public.lot_stock WITH (security_invoker = true) AS SELECT *, 0::numeric AS absent FROM public.lot_availability; GRANT SELECT ON public.lot_stock TO scope_reader")
 shifts["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -1119,12 +1122,16 @@ except Exception as error:
     assert "Holds name more people" in str(error), error
 else:
     raise AssertionError("Downgrade erased who recorded a hold")
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP VIEW public.lot_stock")
 moved = ledger()
 command.upgrade(cfg, "0050")
 command.downgrade(cfg, "0049")
 command.upgrade(cfg, "0050")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+with admin.begin() as conn:
+    conn.exec_driver_sql("GRANT SELECT ON public.lot_stock TO scope_reader")
 truth["verify"](admin, runtime)
 runtime.dispose()
 with admin.begin() as conn:

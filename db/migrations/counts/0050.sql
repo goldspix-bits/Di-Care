@@ -9,6 +9,7 @@ CREATE INDEX serial_unit_held ON public.serial_unit
 -- The newest count is the one that was counted last. A small shortage and a held
 -- label are not usable.
 -- Each row is looked up by its whole key, so it stays quick without statistics too.
+-- The migration also makes `lot_stock` of it, which adds `absent`.
 CREATE OR REPLACE VIEW public.lot_availability WITH (security_invoker = true) AS
 SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id, s.item_id, s.lot_code, s.expiry,
     s.on_hand, s.reserved, s.status,

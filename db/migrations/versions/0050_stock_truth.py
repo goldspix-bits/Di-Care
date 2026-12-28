@@ -21,8 +21,26 @@ BEFORE = {
 }
 
 
+def _lot_stock(text: str) -> str:
+    """The same view, with the held labels and small shortages of each lot.
+
+    Whoever adds a reservation back needs them. A view of its own, because the columns
+    of the first one belong to its published version.
+    """
+    start = text.index("CREATE OR REPLACE VIEW public.lot_availability")
+    view = text[start : text.index("\n) s;", start) + 5]
+    last = "ELSE 0 END AS usable\nFROM ("
+    if view.count(last) != 1:
+        raise RuntimeError("The view is not the expected one")
+    return view.replace(last, "ELSE 0 END AS usable, s.absent\nFROM (").replace(
+        "CREATE OR REPLACE VIEW public.lot_availability", "CREATE VIEW public.lot_stock"
+    )
+
+
 def upgrade() -> None:
-    op.execute((FOLDER / "counts" / "0050.sql").read_text(encoding="utf-8"))
+    text = (FOLDER / "counts" / "0050.sql").read_text(encoding="utf-8")
+    op.execute(text)
+    op.execute(_lot_stock(text))
 
 
 def downgrade() -> None:
@@ -42,3 +60,4 @@ def downgrade() -> None:
     earlier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(earlier)
     op.execute(earlier._availability(only_open=True))
+    op.execute("DROP VIEW public.lot_stock")

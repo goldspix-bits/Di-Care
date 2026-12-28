@@ -33,8 +33,11 @@ CREATE POLICY head_office ON public.network_figure
 -- One page of every centre where the caller works for the head office at this moment.
 -- It goes from centre to centre with the rights of the caller, so the same rule as for
 -- every other table decides. A centre without figures gives a row without a body.
-CREATE FUNCTION public.network_figures(wanted text, account_issuer text, account text)
-RETURNS TABLE (assignment_id uuid, format integer, day date, computed_at timestamptz, body jsonb)
+-- Without `bodies` it only says which centres these are.
+CREATE FUNCTION public.network_figures(
+    wanted text, account_issuer text, account text, bodies boolean
+)
+RETURNS TABLE (assignment_id uuid, site_id uuid, entity_id uuid, format integer, day date, computed_at timestamptz, body jsonb)
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     held record;
@@ -55,7 +58,8 @@ BEGIN
             set_config('care.assignment_id', held.assignment_id::text, true),
             set_config('care.relation', held.relation, true);
         IF public.scope_active() THEN
-            RETURN QUERY SELECT held.assignment_id, f.format, f.day, f.computed_at, f.body
+            RETURN QUERY SELECT held.assignment_id, held.site_id, held.entity_id,
+                    f.format, f.day, f.computed_at, CASE WHEN bodies THEN f.body END
                 FROM (SELECT) one LEFT JOIN public.network_figure f
                   ON f.operator_id = held.operator_id AND f.site_id = held.site_id
                  AND f.entity_key = coalesce(held.entity_id::text, 'site')
@@ -106,5 +110,5 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
               AND e.recorded_at > f.made - interval '30 seconds')
     ORDER BY f.made NULLS FIRST, w.site_id
 $$;
-REVOKE ALL ON FUNCTION public.network_figures(text, text, text),
+REVOKE ALL ON FUNCTION public.network_figures(text, text, text, boolean),
     public.network_due(text, integer) FROM PUBLIC;

@@ -1,8 +1,11 @@
 """Prepared figures give the same pages, and only to whom they may be shown now."""
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -65,6 +68,24 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
         ), name
         assert now.oldest_at is None
 
+    # Readers of the same centres get one answer, and it is the same one.
+    shared, made_up = prepared.Shared(), []
+    combined = prepared._combined
+
+    def noted(*given: Any) -> Any:
+        made_up.append(given[0])
+        return combined(*given)
+
+    def one_answer(_: int) -> bytes:
+        return shared.read(access, me, here, "network")
+
+    with patch.object(prepared, "_combined", noted), ThreadPoolExecutor(5) as pool:
+        answers = set(pool.map(one_answer, range(10)))
+    assert len(answers) == 1 and made_up == ["network"]
+    assert _still(json.loads(answers.pop())) == _still(
+        read("network").model_dump(mode="json")
+    )
+
     # No page holds a reference to a patient.
     with admin.connect() as conn:
         sql = conn.exec_driver_sql
@@ -104,6 +125,8 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     for login, binding in others:
         with pytest.raises(PermissionError):
             read("network", str(BY_LOGIN[login].id), binding)
+        with pytest.raises(PermissionError):
+            shared.read(access, str(BY_LOGIN[login].id), binding, "network")
         with scoped_transaction(runtime, binding.scope) as conn:
             stored = conn.exec_driver_sql("SELECT count(*) FROM network_figure")
             assert stored.scalar_one() == 0, login
@@ -122,9 +145,16 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     def sites() -> set[UUID]:
         return {one.site_id for one in read("network").centres}
 
+    def shown() -> list[Any]:
+        found: list[Any] = json.loads(one_answer(0))["centres"]
+        return found
+
+    assert len(shown()) == 5
     end("now()")
     try:
         assert len(sites()) == 4 and lost.site_id not in sites()
+        # Also in the minute in which the answer with five centres is still kept.
+        assert len(shown()) == 4
     finally:
         end("NULL")
     assert len(sites()) == 5
