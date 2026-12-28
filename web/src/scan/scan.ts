@@ -155,6 +155,8 @@ export type ScanState = {
   components: AddedComponent[];
   // Local time from the form. Empty means now.
   usedAt: string;
+  // Somebody typed half a time. The browser gives neither a value nor an event for it.
+  halfTime: boolean;
   pendingKey: string | null;
   pendingOccurredAt: string | null;
   lastError: string | null;
@@ -215,6 +217,7 @@ export function mountScan(
     substitutionReason: "",
     components: [],
     usedAt: "",
+    halfTime: false,
     pendingKey: null,
     pendingOccurredAt: null,
     lastError: null,
@@ -287,6 +290,7 @@ export function mountScan(
       lotMatches: [],
       selectedLotId: null,
       usedAt: "",
+      halfTime: false,
       lastError: null,
       lastErrorRetry: null,
       lastErrorHardStop: false,
@@ -503,6 +507,12 @@ export function mountScan(
     void loadRecordedUse();
   });
 
+  /** Drawing the screen again empties a field that holds half a time. */
+  function noteHalfTime(): void {
+    const at = root.querySelector<HTMLInputElement>("[data-scan-used-at]");
+    if (at?.validity?.badInput) state.halfTime = true;
+  }
+
   async function submitUse(): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
     const retry = unsettled();
@@ -539,6 +549,16 @@ export function mountScan(
     ) {
       state.lastError =
         "Patient-owned (BYO) dialyzer requires all three visual confirmations.";
+      render();
+      return;
+    }
+
+    noteHalfTime();
+    if (state.halfTime && !state.pendingOccurredAt) {
+      state.halfTime = false;
+      state.usedAt = "";
+      state.lastError =
+        "The time was not complete and was removed. Enter it again. If the dialyzer is used now, record it once more.";
       render();
       return;
     }
@@ -1121,6 +1141,7 @@ export function mountScan(
       "input",
       () => {
         state.usedAt = at.value;
+        state.halfTime = at.validity?.badInput === true;
         clearPending();
       },
       { signal },
@@ -1292,6 +1313,7 @@ export function mountScan(
 
   function render(): void {
     if (disposed) return;
+    noteHalfTime();
     const style = el("style", undefined, SCAN_STYLES);
     const shell = el("div", "dc-scan");
     const grid = el("div", "dc-scan-grid");

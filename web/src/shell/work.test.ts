@@ -31,10 +31,10 @@ test("a field shows how its text will be saved, before it is", () => {
   assert.equal(shown(), "Saved as: K 6 5 call dr rao");
   type("रोगी");
   assert.match(shown(), /letters a to z/);
-  // The browser stops typing at the longest text that is saved whole.
-  const { maxLength } = field as unknown as { maxLength: number };
-  assert.equal(toCode("9".repeat(maxLength)).length, maxLength + 3);
-  assert.ok(maxLength + 3 <= 64);
+  // A pasted text stays whole, and says that it is too long to be saved.
+  assert.ok(!((field as unknown as { maxLength?: number }).maxLength! > 0));
+  type("safe to use only after inspection ".repeat(3));
+  assert.match(shown(), /Too long/);
 });
 
 test("a text that is too long is never cut in silence", () => {
