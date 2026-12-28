@@ -58,7 +58,7 @@ GRANT EXECUTE ON FUNCTION public.digest_recipients(),
 
 -- Figures that a job keeps ready for the head office.
 GRANT SELECT ON network_figure TO {role};
-GRANT EXECUTE ON FUNCTION public.network_figures(text, text, text) TO {role};
+GRANT EXECUTE ON FUNCTION public.network_figures(text, text, text, boolean) TO {role};
 
 -- Receiving, labels, the first count, transfers and returns.
 GRANT SELECT, INSERT ON stock_item, unit_conversion, goods_receipt, receipt_line,

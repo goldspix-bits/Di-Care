@@ -34,7 +34,10 @@ def test_a_station_of_two_entities_is_one_station() -> None:
     assert twice[DAY].station_days == 1
     assert NEXT not in twice or twice[NEXT].station_days == 0
     # Both began on the first day, and the second day has run for six hours.
-    assert (twice[DAY].station_hours, twice[NEXT].station_hours) == (24, 6)
+    assert (twice[DAY].station_hours, twice[NEXT].station_hours) == (
+        Decimal(24),
+        Decimal(6),
+    )
     # Out of use from one to eight, and not for nine hours.
     assert twice[DAY].fault_hours == 2
 
@@ -48,7 +51,9 @@ def test_a_station_counts_from_the_first_care_of_either_entity() -> None:
     early = place(SITE, {S}, {DAY})
     late = place(SITE, {S}, {NEXT})
     twice = counted_twice([early, late], NEXT)
-    assert [(day, one.station_hours) for day, one in twice.items()] == [(NEXT, 6)]
+    assert [(day, one.station_hours) for day, one in twice.items()] == [
+        (NEXT, Decimal(6))
+    ]
 
 
 def test_two_faults_of_one_station_at_once_are_one_time_without_it() -> None:
