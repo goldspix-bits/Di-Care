@@ -604,12 +604,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
                    receiver_ref,actor_id) VALUES (%s,%s,%s,%s,'accepted','MADE-UP',%s)""",
             (OPERATOR, PLACE, X, line, ELLIS),
         )
-    # Nor can they take it over before its time is up.
-    with denied("23514"), scoped_transaction(runtime, colleague) as conn:
-        conn.exec_driver_sql(
-            "UPDATE job_lease SET fence = fence + 1 WHERE job_key = %s",
-            (f"export:{line}",),
-        )
+    # Nor can they take it over before its time is up, or end that time themselves.
+    for change in (
+        "fence = fence + 1",
+        "lease_until = clock_timestamp() - interval '1 second'",
+        "finished_at = clock_timestamp()",
+    ):
+        with denied("23514"), scoped_transaction(runtime, colleague) as conn:
+            conn.exec_driver_sql(
+                f"UPDATE job_lease SET {change} WHERE job_key = %s",
+                (f"export:{line}",),
+            )
     owner_sql("DELETE FROM assignment WHERE id=%s", cover)
     # Also not while it is being sent, not even who may send it.
     invent("nurse")

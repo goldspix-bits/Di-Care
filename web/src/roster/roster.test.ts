@@ -888,3 +888,75 @@ test("an open card notices when the water is no longer released", async () => {
   dispose();
   assert.equal(stopped, true);
 });
+
+test("a quiet look from before a refusal does not release the water again", async () => {
+  let tick: () => void = () => {};
+  let looks = 0;
+  let old: (value: unknown) => void = () => {};
+  const { find } = setup({
+    readStations: () =>
+      ++looks === 1
+        ? Promise.resolve({ stations: [station] })
+        : new Promise((resolve) => (old = resolve)),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => {};
+    },
+    start: async () => {
+      throw { status: 409, detail: { code: "release_held", retry: "never" } };
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  tick();
+  find("data-roster-start").click();
+  await settle();
+  old({ stations: [station] });
+  await settle();
+  // Whatever draws the card again, the refusal stays.
+  find("data-roster-confirm").click();
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, true);
+});
+
+test("a confirmation belongs to the station where it was given", async () => {
+  let tries = 0;
+  const { find, change } = setup({
+    readStations: async () => ({
+      stations: [station, { ...station, station_id: "station-2" }],
+    }),
+    closeUndelivered: async () => {
+      if (++tries === 1) throw new Error("Connection lost");
+      throw { status: 422, detail: { code: "unknown_lot", retry: "never" } };
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-undelivered-reason").value = "patient away";
+  find("data-roster-undelivered-reason").dispatchEvent({ type: "input" });
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  find('data-session-id="C"').click();
+  change("data-roster-station-select", "station-2");
+  find('data-session-id="A"').click();
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  assert.equal(tries, 2);
+  assert.equal(find("data-roster-confirm").checked, false);
+  assert.equal(find("data-roster-start").disabled, true);
+});
+
+test("nobody confirms a patient before a station is known", async () => {
+  let answer: (value: unknown) => void = () => {};
+  const { find } = setup({
+    readStations: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await settle();
+  assert.equal(find("data-roster-confirm").disabled, true);
+  find("data-roster-confirm").checked = true;
+  find("data-roster-confirm").dispatchEvent({ type: "change" });
+  answer({ stations: [station] });
+  await settle();
+  assert.equal(find("data-roster-confirm").checked, false);
+  assert.equal(find("data-roster-start").disabled, true);
+});
