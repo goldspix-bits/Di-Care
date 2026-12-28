@@ -28,7 +28,7 @@ from app.centre.outages.routes import outage_router
 from app.centre.outages.service import faulty
 from app.centre.readings.routes import reading_router
 from app.centre.writer.routes import loop_router
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.events import reads
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
@@ -320,7 +320,7 @@ def create_identity_app(
         return selected(authenticated_post(request))
 
     app.include_router(
-        session_router(access, reader, writer, LedgerStock(), blocks, faulty)
+        session_router(access, reader, writer, LedgerStock(), blocks, faulty, ends)
     )
     app.include_router(loop_router(access, writer))
     app.include_router(reading_router(access, reader, writer))

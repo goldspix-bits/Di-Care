@@ -50,7 +50,7 @@ const tablet = async (name) => {
     await at("field-value").fill(value);
     await at("field-unit").fill("ppm");
     await at("save-reading").click();
-    await at("saved", "reading").getByText("Saved on this tablet only").waitFor();
+    await at("saved", "reading").getByText("Saved on this tablet, because no answer came").waitFor();
   };
   // Everything that needs the server happens before the connection is lost.
   const scan = async (booking, serial) => {
@@ -125,6 +125,18 @@ try {
   session.send("Browser.crash").catch(() => {});
   await died;
   one = await tablet("one");
+  // Whoever releases the water saves nothing here, but must not trust it either.
+  await control("/offline/swap");
+  await one.signIn("avery");
+  await one.tab("Centre");
+  await one.at("start", "blocked").first().waitFor();
+  assert.equal(await one.at("start", "allowed").count(), 0);
+  await one.page.getByText("A water reading may wait on this tablet").first().waitFor();
+  assert.equal(await one.page.locator('[data-loop$="/released"]').count(), 0);
+  assert.equal(await one.at("release").isDisabled(), true);
+  assert.equal(await one.at("tablet").count(), 0);
+  assert.ok(!(await one.page.locator("body").innerText()).includes(drill.meter));
+  await control("/offline/swap");
   await one.signIn("avery");
   await one.at("tablet", "others").getByText("1 from other people").waitFor();
   assert.ok(!(await one.page.locator("body").innerText()).includes(drill.meter));

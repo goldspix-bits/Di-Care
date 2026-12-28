@@ -72,6 +72,22 @@ _BLOCKS = text("""
     SELECT loop_id, 'stale' FROM public.centre_loop
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
 """)
+# When the contact of its device, or the reading for one of its checks, is too old.
+_ENDS = text("""
+    SELECT loop_id, min(ends_at) AS ends_at FROM (
+        SELECT loop_id, lease_until AS ends_at FROM public.writer_contact
+        UNION ALL
+        SELECT c.loop_id, (
+            SELECT r.captured_at FROM public.asset_reading r
+            JOIN public.asset_meter m ON m.id = r.meter_id
+            WHERE m.loop_id = c.loop_id AND m.kind = c.kind
+            ORDER BY r.received_at DESC LIMIT 1
+        ) + c.max_age_minutes * interval '1 minute'
+        FROM public.loop_check c WHERE c.revision = (
+            SELECT max(p.revision) FROM public.loop_policy p
+            WHERE p.loop_id = c.loop_id)
+    ) known WHERE ends_at IS NOT NULL GROUP BY loop_id
+""")
 # What a hold says about its readers. It can grow, and it changes no hold.
 _NAMES = {"recorded_by", "also_recorded_by"}
 _READER = text("SELECT public.name_hold_reader(:hold, :person)")
@@ -93,6 +109,11 @@ def blocks(conn: Connection) -> dict[UUID, Readiness]:
         if _STRENGTH[row.state] > _STRENGTH[found.get(row.loop_id, "released")]:
             found[row.loop_id] = row.state
     return found
+
+
+def ends(conn: Connection) -> dict[UUID, datetime]:
+    """When each loop in this scope needs its device or a reading again."""
+    return {row.loop_id: row.ends_at for row in conn.execute(_ENDS)}
 
 
 def _lock(conn: Connection, scope: Scope, loop_id: UUID) -> LoopState:

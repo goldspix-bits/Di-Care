@@ -521,7 +521,9 @@ test("a use that the server took from this tablet is never called missing", asyn
     },
   });
   await settle();
-  assert.match(page.textContent, /No accepted use recorded/);
+  // It can have reached the server although no answer came back.
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /not known/);
   waits = false;
   moved();
   await settle();
@@ -547,6 +549,7 @@ test("a code from a photo that somebody corrects was entered by hand", async () 
 test("a repeat that is accepted after its receipt leaves nothing locked", async () => {
   let accept: (value: unknown) => void = () => {};
   let tries = 0;
+  let reads = 0;
   let known: (value: unknown) => void = () => {};
   const { find, scan, page } = setup({
     recordUse: () =>
@@ -555,6 +558,12 @@ test("a repeat that is accepted after its receipt leaves nothing locked", async 
         : new Promise((resolve) => (accept = resolve)),
     readReceipt: () => new Promise((resolve) => (known = resolve)),
     replaceDialyzer: async () => ({}),
+    readUse: async () => {
+      if (++reads === 1)
+        throw { status: 404, detail: { code: "use_not_recorded" } };
+      if (reads === 2) throw new Error("Connection lost");
+      return recorded;
+    },
   });
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
@@ -571,6 +580,10 @@ test("a repeat that is accepted after its receipt leaves nothing locked", async 
     session: { version: 3 },
     receipt: { event_id: "event-1" },
   });
+  await settle();
+  // It can be older than what is on record by now, so that is read.
+  assert.match(page.textContent, /is saved, but cannot be shown now/);
+  find("data-scan-read-use").click();
   await settle();
   find("data-recorded-use-id");
   assert.doesNotMatch(page.textContent, /not known/);
@@ -641,4 +654,194 @@ test("the reason for one substitution never goes on to another lot", async () =>
   find("data-scan-add-component").click();
   assert.match(page.textContent, /Choose the planned item/);
   assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+});
+
+test("a list of kits that fails late never hides why the dialyzer is stopped", async () => {
+  let fail: (reason: unknown) => void = () => {};
+  const { find, scan, page } = setup({
+    unanswered: new Map([
+      [
+        "session-1",
+        {
+          kits: [],
+          selectedRecipeId: "recipe-1",
+          serial,
+          replacing: true,
+          replaceReason: "clotted",
+          components: [],
+          capture: "barcode",
+          pendingKey: "key-old",
+          pendingOccurredAt: "2026-12-01T08:00:00Z",
+          lastError: "No answer came.",
+          lastErrorRetry: "same_key",
+        },
+      ],
+    ]),
+    readKits: () => new Promise((_, reject) => (fail = reject)),
+    recordUse: async () => {
+      throw { status: 409, detail: { code: "wrong_patient" } };
+    },
+  });
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.match(page.textContent, /belongs to another patient/);
+  fail(new Error("Connection lost"));
+  await settle();
+  assert.match(page.textContent, /belongs to another patient/);
+  assert.equal(
+    find("data-scan-error").getAttribute("data-scan-error"),
+    "hard-stop",
+  );
+  assert.ok(find("data-scan-kits-unread"));
+  await scan("data-scan-serial-input", "DZ-2");
+  assert.ok(find("data-scan-kits-unread"));
+});
+
+test("a recording kept on the tablet may be on the server already", async () => {
+  const { find, scan, page } = setup({
+    recordUse: async () => ({ saved_here: true }),
+  });
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /not known/);
+});
+
+test("a late answer to a repeat never replaces what was read after the receipt", async () => {
+  let reads = 0;
+  let sent = 0;
+  let late: (value: unknown) => void = () => {};
+  let receipt: (value: unknown) => void = () => {};
+  const { find, scan, page } = setup({
+    recordUse: () => {
+      if (++sent === 1) throw new Error("Connection lost");
+      return new Promise((resolve) => (late = resolve));
+    },
+    readReceipt: () => new Promise((resolve) => (receipt = resolve)),
+    readUse: async () => {
+      if (++reads === 1)
+        throw { status: 404, detail: { code: "use_not_recorded" } };
+      return { ...recorded, use_id: "use-new", serial: "DZ-NEW" };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  find("data-scan-check-receipt").click();
+  find("data-scan-submit").click();
+  receipt({ event_id: "event-1" });
+  await settle();
+  assert.match(page.textContent, /DZ-NEW/);
+  late({
+    use: { ...recorded, serial: "DZ-OLD" },
+    session: { version: 3 },
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  assert.match(page.textContent, /DZ-NEW/);
+  assert.doesNotMatch(page.textContent, /DZ-OLD/);
+});
+
+test("a late answer to a repeat never replaces what the screen read by itself", async () => {
+  // The first read is still on its way, or it is there already.
+  for (const early of [true, false]) {
+    let reads = 0;
+    let first: (value: unknown) => void = () => {};
+    let late: (value: unknown) => void = () => {};
+    let sent = 0;
+    const newest = { ...recorded, use_id: "use-new", serial: "DZ-NEW" };
+    const { find, scan, page } = setup({
+      recordUse: () => {
+        if (++sent === 1) throw new Error("Connection lost");
+        return new Promise((resolve) => (late = resolve));
+      },
+      readUse: () => {
+        if (++reads === 1) return new Promise((resolve) => (first = resolve));
+        return Promise.resolve(newest);
+      },
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent, 2);
+    if (early) first(newest);
+    await settle();
+    late({
+      use: { ...recorded, serial: "DZ-OLD" },
+      session: { version: 3 },
+      receipt: { event_id: "event-1" },
+    });
+    await settle();
+    assert.match(page.textContent, /DZ-NEW/);
+    assert.doesNotMatch(page.textContent, /DZ-OLD/);
+  }
+});
+
+test("an entry that waits here is never said to be here only", async () => {
+  const { find } = setup({ waitsHere: () => true });
+  await settle();
+  const text = find("data-scan-saved-here").textContent;
+  assert.doesNotMatch(text, /only/);
+  assert.match(text, /not known/);
+});
+
+test("a lot that was not added is settled before the use is recorded", async () => {
+  // Found but without an amount, not known at all, or typed and never looked up.
+  for (const code of ["other", "none", "half"]) {
+    const { find, scan, type, sent, page } = setup({
+      findLots: async ({ code }: { code: string }) => ({
+        lots:
+          code === "none"
+            ? []
+            : [code === "other" ? lot("2", "AVF") : lot("1", "BL")],
+      }),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    if (code === "half") type("data-scan-lot-input", "L-9");
+    else await scan("data-scan-lot-input", code);
+    if (code === "other") find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0, code);
+    assert.match(page.textContent, /was not added/);
+    find("data-scan-leave-out").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 1, code);
+    assert.equal(sent[0]!.body.kit!.components.length, 1);
+  }
+});
+
+test("removing another lot does not settle one that is unknown", async () => {
+  const { find, scan } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: code === "none" ? [] : [lot("1", "BL")],
+    }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  for (let n = 0; n < 2; n++) {
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+  }
+  await scan("data-scan-lot-input", "none");
+  find("data-scan-remove-component").click();
+  find("data-scan-leave-out");
 });

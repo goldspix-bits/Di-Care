@@ -21,7 +21,10 @@ export type CentreOperations = {
   can: (action: string) => boolean;
   // The signed-in person, offered as an owner.
   me: string;
-  readStations: () => Promise<{ stations: StationView[] }>;
+  readStations: () => Promise<{
+    stations: StationView[];
+    service_date?: string | null;
+  }>;
   readLoop: (input: { loop_id: string }) => Promise<LoopView>;
   readOutages: () => Promise<{ faults: Fault[] }>;
   readKits: () => Promise<{ kits: KitRecipe[] }>;
