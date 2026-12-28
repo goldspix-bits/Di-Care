@@ -72,6 +72,8 @@ _BLOCKS = text("""
     SELECT loop_id, 'stale' FROM public.centre_loop
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
 """)
+# What a hold says about its readers. It can grow, and it changes no hold.
+_NAMES = {"recorded_by", "also_recorded_by"}
 _READER = text("SELECT public.name_hold_reader(:hold, :person)")
 _STRENGTH: dict[Readiness, int] = {"held": 3, "unknown": 2, "stale": 1, "released": 0}
 
@@ -131,11 +133,11 @@ def _held_before(
         if saved is None or opened is None or saved[:2] != ("loop.held", at):
             return None
         # Another reader makes no other hold. The release has to know every name.
-        known = {k: v for k, v in saved[2].items() if k != "recorded_by"}
+        known = {k: v for k, v in saved[2].items() if k not in _NAMES}
         given = {
             k: v
             for k, v in content.items()
-            if k != "recorded_by" and (k != "centre" or k in known)
+            if k not in _NAMES and (k != "centre" or k in known)
         }
         if known != given:
             return None
@@ -183,10 +185,12 @@ def record_hold(
                 actor=scope.principal_id,
             ),
         )
+        if request.also_recorded_by is not None:
+            conn.execute(_READER, {"hold": key, "person": request.also_recorded_by})
 
     def name_readers() -> None:
         with scoped_transaction(access.engine, scope) as conn:
-            for name in {person, also} - {None}:
+            for name in {person, also, request.also_recorded_by} - {None}:
                 conn.execute(_READER, {"hold": key, "person": name})
 
     content = hold_content(loop_id, request)

@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from devices.hold.link import Link
-from devices.hold.store import Centre, Policy, Store
+from devices.hold.store import Centre, Meter, Policy, Store
 
 DEVICE, LOOP = UUID(int=70), UUID(int=60)
 CENTRE = Centre(UUID(int=1), UUID(int=3), None)
@@ -165,6 +165,18 @@ def test_a_hold_names_who_recorded_it(store: Store) -> None:
     link(store, server).report(LOOP)
     (sent,) = server.holds.values()
     assert sent["recorded_by"] == str(PERSON)
+
+
+def test_a_hold_names_both_readers_that_the_device_knows(store: Store) -> None:
+    server, other = Server(), UUID(int=10)
+    for reader in (PERSON, other):
+        meter = Meter(UUID(int=30), reader)
+        store.record(LOOP, "tds", "61", "ppm", NOW, meter, recorded_by=PERSON)
+    link(store, server).report(LOOP)
+    once, both = server.holds.values()
+    assert once["recorded_by"] == both["recorded_by"] == str(PERSON)
+    assert "also_recorded_by" not in once
+    assert both["also_recorded_by"] == str(other)
 
 
 def test_a_hold_without_its_reader_blocks_the_loop_until_somebody_names_them(

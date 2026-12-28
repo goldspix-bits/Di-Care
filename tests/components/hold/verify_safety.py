@@ -279,6 +279,26 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("not_independent", lambda: release(read()))
         owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
+    # One request can name both readers, at first or when it is sent again.
+    both = HoldRequest.model_validate(
+        dict(old, recorded_by=CASEY, also_recorded_by=AVERY)
+    )
+    for first_sent in (both, HoldRequest.model_validate(dict(old, recorded_by=CASEY))):
+        again = uuid4()
+        assert record_hold(*access(casey), again, LOOP, first_sent).created
+        assert not record_hold(*access(casey), again, LOOP, both).created
+        with admin.connect() as conn:
+            kept = conn.exec_driver_sql(
+                "SELECT recorded_by, recorded_for FROM loop_hold WHERE id=%s", (again,)
+            ).one()
+        assert kept.recorded_by == CASEY and kept.recorded_for.count(AVERY) == 1, kept
+        refused("not_independent", lambda: release(read()))
+        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    again = uuid4()
+    assert record_hold(*access(casey), again, LOOP, both).created
+    refused("not_independent", lambda: release(read()))
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
     # Somebody was named only as covered by another. As the reader of the meter, they
     # also bring those whom they covered.
     again = uuid4()
