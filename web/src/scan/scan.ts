@@ -657,7 +657,13 @@ export function mountScan(
               },
             })
           : await operations.recordUse({ ...target, body });
-      if (disposed || mySeq !== seq) return;
+      if (disposed) return;
+      if (!savedHere(res))
+        state.sessionVersion = Math.max(
+          state.sessionVersion,
+          res.session.version,
+        );
+      if (mySeq !== seq) return;
       state.busy = false;
       clearPending();
       if (savedHere(res)) {
@@ -673,7 +679,6 @@ export function mountScan(
       state.recordedUse = res.use;
       state.useRead = "answered";
       state.savedUnseen = false;
-      state.sessionVersion = res.session.version;
       state.notice = replaced
         ? "The new dialyzer is recorded."
         : `Saved use ${res.use.use_id} (receipt ${res.receipt.event_id}).`;
@@ -706,6 +711,9 @@ export function mountScan(
     try {
       const receipt = await operations.readReceipt({ key });
       if (disposed || state.pendingKey !== key) return;
+      // It settles a repeat too, whose own answer can be older than what is read now.
+      seq += 1;
+      state.busy = false;
       // What is on record now is no longer what this screen showed before.
       setReplacing(false);
       state.recordedUse = null;

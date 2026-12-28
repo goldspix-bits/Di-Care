@@ -340,6 +340,7 @@ export function mountRoster(
   // A look is on its way, and its answer still counts.
   let looking = false;
   let waiting: ReturnType<typeof setTimeout> | undefined;
+  let ending: ReturnType<typeof setTimeout> | undefined;
   // The day on screen came from the clock of this device.
   let guessed = false;
   // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
@@ -402,10 +403,21 @@ export function mountRoster(
     );
   }
 
+  /** The server said how long a release holds without anything new. */
+  function readinessOf(station: StationView): StationView["readiness"] {
+    const holds = Math.min(
+      STATIONS_LAST,
+      (station.ready_for_seconds ?? Infinity) * 1000,
+    );
+    return station.readiness === "released" && stationsAge() > holds
+      ? "unknown"
+      : station.readiness;
+  }
+
   /** Its water is released, and the station itself has no known fault. */
   function isReady(station: StationView): boolean {
     return (
-      isLoopReleased(station.readiness) &&
+      isLoopReleased(readinessOf(station)) &&
       !station.out_of_service &&
       !operations.readingsWait?.()
     );
@@ -416,7 +428,7 @@ export function mountRoster(
       return "A water reading waits on this tablet. Send it first";
     return station.out_of_service
       ? "Station out of service"
-      : READINESS_LABELS[station.readiness];
+      : READINESS_LABELS[readinessOf(station)];
   }
 
   // The server has a command for these, but the list is still the one from before it.
@@ -594,6 +606,13 @@ export function mountRoster(
       stationsAge = age;
       state.stations = byName(found.stations, (one) => one.station_id);
       if (stationsOld()) forgetStations();
+      clearTimeout(ending);
+      const ends = Math.min(
+        ...state.stations.map((one) => one.ready_for_seconds ?? Infinity),
+      );
+      // The next look comes before any other end.
+      if (ends * 1000 < LOOK_EVERY)
+        ending = setTimeout(render, ends * 1000 + 50);
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";
@@ -822,13 +841,17 @@ export function mountRoster(
 
   async function runStart(): Promise<void> {
     if (state.pendingCommand) return runPatientCommand(null);
-    if (!state.stationsAsking && stationsOld()) {
-      // Nobody drew this card since the tablet slept.
+    const session = selectedSession();
+    const station = selectedStation();
+    if (
+      !state.stationsAsking &&
+      station?.readiness === "released" &&
+      readinessOf(station) !== "released"
+    ) {
+      // Nobody drew this card since the release ended or the tablet slept.
       render();
       return lookAgain();
     }
-    const session = selectedSession();
-    const station = selectedStation();
     if (
       session?.state !== "draft" ||
       !station ||
@@ -1467,6 +1490,19 @@ export function mountRoster(
       card.appendChild(err);
     }
     if (state.pendingCommand && !state.busyAction) {
+      if (!selectedSession()) {
+        const { kind, input } = state.pendingCommand;
+        const label = unanswered.get(state.selectedSessionId ?? "")?.label;
+        const what =
+          kind === "start" ? "started" : fromCode(input.body.outcome);
+        const sent = el(
+          "p",
+          undefined,
+          `Sent without an answer: ${label ?? "a booking"}, ${what}.`,
+        );
+        sent.setAttribute("data-roster-sent-command", "true");
+        card.appendChild(sent);
+      }
       const pRow = el("div", "dc-row");
       const again = el("button", "dc-btn", "Send it again");
       again.type = "button";
@@ -1584,12 +1620,12 @@ export function mountRoster(
       if (station && !sentTo) {
         const loopBadge = el(
           "div",
-          `dc-badge dc-badge-${station.out_of_service ? "held" : station.readiness}`,
+          `dc-badge dc-badge-${station.out_of_service ? "held" : readinessOf(station)}`,
           stationText(station),
         );
         loopBadge.setAttribute("data-station-ready", String(isReady(station)));
         loopBadge.style.marginTop = "8px";
-        loopBadge.setAttribute("data-loop-readiness", station.readiness);
+        loopBadge.setAttribute("data-loop-readiness", readinessOf(station));
         card.appendChild(loopBadge);
       }
 
@@ -1958,6 +1994,7 @@ export function mountRoster(
     if (disposed) return;
     keepUnanswered();
     stopLooking?.();
+    clearTimeout(ending);
     unwatch?.();
     const { preview, previewCsv, previewDate, previewFileName, pendingCommit } =
       state;

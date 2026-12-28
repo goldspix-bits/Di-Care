@@ -7127,6 +7127,19 @@
             "title": "Readiness",
             "type": "string"
           },
+          "ready_for_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds until a released loop needs a new release, contact or reading",
+            "title": "Ready For Seconds"
+          },
           "running": {
             "anyOf": [
               {
@@ -14928,6 +14941,19 @@
             ],
             "title": "Readiness",
             "type": "string"
+          },
+          "ready_for_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds until a released loop needs a new release, contact or reading",
+            "title": "Ready For Seconds"
           },
           "station_id": {
             "format": "uuid",

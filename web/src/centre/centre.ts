@@ -206,6 +206,11 @@ export function mountCentre(
     check.captured_at !== null &&
     Date.parse(loop.checked_at) + seen.age() - Date.parse(check.captured_at) >
       check.max_age_minutes * 60_000;
+  // The server said how long its answer holds without a new release, contact or reading.
+  const ended = (one: { ready_for_seconds?: number | null }): boolean =>
+    seen !== null &&
+    one.ready_for_seconds != null &&
+    seen.age() > one.ready_for_seconds * 1000;
   const anyLate = (loop: LoopView): boolean =>
     loop.checks.some((check) => late(loop, check));
 
@@ -214,6 +219,10 @@ export function mountCentre(
     if (!fresh() || !seen) return "Unknown";
     if (operations.readingsWait?.())
       return "A water reading waits on this tablet. Send it first";
+    // Until the answer is here, the server can have less than this page sent.
+    if (waiting("reading")) return "A water reading is on its way";
+    if (waiting("faults") && fault.station === station.station_id)
+      return "It is being taken out of service";
     // The faults were read at another moment than the stations.
     if (
       station.out_of_service ||
@@ -226,6 +235,7 @@ export function mountCentre(
     if (loop && loop.holds.length > 0) return READINESS.held;
     // A reading ends its use between two looks as well.
     if (loop && anyLate(loop)) return READINESS.stale;
+    if (ended(station) || (loop && ended(loop))) return READINESS.unknown;
     return null;
   }
 
@@ -340,18 +350,28 @@ export function mountCentre(
     if (!can("loop.read")) return;
     const loops = [...(seen?.loops.values() ?? [])];
     const known = fresh();
-    const ages = loops.map((loop) =>
-      loop.checks.map((check) => late(loop, check)),
-    );
+    const ages = loops.map((loop) => [
+      ended(loop),
+      ...loop.checks.map((check) => late(loop, check)),
+    ]);
     // The time of the look changes on every look, and nobody sees it.
-    const drawn = loops.map((loop) => ({ ...loop, checked_at: "" }));
+    const drawn = loops.map((loop) => ({
+      ...loop,
+      checked_at: "",
+      ready_for_seconds: null,
+    }));
     part("loops", [drawn, ages, known, confirming], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
       result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
         const old = loop.readiness === "released" && anyLate(loop);
-        const state = !known ? "unknown" : old ? "stale" : loop.readiness;
+        const state =
+          !known || (!old && ended(loop))
+            ? "unknown"
+            : old
+              ? "stale"
+              : loop.readiness;
         mark(item, "loop", `${loop.loop_id}/${state}`);
         item.appendChild(
           el("strong", undefined, `${loop.loop_id}: ${READINESS[state]}`),

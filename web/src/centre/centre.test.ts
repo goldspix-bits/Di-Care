@@ -1122,3 +1122,64 @@ test("a kit that a colleague chose is shown before it is replaced", async () => 
   assert.match(at("shift-changed")!.textContent, /KIT-B/);
   assert.match(page.textContent, /My entries still hold/);
 });
+
+test("a release ends on screen when the server said it would", async () => {
+  // The device of the loop was last heard some time ago. Then all connections hang.
+  const cases: Changes[] = [
+    {
+      readStations: async () => ({
+        stations: [{ ...STATION, ready_for_seconds: 2 }],
+      }),
+    },
+    { readLoop: async () => loop({ ready_for_seconds: 2 }) },
+  ];
+  for (const changes of cases) {
+    const { at, pass } = setup(changes);
+    await settle();
+    assert.ok(at("start", "allowed"));
+    await pass(1, 1_000);
+    assert.ok(at("start", "allowed"));
+    await pass(2, 1_000);
+    assert.ok(at("start", "blocked"));
+    if (changes.readLoop) assert.equal(at("loop", "loop-1/released"), null);
+  }
+});
+
+test("a station that is being reported broken cannot start meanwhile", async () => {
+  const answer = later<unknown>();
+  const { at, click, type, pass } = setup({
+    openOutage: () => answer.promise,
+  });
+  await settle();
+  type("asset", "chair");
+  type("station", "station-1");
+  type("reason", "broken");
+  type("due-fault", DUE);
+  await click("owner-me", "fault");
+  assert.ok(at("start", "allowed"));
+  await click("save-fault");
+  assert.ok(at("start", "blocked"));
+  // The server does not know it yet, whatever it says about the station.
+  await pass(10);
+  assert.ok(at("start", "blocked"));
+  answer.reject({ status: 422, detail: { code: "unknown_owner" } });
+  await settle();
+  assert.ok(at("start", "allowed"));
+});
+
+test("a reading on its way stops a start until its answer is known", async () => {
+  const answer = later<unknown>();
+  const { at, click, type, pass } = setup({
+    recordReading: () => answer.promise,
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  await pass(10);
+  assert.ok(at("start", "blocked"));
+  answer.resolve({ review: null, held: false });
+  await settle();
+  assert.ok(at("start", "allowed"));
+});

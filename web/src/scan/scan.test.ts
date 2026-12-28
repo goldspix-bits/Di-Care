@@ -549,6 +549,7 @@ test("a code from a photo that somebody corrects was entered by hand", async () 
 test("a repeat that is accepted after its receipt leaves nothing locked", async () => {
   let accept: (value: unknown) => void = () => {};
   let tries = 0;
+  let reads = 0;
   let known: (value: unknown) => void = () => {};
   const { find, scan, page } = setup({
     recordUse: () =>
@@ -557,6 +558,12 @@ test("a repeat that is accepted after its receipt leaves nothing locked", async 
         : new Promise((resolve) => (accept = resolve)),
     readReceipt: () => new Promise((resolve) => (known = resolve)),
     replaceDialyzer: async () => ({}),
+    readUse: async () => {
+      if (++reads === 1)
+        throw { status: 404, detail: { code: "use_not_recorded" } };
+      if (reads === 2) throw new Error("Connection lost");
+      return recorded;
+    },
   });
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
@@ -573,6 +580,10 @@ test("a repeat that is accepted after its receipt leaves nothing locked", async 
     session: { version: 3 },
     receipt: { event_id: "event-1" },
   });
+  await settle();
+  // It can be older than what is on record by now, so that is read.
+  assert.match(page.textContent, /is saved, but cannot be shown now/);
+  find("data-scan-read-use").click();
   await settle();
   find("data-recorded-use-id");
   assert.doesNotMatch(page.textContent, /not known/);
@@ -700,4 +711,42 @@ test("a recording kept on the tablet may be on the server already", async () => 
   await settle();
   assert.doesNotMatch(page.textContent, /No accepted use recorded/);
   assert.match(page.textContent, /not known/);
+});
+
+test("a late answer to a repeat never replaces what was read after the receipt", async () => {
+  let reads = 0;
+  let sent = 0;
+  let late: (value: unknown) => void = () => {};
+  let receipt: (value: unknown) => void = () => {};
+  const { find, scan, page } = setup({
+    recordUse: () => {
+      if (++sent === 1) throw new Error("Connection lost");
+      return new Promise((resolve) => (late = resolve));
+    },
+    readReceipt: () => new Promise((resolve) => (receipt = resolve)),
+    readUse: async () => {
+      if (++reads === 1)
+        throw { status: 404, detail: { code: "use_not_recorded" } };
+      return { ...recorded, use_id: "use-new", serial: "DZ-NEW" };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  find("data-scan-check-receipt").click();
+  find("data-scan-submit").click();
+  receipt({ event_id: "event-1" });
+  await settle();
+  assert.match(page.textContent, /DZ-NEW/);
+  late({
+    use: { ...recorded, serial: "DZ-OLD" },
+    session: { version: 3 },
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  assert.match(page.textContent, /DZ-NEW/);
+  assert.doesNotMatch(page.textContent, /DZ-OLD/);
 });

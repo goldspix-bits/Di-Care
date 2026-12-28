@@ -433,3 +433,31 @@ test("a file without an answer is still there after leaving the screen", async (
   await settle();
   assert.equal(third.find("roster-file").disabled, false);
 });
+
+test("a repeat says for whom it is, also when the roster cannot be read", async () => {
+  const unanswered = new Map();
+  let online = true;
+  const changes = {
+    unanswered,
+    readRoster: async () => {
+      if (!online) throw new Error("Connection lost");
+      return {
+        counts: {},
+        sessions: [{ ...session("A"), state: "started" }],
+        next_cursor: null,
+      };
+    },
+    finish: lost,
+  };
+  const first = setup(changes);
+  await settle();
+  await first.click("roster-end-session");
+  first.dispose();
+  online = false;
+  const second = setup({ ...changes, initialSessionId: "A" });
+  await settle();
+  assert.ok(second.find("roster-send-again"));
+  const text = second.find("roster-sent-command").textContent;
+  assert.match(text, /SOURCE-A on 2026-12-01, Completed/);
+  second.dispose();
+});

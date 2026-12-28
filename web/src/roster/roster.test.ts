@@ -1268,3 +1268,39 @@ test("a clock that goes back makes no release younger", async () => {
     performance.now = steady;
   }
 });
+
+test("a release ends when the server said it would", async () => {
+  const real = Date.now;
+  try {
+    const { find } = setup({
+      readStations: async () => ({
+        stations: [{ ...station, ready_for_seconds: 5 }],
+      }),
+    });
+    await settle();
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, false);
+    Date.now = () => real() + 6_000;
+    find("data-roster-confirm").click();
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, true);
+    assert.equal(
+      find("data-loop-readiness").getAttribute("data-loop-readiness"),
+      "unknown",
+    );
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("the end of a release is drawn without a touch", async () => {
+  const { find, dispose } = setup({
+    readStations: async () => ({
+      stations: [{ ...station, ready_for_seconds: 0 }],
+    }),
+  });
+  await settle();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.ok(find('data-loop-readiness="unknown"'));
+  dispose();
+});
