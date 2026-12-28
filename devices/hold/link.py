@@ -56,6 +56,8 @@ class Link:
             },
             "recorded_by": str(hold.recorded_by),
         }
+        if hold.also_recorded_by is not None:
+            given["also_recorded_by"] = str(hold.also_recorded_by)
         body = self._json(
             "POST",
             f"loops/{hold.loop_id}/holds",
