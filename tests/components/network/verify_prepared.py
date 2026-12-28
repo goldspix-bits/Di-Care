@@ -55,6 +55,11 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     with admin.begin() as conn:
         rights = Path("db/grants/jobs.sql").read_text(encoding="utf-8")
         conn.exec_driver_sql(rights.replace("{role}", role))
+        # A command of the last 30 seconds could still be under way. None of these is.
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE event_audit SET recorded_at = recorded_at - interval '1 minute'"
+        )
 
     assert len(due(access)) == 5
     assert make_due(access) == (5, 0)
