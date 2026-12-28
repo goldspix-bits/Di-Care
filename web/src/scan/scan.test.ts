@@ -642,3 +642,45 @@ test("the reason for one substitution never goes on to another lot", async () =>
   assert.match(page.textContent, /Choose the planned item/);
   assert.equal(page.querySelector("[data-scan-remove-component]"), null);
 });
+
+test("a list of kits that fails late never hides why the dialyzer is stopped", async () => {
+  let fail: (reason: unknown) => void = () => {};
+  const { find, scan, page } = setup({
+    unanswered: new Map([
+      [
+        "session-1",
+        {
+          kits: [],
+          selectedRecipeId: "recipe-1",
+          serial,
+          replacing: true,
+          replaceReason: "clotted",
+          components: [],
+          capture: "barcode",
+          pendingKey: "key-old",
+          pendingOccurredAt: "2026-12-01T08:00:00Z",
+          lastError: "No answer came.",
+          lastErrorRetry: "same_key",
+        },
+      ],
+    ]),
+    readKits: () => new Promise((_, reject) => (fail = reject)),
+    recordUse: async () => {
+      throw { status: 409, detail: { code: "wrong_patient" } };
+    },
+  });
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.match(page.textContent, /belongs to another patient/);
+  fail(new Error("Connection lost"));
+  await settle();
+  assert.match(page.textContent, /belongs to another patient/);
+  assert.equal(
+    find("data-scan-error").getAttribute("data-scan-error"),
+    "hard-stop",
+  );
+  assert.ok(find("data-scan-kits-unread"));
+  await scan("data-scan-serial-input", "DZ-2");
+  assert.ok(find("data-scan-kits-unread"));
+});

@@ -340,6 +340,9 @@ export function mountRoster(
   let waiting: ReturnType<typeof setTimeout> | undefined;
   // The day on screen came from the clock of this device.
   let guessed = false;
+  // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
+  let checked: { session: string; ok: boolean; text: string } | null = null;
+  let checking = 0;
   const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
   const unansweredFile =
     operations.unansweredFile ?? new Map<string, UnansweredFile>();
@@ -422,6 +425,8 @@ export function mountRoster(
   // An answer read before a command must not arrive after it and hide it.
   function commandsLocked(): boolean {
     return (
+      // A repeat goes to the booking for which it was sent, whatever the day.
+      (guessed && !state.pendingCommand) ||
       state.busyAction ||
       state.busyLoad ||
       state.busyCommit ||
@@ -486,6 +491,8 @@ export function mountRoster(
   // is there again as soon as somebody returns to that patient.
   function changeSelection(sessionId: string | null): void {
     keepUnanswered();
+    checked = null;
+    checking += 1;
     state.selectedSessionId = sessionId;
     state.openedKind = "serial";
     state.openedCode = "";
@@ -530,9 +537,12 @@ export function mountRoster(
 
   /** True if the list of the right day is on its way. A running action comes first. */
   function correctDay(): boolean {
-    if (!guessed || !centreDay || state.busyAction || state.busyCommit)
+    if (!guessed || !centreDay) return false;
+    if (centreDay === state.serviceDate) {
+      guessed = false;
       return false;
-    if (centreDay === state.serviceDate) return false;
+    }
+    if (state.busyAction || state.busyCommit) return false;
     changeDate(centreDay);
     void refreshAll();
     return true;
@@ -552,7 +562,8 @@ export function mountRoster(
   /** Water that was released can be on hold a minute later. */
   async function lookAgain(): Promise<void> {
     if (disposed || state.stationsAsking) return;
-    const shown = () => JSON.stringify([state.stations, state.stationsUnread]);
+    const shown = () =>
+      JSON.stringify([state.stations, state.stationsUnread, guessed]);
     const before = shown();
     // This tablet was asleep.
     if (stationsOld()) forgetStations();
@@ -890,6 +901,8 @@ export function mountRoster(
     if (state.pendingCommand) return;
     if (disposed || state.busyAction || state.busyCommit || !code) return;
     const amount = state.openedQty;
+    // The choice from an earlier code says nothing about this one.
+    state.openedMatches = [];
     const byLabel = state.openedKind === "serial";
     const seq = ++actionSeq;
     state.busyAction = true;
@@ -963,6 +976,9 @@ export function mountRoster(
       "input",
       () => {
         state.openedCode = code.value;
+        if (state.openedMatches.length === 0) return;
+        state.openedMatches = [];
+        render();
       },
       { signal },
     );
@@ -1002,6 +1018,7 @@ export function mountRoster(
     for (const lot of state.openedMatches) {
       const choose = el("button", "dc-btn", `Add ${lot.item_code}`);
       choose.type = "button";
+      choose.disabled = state.busyAction;
       choose.setAttribute("data-roster-opened-choice", lot.lot_id);
       choose.addEventListener(
         "click",
@@ -1318,6 +1335,27 @@ export function mountRoster(
     filterRow.appendChild(refreshBtn);
     card.appendChild(filterRow);
 
+    if (guessed) {
+      const box = el(
+        "div",
+        "dc-banner dc-banner-warn",
+        `The centre has not said which day it is. ${state.serviceDate} is the day of this tablet. Check it before you record anything. `,
+      );
+      box.setAttribute("role", "alert");
+      const right = el("button", "dc-btn", "This is the right day");
+      right.type = "button";
+      right.setAttribute("data-roster-day-right", "true");
+      right.addEventListener(
+        "click",
+        () => {
+          guessed = false;
+          render();
+        },
+        { signal },
+      );
+      box.appendChild(right);
+      card.appendChild(box);
+    }
     if (state.loadError) {
       const box = el("div", "dc-banner dc-banner-error", state.loadError);
       box.setAttribute("role", "alert");
@@ -1733,9 +1771,6 @@ export function mountRoster(
     return card;
   }
 
-  // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
-  let checked: { session: string; ok: boolean; text: string } | null = null;
-  let checking = 0;
   let bookings: {
     of: string;
     found: BookingHistory | null;
@@ -1791,6 +1826,9 @@ export function mountRoster(
     const serial = code.trim();
     if (!serial || !operations.checkDialyzer) return;
     const mine = ++checking;
+    // The last answer was about another dialyzer.
+    checked = null;
+    render();
     let ok = false;
     let text: string;
     try {

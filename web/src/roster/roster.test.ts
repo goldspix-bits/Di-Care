@@ -1110,3 +1110,112 @@ test("a redraw shows no release that is too old", async () => {
     Date.now = real;
   }
 });
+
+test("a check of a dialyzer ends when another patient is chosen", async () => {
+  const answers: ((value: unknown) => void)[] = [];
+  const { find, page } = setup({
+    checkDialyzer: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  const good = {
+    serial: { serial: "GOOD", uses: 0, max_uses: 1, owner: "OPERATOR" },
+    problem: null,
+    day: "2026-12-01",
+  };
+  const answer = () => page.querySelector("[data-roster-dialyzer-answer]");
+  const check = (): void => {
+    find("data-roster-dialyzer").value = "GOOD";
+    find("data-roster-dialyzer-check").click();
+  };
+  await settle();
+  check();
+  answers[0]!(good);
+  await settle();
+  assert.ok(answer());
+  // While the next one is asked, the last answer is about another dialyzer.
+  check();
+  assert.equal(answer(), null);
+  find('data-session-id="C"').click();
+  find('data-session-id="A"').click();
+  answers[1]!(good);
+  await settle();
+  assert.equal(answer(), null);
+});
+
+test("a choice of lots belongs to the code that was looked up", async () => {
+  const lots = [
+    { lot_id: "lot-1", lot_code: "X", item_id: "i-1", item_code: "BL" },
+    { lot_id: "lot-2", lot_code: "X", item_id: "i-2", item_code: "AVF" },
+  ];
+  let found: () => Promise<unknown> = async () => ({ lots });
+  const { find, page, change } = setup({ findLots: () => found() });
+  await settle();
+  const choices = () => page.querySelector("[data-roster-opened-choice]");
+  const enter = (code: string): void => {
+    find("data-roster-opened-code").value = code;
+    find("data-roster-opened-code").dispatchEvent({ type: "input" });
+  };
+  const look = async (code: string): Promise<void> => {
+    enter(code);
+    find("data-roster-opened-add").click();
+    await settle();
+  };
+  change("data-roster-opened-kind", "lot");
+  await look("X");
+  assert.ok(choices());
+  enter("Y");
+  assert.equal(choices(), null);
+  assert.equal(find("data-roster-opened-code").value, "Y");
+  await look("X");
+  let late: (value: unknown) => void = () => {};
+  found = () => new Promise((resolve) => (late = resolve));
+  find("data-roster-opened-add").click();
+  assert.equal(choices(), null);
+  late({ lots: [] });
+  await settle();
+  assert.equal(choices(), null);
+});
+
+test("nothing is recorded on a day that only this tablet knows", async () => {
+  let stations: (value: unknown) => void = () => {};
+  const { find, page } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    readStations: () => new Promise((resolve) => (stations = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [session("A", service_date)],
+      next_cursor: null,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  const close = () => find("data-roster-undelivered-submit");
+  assert.equal(close().disabled, true);
+  find("data-roster-day-right").click();
+  assert.equal(close().disabled, false);
+  assert.equal(page.querySelector("[data-roster-day-right]"), null);
+  stations({ stations: [station] });
+  await settle();
+  assert.equal(close().disabled, false);
+});
+
+test("the centre can say that the day of the tablet is right", async () => {
+  let stations: (value: unknown) => void = () => {};
+  const { find, page } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    readStations: () => new Promise((resolve) => (stations = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [session("A", service_date)],
+      next_cursor: null,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  assert.ok(find("data-roster-day-right"));
+  stations({ stations: [station], service_date: localDate(new Date()) });
+  await settle();
+  assert.equal(page.querySelector("[data-roster-day-right]"), null);
+  assert.equal(find("data-roster-undelivered-submit").disabled, false);
+});

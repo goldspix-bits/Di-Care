@@ -921,3 +921,129 @@ test("the age of a reading does not depend on the clock of the tablet", async ()
   assert.ok(at("start", "blocked"));
   assert.ok(at("loop", "loop-1/stale"));
 });
+
+test("an open fault stops its station, whichever answer knows it", async () => {
+  const { at } = setup({
+    // The stations were read just before the fault was opened.
+    readOutages: async () => ({
+      faults: [
+        {
+          fault_id: "f",
+          asset_id: "chair-1",
+          station_id: "station-1",
+          reason: "leaking",
+          owner_id: "somebody",
+          due_at: "2026-12-01T18:00:00Z",
+          opened_at: "2026-12-01T08:00:00Z",
+        },
+      ],
+    }),
+  });
+  await settle();
+  assert.ok(at("fault", "f"));
+  assert.equal(at("start", "allowed"), null);
+  assert.ok(at("start", "blocked"));
+});
+
+const OWNED = {
+  task_id: "t",
+  kind: "gap",
+  reason: "kits_short",
+  subject_ref: null,
+  owner_id: "gone",
+  due_at: "2026-12-01T12:00:00Z",
+  opened_at: "2026-12-01T06:00:00Z",
+} as const;
+
+test("a gap gets another owner when the last one no longer works here", async () => {
+  const saved: { body: { tasks: { owner_id: string }[] } }[] = [];
+  const { at, click, type } = setup({
+    readShift: async () => shift({ gaps: ["kits_short"], tasks: [OWNED] }),
+    recordShiftCheck: async (input: (typeof saved)[number]) => {
+      saved.push(input);
+      if (saved.length === 1)
+        throw {
+          status: 422,
+          detail: {
+            code: "owner_required",
+            retry: "never",
+            fields: ["kits_short"],
+          },
+        };
+      return { shift: shift() };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  // The answer says which one, so there is somewhere to enter it.
+  assert.ok(at("field-owner-kits_short"));
+  await click("owner-me", "kits_short");
+  type("due-kits_short", DUE);
+  await click("save-shift");
+  assert.deepEqual(
+    saved.map((one) => one.body.tasks.map((task) => task.owner_id)),
+    [[], ["person-me"]],
+  );
+  assert.ok(at("saved", "shift"));
+});
+
+test("an owned gap can be given to somebody else", async () => {
+  const { at, click } = setup({
+    readShift: async () => shift({ gaps: ["kits_short"], tasks: [OWNED] }),
+  });
+  await settle();
+  assert.equal(at("field-owner-kits_short"), null);
+  await click("another-owner", "kits_short");
+  assert.ok(at("field-owner-kits_short"));
+  await click("another-owner", "kits_short");
+  assert.equal(at("field-owner-kits_short"), null);
+});
+
+test("a repeated handover does not take over what a colleague saved since", async () => {
+  let current = shift({ gaps: [] });
+  let sent = 0;
+  const { at, click, type, pass } = setup({
+    readShift: async () => current,
+    recordShiftCheck: async () => {
+      if (++sent === 1) throw new Error("Connection lost");
+      // Ours was number 3. A colleague saved number 4 before we asked again.
+      current = shift({ gaps: [], revision: 4 });
+      return { shift: current };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  await click("retry", "shift");
+  await pass(10);
+  assert.equal(sent, 2);
+  assert.ok(at("shift-changed"));
+  assert.equal(at("save-shift")!.disabled, true);
+});
+
+test("the handover is for the day at the centre, not the day of the tablet", async () => {
+  const asked: string[] = [];
+  const { at, type } = setup({
+    initialServiceDate: undefined,
+    readStations: async () => ({
+      stations: [STATION],
+      service_date: "2026-12-02",
+    }),
+    readShift: async ({ service_date }: { service_date: string }) => {
+      asked.push(service_date);
+      return shift({ service_date });
+    },
+  });
+  await settle();
+  assert.equal(at("field-date")!.value, "2026-12-02");
+  assert.equal(asked.at(-1), "2026-12-02");
+  assert.ok(at("save-shift"));
+  // Somebody who chooses another day keeps it.
+  type("date", "2026-12-01");
+  await settle();
+  assert.equal(asked.at(-1), "2026-12-01");
+  assert.equal(at("field-date")!.value, "2026-12-01");
+});

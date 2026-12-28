@@ -57,6 +57,8 @@ export function mountCentre(
     present: string;
     needed: string;
     owners: Map<string, { owner: string; due: string }>;
+    // Gaps with an owner that get another one.
+    again: Set<string>;
     revision: number | null;
   };
 
@@ -71,6 +73,8 @@ export function mountCentre(
     date: operations.initialServiceDate ?? localDate(new Date(now())),
     shift: "AM",
   };
+  // Until the centre says which day it is, this is the day of the tablet.
+  let guessed = operations.initialServiceDate === undefined;
   const reading = { meter: "", value: "", unit: "" };
   const fault = { asset: "", station: "", reason: "", owner: "", due: "" };
   const entries = new Map<string, Entries>();
@@ -90,6 +94,7 @@ export function mountCentre(
         present: "",
         needed: "",
         owners: new Map(),
+        again: new Set(),
         revision: null,
       };
       entries.set(name, mine);
@@ -100,6 +105,7 @@ export function mountCentre(
     !mine.recipe &&
     !mine.present &&
     !mine.needed &&
+    mine.again.size === 0 &&
     [...mine.owners.values()].every((held) => !held.owner && !held.due);
   const shiftName = (): string =>
     `${day.date}/${day.shift}/${entered().recipe}`;
@@ -120,22 +126,26 @@ export function mountCentre(
     const name = shiftName();
     let next: Seen | null = null;
     let failed: string | null = null;
+    let today: string | null = null;
     try {
-      const [{ stations }, { faults }, shift] = await Promise.all([
-        can("station.read")
-          ? operations.readStations()
-          : { stations: [] as StationView[] },
-        can("fault.read")
-          ? operations.readOutages()
-          : { faults: [] as Fault[] },
-        can("handover.read") && day.date && day.shift
-          ? operations.readShift({
-              service_date: day.date,
-              shift_code: day.shift,
-              recipe_id: entered().recipe || null,
-            })
-          : null,
-      ]);
+      const [{ stations, service_date }, { faults }, shift] = await Promise.all(
+        [
+          can("station.read")
+            ? operations.readStations()
+            : { stations: [] as StationView[], service_date: undefined },
+          can("fault.read")
+            ? operations.readOutages()
+            : { faults: [] as Fault[] },
+          can("handover.read") && day.date && day.shift
+            ? operations.readShift({
+                service_date: day.date,
+                shift_code: day.shift,
+                recipe_id: entered().recipe || null,
+              })
+            : null,
+        ],
+      );
+      today = service_date ?? null;
       const loops = new Map<string, LoopView>();
       if (can("loop.read"))
         await Promise.all(
@@ -162,7 +172,11 @@ export function mountCentre(
     applied = turn;
     if (next) seen = next;
     problem = failed;
+    const wrongDay = guessed && today !== null && today !== day.date;
+    if (today !== null) guessed = false;
+    if (wrongDay) day.date = today!;
     render();
+    if (wrongDay) void look();
   }
 
   // The clock of the server, and what went by here since somebody asked it. The clock
@@ -182,7 +196,12 @@ export function mountCentre(
     if (!fresh() || !seen) return "Unknown";
     if (operations.readingsWait?.())
       return "A water reading waits on this tablet. Send it first";
-    if (station.out_of_service) return "Out of service";
+    // The faults were read at another moment than the stations.
+    if (
+      station.out_of_service ||
+      seen.faults.some((one) => one.station_id === station.station_id)
+    )
+      return "Out of service";
     if (station.readiness !== "released") return READINESS[station.readiness];
     const loop = seen.loops.get(station.loop_id);
     if (loop && loop.readiness !== "released") return READINESS[loop.readiness];
@@ -635,6 +654,15 @@ export function mountCentre(
     return found;
   }
 
+  /** What needs an owner from the person who hands over. */
+  function unowned(shift: ShiftReadiness, gaps: Gap[]): Gap[] {
+    const { again } = entered();
+    const owned = new Set(
+      shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
+    );
+    return gaps.filter((gap) => !owned.has(gap) || again.has(gap));
+  }
+
   function drawShift(): void {
     if (!can("handover.read")) return;
     const shift = seen?.shiftName === shiftName() ? seen.shift : null;
@@ -648,15 +676,17 @@ export function mountCentre(
     // Entries made for an older handover must not replace a newer one unseen.
     const stale =
       shift !== null && !busy && editable && mine.revision !== shift.revision;
-    const shows = [shown, late, gaps, kits.length, shiftName(), stale];
+    const again = [...mine.again];
+    const shows = [shown, late, gaps, again, kits.length, shiftName(), stale];
     part("shift", shows, (card) => {
       card.appendChild(el("h2", undefined, "Shift and handover"));
       result(card, "shift");
       const row = el("div", "dc-work-row");
       const change = (field: keyof typeof day) => (value: string) => {
         day[field] = value.trim();
+        if (field === "date") guessed = false;
       };
-      const again = (): void => {
+      const lookAgain = (): void => {
         work.forget("shift");
         render();
         void look();
@@ -665,13 +695,13 @@ export function mountCentre(
         input("Day", "date", day.date, change("date"), {
           type: "date",
           disabled: busy,
-          changed: again,
+          changed: lookAgain,
         }),
       );
       row.appendChild(
         input("Shift", "shift", day.shift, change("shift"), {
           disabled: busy,
-          changed: again,
+          changed: lookAgain,
         }),
       );
       if (kits.length > 0)
@@ -689,7 +719,7 @@ export function mountCentre(
             ],
             (value) => {
               mine.recipe = value;
-              again();
+              lookAgain();
             },
             busy,
           ),
@@ -751,17 +781,21 @@ export function mountCentre(
             `Your person ID is ${operations.me}. Give it to a colleague who names you as an owner.`,
           ),
         );
-      const owned = new Set(
-        shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
-      );
+      const free = unowned(shift, gaps);
       for (const gap of gaps) {
         const item = el("div", "dc-work-item");
-        const lacking = !owned.has(gap);
+        const lacking = free.includes(gap);
         mark(item, "gap", `${gap}/${lacking ? "unowned" : "owned"}`);
         item.appendChild(el("strong", undefined, GAPS[gap]));
         if (lacking) {
           item.appendChild(
-            el("p", "dc-work-bad-text", "Nobody owns this yet."),
+            el(
+              "p",
+              "dc-work-bad-text",
+              mine.again.has(gap)
+                ? "It gets another owner when you hand over."
+                : "Nobody owns this yet.",
+            ),
           );
           if (editable) {
             const held = mine.owners.get(gap) ?? { owner: "", due: "" };
@@ -769,6 +803,19 @@ export function mountCentre(
             item.appendChild(ownerFields(gap, held, busy));
           }
         }
+        if (editable && (!lacking || mine.again.has(gap)))
+          item.appendChild(
+            button(
+              lacking ? "Keep the owner" : "Name another owner",
+              "another-owner",
+              gap,
+              () => {
+                if (!mine.again.delete(gap)) mine.again.add(gap);
+                render();
+              },
+              busy,
+            ),
+          );
         card.appendChild(item);
       }
       if (stale) {
@@ -871,10 +918,7 @@ export function mountCentre(
       invalid("shift", "This page is out of date. Wait until it is connected.");
       return;
     }
-    const owned = new Set(
-      shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
-    );
-    const lacking = missing(shift).filter((gap) => !owned.has(gap));
+    const lacking = unowned(shift, missing(shift));
     const mine = entered();
     const tasks = [];
     for (const gap of lacking) {
@@ -905,9 +949,22 @@ export function mountCentre(
       tasks,
     };
     void submit("shift", async (key) => {
-      const saved = await operations.recordShiftCheck({ ...target, key, body });
+      try {
+        await operations.recordShiftCheck({ ...target, key, body });
+      } catch (error) {
+        // An owner who left no longer counts. Somebody else has to be named.
+        const { detail } = (error ?? {}) as {
+          detail?: { code?: string; fields?: string[] } | null;
+        };
+        if (detail?.code === "owner_required")
+          for (const gap of detail.fields ?? []) mine.again.add(gap);
+        throw error;
+      }
       mine.owners.clear();
-      mine.revision = saved.shift.revision;
+      mine.again.clear();
+      // The answer shows the shift as it is now, and a colleague can have saved it
+      // since. These entries belong to the check that this command made.
+      mine.revision = body.previous_revision + 1;
       return "Handed over.";
     });
   }

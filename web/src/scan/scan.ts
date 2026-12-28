@@ -167,6 +167,7 @@ export type ScanState = {
   lotRefused: boolean;
   // About the component that is being added. It stands beside the other message.
   kitProblem: string | null;
+  kitsUnread: string | null;
   notice: string | null;
   recordedUse: UseView | null;
   // Whether this session has a use is asked, answered, or not known.
@@ -230,6 +231,7 @@ export function mountScan(
     lastErrorHardStop: false,
     lotRefused: false,
     kitProblem: null,
+    kitsUnread: null,
     notice: null,
     recordedUse: null,
     useRead: "asking",
@@ -331,13 +333,14 @@ export function mountScan(
       const res = await operations.readKits();
       if (disposed) return;
       state.kits = res.kits;
+      state.kitsUnread = null;
       if (!state.selectedRecipeId && res.kits.length > 0) {
         state.selectedRecipeId = res.kits[0].recipe_id;
       }
       render();
     } catch (err) {
       if (disposed) return;
-      state.lastError = formatStockError(err).message;
+      state.kitsUnread = `The kits could not be read. ${formatStockError(err).message}`;
       render();
     }
   }
@@ -446,6 +449,9 @@ export function mountScan(
     const mySeq = ++seq;
     state.busy = true;
     state.lotQuery = "";
+    // The choice from an earlier code says nothing about this one.
+    state.lotMatches = [];
+    chooseLot(null);
     state.kitProblem = null;
     if (!state.lastErrorHardStop) state.lastError = null;
     render();
@@ -739,14 +745,14 @@ export function mountScan(
       );
       card.appendChild(box);
     }
-    if (state.kitProblem) {
-      const box = el(
-        "div",
-        "dc-scan-banner dc-scan-banner-warn",
-        state.kitProblem,
-      );
+    for (const [name, text] of [
+      ["kits-unread", state.kitsUnread],
+      ["kit-problem", state.kitProblem],
+    ] as const) {
+      if (!text) continue;
+      const box = el("div", "dc-scan-banner dc-scan-banner-warn", text);
       box.setAttribute("role", "alert");
-      box.setAttribute("data-scan-kit-problem", "true");
+      box.setAttribute(`data-scan-${name}`, "true");
       card.appendChild(box);
     }
     if (waitsHere()) {
