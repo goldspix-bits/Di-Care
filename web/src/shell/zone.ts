@@ -10,6 +10,12 @@ export function tabletZone(at = new Date()): string {
   return `${timeZone}, UTC${ahead < 0 ? "-" : "+"}${two(size / 60)}:${two(size % 60)}`;
 }
 
+/** The zone as it counts for a typed time, which can differ from the one of today. */
+export function typedZone(typed: string): string {
+  const zones = momentsOf(typed).map((one) => tabletZone(one));
+  return zones.length ? [...new Set(zones)].join(" or ") : tabletZone();
+}
+
 /**
  * The moments that a typed local time can mean. When the clocks go back, an hour comes
  * twice, and when they go forward, one never comes.

@@ -11,6 +11,17 @@ let tablet: Tablet | undefined;
 export function useTablet(value: Tablet | undefined): void {
   tablet = value;
 }
+// The same store for somebody who saves nothing in it. It only says whether a reading
+// of another person waits.
+let watched: Pick<Tablet, "view"> | undefined;
+export function watchReadings(value: Pick<Tablet, "view"> | undefined): void {
+  watched = value;
+}
+// True while a store opens, or when it did not open. A reading can be in it.
+let unread = false;
+export function storeUnread(value: boolean): void {
+  unread = value;
+}
 const watchers = new Set<() => void>();
 export function tabletChanged(): void {
   for (const act of watchers) act();
@@ -82,9 +93,10 @@ export async function readOrCopy<T>(
   }
 }
 
-/** True while this tablet has a reading that the server does not know, whoever took it. */
+/** True while this tablet may have a reading that the server lacks, whoever took it. */
 export function readingsWait(): boolean {
-  const view = tablet?.view();
+  if (unread) return true;
+  const view = (tablet ?? watched)?.view();
   if (!view) return false;
   return (
     view.otherReadings > 0 ||
@@ -92,7 +104,7 @@ export function readingsWait(): boolean {
   );
 }
 
-/** A start may depend on a reading that only this tablet knows. */
+/** A start or a release may depend on a reading that only this tablet knows. */
 export async function sendReadingsFirst(): Promise<void> {
   if (!readingsWait()) return;
   await tablet?.send(true);

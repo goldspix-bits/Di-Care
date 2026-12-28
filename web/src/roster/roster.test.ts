@@ -982,7 +982,10 @@ test("a water reading that waits on this tablet stops a start", async () => {
     find("data-loop-readiness").getAttribute("data-station-ready"),
     "false",
   );
-  assert.match(find("data-loop-readiness").textContent, /waits on this tablet/);
+  assert.match(
+    find("data-loop-readiness").textContent,
+    /may wait on this tablet/,
+  );
   // It arrived, and put the water on hold. What was known before that is worth nothing.
   readiness = "held";
   waits = false;
@@ -1109,4 +1112,403 @@ test("a redraw shows no release that is too old", async () => {
   } finally {
     Date.now = real;
   }
+});
+
+test("a check of a dialyzer ends when another patient is chosen", async () => {
+  const answers: ((value: unknown) => void)[] = [];
+  const { find, page } = setup({
+    checkDialyzer: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  const good = {
+    serial: { serial: "GOOD", uses: 0, max_uses: 1, owner: "OPERATOR" },
+    problem: null,
+    day: "2026-12-01",
+  };
+  const answer = () => page.querySelector("[data-roster-dialyzer-answer]");
+  const check = (): void => {
+    find("data-roster-dialyzer").value = "GOOD";
+    find("data-roster-dialyzer-check").click();
+  };
+  await settle();
+  check();
+  answers[0]!(good);
+  await settle();
+  assert.ok(answer());
+  // While the next one is asked, the last answer is about another dialyzer.
+  check();
+  assert.equal(answer(), null);
+  find('data-session-id="C"').click();
+  find('data-session-id="A"').click();
+  answers[1]!(good);
+  await settle();
+  assert.equal(answer(), null);
+});
+
+test("a choice of lots belongs to the code that was looked up", async () => {
+  const lots = [
+    { lot_id: "lot-1", lot_code: "X", item_id: "i-1", item_code: "BL" },
+    { lot_id: "lot-2", lot_code: "X", item_id: "i-2", item_code: "AVF" },
+  ];
+  let found: () => Promise<unknown> = async () => ({ lots });
+  const { find, page, change } = setup({ findLots: () => found() });
+  await settle();
+  const choices = () => page.querySelector("[data-roster-opened-choice]");
+  const enter = (code: string): void => {
+    find("data-roster-opened-code").value = code;
+    find("data-roster-opened-code").dispatchEvent({ type: "input" });
+  };
+  const look = async (code: string): Promise<void> => {
+    enter(code);
+    find("data-roster-opened-add").click();
+    await settle();
+  };
+  change("data-roster-opened-kind", "lot");
+  await look("X");
+  assert.ok(choices());
+  enter("Y");
+  assert.equal(choices(), null);
+  assert.equal(find("data-roster-opened-code").value, "Y");
+  await look("X");
+  let late: (value: unknown) => void = () => {};
+  found = () => new Promise((resolve) => (late = resolve));
+  find("data-roster-opened-add").click();
+  assert.equal(choices(), null);
+  late({ lots: [] });
+  await settle();
+  assert.equal(choices(), null);
+});
+
+test("nothing is recorded on a day that only this tablet knows", async () => {
+  let stations: (value: unknown) => void = () => {};
+  const { find, page } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    readStations: () => new Promise((resolve) => (stations = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [session("A", service_date)],
+      next_cursor: null,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  const close = () => find("data-roster-undelivered-submit");
+  assert.equal(close().disabled, true);
+  find("data-roster-day-right").click();
+  assert.equal(close().disabled, false);
+  assert.equal(page.querySelector("[data-roster-day-right]"), null);
+  stations({ stations: [station] });
+  await settle();
+  assert.equal(close().disabled, false);
+});
+
+test("the centre can say that the day of the tablet is right", async () => {
+  let stations: (value: unknown) => void = () => {};
+  const { find, page } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    readStations: () => new Promise((resolve) => (stations = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [session("A", service_date)],
+      next_cursor: null,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  assert.ok(find("data-roster-day-right"));
+  stations({ stations: [station], service_date: localDate(new Date()) });
+  await settle();
+  assert.equal(page.querySelector("[data-roster-day-right]"), null);
+  assert.equal(find("data-roster-undelivered-submit").disabled, false);
+});
+
+test("an emptied date confirms nothing, and no scan opens on a guessed day", async () => {
+  let opened = 0;
+  let stations: (value: unknown) => void = () => {};
+  let looks = 0;
+  const { find, change } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    openScan: () => (opened += 1),
+    readStations: () =>
+      ++looks === 1
+        ? new Promise(() => {})
+        : new Promise((resolve) => (stations = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [{ ...session("A", service_date), state: "started" }],
+      next_cursor: null,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  change("data-roster-date", "");
+  await settle();
+  assert.ok(find("data-roster-day-right"));
+  assert.equal(find("data-roster-end-session").disabled, true);
+  assert.equal(find("data-roster-open-scan").disabled, true);
+  find("data-roster-open-scan").click();
+  assert.equal(opened, 0);
+  stations({ stations: [station], service_date: "2026-12-02" });
+  await settle();
+  assert.equal(find("data-roster-date").value, "2026-12-02");
+  assert.equal(find("data-roster-open-scan").disabled, false);
+});
+
+test("a clock that goes back makes no release younger", async () => {
+  const real = Date.now;
+  const steady = performance.now.bind(performance);
+  try {
+    const { find } = setup();
+    await settle();
+    Date.now = () => real() - 5 * 60_000;
+    performance.now = () => steady() + 61_000;
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, true);
+  } finally {
+    Date.now = real;
+    performance.now = steady;
+  }
+});
+
+test("a release ends when the server said it would", async () => {
+  const real = Date.now;
+  try {
+    const { find } = setup({
+      readStations: async () => ({
+        stations: [{ ...station, ready_for_seconds: 5 }],
+      }),
+    });
+    await settle();
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, false);
+    Date.now = () => real() + 6_000;
+    find("data-roster-confirm").click();
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, true);
+    assert.equal(
+      find("data-loop-readiness").getAttribute("data-loop-readiness"),
+      "unknown",
+    );
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("the end of a release is drawn without a touch", async () => {
+  const { find, dispose } = setup({
+    readStations: async () => ({
+      stations: [{ ...station, ready_for_seconds: 0 }],
+    }),
+  });
+  await settle();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.ok(find('data-loop-readiness="unknown"'));
+  dispose();
+});
+
+test("each station's release ends on screen, not only the first", async () => {
+  const { find, dispose } = setup({
+    readStations: async () => ({
+      stations: [
+        { ...station, ready_for_seconds: 1 },
+        {
+          ...station,
+          station_id: "station-2",
+          loop_id: "loop-2",
+          ready_for_seconds: 0,
+        },
+      ],
+    }),
+  });
+  await settle();
+  assert.ok(find('data-loop-readiness="released"'));
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  assert.ok(find('data-loop-readiness="unknown"'));
+  dispose();
+});
+
+test("a release ends on screen although the next look hangs", async () => {
+  // Without a timer of its own, only a look would draw the end.
+  const ends: number[] = [];
+  const real = globalThis.setTimeout;
+  const { find, dispose } = setup({
+    readStations: async () => ({
+      stations: [{ ...station, ready_for_seconds: 22 }],
+    }),
+  });
+  try {
+    globalThis.setTimeout = ((run: () => void, ms?: number) => {
+      if ((ms ?? 0) > 5_000) ends.push(ms!);
+      return real(run, ms);
+    }) as typeof setTimeout;
+    await settle();
+    assert.ok(find('data-loop-readiness="released"'));
+    assert.equal(ends.length, 1);
+    assert.ok(ends[0]! > 21_000 && ends[0]! < 23_000);
+  } finally {
+    globalThis.setTimeout = real;
+    dispose();
+  }
+});
+
+test("a look that restores a release is drawn, and one that changes nothing is not", async () => {
+  let look: () => void = () => {};
+  let left = 0;
+  const { find, dispose } = setup({
+    checkDialyzer: async () => new Promise(() => {}),
+    every: (_ms: number, run: () => void) => ((look = run), () => {}),
+    readStations: async () => ({
+      stations: [{ ...station, ready_for_seconds: left }],
+    }),
+  });
+  await settle();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.ok(find('data-loop-readiness="unknown"'));
+  // The same time is left again, but counted from now.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  left = 3_000;
+  look();
+  await settle();
+  assert.ok(find('data-loop-readiness="released"'));
+  const field = find("data-roster-dialyzer");
+  left = 2_980;
+  look();
+  await settle();
+  assert.equal(find("data-roster-dialyzer"), field);
+  dispose();
+});
+
+test("a serial that is half typed survives a new look, but not another patient", async () => {
+  let look: () => void = () => {};
+  let readiness = "released";
+  const { find, dispose, page } = setup({
+    checkDialyzer: async () => new Promise(() => {}),
+    every: (_ms: number, run: () => void) => ((look = run), () => {}),
+    readStations: async () => ({ stations: [{ ...station, readiness }] }),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [session("A", service_date), session("B", service_date)],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  const field = find("data-roster-dialyzer");
+  field.value = "SER-1";
+  field.dispatchEvent({ type: "input" });
+  readiness = "held";
+  look();
+  await settle();
+  assert.notEqual(find("data-roster-dialyzer"), field);
+  assert.equal(find("data-roster-dialyzer").value, "SER-1");
+  page.querySelector('[data-session-id="B"]')?.click();
+  await settle();
+  assert.equal(find("data-roster-dialyzer").value, "");
+  dispose();
+});
+
+test("an opened supply that was not added is settled before the booking is closed", async () => {
+  const closed: unknown[] = [];
+  const { find } = setup({
+    closeUndelivered: async (input: unknown) => {
+      closed.push(input);
+      return {
+        session: { ...session("A", "2026-12-01"), state: "missed" },
+        receipt: { event_id: "event-1" },
+      };
+    },
+  });
+  const type = (name: string, value: string): void => {
+    find(name).value = value;
+    find(name).dispatchEvent({ type: "input" });
+  };
+  await settle();
+  type("data-roster-undelivered-reason", "ill");
+  type("data-roster-opened-code", "L-A");
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  assert.equal(closed.length, 0);
+  assert.match(find("data-roster-action-error").textContent, /was not added/);
+  type("data-roster-opened-code", "");
+  find("data-roster-undelivered-submit").click();
+  await settle();
+  assert.equal(closed.length, 1);
+});
+
+test("a saved file tells which bookings wait, also after a lost answer", async () => {
+  const keys: string[] = [];
+  let tries = 0;
+  const { find, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    commit: async ({ key }: { key: string }) => {
+      keys.push(key);
+      // The repeat for the details can be lost as well.
+      if (++tries < 3) throw new Error("Connection lost");
+      return {
+        batch: { id: "b", source_date: "2026-12-01", checksum: "sum" },
+        bookings: 3,
+        waiting: 1,
+        receipt: { event_id: "file" },
+      };
+    },
+    readReceipt: async () => ({ event_id: "file" }),
+  });
+  await settle();
+  await chooseFile("day.csv");
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-check-commit").click();
+  await settle();
+  assert.match(find("data-roster-import-notice").textContent, /file/);
+  assert.match(find("data-roster-import-error").textContent, /Walk-ins/);
+  find("data-roster-check-commit").click();
+  await settle();
+  assert.match(find("data-roster-import-notice").textContent, /manager/);
+  assert.equal(new Set(keys).size, 1);
+});
+
+test("no scan opens for a session that changed since the list was read", async () => {
+  let reads = 0;
+  const { find } = setup({
+    openScan: () => {},
+    finish: () => Promise.reject(new Error("Connection lost")),
+    readReceipt: async () => ({ event_id: "event-1" }),
+    readRoster: async () => {
+      if (++reads > 1) throw new Error("Connection lost");
+      return {
+        counts: {},
+        sessions: [{ ...session("A", "2026-12-01"), state: "started" }],
+        next_cursor: null,
+      };
+    },
+  });
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, false);
+  find("data-roster-end-session").click();
+  await settle();
+  find("data-roster-check-receipt").click();
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, true);
+});
+
+test("a session that somebody else changed has to be read again first", async () => {
+  const { find } = setup({
+    openScan: () => {},
+    finish: async () => {
+      throw { status: 409, detail: { code: "stale_version" } };
+    },
+    readRoster: async () => ({
+      counts: {},
+      sessions: [{ ...session("A", "2026-12-01"), state: "started" }],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  find("data-roster-end-session").click();
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, true);
+  find("data-roster-refresh").click();
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, false);
 });

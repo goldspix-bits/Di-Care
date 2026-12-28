@@ -179,6 +179,15 @@ class StationView(Model):
     loop_version: int
     readiness: Readiness
     out_of_service: bool = False
+    ready_for_seconds: Annotated[
+        int | None,
+        Field(
+            ge=0,
+            description="Seconds until a released loop needs a new release, contact"
+            " or reading",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class StationList(Model):

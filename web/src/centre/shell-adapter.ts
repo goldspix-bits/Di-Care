@@ -11,7 +11,11 @@ import {
   releaseLoop,
   returnAsset,
 } from "../generated/client.js";
-import { readingsWait, sendOrSave } from "../offline/offline.js";
+import {
+  readingsWait,
+  sendOrSave,
+  sendReadingsFirst,
+} from "../offline/offline.js";
 import { stepUp } from "../shell/step-up.js";
 import { mountCentre } from "./centre.js";
 
@@ -42,7 +46,10 @@ export function mountCentreFromShell(
     openOutage: (input) => openOutage({ ...input, csrf: csrf(), signal }),
     returnAsset: ({ body, ...input }) =>
       returnAsset({ ...input, body, csrf: csrf(), signal }),
-    releaseLoop: (input) => releaseLoop({ ...input, csrf: csrf(), signal }),
+    releaseLoop: async (input) => {
+      await sendReadingsFirst();
+      return releaseLoop({ ...input, csrf: csrf(), signal });
+    },
     confirm: (action, object_ref) => stepUp(csrf(), action, object_ref),
     readingsWait,
     recordShiftCheck: (input) =>
