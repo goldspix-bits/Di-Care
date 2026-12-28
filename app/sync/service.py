@@ -462,9 +462,13 @@ def sync(
         if isinstance(body, HoldEvent) and body.request.device_id != device_id:
             raise Refused(422, "other_device", ("device_id",))
     with scoped_transaction(access.engine, binding.scope) as conn:
-        # Null for a device that nobody enrolled here. That is refused below.
         given = {"device": device_id, "proof": request.proof or ""}
-        if conn.scalar(_PROVEN, given) is False:
+        proven = conn.scalar(_PROVEN, given)
+        if proven is None:
+            # Nobody enrolled it here. Do not look again, because by then somebody could
+            # have, and nothing would have checked the proof.
+            raise Refused(404, "unknown_device")
+        if not proven:
             raise Refused(403, "device_not_proven")
     results = []
     for event in request.events:

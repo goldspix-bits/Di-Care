@@ -73,8 +73,6 @@ _BLOCKS = text("""
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
 """)
 _READER = text("SELECT public.name_hold_reader(:hold, :person)")
-# Fields that a hold from before migration 0049 does not have.
-_NAMED_LATER = ("centre", "recorded_by")
 _STRENGTH: dict[Readiness, int] = {"held": 3, "unknown": 2, "stale": 1, "released": 0}
 
 
@@ -124,7 +122,6 @@ def _held_before(
     key: UUID,
     at: datetime,
     content: dict[str, Any],
-    person: UUID | None,
 ) -> CommandReceipt | None:
     with scoped_transaction(access.engine, scope) as conn:
         saved = read_saved(conn, key)
@@ -133,14 +130,14 @@ def _held_before(
         )
         if saved is None or opened is None or saved[:2] != ("loop.held", at):
             return None
-        late = {
-            k: v for k, v in content.items() if k in _NAMED_LATER and k not in saved[2]
+        # Another reader makes no other hold. The release has to know every name.
+        known = {k: v for k, v in saved[2].items() if k != "recorded_by"}
+        given = {
+            k: v
+            for k, v in content.items()
+            if k != "recorded_by" and (k != "centre" or k in known)
         }
-        if {**saved[2], **late} != content:
-            return None
-        # The release asks who read the meter, so an earlier hold learns it now. One that
-        # names somebody else already is another hold.
-        if person and not conn.scalar(_READER, {"hold": key, "person": person}):
+        if known != given:
             return None
     return CommandReceipt(event_id=key, accepted_at=opened)
 
@@ -187,6 +184,11 @@ def record_hold(
             ),
         )
 
+    def name_readers() -> None:
+        with scoped_transaction(access.engine, scope) as conn:
+            for name in {person, also} - {None}:
+                conn.execute(_READER, {"hold": key, "person": name})
+
     content = hold_content(loop_id, request)
     try:
         receipt, created = run_command(
@@ -204,10 +206,13 @@ def record_hold(
             raise
         # The answer may have been lost, before the device named its centre and the
         # reader, or while somebody else was signed in. The same hold is held already.
-        found = _held_before(access, scope, key, request.observed_at, content, person)
+        found = _held_before(access, scope, key, request.observed_at, content)
         if found is None:
             raise
+        name_readers()
         return Held(HoldResult(receipt=found, hold_id=key, loop_id=loop_id), False)
+    if not created:
+        name_readers()
     return Held(
         HoldResult(
             receipt=CommandReceipt(
