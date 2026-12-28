@@ -29,6 +29,10 @@ CREATE POLICY head_office ON public.network_figure
         AND operator_id::text = current_setting('care.operator_id', true)
         AND site_id::text = current_setting('care.site_id', true)
         AND entity_key = current_setting('care.entity_id', true));
+-- `network_due` runs as the owner, and has to see which figures are ready.
+CREATE POLICY owner_select ON public.network_figure FOR SELECT USING (
+    current_user = pg_get_userbyid(
+        (SELECT relowner FROM pg_class WHERE oid = 'public.network_figure'::regclass)));
 
 -- One page of every centre where the caller works for the head office at this moment.
 -- It goes from centre to centre with the rights of the caller, so the same rule as for
