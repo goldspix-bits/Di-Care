@@ -1,5 +1,6 @@
 import { savedHere } from "../offline/offline.js";
 import { localDate } from "../roster/roster.js";
+import { elapsed } from "../shell/elapsed.js";
 import { assets, byName } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
@@ -21,12 +22,15 @@ type Gap = ShiftReadiness["gaps"][number];
 type Seen = {
   // When the question was sent, so the answer is never older than this.
   at: number;
+  age: () => number;
   turn: number;
   stations: StationView[];
   loops: Map<string, LoopView>;
   faults: Fault[];
   shift: ShiftReadiness | null;
   shiftName: string;
+  // The kit of the saved handover, whatever was chosen here since.
+  savedKit: string | null;
 };
 export function mountCentre(
   root: HTMLElement,
@@ -113,7 +117,7 @@ export function mountCentre(
     seen !== null &&
     problem === null &&
     seen.turn > doubted &&
-    now() - seen.at <= TRUSTED_FOR;
+    seen.age() <= TRUSTED_FOR;
   // Something may stop a start now, so no earlier look allows one.
   const doubt = (): void => {
     doubted = turns;
@@ -123,7 +127,9 @@ export function mountCentre(
   async function look(): Promise<void> {
     const turn = ++turns;
     const at = now();
+    const age = elapsed(now);
     const name = shiftName();
+    const [asked, shift_code, mine] = [day.date, day.shift, entered()];
     let next: Seen | null = null;
     let failed: string | null = null;
     let today: string | null = null;
@@ -155,8 +161,22 @@ export function mountCentre(
             },
           ),
         );
+      // With a kit chosen here, the answer does not say which one a colleague saved.
+      let savedKit = shift?.recipe_id ?? null;
+      if (shift && mine.recipe && mine.revision !== shift.revision) {
+        const saved = await operations.readShift({
+          service_date: asked,
+          shift_code,
+          recipe_id: null,
+        });
+        // Another one was saved in between. The next look compares again.
+        if (saved.revision !== shift.revision) return void look();
+        savedKit = saved.recipe_id;
+      }
       next = {
         at,
+        age,
+        savedKit,
         turn,
         stations: byName(stations, (one) => one.station_id),
         loops,
@@ -184,9 +204,7 @@ export function mountCentre(
   const late = (loop: LoopView, check: LoopView["checks"][number]): boolean =>
     seen !== null &&
     check.captured_at !== null &&
-    Date.parse(loop.checked_at) +
-      (now() - seen.at) -
-      Date.parse(check.captured_at) >
+    Date.parse(loop.checked_at) + seen.age() - Date.parse(check.captured_at) >
       check.max_age_minutes * 60_000;
   const anyLate = (loop: LoopView): boolean =>
     loop.checks.some((check) => late(loop, check));
@@ -676,15 +694,17 @@ export function mountCentre(
     // Entries made for an older handover must not replace a newer one unseen.
     const stale =
       shift !== null && !busy && editable && mine.revision !== shift.revision;
-    const again = [...mine.again];
-    const shows = [shown, late, gaps, again, kits.length, shiftName(), stale];
+    const shows = [
+      [shown, seen?.savedKit, late, gaps, [...mine.again], kits.length],
+      [shiftName(), stale, guessed],
+    ];
     part("shift", shows, (card) => {
       card.appendChild(el("h2", undefined, "Shift and handover"));
       result(card, "shift");
       const row = el("div", "dc-work-row");
       const change = (field: keyof typeof day) => (value: string) => {
         day[field] = value.trim();
-        if (field === "date") guessed = false;
+        if (field === "date" && day.date) guessed = false;
       };
       const lookAgain = (): void => {
         work.forget("shift");
@@ -754,6 +774,21 @@ export function mountCentre(
       }
       card.appendChild(parts);
 
+      if (guessed && editable) {
+        const node = el(
+          "p",
+          "dc-work-note dc-work-bad",
+          `The centre has not said which day it is. ${day.date} is the day of this tablet. Check it before you hand over.`,
+        );
+        node.setAttribute("role", "alert");
+        card.appendChild(node);
+        card.appendChild(
+          button("This is the right day", "day-right", "true", () => {
+            guessed = false;
+            render();
+          }),
+        );
+      }
       if (editable) {
         const count = el("div", "dc-work-row");
         for (const [text, name] of [
@@ -819,10 +854,16 @@ export function mountCentre(
         card.appendChild(item);
       }
       if (stale) {
+        const kit = kits.find((one) => one.recipe_id === seen?.savedKit);
+        const savedKit = kit
+          ? `the kit ${kit.code}, revision ${kit.revision}`
+          : seen?.savedKit
+            ? "a kit that is not in the list"
+            : "no kit";
         const node = el(
           "p",
           "dc-work-note dc-work-bad",
-          "Somebody saved this shift after you began. Compare it with your entries before you hand over.",
+          `Somebody saved this shift after you began${kits.length ? `, with ${savedKit}` : ""}. Compare it with your entries before you hand over.`,
         );
         node.setAttribute("role", "alert");
         mark(node, "shift-changed");
@@ -841,7 +882,7 @@ export function mountCentre(
             "save-shift",
             "true",
             () => saveShift(shift),
-            busy || stale,
+            busy || stale || guessed,
           ),
         );
 
@@ -986,7 +1027,7 @@ export function mountCentre(
     drawReading();
     drawFaults();
     drawShift();
-    const age = seen ? Math.max(0, Math.round((now() - seen.at) / 1000)) : null;
+    const age = seen ? Math.round(seen.age() / 1000) : null;
     ageLine.textContent = age === null ? "" : `Last look ${age} s ago.`;
   }
 

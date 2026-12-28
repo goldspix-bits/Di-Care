@@ -1219,3 +1219,52 @@ test("the centre can say that the day of the tablet is right", async () => {
   assert.equal(page.querySelector("[data-roster-day-right]"), null);
   assert.equal(find("data-roster-undelivered-submit").disabled, false);
 });
+
+test("an emptied date confirms nothing, and no scan opens on a guessed day", async () => {
+  let opened = 0;
+  let stations: (value: unknown) => void = () => {};
+  let looks = 0;
+  const { find, change } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    openScan: () => (opened += 1),
+    readStations: () =>
+      ++looks === 1
+        ? new Promise(() => {})
+        : new Promise((resolve) => (stations = resolve)),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [{ ...session("A", service_date), state: "started" }],
+      next_cursor: null,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  change("data-roster-date", "");
+  await settle();
+  assert.ok(find("data-roster-day-right"));
+  assert.equal(find("data-roster-end-session").disabled, true);
+  assert.equal(find("data-roster-open-scan").disabled, true);
+  find("data-roster-open-scan").click();
+  assert.equal(opened, 0);
+  stations({ stations: [station], service_date: "2026-12-02" });
+  await settle();
+  assert.equal(find("data-roster-date").value, "2026-12-02");
+  assert.equal(find("data-roster-open-scan").disabled, false);
+});
+
+test("a clock that goes back makes no release younger", async () => {
+  const real = Date.now;
+  const steady = performance.now.bind(performance);
+  try {
+    const { find } = setup();
+    await settle();
+    Date.now = () => real() - 5 * 60_000;
+    performance.now = () => steady() + 61_000;
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, true);
+  } finally {
+    Date.now = real;
+    performance.now = steady;
+  }
+});

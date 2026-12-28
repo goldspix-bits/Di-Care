@@ -521,7 +521,9 @@ test("a use that the server took from this tablet is never called missing", asyn
     },
   });
   await settle();
-  assert.match(page.textContent, /No accepted use recorded/);
+  // It can have reached the server although no answer came back.
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /not known/);
   waits = false;
   moved();
   await settle();
@@ -683,4 +685,19 @@ test("a list of kits that fails late never hides why the dialyzer is stopped", a
   assert.ok(find("data-scan-kits-unread"));
   await scan("data-scan-serial-input", "DZ-2");
   assert.ok(find("data-scan-kits-unread"));
+});
+
+test("a recording kept on the tablet may be on the server already", async () => {
+  const { find, scan, page } = setup({
+    recordUse: async () => ({ saved_here: true }),
+  });
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /not known/);
 });

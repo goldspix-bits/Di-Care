@@ -1047,3 +1047,78 @@ test("the handover is for the day at the centre, not the day of the tablet", asy
   assert.equal(asked.at(-1), "2026-12-01");
   assert.equal(at("field-date")!.value, "2026-12-01");
 });
+
+test("a clock that goes back makes no reading younger", async () => {
+  const steady = performance.now.bind(performance);
+  try {
+    let looks = 0;
+    const { at, pass } = setup({
+      readLoop: async () => {
+        if (++looks > 1) return new Promise<LoopView>(() => {});
+        return loop({
+          checks: [
+            {
+              ...CHECKED,
+              captured_at: new Date(START - 30 * 60_000 + 5_000).toISOString(),
+            },
+          ],
+        } as Partial<LoopView>);
+      },
+    });
+    await settle();
+    assert.ok(at("start", "allowed"));
+    performance.now = () => steady() + 6_000;
+    await pass(-300, 1_000);
+    assert.ok(at("start", "blocked"));
+    assert.ok(at("loop", "loop-1/stale"));
+    performance.now = () => steady() + 60_000;
+    await pass(1, 1_000);
+    assert.ok(at("centre-unknown"));
+  } finally {
+    performance.now = steady;
+  }
+});
+
+test("without the day of the centre, somebody has to confirm the day", async () => {
+  const saved: { service_date: string }[] = [];
+  // A manager reads no stations, and only these come with the day.
+  const { at, click, type } = setup(
+    {
+      initialServiceDate: undefined,
+      readShift: async () => shift({ gaps: [] }),
+      recordShiftCheck: async (input: { service_date: string }) => {
+        saved.push(input);
+        return { shift: shift() };
+      },
+    },
+    ["station.read"],
+  );
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await settle();
+  assert.equal(at("save-shift")!.disabled, true);
+  await click("day-right");
+  assert.equal(at("day-right"), null);
+  await click("save-shift");
+  assert.equal(saved.length, 1);
+});
+
+test("a kit that a colleague chose is shown before it is replaced", async () => {
+  let current = shift({ gaps: [], revision: 2 });
+  const kit = (id: string) => ({ recipe_id: id, code: id, revision: 1 });
+  const { at, page, type, pass } = setup({
+    readKits: async () => ({ kits: [kit("KIT-A"), kit("KIT-B")] }),
+    readShift: async ({ recipe_id }: { recipe_id: string | null }) => ({
+      ...current,
+      recipe_id: recipe_id ?? current.recipe_id,
+    }),
+  });
+  await settle();
+  type("recipe", "KIT-A");
+  await settle();
+  current = shift({ gaps: [], revision: 3, recipe_id: "KIT-B" });
+  await pass(10);
+  assert.match(at("shift-changed")!.textContent, /KIT-B/);
+  assert.match(page.textContent, /My entries still hold/);
+});

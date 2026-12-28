@@ -661,6 +661,9 @@ export function mountScan(
       state.busy = false;
       clearPending();
       if (savedHere(res)) {
+        // It can be on the server too, if only its answer was lost.
+        useSeq += 1;
+        state.useRead = "unknown";
         render();
         return;
       }
@@ -1291,6 +1294,16 @@ export function mountScan(
           state.replacing
             ? "The replacement has no answer yet. Until then it is not known which dialyzer is on record."
             : "This recording has no answer yet. Until then it is not known whether it is on record.",
+        ),
+      );
+      return card;
+    }
+    if (!state.recordedUse && waitsHere()) {
+      card.appendChild(
+        el(
+          "p",
+          "dc-scan-banner dc-scan-banner-warn",
+          "This recording waits on this tablet. Whether the server has it already is not known until it was sent.",
         ),
       );
       return card;

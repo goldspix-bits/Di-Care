@@ -1,4 +1,5 @@
 import { sayCheck } from "../reuse/problems.js";
+import { elapsed } from "../shell/elapsed.js";
 import { byName, named } from "../shell/names.js";
 import { fromCode, refusal } from "../shell/words.js";
 import {
@@ -334,7 +335,8 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
   let stationSeq = 0;
-  let stationsAt = 0;
+  // How old the last answer about the stations is.
+  let stationsAge = (): number => Infinity;
   // A look is on its way, and its answer still counts.
   let looking = false;
   let waiting: ReturnType<typeof setTimeout> | undefined;
@@ -506,8 +508,9 @@ export function mountRoster(
 
   // If the next load fails, no patient of the old date may stay on screen.
   function changeDate(date: string): void {
+    if (!date) return;
     guessed = false;
-    if (!date || date === state.serviceDate) return;
+    if (date === state.serviceDate) return;
     state.serviceDate = date;
     state.sessions = [];
     state.counts = {};
@@ -557,7 +560,7 @@ export function mountRoster(
     }));
   }
 
-  const stationsOld = (): boolean => Date.now() - stationsAt > STATIONS_LAST;
+  const stationsOld = (): boolean => stationsAge() > STATIONS_LAST;
 
   /** Water that was released can be on hold a minute later. */
   async function lookAgain(): Promise<void> {
@@ -581,16 +584,16 @@ export function mountRoster(
     const seq = ++stationSeq;
     looking = true;
     if (!quiet) state.stationsAsking = true;
-    const asked = Date.now();
+    const age = elapsed();
     try {
       const found = await operations.readStations();
       if (disposed || seq !== stationSeq) return;
       looking = false;
       state.stationsUnread = false;
       // It says how the water was when somebody asked.
-      stationsAt = asked;
+      stationsAge = age;
       state.stations = byName(found.stations, (one) => one.station_id);
-      if (Date.now() - asked > STATIONS_LAST) forgetStations();
+      if (stationsOld()) forgetStations();
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";
@@ -1706,7 +1709,7 @@ export function mountRoster(
     ) {
       const scan = el("button", "dc-btn", "Scan dialyzer and kit");
       scan.type = "button";
-      scan.disabled = state.busyAction;
+      scan.disabled = state.busyAction || guessed;
       scan.setAttribute("data-roster-open-scan", "true");
       scan.addEventListener("click", () => openScan(session), { signal });
       card.appendChild(scan);
