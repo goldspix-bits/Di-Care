@@ -341,6 +341,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # The lost tablet knows the name of the other one, but not its secret.
     for wrong in (SECRETS[LOST], "3" * 64):
         refused("device_not_proven", partial(send, stolen, proof=wrong))
+    # It was unknown when it was asked for its proof, and enrolled a moment later.
+    with patch.object(service, "_PROVEN", text("SELECT CAST(NULL AS boolean)")):
+        refused("unknown_device", partial(send, stolen))
     empty = SyncRequest.model_validate({"events": [stolen]})
     refused("device_not_proven", lambda: sync(*by("avery"), ONE, empty))
     # Nor can it have the names and bookings that the other one keeps.

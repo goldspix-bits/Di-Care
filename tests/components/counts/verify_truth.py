@@ -506,6 +506,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
     _, none = count("behind", "10", ago=20)
     assert none is None and stock("behind") == ("unknown", None)
     refused("stock_unknown", lambda: set_aside("behind", "1"))
+    # The same if the newer count was saved first, as could happen before this rule.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """UPDATE count_line SET created_at = now() - interval '1 day'
+               WHERE lot_id = %s AND expected = observed""",
+            (LOTS["behind"],),
+        )
+    assert stock("behind") == ("unknown", None)
     count("behind", "16")
     assert stock("behind") == ("usable", "16")
 
