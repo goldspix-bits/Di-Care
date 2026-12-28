@@ -1,11 +1,13 @@
 """An upgrade keeps who read a meter, and trusts no lease from before."""
 
+import os
 from collections.abc import Callable
 from uuid import uuid4
 
 from sqlalchemy import Engine
+from sqlalchemy.engine import make_url
 
-from tools.ci.services.identity import AVERY, BLAIR, COVER, PRIMARY
+from tools.ci.services.identity import AVERY, BLAIR, COVER, PRIMARY, plain_owner
 
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 
@@ -36,7 +38,15 @@ def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
                VALUES (%s,%s,%s,%s,%s,1,0,now(),now()+interval '1 hour')""",
             (*OWNER, loop, device),
         )
-    upgrade()
+    # The owner of the tables can be an ordinary login, for which the rules hold too.
+    before = os.environ["DATABASE_URL"]
+    with plain_owner(admin) as owner:
+        url = make_url(before).update_query_dict({"options": f"-c role={owner}"})
+        os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+        try:
+            upgrade()
+        finally:
+            os.environ["DATABASE_URL"] = before
     try:
         with admin.connect() as conn:
             row = conn.exec_driver_sql(
@@ -48,6 +58,11 @@ def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
                 "SELECT count(*) FROM writer_contact WHERE lease_until > now()"
             )
             assert conn.exec_driver_sql(open_leases).scalar_one() == 0
+            # The rules hold for the owner again.
+            forced = """SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN (
+                'loop_hold'::regclass, 'asset_reading'::regclass,
+                'sync_result'::regclass, 'writer_contact'::regclass)"""
+            assert conn.exec_driver_sql(forced).scalar_one()
     finally:
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")

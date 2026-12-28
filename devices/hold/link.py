@@ -40,10 +40,12 @@ class Link:
     def _publish(self, hold: Hold) -> None:
         """Send again with the same key until the server confirms this hold.
 
-        The server refuses it if the person is signed in to another centre.
+        The server refuses it if the person is signed in to another centre. A hold
+        without its reader stays here, and so its loop stays blocked. Otherwise the
+        reader could release it.
         """
         centre = self._store.centre
-        if centre is None:
+        if centre is None or hold.recorded_by is None:
             return
         entity = centre.entity_id
         given: dict[str, Any] = {
@@ -51,10 +53,9 @@ class Link:
                 "operator_id": str(centre.operator_id),
                 "site_id": str(centre.site_id),
                 "entity_id": str(entity) if entity else None,
-            }
+            },
+            "recorded_by": str(hold.recorded_by),
         }
-        if hold.recorded_by is not None:
-            given["recorded_by"] = str(hold.recorded_by)
         body = self._json(
             "POST",
             f"loops/{hold.loop_id}/holds",
