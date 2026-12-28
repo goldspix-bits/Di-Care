@@ -33,6 +33,8 @@ export const REFUSALS: Record<string, string> = {
     "You took one of these readings or reported the hold, so somebody else has to decide.",
   stale_version: "The loop has changed. Look at it again.",
   stale_policy: "The limits have changed. Look at the readings again.",
+  readings_unsent:
+    "A water reading may wait on this tablet. The person who took it has to send it before a release.",
   policy_missing: "This site has not approved a release policy.",
   step_up_required: "The second factor is missing or too old. Decide again.",
   release_unknown: "The device that writes for this loop is out of contact.",

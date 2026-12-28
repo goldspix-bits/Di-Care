@@ -261,7 +261,7 @@ test("a reading is saved only when the server says so", async () => {
   assert.equal(at("saved"), null);
   answer.resolve({ review: null, held: true });
   await settle();
-  assert.match(at("saved", "reading")!.textContent, /on hold now/);
+  assert.match(at("saved", "reading")!.textContent, /put the loop on hold/);
   assert.equal(at("field-value")!.value, "");
 });
 
@@ -657,7 +657,7 @@ test("a reading that waits on this tablet blocks its starts", async () => {
   });
   await settle();
   assert.equal(at("start", "allowed"), null);
-  assert.match(page.textContent, /waits on this tablet/);
+  assert.match(page.textContent, /may wait on this tablet/);
   // It arrived, and may have put the water on hold since the last look.
   waits = false;
   const before = looks;
@@ -710,7 +710,12 @@ test("a release sends the readings that were on the screen, with a proof", async
       },
     },
   ]);
-  assert.match(page.textContent, /is released/);
+  // It says what was accepted. What the water is now stands beside the loop.
+  assert.match(
+    page.textContent,
+    /The release of water loop loop-1 was accepted/,
+  );
+  assert.doesNotMatch(page.textContent, /is released/);
 });
 
 test("nothing is released without a proof, a policy or every reading", async () => {
@@ -920,4 +925,339 @@ test("the age of a reading does not depend on the clock of the tablet", async ()
   await pass(6, 1_000);
   assert.ok(at("start", "blocked"));
   assert.ok(at("loop", "loop-1/stale"));
+});
+
+test("an open fault stops its station, whichever answer knows it", async () => {
+  const { at } = setup({
+    // The stations were read just before the fault was opened.
+    readOutages: async () => ({
+      faults: [
+        {
+          fault_id: "f",
+          asset_id: "chair-1",
+          station_id: "station-1",
+          reason: "leaking",
+          owner_id: "somebody",
+          due_at: "2026-12-01T18:00:00Z",
+          opened_at: "2026-12-01T08:00:00Z",
+        },
+      ],
+    }),
+  });
+  await settle();
+  assert.ok(at("fault", "f"));
+  assert.equal(at("start", "allowed"), null);
+  assert.ok(at("start", "blocked"));
+});
+
+const OWNED = {
+  task_id: "t",
+  kind: "gap",
+  reason: "kits_short",
+  subject_ref: null,
+  owner_id: "gone",
+  due_at: "2026-12-01T12:00:00Z",
+  opened_at: "2026-12-01T06:00:00Z",
+} as const;
+
+test("a gap gets another owner when the last one no longer works here", async () => {
+  const saved: { body: { tasks: { owner_id: string }[] } }[] = [];
+  const { at, click, type } = setup({
+    readShift: async () => shift({ gaps: ["kits_short"], tasks: [OWNED] }),
+    recordShiftCheck: async (input: (typeof saved)[number]) => {
+      saved.push(input);
+      if (saved.length === 1)
+        throw {
+          status: 422,
+          detail: {
+            code: "owner_required",
+            retry: "never",
+            fields: ["kits_short"],
+          },
+        };
+      return { shift: shift() };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  // The answer says which one, so there is somewhere to enter it.
+  assert.ok(at("field-owner-kits_short"));
+  await click("owner-me", "kits_short");
+  type("due-kits_short", DUE);
+  await click("save-shift");
+  assert.deepEqual(
+    saved.map((one) => one.body.tasks.map((task) => task.owner_id)),
+    [[], ["person-me"]],
+  );
+  assert.ok(at("saved", "shift"));
+});
+
+test("an owned gap can be given to somebody else", async () => {
+  const { at, click } = setup({
+    readShift: async () => shift({ gaps: ["kits_short"], tasks: [OWNED] }),
+  });
+  await settle();
+  assert.equal(at("field-owner-kits_short"), null);
+  await click("another-owner", "kits_short");
+  assert.ok(at("field-owner-kits_short"));
+  await click("another-owner", "kits_short");
+  assert.equal(at("field-owner-kits_short"), null);
+});
+
+test("a repeated handover does not take over what a colleague saved since", async () => {
+  let current = shift({ gaps: [] });
+  let sent = 0;
+  const { at, click, type, pass } = setup({
+    readShift: async () => current,
+    recordShiftCheck: async () => {
+      if (++sent === 1) throw new Error("Connection lost");
+      // Ours was number 3. A colleague saved number 4 before we asked again.
+      current = shift({ gaps: [], revision: 4 });
+      return { shift: current };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  await click("retry", "shift");
+  await pass(10);
+  assert.equal(sent, 2);
+  assert.ok(at("shift-changed"));
+  assert.equal(at("save-shift")!.disabled, true);
+});
+
+test("the handover is for the day at the centre, not the day of the tablet", async () => {
+  const asked: string[] = [];
+  const { at, type } = setup({
+    initialServiceDate: undefined,
+    readStations: async () => ({
+      stations: [STATION],
+      service_date: "2026-12-02",
+    }),
+    readShift: async ({ service_date }: { service_date: string }) => {
+      asked.push(service_date);
+      return shift({ service_date });
+    },
+  });
+  await settle();
+  assert.equal(at("field-date")!.value, "2026-12-02");
+  assert.equal(asked.at(-1), "2026-12-02");
+  assert.ok(at("save-shift"));
+  // Somebody who chooses another day keeps it.
+  type("date", "2026-12-01");
+  await settle();
+  assert.equal(asked.at(-1), "2026-12-01");
+  assert.equal(at("field-date")!.value, "2026-12-01");
+});
+
+test("a clock that goes back makes no reading younger", async () => {
+  const steady = performance.now.bind(performance);
+  try {
+    let looks = 0;
+    const { at, pass } = setup({
+      readLoop: async () => {
+        if (++looks > 1) return new Promise<LoopView>(() => {});
+        return loop({
+          checks: [
+            {
+              ...CHECKED,
+              captured_at: new Date(START - 30 * 60_000 + 5_000).toISOString(),
+            },
+          ],
+        } as Partial<LoopView>);
+      },
+    });
+    await settle();
+    assert.ok(at("start", "allowed"));
+    performance.now = () => steady() + 6_000;
+    await pass(-300, 1_000);
+    assert.ok(at("start", "blocked"));
+    assert.ok(at("loop", "loop-1/stale"));
+    performance.now = () => steady() + 60_000;
+    await pass(1, 1_000);
+    assert.ok(at("centre-unknown"));
+  } finally {
+    performance.now = steady;
+  }
+});
+
+test("without the day of the centre, somebody has to confirm the day", async () => {
+  const saved: { service_date: string }[] = [];
+  // A manager reads no stations, and only these come with the day.
+  const { at, click, type } = setup(
+    {
+      initialServiceDate: undefined,
+      readShift: async () => shift({ gaps: [] }),
+      recordShiftCheck: async (input: { service_date: string }) => {
+        saved.push(input);
+        return { shift: shift() };
+      },
+    },
+    ["station.read"],
+  );
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await settle();
+  assert.equal(at("save-shift")!.disabled, true);
+  await click("day-right");
+  assert.equal(at("day-right"), null);
+  await click("save-shift");
+  assert.equal(saved.length, 1);
+});
+
+test("a kit that a colleague chose is shown before it is replaced", async () => {
+  let current = shift({ gaps: [], revision: 2 });
+  const kit = (id: string) => ({ recipe_id: id, code: id, revision: 1 });
+  const { at, page, type, pass } = setup({
+    readKits: async () => ({ kits: [kit("KIT-A"), kit("KIT-B")] }),
+    readShift: async ({ recipe_id }: { recipe_id: string | null }) => ({
+      ...current,
+      recipe_id: recipe_id ?? current.recipe_id,
+    }),
+  });
+  await settle();
+  type("recipe", "KIT-A");
+  await settle();
+  current = shift({ gaps: [], revision: 3, recipe_id: "KIT-B" });
+  await pass(10);
+  assert.match(at("shift-changed")!.textContent, /KIT-B/);
+  assert.match(page.textContent, /My entries still hold/);
+});
+
+test("a release ends on screen when the server said it would", async () => {
+  // The device of the loop was last heard some time ago. Then all connections hang.
+  const cases: Changes[] = [
+    {
+      readStations: async () => ({
+        stations: [{ ...STATION, ready_for_seconds: 2 }],
+      }),
+    },
+    { readLoop: async () => loop({ ready_for_seconds: 2 }) },
+  ];
+  for (const changes of cases) {
+    const { at, pass } = setup(changes);
+    await settle();
+    assert.ok(at("start", "allowed"));
+    await pass(1, 1_000);
+    assert.ok(at("start", "allowed"));
+    await pass(2, 1_000);
+    assert.ok(at("start", "blocked"));
+    if (changes.readLoop) assert.equal(at("loop", "loop-1/released"), null);
+  }
+});
+
+test("a station that is being reported broken cannot start meanwhile", async () => {
+  const answer = later<unknown>();
+  const { at, click, type, pass } = setup({
+    openOutage: () => answer.promise,
+  });
+  await settle();
+  type("asset", "chair");
+  type("station", "station-1");
+  type("reason", "broken");
+  type("due-fault", DUE);
+  await click("owner-me", "fault");
+  assert.ok(at("start", "allowed"));
+  await click("save-fault");
+  assert.ok(at("start", "blocked"));
+  // The server does not know it yet, whatever it says about the station.
+  await pass(10);
+  assert.ok(at("start", "blocked"));
+  answer.reject({ status: 422, detail: { code: "unknown_owner" } });
+  await settle();
+  assert.ok(at("start", "allowed"));
+});
+
+test("a reading on its way stops a start until its answer is known", async () => {
+  const answer = later<unknown>();
+  const { at, click, type, pass } = setup({
+    recordReading: () => answer.promise,
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  await pass(10);
+  assert.ok(at("start", "blocked"));
+  answer.resolve({ review: null, held: false });
+  await settle();
+  assert.ok(at("start", "allowed"));
+});
+
+test("a reading without an answer may have stopped the loop already", async () => {
+  const { at, click, type } = setup({
+    recordReading: async () => ({ saved_here: true }),
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  const text = at("saved", "reading")!.textContent;
+  assert.match(text, /not known/);
+  assert.match(text, /stop the loop yourself/);
+  assert.doesNotMatch(text, /Nobody else can see|no water loop was stopped/);
+});
+
+test("no loop shows released while a reading has not reached the server", async () => {
+  const answer = later<unknown>();
+  let waits = false;
+  const { at, click, type, pass } = setup({
+    readingsWait: () => waits,
+    recordReading: () => answer.promise,
+  });
+  await settle();
+  assert.ok(at("loop", "loop-1/released"));
+  type("meter", "meter-1");
+  type("value", "900");
+  type("unit", "ppm");
+  await click("save-reading");
+  assert.equal(at("loop", "loop-1/released"), null);
+  waits = true;
+  answer.resolve({ saved_here: true });
+  await settle();
+  // The server answers looks again, but does not know this reading yet.
+  await pass(10);
+  assert.equal(at("loop", "loop-1/released"), null);
+  assert.ok(at("loop", "loop-1/unknown"));
+  waits = false;
+  await pass(10);
+  assert.ok(at("loop", "loop-1/released"));
+});
+
+test("no release is decided while a reading waits on this tablet", async () => {
+  let waits = true;
+  const asked: string[] = [];
+  const sent: unknown[] = [];
+  const { at, click, type, pass, page } = setup({
+    readingsWait: () => waits,
+    readLoop: async () =>
+      loop({
+        ...HELD,
+        policy_revision: 2,
+        checks: [CHECKED],
+      } as Partial<LoopView>),
+    confirm: async (action: string) => {
+      asked.push(action);
+      // The next reading is saved while the second factor is confirmed.
+      waits = true;
+      return "proof-1";
+    },
+    releaseLoop: async (input: unknown) => sent.push(input),
+  });
+  await settle();
+  type("release-reason", "Lab check");
+  assert.equal(at("release", "loop-1")!.disabled, true);
+  await click("release", "loop-1");
+  assert.deepEqual(asked, []);
+  waits = false;
+  await pass(10);
+  await click("release", "loop-1");
+  assert.deepEqual([asked.length, sent.length], [1, 0]);
+  assert.match(page.textContent, /may wait on this tablet/);
 });

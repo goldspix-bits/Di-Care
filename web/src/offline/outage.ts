@@ -60,7 +60,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         throw { status: 409, detail: { code: "storage" } };
       }
       if (!saved) throw { status: 409, detail: { code: "not_set_up" } };
-      return `${text} It is saved on this tablet only.`;
+      return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });
   const time = (value: string): string | null => {
     const at = Date.parse(value);

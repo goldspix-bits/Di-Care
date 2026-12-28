@@ -2,7 +2,7 @@ import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
 import { judged } from "../shell/unanswered.js";
-import { momentsOf, tabletZone } from "../shell/zone.js";
+import { momentsOf, tabletZone, typedZone } from "../shell/zone.js";
 import {
   formatStockError,
   isByoComplete,
@@ -167,6 +167,7 @@ export type ScanState = {
   lotRefused: boolean;
   // About the component that is being added. It stands beside the other message.
   kitProblem: string | null;
+  kitsUnread: string | null;
   notice: string | null;
   recordedUse: UseView | null;
   // Whether this session has a use is asked, answered, or not known.
@@ -230,6 +231,7 @@ export function mountScan(
     lastErrorHardStop: false,
     lotRefused: false,
     kitProblem: null,
+    kitsUnread: null,
     notice: null,
     recordedUse: null,
     useRead: "asking",
@@ -311,7 +313,6 @@ export function mountScan(
   // A refused lot stops only that kit. Any other stop is about the dialyzer.
   function kitChanged(): void {
     clearPending();
-    state.kitProblem = null;
     if (state.lastErrorHardStop && !state.lotRefused) return;
     state.lastError = null;
     state.lastErrorRetry = null;
@@ -331,22 +332,26 @@ export function mountScan(
       const res = await operations.readKits();
       if (disposed) return;
       state.kits = res.kits;
+      state.kitsUnread = null;
       if (!state.selectedRecipeId && res.kits.length > 0) {
         state.selectedRecipeId = res.kits[0].recipe_id;
       }
       render();
     } catch (err) {
       if (disposed) return;
-      state.lastError = formatStockError(err).message;
+      state.kitsUnread = `The kits could not be read. ${formatStockError(err).message}`;
       render();
     }
   }
 
+  // Counts what was read, so that a slower answer to a command does not replace it.
+  let usesRead = 0;
   async function loadRecordedUse(): Promise<void> {
     const mine = ++useSeq;
     try {
       const use = await operations.readUse({ session_id: state.sessionId });
       if (disposed || mine !== useSeq) return;
+      usesRead += 1;
       state.recordedUse = use;
       state.useRead = "answered";
       state.savedUnseen = false;
@@ -358,6 +363,15 @@ export function mountScan(
           : "unknown";
     }
     render();
+  }
+
+  /** It is saved, and only the server knows which dialyzer is on record by now. */
+  async function readAfterSaving(): Promise<void> {
+    state.recordedUse = null;
+    state.useRead = "asking";
+    state.savedUnseen = true;
+    render();
+    await loadRecordedUse();
   }
 
   function selectedRecipe(): KitRecipe | null {
@@ -446,6 +460,9 @@ export function mountScan(
     const mySeq = ++seq;
     state.busy = true;
     state.lotQuery = "";
+    // The choice from an earlier code says nothing about this one.
+    state.lotMatches = [];
+    chooseLot(null);
     state.kitProblem = null;
     if (!state.lastErrorHardStop) state.lastError = null;
     render();
@@ -495,12 +512,25 @@ export function mountScan(
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
     });
-    state.lotQuery = "";
-    state.lotMatches = [];
-    chooseLot(null);
+    leaveOut();
     kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
+  }
+
+  /** A lot that somebody looked up or typed, and that is not in the list yet. */
+  function halfAdded(): boolean {
+    return (
+      state.kitProblem !== null ||
+      state.lotMatches.length > 0 ||
+      state.lotQuery.trim() !== ""
+    );
+  }
+  function leaveOut(): void {
+    state.lotQuery = "";
+    state.lotMatches = [];
+    state.kitProblem = null;
+    chooseLot(null);
   }
 
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
@@ -526,6 +556,7 @@ export function mountScan(
   async function submitUse(): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
     const retry = unsettled();
+    const readBefore = usesRead;
     if (state.recordedUse && !state.replacing && !retry) return;
     if (state.savedUnseen) return;
     if (!state.serial || !state.selectedRecipeId) return;
@@ -533,6 +564,16 @@ export function mountScan(
     const reason = normalizeCode(state.replaceReason);
     if (state.replacing && !reason) {
       state.lastError = "Say why the dialyzer is replaced.";
+      render();
+      return;
+    }
+    // Without this, the stock of that lot would never be deducted. A repeat sends
+    // what was sent.
+    if (!retry && halfAdded()) {
+      const left =
+        "The last lot was not added. Add it, or leave it out if it was not used.";
+      if (!state.kitProblem?.includes(left))
+        state.kitProblem = [state.kitProblem, left].filter(Boolean).join(" ");
       render();
       return;
     }
@@ -651,20 +692,34 @@ export function mountScan(
               },
             })
           : await operations.recordUse({ ...target, body });
-      if (disposed || mySeq !== seq) return;
+      if (disposed) return;
+      if (!savedHere(res))
+        state.sessionVersion = Math.max(
+          state.sessionVersion,
+          res.session.version,
+        );
+      if (mySeq !== seq) return;
       state.busy = false;
       clearPending();
       if (savedHere(res)) {
+        // It can be on the server too, if only its answer was lost.
+        useSeq += 1;
+        state.useRead = "unknown";
         render();
         return;
       }
       const replaced = state.replacing;
       if (replaced) setReplacing(false);
+      if (usesRead !== readBefore || state.useRead === "asking") {
+        // Somebody may have recorded another one since the server answered this.
+        state.notice = `Your entry is saved (receipt ${res.receipt.event_id}).`;
+        await readAfterSaving();
+        return;
+      }
       useSeq += 1;
       state.recordedUse = res.use;
       state.useRead = "answered";
       state.savedUnseen = false;
-      state.sessionVersion = res.session.version;
       state.notice = replaced
         ? "The new dialyzer is recorded."
         : `Saved use ${res.use.use_id} (receipt ${res.receipt.event_id}).`;
@@ -697,14 +752,13 @@ export function mountScan(
     try {
       const receipt = await operations.readReceipt({ key });
       if (disposed || state.pendingKey !== key) return;
+      // It settles a repeat too, whose own answer can be older than what is read now.
+      seq += 1;
+      state.busy = false;
       // What is on record now is no longer what this screen showed before.
       setReplacing(false);
-      state.recordedUse = null;
-      state.useRead = "asking";
-      state.savedUnseen = true;
       state.notice = `Command already saved (receipt ${receipt.event_id}).`;
-      render();
-      await loadRecordedUse();
+      await readAfterSaving();
     } catch (err) {
       if (disposed || state.pendingKey !== key) return;
       if ((err as { status?: unknown } | null)?.status === 404) {
@@ -739,21 +793,21 @@ export function mountScan(
       );
       card.appendChild(box);
     }
-    if (state.kitProblem) {
-      const box = el(
-        "div",
-        "dc-scan-banner dc-scan-banner-warn",
-        state.kitProblem,
-      );
+    for (const [name, text] of [
+      ["kits-unread", state.kitsUnread],
+      ["kit-problem", state.kitProblem],
+    ] as const) {
+      if (!text) continue;
+      const box = el("div", "dc-scan-banner dc-scan-banner-warn", text);
       box.setAttribute("role", "alert");
-      box.setAttribute("data-scan-kit-problem", "true");
+      box.setAttribute(`data-scan-${name}`, "true");
       card.appendChild(box);
     }
     if (waitsHere()) {
       const kept = el(
         "div",
         "dc-scan-banner dc-scan-banner-warn",
-        "Saved on this tablet only. Do not enter it again. Another tablet may have used the same dialyzer, so the server decides when it arrives.",
+        "Saved on this tablet. Whether the server has it already is not known until it was sent. Do not enter it again. Another tablet may have used the same dialyzer, so the server decides when it arrives.",
       );
       kept.setAttribute("role", "status");
       kept.setAttribute("data-scan-saved-here", "true");
@@ -1178,11 +1232,12 @@ export function mountScan(
     );
     atLabel.appendChild(at);
     atField.appendChild(atLabel);
-    const zone = el(
-      "span",
-      undefined,
-      `This tablet reads it as ${tabletZone()}. If the clock at the centre shows another time, correct the tablet first.`,
-    );
+    const zone = el("span");
+    const showZone = (): void => {
+      zone.textContent = `This tablet reads it as ${typedZone(at.value)}. If the clock at the centre shows another time, correct the tablet first.`;
+    };
+    showZone();
+    at.addEventListener("input", showZone, { signal });
     zone.setAttribute("data-scan-zone", "true");
     atField.appendChild(zone);
     const moments = state.usedAt ? momentsOf(state.usedAt) : [];
@@ -1249,6 +1304,21 @@ export function mountScan(
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
     }
+    if (state.kitProblem) {
+      const leave = el("button", "dc-scan-btn", "Leave this lot out");
+      leave.type = "button";
+      leave.disabled = state.busy;
+      leave.setAttribute("data-scan-leave-out", "true");
+      leave.addEventListener(
+        "click",
+        () => {
+          leaveOut();
+          render();
+        },
+        { signal },
+      );
+      submitRow.appendChild(leave);
+    }
     if (state.components.length === 0 && !state.recordedUse)
       submitRow.appendChild(
         el("span", undefined, "Add the kit lots you used to record this."),
@@ -1285,6 +1355,16 @@ export function mountScan(
           state.replacing
             ? "The replacement has no answer yet. Until then it is not known which dialyzer is on record."
             : "This recording has no answer yet. Until then it is not known whether it is on record.",
+        ),
+      );
+      return card;
+    }
+    if (!state.recordedUse && waitsHere()) {
+      card.appendChild(
+        el(
+          "p",
+          "dc-scan-banner dc-scan-banner-warn",
+          "This recording waits on this tablet. Whether the server has it already is not known until it was sent.",
         ),
       );
       return card;

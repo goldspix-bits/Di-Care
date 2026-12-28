@@ -1021,6 +1021,7 @@ export type LoopView = {
   holds: Array<OpenHold>;
   checks: Array<Check>;
   running?: Array<OnLoop> | null;
+  ready_for_seconds?: number | null;
 };
 export type LotAt = {
   site_id: string;
@@ -2157,6 +2158,7 @@ export type StationView = {
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
   out_of_service?: boolean;
+  ready_for_seconds?: number | null;
 };
 export type Step = {
   revision: number;

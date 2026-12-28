@@ -211,7 +211,10 @@ test("a refused sign-in or an unsent reading settles nothing", async () => {
   });
   await settle();
   await click("roster-confirm");
-  for (let n = 0; n < 5; n++) await click("roster-start");
+  for (let n = 0; n < 4; n++) await click("roster-start");
+  // Somebody else changed the session, so it is read again before a new command.
+  await click("roster-refresh");
+  await click("roster-start");
   // Only the fourth answer came from the command itself.
   assert.deepEqual(keys, ["key-1", "key-1", "key-1", "key-1", "key-2"]);
   assert.match(find("roster-start").textContent, /Retry/);
@@ -432,4 +435,32 @@ test("a file without an answer is still there after leaving the screen", async (
   const third = setup(operations);
   await settle();
   assert.equal(third.find("roster-file").disabled, false);
+});
+
+test("a repeat says for whom it is, also when the roster cannot be read", async () => {
+  const unanswered = new Map();
+  let online = true;
+  const changes = {
+    unanswered,
+    readRoster: async () => {
+      if (!online) throw new Error("Connection lost");
+      return {
+        counts: {},
+        sessions: [{ ...session("A"), state: "started" }],
+        next_cursor: null,
+      };
+    },
+    finish: lost,
+  };
+  const first = setup(changes);
+  await settle();
+  await first.click("roster-end-session");
+  first.dispose();
+  online = false;
+  const second = setup({ ...changes, initialSessionId: "A" });
+  await settle();
+  assert.ok(second.find("roster-send-again"));
+  const text = second.find("roster-sent-command").textContent;
+  assert.match(text, /SOURCE-A on 2026-12-01, Completed/);
+  second.dispose();
 });
