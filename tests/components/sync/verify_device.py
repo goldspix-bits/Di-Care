@@ -82,7 +82,7 @@ for line in sys.stdin:
         clock, loop = time.monotonic(), UUID(ask["believe"])
         answer = store.may_start(loop, Answer(loop, "released", 60, clock), now=now, clock=clock)
     elif "value" in ask:
-        answer = store.record(UUID(ask["loop"]), "tds", ask["value"], "ppm", now).judgement
+        answer = store.record(UUID(ask["loop"]), "tds", ask["value"], "ppm", now, None, UUID(person)).judgement
     else:
         if ask.get("die"):
             # The server has answered, and the power fails before it is saved.

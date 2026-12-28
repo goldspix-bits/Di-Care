@@ -15,8 +15,19 @@ BEFORE = {
 }
 
 
+TABLES = ("loop_hold", "asset_reading", "sync_result", "writer_contact")
+
+
+def _rules(force: str) -> str:
+    return ";".join(
+        f"ALTER TABLE public.{table} {force} ROW LEVEL SECURITY" for table in TABLES
+    )
+
+
 def upgrade() -> None:
     op.execute((FOLDER / "loops" / "0049.sql").read_text(encoding="utf-8"))
+    # The owner may be an ordinary login, and then the rules of each row hold for it too.
+    op.execute(_rules("NO FORCE"))
     # A hold that a reading caused was reported by whoever took that reading.
     op.execute("""
         ALTER TABLE public.loop_hold DISABLE TRIGGER hold_change;
@@ -38,9 +49,11 @@ def upgrade() -> None:
         UPDATE public.writer_contact SET lease_until = NULL;
         ALTER TABLE public.writer_contact ENABLE TRIGGER writer_lease;
     """)
+    op.execute(_rules("FORCE"))
 
 
 def downgrade() -> None:
+    op.execute(_rules("NO FORCE"))
     op.execute("""
         DO $$ BEGIN
             -- What a device sent still names the reader after a downgrade.
@@ -65,6 +78,7 @@ def downgrade() -> None:
             )
             assert found is not None
             op.execute(found[0].replace("CREATE", "CREATE OR REPLACE", 1))
+    op.execute(_rules("FORCE"))
     op.execute("""
         DROP TRIGGER hold_cover ON public.loop_hold;
         DROP FUNCTION public.name_hold_cover();

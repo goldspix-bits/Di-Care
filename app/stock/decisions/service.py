@@ -80,6 +80,18 @@ _REVERSIBLE = """
         WHERE (r.operator_id, r.site_id, r.entity_key, r.reverses_id)
               = (a.operator_id, a.site_id, a.entity_key, a.id)
           AND r.state IN ('open', 'posted'))
+    -- A newer count speaks for the lot, so nothing older is taken back.
+    AND NOT EXISTS (
+        SELECT 1 FROM public.count_line n
+        JOIN public.count_snapshot p
+          ON (p.operator_id, p.site_id, p.entity_key, p.id)
+             = (n.operator_id, n.site_id, n.entity_key, n.snapshot_id)
+        JOIN public.count_snapshot own
+          ON (own.operator_id, own.site_id, own.entity_key, own.id)
+             = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id)
+        WHERE (n.operator_id, n.site_id, n.entity_key, n.lot_id)
+              = (a.operator_id, a.site_id, a.entity_key, a.lot_id)
+          AND (p.cutoff, n.created_at, n.id) > (own.cutoff, l.created_at, l.id))
     ORDER BY a.created_at DESC, a.id LIMIT 200
 """
 

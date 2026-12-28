@@ -100,7 +100,7 @@ def test_a_complete_answer_allows_a_start_until_the_lease_ends(store: Store) -> 
 def test_a_hold_is_published_once_even_when_the_reply_is_lost(store: Store) -> None:
     server = Server()
     device = link(store, server)
-    held = store.record(LOOP, "tds", "61", "ppm", NOW).reading_id
+    held = store.record(LOOP, "tds", "61", "ppm", NOW, recorded_by=PERSON).reading_id
 
     def lose(request: httpx.Request, response: httpx.Response) -> httpx.Response:
         raise httpx.ReadError("synthetic loss")
@@ -126,6 +126,7 @@ def test_a_hold_is_published_once_even_when_the_reply_is_lost(store: Store) -> N
             "site_id": str(CENTRE.site_id),
             "entity_id": None,
         },
+        "recorded_by": str(PERSON),
     }
     assert server.contacts[-1]["holds"] == [str(held)]
     server.released.add(str(held))
@@ -135,7 +136,7 @@ def test_a_hold_is_published_once_even_when_the_reply_is_lost(store: Store) -> N
 
 def test_a_refused_hold_stays_pending_and_ends_the_lease(store: Store) -> None:
     server = Server()
-    store.record(LOOP, "tds", "61", "ppm", NOW)
+    store.record(LOOP, "tds", "61", "ppm", NOW, recorded_by=PERSON)
     server.reply = lambda request, response: (
         httpx.Response(404, json={"code": "unknown_loop"})
         if request.url.path.endswith("/holds")
@@ -150,7 +151,7 @@ def test_a_hold_saved_between_the_reports_is_counted(store: Store) -> None:
 
     def dirty(request: httpx.Request, response: httpx.Response) -> httpx.Response:
         if len(server.contacts) == 1:
-            store.record(LOOP, "tds", "61", "ppm", NOW)
+            store.record(LOOP, "tds", "61", "ppm", NOW, recorded_by=PERSON)
         return response
 
     server.reply = dirty
@@ -166,11 +167,28 @@ def test_a_hold_names_who_recorded_it(store: Store) -> None:
     assert sent["recorded_by"] == str(PERSON)
 
 
+def test_a_hold_without_its_reader_blocks_the_loop_until_somebody_names_them(
+    store: Store,
+) -> None:
+    server = Server()
+    held = store.record(LOOP, "tds", "61", "ppm", NOW).reading_id
+    assert not may_start(store, link(store, server))
+    assert server.holds == {} and server.contacts[-1]["pending"] == 1
+    store.name_recorder(held, PERSON)
+    link(store, server).report(LOOP)
+    assert server.holds[str(held)]["recorded_by"] == str(PERSON)
+    assert store.pending(LOOP) == 0
+    # A name stays, and an unknown hold gets none.
+    for hold in (held, UUID(int=5)):
+        with pytest.raises(ValueError):
+            store.name_recorder(hold, PERSON)
+
+
 def test_a_device_without_a_centre_sends_no_hold(tmp_path: Path) -> None:
     server = Server()
     with Store.create(tmp_path / "new.db", bytes(range(32)), DEVICE) as store:
         store.set_policy(Policy("lab-1", "tds", "ppm", "50", NOW + timedelta(1)))
-        store.record(LOOP, "tds", "61", "ppm", NOW)
+        store.record(LOOP, "tds", "61", "ppm", NOW, recorded_by=PERSON)
         assert not may_start(store, link(store, server))
         assert server.holds == {} and server.contacts[-1]["pending"] == 1
         store.bind(CENTRE)
@@ -180,14 +198,14 @@ def test_a_device_without_a_centre_sends_no_hold(tmp_path: Path) -> None:
 
 def test_doubt_about_another_loop_does_not_block_this_one(store: Store) -> None:
     server = Server()
-    store.record(UUID(int=61), "tds", "10", "mS/cm", NOW)
+    store.record(UUID(int=61), "tds", "10", "mS/cm", NOW, recorded_by=PERSON)
     assert may_start(store, link(store, server))
     assert server.contacts[-1]["pending"] == 0
 
 
 def test_an_unjudged_reading_is_reported_as_pending(store: Store) -> None:
     server = Server()
-    store.record(LOOP, "tds", "10", "mS/cm", NOW)
+    store.record(LOOP, "tds", "10", "mS/cm", NOW, recorded_by=PERSON)
     assert not may_start(store, link(store, server))
     assert server.contacts[-1]["pending"] == 1 and server.holds == {}
 

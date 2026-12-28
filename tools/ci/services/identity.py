@@ -46,6 +46,50 @@ def denied(code: str | None = None) -> Iterator[None]:
         raise AssertionError("Expected denial")
 
 
+_OWNED = """
+    SELECT format('ALTER %%s %%s OWNER TO ', CASE c.relkind WHEN 'v' THEN 'VIEW'
+               WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, c.oid::regclass)
+    FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
+      AND c.relkind IN ('r', 'p', 'v', 'S') AND NOT EXISTS (
+          SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+            AND d.objid = c.oid AND d.deptype IN ('a', 'i', 'e') AND c.relkind = 'S')
+    UNION ALL
+    SELECT format('ALTER ROUTINE %%s OWNER TO ', p.oid::regprocedure)
+    FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND NOT EXISTS (
+        SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+          AND d.objid = p.oid AND d.deptype = 'e')
+"""
+
+
+@contextmanager
+def plain_owner(admin: Engine) -> Iterator[str]:
+    """Let an ordinary login own the schema for a while, as on a hosted database.
+
+    A superuser passes every rule about rows. This owner does not, so that a migration
+    or a function that forgets the rules finds nothing. Yields the name of the login.
+    """
+    name = f"plain_owner_{secrets.token_hex(4)}"
+
+    def give(owner: str) -> None:
+        with admin.begin() as conn:
+            for row in conn.exec_driver_sql(_OWNED, ()).all():
+                conn.exec_driver_sql(f"{row[0]}{owner}")
+
+    with admin.begin() as conn:
+        first: str = conn.exec_driver_sql(
+            "SELECT quote_ident(current_user)"
+        ).scalar_one()
+        conn.exec_driver_sql(f"CREATE ROLE {name} NOLOGIN NOSUPERUSER NOBYPASSRLS")
+        conn.exec_driver_sql(f"GRANT ALL ON SCHEMA public TO {name}")
+    try:
+        give(name)
+        yield name
+    finally:
+        give(first)
+        with admin.begin() as conn:
+            conn.exec_driver_sql(f"DROP OWNED BY {name}; DROP ROLE {name}")
+
+
 def seed(conn: Connection) -> None:
     conn.exec_driver_sql("""
         GRANT EXECUTE ON FUNCTION public.scope_active() TO scope_reader;
