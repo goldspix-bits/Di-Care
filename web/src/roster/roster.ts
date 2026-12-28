@@ -1,4 +1,5 @@
 import { sayCheck } from "../reuse/problems.js";
+import { elapsed } from "../shell/elapsed.js";
 import { byName, named } from "../shell/names.js";
 import { fromCode, refusal } from "../shell/words.js";
 import {
@@ -334,12 +335,19 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
   let stationSeq = 0;
-  let stationsAt = 0;
+  // How old the last answer about the stations is.
+  let stationsAge = (): number => Infinity;
   // A look is on its way, and its answer still counts.
   let looking = false;
   let waiting: ReturnType<typeof setTimeout> | undefined;
+  let ending: ReturnType<typeof setTimeout> | undefined;
   // The day on screen came from the clock of this device.
   let guessed = false;
+  // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
+  let checked: { session: string; ok: boolean; text: string } | null = null;
+  // Half a serial, which survives when the card is drawn again.
+  let typedDialyzer = "";
+  let checking = 0;
   const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
   const unansweredFile =
     operations.unansweredFile ?? new Map<string, UnansweredFile>();
@@ -397,10 +405,42 @@ export function mountRoster(
     );
   }
 
+  /** The server said how long a release holds without anything new. */
+  function readinessOf(station: StationView): StationView["readiness"] {
+    const holds = Math.min(
+      STATIONS_LAST,
+      (station.ready_for_seconds ?? Infinity) * 1000,
+    );
+    return station.readiness === "released" && stationsAge() > holds
+      ? "unknown"
+      : station.readiness;
+  }
+
+  /** Draws again when the next release ends, also if every look hangs. */
+  function watchEnds(): void {
+    clearTimeout(ending);
+    const left = state.stations
+      .filter((one) => one.ready_for_seconds != null)
+      .map(
+        (one) =>
+          Math.min(STATIONS_LAST, one.ready_for_seconds! * 1000) -
+          stationsAge(),
+      )
+      .filter((ms) => ms >= 0);
+    if (left.length === 0) return;
+    ending = setTimeout(
+      () => {
+        render();
+        watchEnds();
+      },
+      Math.min(...left) + 50,
+    );
+  }
+
   /** Its water is released, and the station itself has no known fault. */
   function isReady(station: StationView): boolean {
     return (
-      isLoopReleased(station.readiness) &&
+      isLoopReleased(readinessOf(station)) &&
       !station.out_of_service &&
       !operations.readingsWait?.()
     );
@@ -408,10 +448,10 @@ export function mountRoster(
 
   function stationText(station: StationView): string {
     if (operations.readingsWait?.())
-      return "A water reading waits on this tablet. Send it first";
+      return "A water reading may wait on this tablet. Whoever took it has to send it first";
     return station.out_of_service
       ? "Station out of service"
-      : READINESS_LABELS[station.readiness];
+      : READINESS_LABELS[readinessOf(station)];
   }
 
   // The server has a command for these, but the list is still the one from before it.
@@ -422,6 +462,8 @@ export function mountRoster(
   // An answer read before a command must not arrive after it and hide it.
   function commandsLocked(): boolean {
     return (
+      // A repeat goes to the booking for which it was sent, whatever the day.
+      (guessed && !state.pendingCommand) ||
       state.busyAction ||
       state.busyLoad ||
       state.busyCommit ||
@@ -486,6 +528,9 @@ export function mountRoster(
   // is there again as soon as somebody returns to that patient.
   function changeSelection(sessionId: string | null): void {
     keepUnanswered();
+    checked = null;
+    checking += 1;
+    typedDialyzer = "";
     state.selectedSessionId = sessionId;
     state.openedKind = "serial";
     state.openedCode = "";
@@ -499,8 +544,9 @@ export function mountRoster(
 
   // If the next load fails, no patient of the old date may stay on screen.
   function changeDate(date: string): void {
+    if (!date) return;
     guessed = false;
-    if (!date || date === state.serviceDate) return;
+    if (date === state.serviceDate) return;
     state.serviceDate = date;
     state.sessions = [];
     state.counts = {};
@@ -530,9 +576,12 @@ export function mountRoster(
 
   /** True if the list of the right day is on its way. A running action comes first. */
   function correctDay(): boolean {
-    if (!guessed || !centreDay || state.busyAction || state.busyCommit)
+    if (!guessed || !centreDay) return false;
+    if (centreDay === state.serviceDate) {
+      guessed = false;
       return false;
-    if (centreDay === state.serviceDate) return false;
+    }
+    if (state.busyAction || state.busyCommit) return false;
     changeDate(centreDay);
     void refreshAll();
     return true;
@@ -547,19 +596,30 @@ export function mountRoster(
     }));
   }
 
-  const stationsOld = (): boolean => Date.now() - stationsAt > STATIONS_LAST;
+  const stationsOld = (): boolean => stationsAge() > STATIONS_LAST;
+
+  // What the screen says about the stations, and what it said when it was drawn.
+  // The seconds that are left change on every look, and nobody sees them.
+  const stationsNow = (): string =>
+    JSON.stringify([
+      state.stations.map((one) => ({
+        ...one,
+        readiness: readinessOf(one),
+        ready_for_seconds: null,
+      })),
+      state.stationsUnread,
+      guessed,
+    ]);
+  let stationsDrawn = "";
 
   /** Water that was released can be on hold a minute later. */
   async function lookAgain(): Promise<void> {
     if (disposed || state.stationsAsking) return;
-    const shown = () => JSON.stringify([state.stations, state.stationsUnread]);
-    const before = shown();
     // This tablet was asleep.
     if (stationsOld()) forgetStations();
-    if (shown() !== before) render();
-    const last = shown();
+    if (stationsNow() !== stationsDrawn) render();
     await askStations(true);
-    if (!disposed && shown() !== last) render();
+    if (!disposed && stationsNow() !== stationsDrawn) render();
   }
 
   /**
@@ -570,16 +630,17 @@ export function mountRoster(
     const seq = ++stationSeq;
     looking = true;
     if (!quiet) state.stationsAsking = true;
-    const asked = Date.now();
+    const age = elapsed();
     try {
       const found = await operations.readStations();
       if (disposed || seq !== stationSeq) return;
       looking = false;
       state.stationsUnread = false;
       // It says how the water was when somebody asked.
-      stationsAt = asked;
+      stationsAge = age;
       state.stations = byName(found.stations, (one) => one.station_id);
-      if (Date.now() - asked > STATIONS_LAST) forgetStations();
+      if (stationsOld()) forgetStations();
+      watchEnds();
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";
@@ -683,6 +744,47 @@ export function mountRoster(
     }
   }
 
+  function showCommitted(
+    res: Awaited<ReturnType<RosterOperations["commit"]>>,
+  ): void {
+    state.lastGoodImport = {
+      id: res.batch.id,
+      source_date: res.batch.source_date,
+      received_at: res.batch.received_at,
+      checksum: res.batch.checksum,
+    };
+    state.importNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
+  }
+
+  /** The file is saved. Only its own answer says which bookings wait for a manager. */
+  async function readCommitted(
+    asked: NonNullable<typeof state.pendingCommit>,
+    event_id: string,
+  ): Promise<void> {
+    state.importError = null;
+    state.importNotice = `Command already saved (receipt ${event_id}).`;
+    render();
+    try {
+      const res = await operations.commit({
+        source_date: state.previewDate!,
+        occurred_at: asked.occurredAt,
+        key: asked.key,
+        checksum: state.preview!.checksum,
+        body: state.previewCsv!,
+      });
+      if (disposed || state.pendingCommit !== asked) return;
+      state.pendingCommit = null;
+      showCommitted(res);
+    } catch (err) {
+      if (disposed || state.pendingCommit !== asked) return;
+      // The file is saved either way, so a refusal must not keep the next one out.
+      if (judged(err)) state.pendingCommit = null;
+      state.importError =
+        "The file is saved, but its details cannot be shown now. Check again, or look under Walk-ins whether a booking waits for a manager.";
+    }
+    await refreshAll();
+  }
+
   async function runCommit(): Promise<void> {
     if (
       disposed ||
@@ -717,14 +819,8 @@ export function mountRoster(
       if (disposed || seq !== actionSeq) return;
       state.busyCommit = false;
       state.pendingCommit = null;
-      state.lastGoodImport = {
-        id: res.batch.id,
-        source_date: res.batch.source_date,
-        received_at: res.batch.received_at,
-        checksum: res.batch.checksum,
-      };
       if (state.previewDate) changeDate(state.previewDate);
-      state.importNotice = `Committed ${res.bookings} booking(s) (receipt ${res.receipt.event_id}).${res.waiting ? ` ${res.waiting} of them may be a walk-in already and is not on the roster. A manager has to decide under Walk-ins.` : ""}`;
+      showCommitted(res);
       await refreshAll();
     } catch (err) {
       if (disposed || seq !== actionSeq) return;
@@ -793,6 +889,14 @@ export function mountRoster(
             : one,
         );
       }
+      // Somebody else changed it, so nothing on this card can be used any more.
+      if (
+        state.selectedSessionId &&
+        ["stale_version", "session_ended", "transition_not_allowed"].includes(
+          formatted.code ?? "",
+        )
+      )
+        outdated.add(state.selectedSessionId);
       state.actionError = formatted.message;
     }
     keepUnanswered();
@@ -808,13 +912,17 @@ export function mountRoster(
 
   async function runStart(): Promise<void> {
     if (state.pendingCommand) return runPatientCommand(null);
-    if (!state.stationsAsking && stationsOld()) {
-      // Nobody drew this card since the tablet slept.
+    const session = selectedSession();
+    const station = selectedStation();
+    if (
+      !state.stationsAsking &&
+      station?.readiness === "released" &&
+      readinessOf(station) !== "released"
+    ) {
+      // Nobody drew this card since the release ended or the tablet slept.
       render();
       return lookAgain();
     }
-    const session = selectedSession();
-    const station = selectedStation();
     if (
       session?.state !== "draft" ||
       !station ||
@@ -890,6 +998,8 @@ export function mountRoster(
     if (state.pendingCommand) return;
     if (disposed || state.busyAction || state.busyCommit || !code) return;
     const amount = state.openedQty;
+    // The choice from an earlier code says nothing about this one.
+    state.openedMatches = [];
     const byLabel = state.openedKind === "serial";
     const seq = ++actionSeq;
     state.busyAction = true;
@@ -963,6 +1073,9 @@ export function mountRoster(
       "input",
       () => {
         state.openedCode = code.value;
+        if (state.openedMatches.length === 0) return;
+        state.openedMatches = [];
+        render();
       },
       { signal },
     );
@@ -1002,6 +1115,7 @@ export function mountRoster(
     for (const lot of state.openedMatches) {
       const choose = el("button", "dc-btn", `Add ${lot.item_code}`);
       choose.type = "button";
+      choose.disabled = state.busyAction;
       choose.setAttribute("data-roster-opened-choice", lot.lot_id);
       choose.addEventListener(
         "click",
@@ -1047,6 +1161,12 @@ export function mountRoster(
       render();
       return;
     }
+    if (state.openedCode.trim() || state.openedMatches.length > 0) {
+      state.actionError =
+        "The last opened supply was not added. Add it, or empty its field if it was not opened.";
+      render();
+      return;
+    }
     return runPatientCommand({
       kind: "undelivered",
       input: {
@@ -1083,11 +1203,10 @@ export function mountRoster(
       const receipt = await operations.readReceipt({ key });
       // Somebody may have gone on to another patient or command meanwhile.
       if (disposed || state[slot] !== asked) return;
+      if ("occurredAt" in asked) return readCommitted(asked, receipt.event_id);
       state[slot] = null;
-      if (!file) {
-        keepUnanswered();
-        if (state.selectedSessionId) outdated.add(state.selectedSessionId);
-      }
+      keepUnanswered();
+      if (state.selectedSessionId) outdated.add(state.selectedSessionId);
       say(null, `Command already saved (receipt ${receipt.event_id}).`);
       await refreshAll();
     } catch (err) {
@@ -1318,6 +1437,27 @@ export function mountRoster(
     filterRow.appendChild(refreshBtn);
     card.appendChild(filterRow);
 
+    if (guessed) {
+      const box = el(
+        "div",
+        "dc-banner dc-banner-warn",
+        `The centre has not said which day it is. ${state.serviceDate} is the day of this tablet. Check it before you record anything. `,
+      );
+      box.setAttribute("role", "alert");
+      const right = el("button", "dc-btn", "This is the right day");
+      right.type = "button";
+      right.setAttribute("data-roster-day-right", "true");
+      right.addEventListener(
+        "click",
+        () => {
+          guessed = false;
+          render();
+        },
+        { signal },
+      );
+      box.appendChild(right);
+      card.appendChild(box);
+    }
     if (state.loadError) {
       const box = el("div", "dc-banner dc-banner-error", state.loadError);
       box.setAttribute("role", "alert");
@@ -1426,6 +1566,19 @@ export function mountRoster(
       card.appendChild(err);
     }
     if (state.pendingCommand && !state.busyAction) {
+      if (!selectedSession()) {
+        const { kind, input } = state.pendingCommand;
+        const label = unanswered.get(state.selectedSessionId ?? "")?.label;
+        const what =
+          kind === "start" ? "started" : fromCode(input.body.outcome);
+        const sent = el(
+          "p",
+          undefined,
+          `Sent without an answer: ${label ?? "a booking"}, ${what}.`,
+        );
+        sent.setAttribute("data-roster-sent-command", "true");
+        card.appendChild(sent);
+      }
       const pRow = el("div", "dc-row");
       const again = el("button", "dc-btn", "Send it again");
       again.type = "button";
@@ -1543,12 +1696,12 @@ export function mountRoster(
       if (station && !sentTo) {
         const loopBadge = el(
           "div",
-          `dc-badge dc-badge-${station.out_of_service ? "held" : station.readiness}`,
+          `dc-badge dc-badge-${station.out_of_service ? "held" : readinessOf(station)}`,
           stationText(station),
         );
         loopBadge.setAttribute("data-station-ready", String(isReady(station)));
         loopBadge.style.marginTop = "8px";
-        loopBadge.setAttribute("data-loop-readiness", station.readiness);
+        loopBadge.setAttribute("data-loop-readiness", readinessOf(station));
         card.appendChild(loopBadge);
       }
 
@@ -1668,7 +1821,8 @@ export function mountRoster(
     ) {
       const scan = el("button", "dc-btn", "Scan dialyzer and kit");
       scan.type = "button";
-      scan.disabled = state.busyAction;
+      scan.disabled =
+        state.busyAction || guessed || outdated.has(session.session_id);
       scan.setAttribute("data-roster-open-scan", "true");
       scan.addEventListener("click", () => openScan(session), { signal });
       card.appendChild(scan);
@@ -1733,9 +1887,6 @@ export function mountRoster(
     return card;
   }
 
-  // Finds a wrong dialyzer before the start. It records no use and blocks nothing.
-  let checked: { session: string; ok: boolean; text: string } | null = null;
-  let checking = 0;
   let bookings: {
     of: string;
     found: BookingHistory | null;
@@ -1791,6 +1942,11 @@ export function mountRoster(
     const serial = code.trim();
     if (!serial || !operations.checkDialyzer) return;
     const mine = ++checking;
+    // The next scan starts with an empty field.
+    typedDialyzer = "";
+    // The last answer was about another dialyzer.
+    checked = null;
+    render();
     let ok = false;
     let text: string;
     try {
@@ -1819,6 +1975,10 @@ export function mountRoster(
     const input = el("input");
     input.type = "text";
     input.setAttribute("data-roster-dialyzer", "true");
+    input.value = typedDialyzer;
+    input.addEventListener("input", () => (typedDialyzer = input.value), {
+      signal,
+    });
     const check = () => void runDialyzerCheck(session, input.value);
     input.addEventListener(
       "keydown",
@@ -1856,6 +2016,7 @@ export function mountRoster(
   function render(): void {
     if (disposed) return;
     if (state.stations.length > 0 && stationsOld()) forgetStations();
+    stationsDrawn = stationsNow();
     const style = el("style", undefined, ROSTER_STYLES);
     const shell = el("div", "dc-roster");
     const grid = el("div", "dc-roster-grid");
@@ -1917,6 +2078,7 @@ export function mountRoster(
     if (disposed) return;
     keepUnanswered();
     stopLooking?.();
+    clearTimeout(ending);
     unwatch?.();
     const { preview, previewCsv, previewDate, previewFileName, pendingCommit } =
       state;

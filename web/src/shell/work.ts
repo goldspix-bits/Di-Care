@@ -2,7 +2,7 @@ import { keepFocus } from "./focus.js";
 import { named, people } from "./names.js";
 import { fromCode, refusal, toCode, tooLong } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
-import { tabletZone } from "./zone.js";
+import { typedZone } from "./zone.js";
 
 // One command. It keeps its key and its content until an answer settles it.
 type Sent = {
@@ -106,7 +106,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
       const show = (): void => {
         zone.textContent = node.validity?.badInput
           ? "This time is not complete, so it does not count."
-          : `Time zone of this tablet: ${tabletZone()}`;
+          : `Time zone of this tablet: ${typedZone(node.value)}`;
       };
       show();
       for (const event of ["input", "blur"])

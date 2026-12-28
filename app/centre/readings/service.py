@@ -24,7 +24,7 @@ from app.centre.readings.contracts import (
     ReleaseRequest,
     ReleaseResult,
 )
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.identity.access import Access, Binding
 from app.identity.proof import use_proof
 from app.identity.scope import scoped_transaction
@@ -198,11 +198,14 @@ def read_loop(
             conn.execute(_RUNNING, given).mappings().all() if sees_patients else None
         )
         blocked = blocks(conn).get(loop_id)
+        until = ends(conn).get(loop_id)
         now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    readiness = combine(state.readiness(now), blocked)
     return LoopView(
         loop_id=loop_id,
         loop_version=state.version,
-        readiness=combine(state.readiness(now), blocked),
+        readiness=readiness,
+        ready_for_seconds=state.seconds_left(readiness, now, until),
         policy_revision=revision,
         checked_at=now,
         holds=tuple(

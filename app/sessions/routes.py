@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Callable, Container, Mapping
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -100,6 +100,7 @@ def session_router(
     stock: service.StockPort | None = None,
     blocks: Callable[[Connection], Mapping[UUID, Readiness]] | None = None,
     faulty: Callable[[Connection], Container[UUID]] | None = None,
+    ends: Callable[[Connection], Mapping[UUID, datetime]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["sessions"], responses=ERRORS)
     port = service.UnscannedStock() if stock is None else stock
@@ -260,7 +261,7 @@ def session_router(
     @router.get("/stations", operation_id="readStations", response_model=StationList)
     def station_list(request: Request) -> StationList:
         subject, binding = reader(request)
-        found = stations(access, subject, binding, blocks, faulty)
+        found = stations(access, subject, binding, blocks, faulty, ends)
         day = service.centre_day(access, subject, binding)
         reader(request)
         return StationList(
@@ -271,6 +272,7 @@ def session_router(
                     loop_version=item.loop_version,
                     readiness=item.readiness,
                     out_of_service=item.out_of_service,
+                    ready_for_seconds=item.ready_for_seconds,
                 )
                 for item in found
             ),

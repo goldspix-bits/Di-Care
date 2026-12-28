@@ -100,7 +100,7 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/digest/")
                 self.reply(200, json.dumps(getattr(weekly, step)()))
                 return
-            if self.path in ("/offline/prepare", "/offline/verify"):
+            if self.path in ("/offline/prepare", "/offline/swap", "/offline/verify"):
                 step = self.path.removeprefix("/offline/")
                 self.reply(200, json.dumps(getattr(tablets, step)()))
                 return

@@ -1,5 +1,6 @@
 import { savedHere } from "../offline/offline.js";
 import { localDate } from "../roster/roster.js";
+import { elapsed } from "../shell/elapsed.js";
 import { assets, byName } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
@@ -21,12 +22,15 @@ type Gap = ShiftReadiness["gaps"][number];
 type Seen = {
   // When the question was sent, so the answer is never older than this.
   at: number;
+  age: () => number;
   turn: number;
   stations: StationView[];
   loops: Map<string, LoopView>;
   faults: Fault[];
   shift: ShiftReadiness | null;
   shiftName: string;
+  // The kit of the saved handover, whatever was chosen here since.
+  savedKit: string | null;
 };
 export function mountCentre(
   root: HTMLElement,
@@ -57,6 +61,8 @@ export function mountCentre(
     present: string;
     needed: string;
     owners: Map<string, { owner: string; due: string }>;
+    // Gaps with an owner that get another one.
+    again: Set<string>;
     revision: number | null;
   };
 
@@ -71,6 +77,8 @@ export function mountCentre(
     date: operations.initialServiceDate ?? localDate(new Date(now())),
     shift: "AM",
   };
+  // Until the centre says which day it is, this is the day of the tablet.
+  let guessed = operations.initialServiceDate === undefined;
   const reading = { meter: "", value: "", unit: "" };
   const fault = { asset: "", station: "", reason: "", owner: "", due: "" };
   const entries = new Map<string, Entries>();
@@ -90,6 +98,7 @@ export function mountCentre(
         present: "",
         needed: "",
         owners: new Map(),
+        again: new Set(),
         revision: null,
       };
       entries.set(name, mine);
@@ -100,6 +109,7 @@ export function mountCentre(
     !mine.recipe &&
     !mine.present &&
     !mine.needed &&
+    mine.again.size === 0 &&
     [...mine.owners.values()].every((held) => !held.owner && !held.due);
   const shiftName = (): string =>
     `${day.date}/${day.shift}/${entered().recipe}`;
@@ -107,7 +117,7 @@ export function mountCentre(
     seen !== null &&
     problem === null &&
     seen.turn > doubted &&
-    now() - seen.at <= TRUSTED_FOR;
+    seen.age() <= TRUSTED_FOR;
   // Something may stop a start now, so no earlier look allows one.
   const doubt = (): void => {
     doubted = turns;
@@ -117,25 +127,31 @@ export function mountCentre(
   async function look(): Promise<void> {
     const turn = ++turns;
     const at = now();
+    const age = elapsed(now);
     const name = shiftName();
+    const [asked, shift_code, mine] = [day.date, day.shift, entered()];
     let next: Seen | null = null;
     let failed: string | null = null;
+    let today: string | null = null;
     try {
-      const [{ stations }, { faults }, shift] = await Promise.all([
-        can("station.read")
-          ? operations.readStations()
-          : { stations: [] as StationView[] },
-        can("fault.read")
-          ? operations.readOutages()
-          : { faults: [] as Fault[] },
-        can("handover.read") && day.date && day.shift
-          ? operations.readShift({
-              service_date: day.date,
-              shift_code: day.shift,
-              recipe_id: entered().recipe || null,
-            })
-          : null,
-      ]);
+      const [{ stations, service_date }, { faults }, shift] = await Promise.all(
+        [
+          can("station.read")
+            ? operations.readStations()
+            : { stations: [] as StationView[], service_date: undefined },
+          can("fault.read")
+            ? operations.readOutages()
+            : { faults: [] as Fault[] },
+          can("handover.read") && day.date && day.shift
+            ? operations.readShift({
+                service_date: day.date,
+                shift_code: day.shift,
+                recipe_id: entered().recipe || null,
+              })
+            : null,
+        ],
+      );
+      today = service_date ?? null;
       const loops = new Map<string, LoopView>();
       if (can("loop.read"))
         await Promise.all(
@@ -145,8 +161,22 @@ export function mountCentre(
             },
           ),
         );
+      // With a kit chosen here, the answer does not say which one a colleague saved.
+      let savedKit = shift?.recipe_id ?? null;
+      if (shift && mine.recipe && mine.revision !== shift.revision) {
+        const saved = await operations.readShift({
+          service_date: asked,
+          shift_code,
+          recipe_id: null,
+        });
+        // Another one was saved in between. The next look compares again.
+        if (saved.revision !== shift.revision) return void look();
+        savedKit = saved.recipe_id;
+      }
       next = {
         at,
+        age,
+        savedKit,
         turn,
         stations: byName(stations, (one) => one.station_id),
         loops,
@@ -162,7 +192,11 @@ export function mountCentre(
     applied = turn;
     if (next) seen = next;
     problem = failed;
+    const wrongDay = guessed && today !== null && today !== day.date;
+    if (today !== null) guessed = false;
+    if (wrongDay) day.date = today!;
     render();
+    if (wrongDay) void look();
   }
 
   // The clock of the server, and what went by here since somebody asked it. The clock
@@ -170,10 +204,13 @@ export function mountCentre(
   const late = (loop: LoopView, check: LoopView["checks"][number]): boolean =>
     seen !== null &&
     check.captured_at !== null &&
-    Date.parse(loop.checked_at) +
-      (now() - seen.at) -
-      Date.parse(check.captured_at) >
+    Date.parse(loop.checked_at) + seen.age() - Date.parse(check.captured_at) >
       check.max_age_minutes * 60_000;
+  // The server said how long its answer holds without a new release, contact or reading.
+  const ended = (one: { ready_for_seconds?: number | null }): boolean =>
+    seen !== null &&
+    one.ready_for_seconds != null &&
+    seen.age() > one.ready_for_seconds * 1000;
   const anyLate = (loop: LoopView): boolean =>
     loop.checks.some((check) => late(loop, check));
 
@@ -181,14 +218,24 @@ export function mountCentre(
   function blocked(station: StationView): string | null {
     if (!fresh() || !seen) return "Unknown";
     if (operations.readingsWait?.())
-      return "A water reading waits on this tablet. Send it first";
-    if (station.out_of_service) return "Out of service";
+      return "A water reading may wait on this tablet. Whoever took it has to send it first";
+    // Until the answer is here, the server can have less than this page sent.
+    if (waiting("reading")) return "A water reading is on its way";
+    if (waiting("faults") && fault.station === station.station_id)
+      return "It is being taken out of service";
+    // The faults were read at another moment than the stations.
+    if (
+      station.out_of_service ||
+      seen.faults.some((one) => one.station_id === station.station_id)
+    )
+      return "Out of service";
     if (station.readiness !== "released") return READINESS[station.readiness];
     const loop = seen.loops.get(station.loop_id);
     if (loop && loop.readiness !== "released") return READINESS[loop.readiness];
     if (loop && loop.holds.length > 0) return READINESS.held;
     // A reading ends its use between two looks as well.
     if (loop && anyLate(loop)) return READINESS.stale;
+    if (ended(station) || (loop && ended(loop))) return READINESS.unknown;
     return null;
   }
 
@@ -299,22 +346,39 @@ export function mountCentre(
     });
   }
 
+  // The server judged the water without this reading.
+  const readingUnsent = (): boolean =>
+    waiting("reading") || (operations.readingsWait?.() ?? false);
+
   function drawLoops(): void {
     if (!can("loop.read")) return;
     const loops = [...(seen?.loops.values() ?? [])];
     const known = fresh();
-    const ages = loops.map((loop) =>
-      loop.checks.map((check) => late(loop, check)),
-    );
+    const ages = loops.map((loop) => [
+      ended(loop),
+      ...loop.checks.map((check) => late(loop, check)),
+    ]);
+    const unsent = readingUnsent();
     // The time of the look changes on every look, and nobody sees it.
-    const drawn = loops.map((loop) => ({ ...loop, checked_at: "" }));
-    part("loops", [drawn, ages, known, confirming], (card) => {
+    const drawn = loops.map((loop) => ({
+      ...loop,
+      checked_at: "",
+      ready_for_seconds: null,
+    }));
+    part("loops", [drawn, ages, known, confirming, unsent], (card) => {
       card.appendChild(el("h2", undefined, "Water loops"));
       result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
         const old = loop.readiness === "released" && anyLate(loop);
-        const state = !known ? "unknown" : old ? "stale" : loop.readiness;
+        const state =
+          !known ||
+          (!old && ended(loop)) ||
+          (unsent && loop.readiness === "released")
+            ? "unknown"
+            : old
+              ? "stale"
+              : loop.readiness;
         mark(item, "loop", `${loop.loop_id}/${state}`);
         item.appendChild(
           el("strong", undefined, `${loop.loop_id}: ${READINESS[state]}`),
@@ -360,7 +424,7 @@ export function mountCentre(
     check.value !== null && Number(check.value) > Number(check.maximum);
 
   function drawRelease(item: HTMLElement, loop: LoopView): void {
-    const busy = waiting("loops") || confirming;
+    const busy = waiting("loops") || confirming || readingUnsent();
     if (confirming) {
       const node = el("p", undefined, "Confirm it in the window that opened.");
       node.setAttribute("role", "status");
@@ -401,6 +465,10 @@ export function mountCentre(
       invalid("loops", "Enter the reason for the release.");
       return;
     }
+    if (readingUnsent()) {
+      invalid("loops", REFUSALS.readings_unsent!);
+      return;
+    }
     const { loop_id, loop_version: version, policy_revision } = loop;
     confirming = true;
     work.forget("loops");
@@ -421,6 +489,11 @@ export function mountCentre(
     }
     if (work.closed()) return;
     confirming = false;
+    // One can have come in the meantime.
+    if (readingUnsent()) {
+      invalid("loops", REFUSALS.readings_unsent!);
+      return;
+    }
     // Exactly the readings that were on the screen when the person decided.
     const body = {
       released_at: iso(),
@@ -432,7 +505,7 @@ export function mountCentre(
     void submit("loops", async (key) => {
       await operations.releaseLoop({ loop_id, version, key, body });
       release.reason = "";
-      return `Water loop ${loop_id} is released.`;
+      return `The release of water loop ${loop_id} was accepted. Its state now stands beside it.`;
     });
   }
 
@@ -493,9 +566,9 @@ export function mountCentre(
       if (savedHere(saved) || saved.held || saved.review) doubt();
       reading.value = "";
       if (savedHere(saved))
-        return "Saved on this tablet only. Nobody else can see it, and no water loop was stopped. If the value is above the limit, stop the loop yourself now.";
+        return "Saved on this tablet, because no answer came. Whether the server has it, and stopped the loop, is not known until it was sent. If the value is above the limit, stop the loop yourself now.";
       if (saved.held)
-        return "Saved. The value is above the limit, so the loop is on hold now.";
+        return "Saved. The value is above the limit, so it put the loop on hold.";
       if (saved.review)
         return `Saved, but it cannot be used, because ${REVIEWS[saved.review]}. Read the meter again.`;
       return "Saved. A reading never ends a hold.";
@@ -538,7 +611,7 @@ export function mountCentre(
                     key,
                     body,
                   });
-                  return "Back in service. This releases no water loop.";
+                  return "The return to service was accepted. It released no water loop.";
                 });
               },
               busy,
@@ -619,7 +692,7 @@ export function mountCentre(
       }
       doubt();
       Object.assign(fault, { asset: "", station: "", reason: "", due: "" });
-      return "Out of service. New sessions on its station are blocked.";
+      return "The fault was accepted. It blocked new sessions on its station.";
     });
   }
 
@@ -635,6 +708,15 @@ export function mountCentre(
     return found;
   }
 
+  /** What needs an owner from the person who hands over. */
+  function unowned(shift: ShiftReadiness, gaps: Gap[]): Gap[] {
+    const { again } = entered();
+    const owned = new Set(
+      shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
+    );
+    return gaps.filter((gap) => !owned.has(gap) || again.has(gap));
+  }
+
   function drawShift(): void {
     if (!can("handover.read")) return;
     const shift = seen?.shiftName === shiftName() ? seen.shift : null;
@@ -648,15 +730,19 @@ export function mountCentre(
     // Entries made for an older handover must not replace a newer one unseen.
     const stale =
       shift !== null && !busy && editable && mine.revision !== shift.revision;
-    const shows = [shown, late, gaps, kits.length, shiftName(), stale];
+    const shows = [
+      [shown, seen?.savedKit, late, gaps, [...mine.again], kits.length],
+      [shiftName(), stale, guessed],
+    ];
     part("shift", shows, (card) => {
       card.appendChild(el("h2", undefined, "Shift and handover"));
       result(card, "shift");
       const row = el("div", "dc-work-row");
       const change = (field: keyof typeof day) => (value: string) => {
         day[field] = value.trim();
+        if (field === "date" && day.date) guessed = false;
       };
-      const again = (): void => {
+      const lookAgain = (): void => {
         work.forget("shift");
         render();
         void look();
@@ -665,13 +751,13 @@ export function mountCentre(
         input("Day", "date", day.date, change("date"), {
           type: "date",
           disabled: busy,
-          changed: again,
+          changed: lookAgain,
         }),
       );
       row.appendChild(
         input("Shift", "shift", day.shift, change("shift"), {
           disabled: busy,
-          changed: again,
+          changed: lookAgain,
         }),
       );
       if (kits.length > 0)
@@ -689,7 +775,7 @@ export function mountCentre(
             ],
             (value) => {
               mine.recipe = value;
-              again();
+              lookAgain();
             },
             busy,
           ),
@@ -724,6 +810,21 @@ export function mountCentre(
       }
       card.appendChild(parts);
 
+      if (guessed && editable) {
+        const node = el(
+          "p",
+          "dc-work-note dc-work-bad",
+          `The centre has not said which day it is. ${day.date} is the day of this tablet. Check it before you hand over.`,
+        );
+        node.setAttribute("role", "alert");
+        card.appendChild(node);
+        card.appendChild(
+          button("This is the right day", "day-right", "true", () => {
+            guessed = false;
+            render();
+          }),
+        );
+      }
       if (editable) {
         const count = el("div", "dc-work-row");
         for (const [text, name] of [
@@ -751,17 +852,21 @@ export function mountCentre(
             `Your person ID is ${operations.me}. Give it to a colleague who names you as an owner.`,
           ),
         );
-      const owned = new Set(
-        shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
-      );
+      const free = unowned(shift, gaps);
       for (const gap of gaps) {
         const item = el("div", "dc-work-item");
-        const lacking = !owned.has(gap);
+        const lacking = free.includes(gap);
         mark(item, "gap", `${gap}/${lacking ? "unowned" : "owned"}`);
         item.appendChild(el("strong", undefined, GAPS[gap]));
         if (lacking) {
           item.appendChild(
-            el("p", "dc-work-bad-text", "Nobody owns this yet."),
+            el(
+              "p",
+              "dc-work-bad-text",
+              mine.again.has(gap)
+                ? "It gets another owner when you hand over."
+                : "Nobody owns this yet.",
+            ),
           );
           if (editable) {
             const held = mine.owners.get(gap) ?? { owner: "", due: "" };
@@ -769,13 +874,32 @@ export function mountCentre(
             item.appendChild(ownerFields(gap, held, busy));
           }
         }
+        if (editable && (!lacking || mine.again.has(gap)))
+          item.appendChild(
+            button(
+              lacking ? "Keep the owner" : "Name another owner",
+              "another-owner",
+              gap,
+              () => {
+                if (!mine.again.delete(gap)) mine.again.add(gap);
+                render();
+              },
+              busy,
+            ),
+          );
         card.appendChild(item);
       }
       if (stale) {
+        const kit = kits.find((one) => one.recipe_id === seen?.savedKit);
+        const savedKit = kit
+          ? `the kit ${kit.code}, revision ${kit.revision}`
+          : seen?.savedKit
+            ? "a kit that is not in the list"
+            : "no kit";
         const node = el(
           "p",
           "dc-work-note dc-work-bad",
-          "Somebody saved this shift after you began. Compare it with your entries before you hand over.",
+          `Somebody saved this shift after you began${kits.length ? `, with ${savedKit}` : ""}. Compare it with your entries before you hand over.`,
         );
         node.setAttribute("role", "alert");
         mark(node, "shift-changed");
@@ -794,7 +918,7 @@ export function mountCentre(
             "save-shift",
             "true",
             () => saveShift(shift),
-            busy || stale,
+            busy || stale || guessed,
           ),
         );
 
@@ -871,10 +995,7 @@ export function mountCentre(
       invalid("shift", "This page is out of date. Wait until it is connected.");
       return;
     }
-    const owned = new Set(
-      shift.tasks.filter((t) => t.kind === "gap").map((t) => t.reason),
-    );
-    const lacking = missing(shift).filter((gap) => !owned.has(gap));
+    const lacking = unowned(shift, missing(shift));
     const mine = entered();
     const tasks = [];
     for (const gap of lacking) {
@@ -905,9 +1026,22 @@ export function mountCentre(
       tasks,
     };
     void submit("shift", async (key) => {
-      const saved = await operations.recordShiftCheck({ ...target, key, body });
+      try {
+        await operations.recordShiftCheck({ ...target, key, body });
+      } catch (error) {
+        // An owner who left no longer counts. Somebody else has to be named.
+        const { detail } = (error ?? {}) as {
+          detail?: { code?: string; fields?: string[] } | null;
+        };
+        if (detail?.code === "owner_required")
+          for (const gap of detail.fields ?? []) mine.again.add(gap);
+        throw error;
+      }
       mine.owners.clear();
-      mine.revision = saved.shift.revision;
+      mine.again.clear();
+      // The answer shows the shift as it is now, and a colleague can have saved it
+      // since. These entries belong to the check that this command made.
+      mine.revision = body.previous_revision + 1;
       return "Handed over.";
     });
   }
@@ -929,7 +1063,7 @@ export function mountCentre(
     drawReading();
     drawFaults();
     drawShift();
-    const age = seen ? Math.max(0, Math.round((now() - seen.at) / 1000)) : null;
+    const age = seen ? Math.round(seen.age() / 1000) : null;
     ageLine.textContent = age === null ? "" : `Last look ${age} s ago.`;
   }
 
