@@ -13,6 +13,7 @@
 - Reports keep the time zone and the moment they were made for. A manager reads only the weekly reports that they got or made. Migration 0051.
 - Access ends at once when its role changes. A tablet proves which one it is when it sends entries. Migration 0052. Open the page once on each tablet after the upgrade, so that its proof is registered.
 - A backup also keeps when a password ends and what a login may do with its groups. Older backups can still be restored, and their report says what they do not know. Restored files can be read by their owner only.
+- The head office pages are much faster after a long history. For many centres, a job can keep their figures ready, see the [install guide](../deploy/install/README.md#many-centres). A station that two billing entities share counts once in a total. Migrations 0054 and 0055.
 
 ## 0.2.0
 

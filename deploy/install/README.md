@@ -107,6 +107,16 @@ PRACTICE-1,SYN-1,2026-12-24,AM,MADE-UP-1,HD,SELF
 4. The nurse picks the session and the station, confirms the patient and starts.
 5. The nurse scans the dialyzer, adds the supplies and saves, then ends the session.
 
+## Many centres
+
+The head office reads every centre each time it opens a page. If that becomes slow, let a job keep the figures ready:
+
+1. Add `"head_office": "prepared"` to `config/care.json`.
+2. Add `COMPOSE_PROFILES=many-centres` to `.env`.
+3. Run `docker compose up -d --wait`, and then `docker compose restart api`.
+
+Each page then says from when its figures are. To go back, run `docker compose rm --stop --force figures`, remove both lines, and run `docker compose restart api`.
+
 ## Back up
 
 The backup is one encrypted file with both databases. Make its key once, and keep it away from the backups:
@@ -118,7 +128,7 @@ openssl rand -hex 32 > backup.key
 Stop everything except the database, back up, and start again:
 
 ```
-docker compose stop api web usage weekly proxy oidc
+docker compose stop $(docker compose ps --services | grep -v postgres)
 uv run --frozen --project ../.. --directory ../.. python -m tools.recovery backup \
     --installation deploy/install --key-file deploy/install/backup.key \
     --file deploy/install/di-care.dcb --config deploy/install/config/care.json

@@ -150,6 +150,20 @@ services:
     volumes:
       - ./config:/config:ro
 
+  # Keeps the figures of the head office ready. Only useful for many centres.
+  figures:
+    <<: *app
+    profiles: [many-centres]
+    command: ["python", "-m", "app.jobs.network", "--every", "60"]
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    environment:
+      DI_CARE_IDENTITY_CONFIG: /config/care.json
+      JOBS_DATABASE_URL: postgresql+psycopg://di_care_jobs:${JOBS_DB_PASSWORD:?}@postgres:5432/di_care
+    volumes:
+      - ./config:/config:ro
+
   web:
     image: di-care-web:${DI_CARE_RELEASE:?}
     build:

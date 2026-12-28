@@ -3,6 +3,7 @@ import { createWork } from "../shell/work.js";
 import { refusal } from "../shell/words.js";
 import { drawTable, drawTrends, STYLES, title } from "./panels.js";
 import {
+  freshness,
   inShort,
   measures,
   money,
@@ -75,6 +76,8 @@ export function mountNetwork(
           `As of ${new Date(found.as_of).toLocaleString()}. Only sums are shown here, and no patient.`,
         ),
       );
+      for (const line of freshness([found]))
+        card.appendChild(el("p", "dc-work-small", line));
     } else if (!trouble) card.appendChild(el("p", undefined, "Loading."));
     card.appendChild(button("Refresh", "refresh", "true", () => void look()));
   }

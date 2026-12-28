@@ -12,7 +12,7 @@ import type {
   SupplyCentre,
   SupplyFigures,
 } from "../generated/client.ts";
-import type { Span } from "./figures.js";
+import { freshness, type Span } from "./figures.js";
 
 /** Everything known about one centre in one week or month. */
 export type Numbers = {
@@ -37,6 +37,7 @@ export type Both = {
   care: NetworkCare;
   supply: NetworkSupply;
   places: Place[];
+  freshness: string[];
   // The one currency of all centres. Null if there are none or several.
   currency: string | null;
 };
@@ -879,6 +880,7 @@ export function combine(
     care,
     supply,
     places,
+    freshness: freshness([network, care, supply, ...(money ? [money] : [])]),
     currency: currencies.size === 1 ? [...currencies][0]! : null,
   };
 }

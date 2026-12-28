@@ -122,6 +122,8 @@ export function mountPage(
             `As of ${new Date(both.network.as_of).toLocaleString()}. Only sums are shown here, and no patient.`,
           ),
         );
+        for (const line of both.freshness)
+          card.appendChild(el("p", "dc-work-small", line));
       } else if (!trouble) card.appendChild(el("p", undefined, "Loading."));
       card.appendChild(button("Refresh", "refresh", "true", () => void look()));
     });

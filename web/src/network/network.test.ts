@@ -4,7 +4,7 @@ import type { Figures, Network } from "../generated/client.ts";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
 const { mountNetwork } = await import("./network.ts");
-const { inShort, measures, toDo } = await import("./figures.ts");
+const { freshness, inShort, measures, toDo } = await import("./figures.ts");
 const none: Figures = {
   centres: 0,
   booked: 0,
@@ -131,6 +131,22 @@ test("the last full week is told in sentences from its figures", () => {
   const empty = network();
   empty.total.weeks = [none, none, none];
   assert.match(inShort(empty)[0]!, /No centre has a booking/);
+});
+
+test("figures that were made earlier say so, and name what is missing", async () => {
+  const ready = { ...network(), oldest_at: "2026-12-24T07:40:00Z", waiting: 2 };
+  const page = await setup(async () => ready);
+  assert.match(page.text(), /Figures made ready since .*24/);
+  assert.match(page.text(), /2 centres are not on this page yet/);
+  page.unmount();
+  const live = await setup(async () => network());
+  assert.doesNotMatch(live.text(), /made ready|not on this page/);
+  live.unmount();
+  const [line] = freshness([
+    { oldest_at: "2026-12-24T07:40:00Z", waiting: 0 },
+    { oldest_at: "2026-12-23T07:40:00Z", waiting: 0 },
+  ]);
+  assert.match(line!, /23/);
 });
 
 test("actions keep their order, name who acts and can be cut to one centre", async () => {

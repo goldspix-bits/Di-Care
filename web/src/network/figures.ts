@@ -19,6 +19,26 @@ const share = (part: number, all: number): number | null =>
   all ? (100 * part) / all : null;
 const percent = (value: number): string => `${tenth(value)}%`;
 
+/** A job can keep the figures ready. Then the page says from when they are. */
+export function freshness(
+  pages: { oldest_at?: string | null; waiting?: number }[],
+): string[] {
+  const made = pages.flatMap((one) => one.oldest_at ?? []).map(Date.parse);
+  const waiting = Math.max(0, ...pages.map((one) => one.waiting ?? 0));
+  return [
+    ...(made.length
+      ? [
+          `Figures made ready since ${new Date(Math.min(...made)).toLocaleString()}.`,
+        ]
+      : []),
+    ...(waiting
+      ? [
+          `${waiting === 1 ? "1 centre is" : `${waiting} centres are`} not on this page yet, because the figures are not ready.`,
+        ]
+      : []),
+  ];
+}
+
 export function money(minor: number, currency: string): string {
   const style = { style: "currency", currency } as const;
   const digits =
