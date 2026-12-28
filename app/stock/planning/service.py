@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
-from app.stock.availability.service import exact, read_availability
+from app.stock.availability.service import exact, stock_at
 from app.stock.issue.service import load_kits
 from app.stock.planning.contracts import (
     DayPlan,
@@ -92,8 +92,10 @@ def _short(needed: Decimal, usable: Decimal | None) -> str | None:
 
 def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayPlan:
     """Counts sessions only. It never says who is booked."""
-    stock = read_availability(access, subject, binding, day)
-    with scoped_transaction(access.engine, binding.scope) as conn:
+    access.read(subject, binding, "stock.read")
+    # What is free and what is set aside belong to one moment.
+    with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
+        stock = stock_at(conn, binding.scope.site_id, day)
         values = {"day": day.isoformat()}
         sessions = len(conn.execute(text(_SESSIONS), values).all())
         ready: int = conn.execute(_DIALYZERS, values).scalar_one()

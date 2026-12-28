@@ -319,6 +319,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
         conn.exec_driver_sql(
             "UPDATE sync_device SET proof_hash=NULL WHERE device_id=%s", (LOST,)
         )
+    # The answer to an enrolment from before was lost. The page asks again, with a proof.
+    key, early = uuid4(), uuid4()
+    service._change(*by("lead"), key, early, "device.enrolled", bare)
+    again = bare.model_copy(update={"proof_hash": "d" * 64})
+    assert not enrol_device(*by("lead"), key, early, again).created
+    for changed in (
+        partial(enrol_device, *by("lead"), key, uuid4(), again),
+        partial(enrol_device, *by("lead"), key, early,
+                again.model_copy(update={"key_ref": "vault/other"})),
+    ):  # fmt: skip
+        refused("command_conflict", changed)
     for name in ("L1", "L2", "L5"):
         begin(name)
     assert send(event(1, use("later-1", "L1")), device=LOST) == [("accepted", None)]
