@@ -283,3 +283,34 @@ test("a dialyzer from before the screen was left is not called the present one",
   // What has no answer can still be sent again.
   assert.equal(second.find("scan-submit").disabled, false);
 });
+
+test("without an answer no dialyzer is shown as the one on record", async () => {
+  const operations = {
+    unanswered: new Map(),
+    readUse: async () => recorded,
+    replaceDialyzer: lost,
+  };
+  const first = setup(operations);
+  await settle();
+  first.find("recorded-use-id");
+  await first.click("scan-replace");
+  await first.scan("scan-serial-input", "DZ-1");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.click("scan-submit");
+  assert.equal(first.seen("recorded-use-id"), null);
+  assert.match(first.page.textContent, /not known which dialyzer is on record/);
+  first.dispose();
+  // Also when somebody comes back to it.
+  const second = setup(operations);
+  await settle();
+  assert.equal(second.seen("recorded-use-id"), null);
+});
+
+test("the time of a use says which clock it means", async () => {
+  const { find } = setup();
+  await settle();
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.ok(find("scan-zone").textContent.includes(zone));
+  assert.match(find("scan-zone").textContent, /UTC[+-]\d\d:\d\d/);
+});

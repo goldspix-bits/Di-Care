@@ -247,7 +247,7 @@ export function mountBilling(
     return { counts, reviews: [...reviews.values()] };
   }
 
-  /** True if the queue shows another result of the open booking. */
+  /** True if the queue and the open booking show two different moments. */
   function apart(
     loaded: BillingState["loaded"] = state.loaded,
     detail: BillingState["detail"] = state.detail,
@@ -256,7 +256,12 @@ export function mountBilling(
     const row = loaded?.reviews.find(
       (one) => one.session_id === open?.session_id,
     );
-    return row !== undefined && row.revision !== open?.revision;
+    if (!loaded || !open) return false;
+    if (row) return row.revision !== open.revision;
+    // It is not in the queue. Would it be, if both came from one moment?
+    return state.filter
+      ? open.state === state.filter
+      : open.state !== "matched";
   }
 
   /**
