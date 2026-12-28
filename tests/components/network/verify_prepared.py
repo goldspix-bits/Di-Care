@@ -58,7 +58,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
         # A command of the last 30 seconds could still be under way. None of these is.
         conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
         conn.exec_driver_sql(
-            "UPDATE event_audit SET recorded_at = recorded_at - interval '1 minute'"
+            "UPDATE event_audit SET recorded_at = recorded_at - interval '10 minutes'"
         )
 
     assert len(due(access)) == 5
