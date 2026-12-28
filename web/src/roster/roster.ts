@@ -1886,7 +1886,18 @@ export function mountRoster(
   Object.assign(state, unansweredFile.get("file"));
   render();
   void refreshAll();
-  const unwatch = operations.watchHere?.(render);
+  let waited = operations.readingsWait?.() ?? false;
+  const unwatch = operations.watchHere?.(() => {
+    const waits = operations.readingsWait?.() ?? false;
+    const arrived = waited && !waits;
+    waited = waits;
+    if (arrived) {
+      // The reading can have put the water on hold since the last look.
+      forgetStations();
+      void askStations();
+    }
+    render();
+  });
   const stopLooking = operations.every?.(LOOK_EVERY, () => void lookAgain());
 
   return () => {
