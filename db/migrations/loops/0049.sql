@@ -5,8 +5,8 @@ ALTER TABLE public.loop_hold ADD COLUMN acting_for uuid;
 -- Who read the meter, if somebody else was signed in when the device sent it. Only
 -- the device says so, and a wrong name must never keep a hold out.
 ALTER TABLE public.loop_hold ADD COLUMN recorded_by uuid;
--- Whom that person covered here, between the reading and its arrival. If the device
--- names two readers, the other one and whom they covered are here too.
+-- Whom the sender and that person covered here, between the reading and its arrival.
+-- Everybody else whom a device named as the reader, and whom they covered, is here too.
 ALTER TABLE public.loop_hold ADD COLUMN recorded_for uuid[];
 -- The device keeps a secret, and the site registers the SHA-256 of it here.
 ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
@@ -40,7 +40,9 @@ BEGIN
     NEW.acting_for := public.acting_for();
     NEW.recorded_by := nullif(current_setting('care.hold_recorder', true), '')::uuid;
     NEW.recorded_for := public.covered_since(
-        NEW.operator_id, NEW.site_id, NEW.entity_id, NEW.recorded_by, since);
+            NEW.operator_id, NEW.site_id, NEW.entity_id, NEW.recorded_by, since)
+        || public.covered_since(
+            NEW.operator_id, NEW.site_id, NEW.entity_id, NEW.actor_id, since);
     IF also IS NOT NULL THEN
         NEW.recorded_for := NEW.recorded_for || also || public.covered_since(
             NEW.operator_id, NEW.site_id, NEW.entity_id, also, since);
@@ -51,9 +53,10 @@ $$;
 CREATE TRIGGER hold_cover BEFORE INSERT ON public.loop_hold
     FOR EACH ROW EXECUTE FUNCTION public.name_hold_cover();
 
--- A hold from before did not name its reader. When its device sends it again, it does.
--- The answer says whether the hold names this person now.
-CREATE FUNCTION public.name_hold_reader(hold uuid, person uuid) RETURNS boolean
+-- When a device sends a hold again, it can name a reader whom the hold does not know:
+-- the first one, or another one. Every name keeps a person from the release, and none
+-- is ever taken away.
+CREATE FUNCTION public.name_hold_reader(hold uuid, person uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     found public.loop_hold;
@@ -63,22 +66,21 @@ BEGIN
       AND h.site_id::text = current_setting('care.site_id', true)
       AND h.entity_key = current_setting('care.entity_id', true) AND h.id = hold;
     IF found.id IS NULL OR person IS NULL OR NOT public.scope_active() THEN
-        RETURN false;
+        RETURN;
     END IF;
     -- A release of this loop waits, and then sees the name.
     PERFORM 1 FROM public.centre_loop l
     WHERE (l.operator_id, l.site_id, l.entity_key, l.loop_id)
           = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
     FOR UPDATE;
-    UPDATE public.loop_hold h SET recorded_by = person,
-        recorded_for = public.covered_since(
+    UPDATE public.loop_hold h SET recorded_by = coalesce(h.recorded_by, person),
+        recorded_for = coalesce(h.recorded_for, '{}') || person || public.covered_since(
             h.operator_id, h.site_id, h.entity_id, person,
             (SELECT o.occurred_at FROM public.observation o
              WHERE (o.operator_id, o.event_id) = (h.operator_id, h.id)))
-    WHERE (h.operator_id, h.id) = (found.operator_id, hold) AND h.recorded_by IS NULL;
-    RETURN EXISTS (
-        SELECT FROM public.loop_hold h
-        WHERE (h.operator_id, h.id, h.recorded_by) = (found.operator_id, hold, person));
+    WHERE (h.operator_id, h.id) = (found.operator_id, hold)
+      AND h.recorded_by IS DISTINCT FROM person
+      AND person <> ALL (coalesce(h.recorded_for, '{}'));
 END
 $$;
 REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;
@@ -88,7 +90,8 @@ CREATE OR REPLACE FUNCTION public.check_hold_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        IF OLD.recorded_by IS NULL AND NEW.recorded_by IS NOT NULL
+        IF NEW.recorded_by = coalesce(OLD.recorded_by, NEW.recorded_by)
+            AND NEW.recorded_for @> coalesce(OLD.recorded_for, '{}')
             -- The key of the entity follows its id, and is not known yet here.
             AND to_jsonb(NEW) - '{recorded_by,recorded_for,entity_key}'::text[]
               = to_jsonb(OLD) - '{recorded_by,recorded_for,entity_key}'::text[] THEN

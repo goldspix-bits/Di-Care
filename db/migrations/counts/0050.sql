@@ -37,8 +37,10 @@ FROM (
                 OR v.state = 'open'
                 -- It was corrected, but something from before it arrived later.
                 OR v.id IS NOT NULL AND late.moved > 0
-                -- A correction from an older count that this one did not know.
-                OR late.corrected <> 0 THEN 'unknown'
+                -- Only its own correction may follow a count. Any other one, from an
+                -- older count, leaves a balance that nobody has seen on the shelf.
+                OR late.corrected <> CASE WHEN v.id IS NULL THEN 0
+                    ELSE last.observed - last.expected END THEN 'unknown'
             ELSE 'usable'
         END AS status
     FROM public.stock_lot l
@@ -75,7 +77,7 @@ FROM (
               LIMIT 1) IS NULL
     ) h
     LEFT JOIN LATERAL (
-        SELECT c.id, c.snapshot_id, c.expected, c.observed, c.created_at, p.cutoff
+        SELECT c.id, c.snapshot_id, c.expected, c.observed, p.cutoff
         FROM public.count_line c
         CROSS JOIN LATERAL (
             SELECT p.cutoff FROM public.count_snapshot p
@@ -99,12 +101,10 @@ FROM (
         WHERE last.id IS NOT NULL
           AND (x.operator_id, x.site_id, x.entity_key, x.lot_id)
               = (l.operator_id, l.site_id, l.entity_key, l.id)
-          -- One that came after the count can only be its own.
-          AND CASE x.kind WHEN 'adjustment' THEN x.created_at < last.created_at
-              ELSE coalesce((
-                  SELECT o.occurred_at FROM public.observation o
-                  WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
-                  LIMIT 1), x.created_at) <= last.cutoff END
+          AND (x.kind = 'adjustment' OR coalesce((
+              SELECT o.occurred_at FROM public.observation o
+              WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
+              LIMIT 1), x.created_at) <= last.cutoff)
           AND (
               SELECT true FROM public.snapshot_movement k
               WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id, k.movement_id)

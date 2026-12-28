@@ -252,7 +252,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("command_conflict", lambda w=wrong: same(casey, {**more, **w}))  # type: ignore[misc]
     # Now it names its reader, who cannot release the loop. No other name replaces it.
     refused("not_independent", lambda: release(read()))
-    refused("command_conflict", lambda: same(casey, dict(more, recorded_by=CASEY)))
+    assert not same(casey, dict(more, recorded_by=CASEY))
     refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
@@ -260,6 +260,22 @@ def verify(admin: Engine, runtime: Engine) -> None:
     for inner, outer in ((CASEY, AVERY), (AVERY, CASEY), (CASEY, COVER.principal_id)):
         body = HoldRequest.model_validate(dict(old, recorded_by=inner))
         assert record_hold(*access(casey), uuid4(), LOOP, body, outer).created
+        refused("not_independent", lambda: release(read()))
+        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    # The other name can also come later, in the batch or in the hold itself.
+    later: tuple[tuple[UUID, UUID | None], ...] = ((CASEY, AVERY), (AVERY, None))
+    for within, around in later:
+        again = uuid4()
+        body = HoldRequest.model_validate(dict(old, recorded_by=CASEY))
+        assert record_hold(*access(casey), again, LOOP, body).created
+        for _ in range(2):
+            body = HoldRequest.model_validate(dict(old, recorded_by=within))
+            assert not record_hold(*access(casey), again, LOOP, body, around).created
+        with admin.connect() as conn:
+            kept = conn.exec_driver_sql(
+                "SELECT recorded_by, recorded_for FROM loop_hold WHERE id=%s", (again,)
+            ).one()
+        assert kept.recorded_by == CASEY and kept.recorded_for.count(AVERY) == 1, kept
         refused("not_independent", lambda: release(read()))
         owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
