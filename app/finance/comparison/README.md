@@ -32,7 +32,7 @@ The delivered session is the reference. Its scan gives the ownership, its start 
 | `invoice_ownership`, `invoice_code`, `invoice_date`, `invoice_amount`, `invoice_currency` | The invoice differs. Amounts in different currencies are not compared |
 | `not_delivered` | A cancelled or missed session has an invoice |
 | `not_finished` | The session has not ended |
-| `multiple_invoices` | Two source lines name one session. Neither is chosen |
+| `multiple_invoices` | Two source lines name one session. Neither is chosen. It can stand beside `not_delivered` or `not_finished` |
 | `missing_scan` | No accepted dialyzer scan |
 | `missing_terms`, `missing_rate` | No mapping, or no exact approved rate for this kind of service |
 | `missing_amount`, `missing_currency`, `missing_invoice_ownership` | The source does not say |

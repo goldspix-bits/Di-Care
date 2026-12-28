@@ -314,3 +314,21 @@ test("the time of a use says which clock it means", async () => {
   assert.ok(find("scan-zone").textContent.includes(zone));
   assert.match(find("scan-zone").textContent, /UTC[+-]\d\d:\d\d/);
 });
+
+test("a time that is not complete never becomes the time now", async () => {
+  const sent: unknown[] = [];
+  const { find, record, click, page } = setup({
+    recordUse: async (input: unknown) => {
+      sent.push(input);
+      throw new Error("Connection lost");
+    },
+  });
+  await settle();
+  // The browser gives no value and no event for half a time.
+  Object.assign(find("scan-used-at"), { validity: { badInput: true } });
+  await record();
+  assert.equal(sent.length, 0);
+  assert.match(page.textContent, /was not complete/);
+  await click("scan-submit");
+  assert.equal(sent.length, 1);
+});
