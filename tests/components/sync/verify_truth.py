@@ -377,6 +377,24 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "UPDATE sync_device SET proof_hash=NULL WHERE device_id=%s", (ONE,)
         )
     refused("device_not_proven", lambda: read_copy(*by("avery"), ONE))
+    # It is revoked while it asks. Then it gets no names, whatever it shows.
+    with ThreadPoolExecutor(1) as pool:
+        with admin.connect() as conn, conn.begin():
+            conn.exec_driver_sql(
+                "UPDATE sync_device SET revoked_at=now(), revoked_event_id=enrolled_event_id"
+                " WHERE device_id=%s",
+                (ONE,),
+            )
+            asking = pool.submit(read_copy, *by("avery"), ONE, "3" * 64)
+            meets_wait(admin)
+        refused("device_revoked", lambda: asking.result(20))
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE sync_device SET revoked_at=NULL, revoked_event_id=NULL,"
+            " proof_hash=NULL WHERE device_id=%s",
+            (ONE,),
+        )
     read_copy(*by("avery"), ONE, SECRETS[ONE])
     refused("device_not_proven", lambda: read_copy(*by("avery"), ONE, "3" * 64))
     assert stock("stock_movement") == moved and stock("sync_result") == 1
@@ -518,4 +536,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
     else:
         raise AssertionError("Expected a lost lease")
     assert not done and take_job(*by("lead"), "later:job", 30) is not None
+
+    # Nor if the lease ends during the work.
+    lease = take_job(*by("lead"), "later:slow", 1)
+    assert lease is not None
+    try:
+        finish_job(*by("lead"), lease, lambda conn: sleep(1.2))
+    except LostLease:
+        pass
+    else:
+        raise AssertionError("Expected a lost lease")
+    assert take_job(*by("lead"), "later:slow", 30) is not None
     print("Verified access, offline devices and disputes after their review.")

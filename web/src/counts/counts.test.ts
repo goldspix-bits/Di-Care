@@ -514,6 +514,29 @@ test("the cost and the cause of one lot never go on to the next", async () => {
   assert.equal(sent[1]!.body.lines[0]!.unit_cost, null);
 });
 
+test("the figures of one lot never move to another of the same code", async () => {
+  const { at, type } = setup({
+    findLots: async () => ({
+      lots: [
+        LOT,
+        { ...LOT, lot_id: "lot-B", item_id: "other", item_code: "BAG" },
+      ],
+    }),
+  });
+  await settle();
+  await type("lot-code", "LOT-A");
+  await type("lot", "lot-A");
+  for (const [name, value] of [
+    ["observed", "128"],
+    ["cost", "10"],
+    ["cause", "damaged"],
+  ] as const)
+    await type(name, value);
+  await type("lot", "lot-B");
+  for (const name of ["observed", "cost", "cause"])
+    assert.equal(at(`field-${name}`)!.value, "", name);
+});
+
 test("without its code, no lot is counted", async () => {
   let saved = 0;
   const slow = later<unknown>();

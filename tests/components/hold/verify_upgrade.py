@@ -18,7 +18,9 @@ from tools.ci.services.identity import (
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
 
 
-def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
+def verify(
+    admin: Engine, upgrade: Callable[[], None], downgrade: Callable[[], None]
+) -> None:
     """`admin` is a database of revision 0048."""
     hold, sent, device, loop = uuid4(), uuid4(), uuid4(), uuid4()
     with admin.begin() as conn:
@@ -74,6 +76,20 @@ def verify(admin: Engine, upgrade: Callable[[], None]) -> None:
                 'observation'::regclass,
                 'sync_result'::regclass, 'writer_contact'::regclass)"""
             assert conn.exec_driver_sql(forced).scalar_one()
+        # A name that only this version keeps cannot be lost by going back.
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE loop_hold SET recorded_for = recorded_for || %s::uuid"
+                " WHERE id = %s",
+                (uuid4(), hold),
+            )
+        try:
+            downgrade()
+        except Exception as error:
+            assert "Holds name more people" in str(error), error
+        else:
+            raise AssertionError("The downgrade forgot who read the meter")
     finally:
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")

@@ -335,9 +335,17 @@ def _failed(record: dict[str, Any], out: Path) -> None:
     record["suites"]["integration"]["exit"] = 1
 
 
+def _other_limit(record: dict[str, Any], out: Path) -> None:
+    record["value_threshold_inr"] = 15_000
+
+
 @pytest.mark.parametrize(
-    "change", [_empty, _no_scenarios, _no_suites, _other_log, _other_result, _failed]
-)
+    "change",
+    [
+        _empty, _no_scenarios, _no_suites, _other_log, _other_result, _failed,
+        _other_limit,
+    ],
+)  # fmt: skip
 def test_evidence_that_nothing_supports_opens_nothing(
     tmp_path: Path, evidence: Path, unlock: Any, change: Any
 ) -> None:
