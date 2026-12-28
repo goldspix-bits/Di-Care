@@ -8,16 +8,14 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID
 
-import pytest
 from sqlalchemy import Engine
-from sqlalchemy.exc import DBAPIError
 
 from app.identity.access import Access, FixedRoles
 from app.identity.scope import scoped_transaction
 from app.jobs.network import due, make_due
 from app.network import care, money, prepared, service, supply
 from app.patients.keys import PatientKeys
-from tools.ci.services.identity import plain_owner
+from tools.ci.services.identity import denied, plain_owner
 from tools.demo.people import BY_LOGIN, ISSUER
 
 LIVE = (
@@ -52,7 +50,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
 
     # The login of the application can read under the rule, and never write or list.
     for refused in (due, lambda access: make_due(access)):
-        with pytest.raises(DBAPIError, match="permission denied"):
+        with denied("42501"):
             refused(access)
     with admin.begin() as conn:
         rights = Path("db/grants/jobs.sql").read_text(encoding="utf-8")
@@ -127,9 +125,9 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     ]
     assert len({binding.role for _, binding in others}) > 5
     for login, binding in others:
-        with pytest.raises(PermissionError):
+        with denied():
             read("network", str(BY_LOGIN[login].id), binding)
-        with pytest.raises(PermissionError):
+        with denied():
             shared.read(access, str(BY_LOGIN[login].id), binding, "network")
         with scoped_transaction(runtime, binding.scope) as conn:
             stored = conn.exec_driver_sql("SELECT count(*) FROM network_figure")
