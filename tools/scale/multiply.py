@@ -16,6 +16,8 @@ SHARED = {"operator", "region", "principal", "person_name", "alembic_version"}
 SKIPPED = {
     "event_audit", "event_outbox", "read_audit", "command_receipt", "metric_member",
     "digest_revision", "digest_source", "digest_delivery", "sync_result", "job_lease",
+    "bot_phone", "bot_message", "hardware", "hardware_case", "scheme_import", "scheme_row",
+    "briefing", "briefing_decision",
 }  # fmt: skip
 # What a centre has once, whatever the length of its history.
 SETUP = {
@@ -30,7 +32,7 @@ SETUP = {
 # Text that has to stay unique within the operator or the place.
 NAMES = {
     "serial", "normalized_serial", "source_booking_id", "line_ref", "lot_code",
-    "local_key", "external_ref", "paper_ref",
+    "local_key", "external_ref", "paper_ref", "source_ref",
 }  # fmt: skip
 
 
