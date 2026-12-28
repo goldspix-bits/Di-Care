@@ -9,11 +9,12 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import ProgrammingError
 
 from app.finance.expenses.contracts import Reference
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
-from app.jobs.service import LostLease, finish_job, take_job
+from app.jobs.service import LostLease, finish_job, note_job, take_job
 
 Sent = Literal["accepted", "rejected", "delayed", "unknown"]
 
@@ -122,15 +123,14 @@ def export_pending(
                 ),
             )
 
-        if answer.status == "delayed":
-            # The lease stays, and the line is tried again when it ends.
-            with scoped_transaction(access.engine, scope) as conn:
-                write(conn)
-            done.append((line.id, "delayed"))
-            continue
+        # While a delayed line waits, the lease stays. It is tried again when that ends.
+        settle = note_job if answer.status == "delayed" else finish_job
         try:
-            finish_job(access, subject, binding, lease, write)
-        except LostLease:
+            settle(access, subject, binding, lease, write)
+        except (LostLease, ProgrammingError) as error:
+            # The database also refuses an answer when the time ends just now.
+            if getattr(getattr(error, "orig", None), "sqlstate", "42501") != "42501":
+                raise
             # Too late. The worker that has it now gets the same answer.
             done.append((line.id, "unknown"))
         else:

@@ -234,7 +234,8 @@ export function mountScan(
   const unanswered = operations.unanswered;
   const kept = unanswered?.get(state.sessionId);
   if (kept) {
-    Object.assign(state, kept);
+    // Which use is on record can have changed since, so it is asked for again.
+    Object.assign(state, kept, { recordedUse: null, useRead: "asking" });
     photo = false;
   }
 
