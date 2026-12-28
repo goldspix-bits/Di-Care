@@ -659,3 +659,85 @@ test("a session can be finished when the stations cannot be read", async () => {
   assert.equal(find("data-roster-start").disabled, true);
   assert.equal(find("data-roster-undelivered-submit").disabled, false);
 });
+
+test("a list from before a start never brings the draft back", async () => {
+  let receipt: (value: unknown) => void = () => {};
+  let started: (value: unknown) => void = () => {};
+  let list: (value: unknown) => void = () => {};
+  let reads = 0;
+  const page = (one: SessionView) => ({
+    counts: {},
+    sessions: [one],
+    next_cursor: null,
+  });
+  const draft = session("A", "2026-12-01");
+  const running = { ...draft, state: "started", version: 2 } as SessionView;
+  const { find, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    commit: () => Promise.reject(new Error("Connection lost")),
+    readReceipt: () => new Promise((resolve) => (receipt = resolve)),
+    start: () => new Promise((resolve) => (started = resolve)),
+    readRoster: () =>
+      ++reads === 1
+        ? Promise.resolve(page(draft))
+        : reads === 2
+          ? new Promise((resolve) => (list = resolve))
+          : Promise.resolve(page(running)),
+  });
+  await settle();
+  await chooseFile("day.csv");
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-check-commit").click();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  receipt({ event_id: "file" });
+  await settle();
+  started({ session: running, receipt: { event_id: "start" } });
+  await settle();
+  list(page(draft));
+  await settle();
+  find("data-roster-end-session");
+});
+
+test("an earlier look at the stations never lifts a later refusal", async () => {
+  let stations: (value: unknown) => void = () => {};
+  let looks = 0;
+  let tries = 0;
+  const held = { ...station, readiness: "held" };
+  const { find, page } = setup({
+    readStations: () =>
+      ++looks === 1
+        ? Promise.resolve({ stations: [station] })
+        : looks === 2
+          ? new Promise((resolve) => (stations = resolve))
+          : Promise.resolve({ stations: [held] }),
+    start: async () => {
+      if (++tries === 1) throw new Error("Connection lost");
+      throw { status: 409, detail: { code: "release_held", retry: "never" } };
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find("data-roster-refresh").click();
+  await settle();
+  find("data-roster-start").click();
+  await settle();
+  stations({ stations: [station] });
+  await settle();
+  find('data-loop-readiness="held"');
+  assert.equal(page.querySelector('[data-loop-readiness="released"]'), null);
+});
+
+test("the quantity of an opened supply never goes on to the next patient", async () => {
+  const { find, change } = setup();
+  await settle();
+  change("data-roster-opened-kind", "lot");
+  find("data-roster-opened-qty").value = "6";
+  find("data-roster-opened-qty").dispatchEvent({ type: "input" });
+  find('data-session-id="C"').click();
+  change("data-roster-opened-kind", "lot");
+  assert.equal(find("data-roster-opened-qty").value, "1");
+});

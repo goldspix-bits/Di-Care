@@ -101,7 +101,8 @@ FROM (
         WHERE last.id IS NOT NULL
           AND (x.operator_id, x.site_id, x.entity_key, x.lot_id)
               = (l.operator_id, l.site_id, l.entity_key, l.id)
-          AND (x.kind = 'adjustment' OR coalesce((
+          -- A clock can run ahead. What is recorded has happened.
+          AND (x.kind = 'adjustment' OR least((
               SELECT o.occurred_at FROM public.observation o
               WHERE (o.operator_id, o.event_id) = (x.operator_id, x.event_id)
               LIMIT 1), x.created_at) <= last.cutoff)
@@ -112,6 +113,48 @@ FROM (
               LIMIT 1) IS NULL
     ) late
 ) s;
+
+CREATE OR REPLACE FUNCTION public.check_count_snapshot() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM public.observation o
+        WHERE o.operator_id = NEW.operator_id AND o.event_id = NEW.event_id
+          AND o.site_id = NEW.site_id AND o.entity_id IS NOT DISTINCT FROM NEW.entity_id
+          -- A clock can run ahead. Nobody counted after the count was sent.
+          AND least(o.occurred_at, o.received_at) = NEW.cutoff AND o.business_date = NEW.business_date
+    ) THEN
+        RAISE EXCEPTION 'Count does not match its event' USING ERRCODE = '23503';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.check_snapshot_movement() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE scope_key text := coalesce(NEW.entity_id::text, 'site');
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM public.stock_movement m
+        JOIN public.count_snapshot s USING (operator_id, site_id, entity_key)
+        LEFT JOIN public.observation o
+          ON (o.operator_id, o.event_id) = (m.operator_id, m.event_id)
+        WHERE (m.operator_id, m.site_id, m.entity_key, m.id)
+              = (NEW.operator_id, NEW.site_id, scope_key, NEW.movement_id)
+          AND s.id = NEW.snapshot_id
+          -- A clock can run ahead. What is recorded has happened.
+          AND least(o.occurred_at, m.created_at) <= s.cutoff
+          -- Membership is frozen once the lot's line exists.
+          AND NOT EXISTS (
+              SELECT FROM public.count_line l
+              WHERE (l.operator_id, l.site_id, l.entity_key, l.snapshot_id, l.lot_id)
+                    = (m.operator_id, m.site_id, m.entity_key, s.id, m.lot_id))
+    ) THEN
+        RAISE EXCEPTION 'Movement is outside this count' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END
+$$;
 
 CREATE OR REPLACE FUNCTION public.check_count_line() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -231,7 +274,7 @@ BEGIN
         WHERE (m.operator_id, m.site_id, m.entity_key, m.lot_id)
               = (operator, site, entity, counted.lot_id)
           AND m.kind <> 'adjustment'
-          AND coalesce(o.occurred_at, m.created_at) <= counted.cutoff AND NOT EXISTS (
+          AND least(o.occurred_at, m.created_at) <= counted.cutoff AND NOT EXISTS (
               SELECT FROM public.snapshot_movement k
               WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id, k.movement_id)
                     = (operator, site, entity, counted.snapshot_id, m.id))

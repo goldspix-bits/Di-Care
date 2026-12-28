@@ -62,6 +62,9 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def check_deployment(self) -> "Settings":
+        centres = [(v.operator_id, v.site_id, v.entity_id) for v in self.variance]
+        if len(set(centres)) != len(centres):
+            raise ValueError("A centre has two entries in `variance`")
         origin, issuer = urlsplit(self.origin), urlsplit(self.issuer)
         if self.free_gemini and not (self.local_demo and self.assist == "stand_in"):
             raise ValueError("The free tier is only for the local demonstration")

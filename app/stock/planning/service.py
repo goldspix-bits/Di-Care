@@ -44,24 +44,44 @@ _FOR_DAY = text(f"""
     WHERE l.status = 'usable' AND (l.expiry IS NULL OR l.expiry >= CAST(:day AS date))
     GROUP BY l.item_id
 """)
-# A label that is ready for a use, also a tested one of a patient who is booked.
+# A label that is ready for a use, also a tested one of a patient who is booked. Of new
+# ones, a lot has no more than what is there, whatever its labels say.
 _DIALYZERS = text(f"""
-    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_availability)
-    SELECT count(*) FROM public.serial_unit s
-    LEFT JOIN lots l
-      ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
-         = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
-    LEFT JOIN LATERAL (
-        SELECT u.patient_ref FROM public.serial_use u
-        WHERE (u.operator_id, u.site_id, u.entity_key, u.serial_id)
-              = (s.operator_id, s.site_id, s.entity_key, s.id) LIMIT 1
-    ) u ON true
-    WHERE s.state = 'AVAILABLE'
-      AND (s.lot_id IS NULL OR l.status = 'usable' AND l.expiry >= CAST(:day AS date))
-      AND (coalesce(s.patient_ref, u.patient_ref) IS NULL
-           OR coalesce(s.patient_ref, u.patient_ref) IN (
-               SELECT c.patient_ref FROM public.care_session c
-               WHERE c.id IN ({_SESSIONS})))
+    WITH lots AS MATERIALIZED (SELECT * FROM public.lot_stock), kept AS (
+        SELECT operator_id, site_id, entity_key, lot_id, sum(qty) AS qty
+        FROM public.stock_reservation
+        WHERE cancel_event_id IS NULL AND expires_at > clock_timestamp()
+          AND source_ref IN ({_SESSIONS})
+        GROUP BY 1, 2, 3, 4
+    ), ready AS (
+        SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id,
+               s.lot_id IS NOT NULL AND u.patient_ref IS NULL AS new,
+               l.on_hand - l.reserved - l.absent AS free
+        FROM public.serial_unit s
+        LEFT JOIN lots l
+          ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+             = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+        LEFT JOIN LATERAL (
+            SELECT u.patient_ref FROM public.serial_use u
+            WHERE (u.operator_id, u.site_id, u.entity_key, u.serial_id)
+                  = (s.operator_id, s.site_id, s.entity_key, s.id) LIMIT 1
+        ) u ON true
+        WHERE s.state = 'AVAILABLE'
+          AND (s.lot_id IS NULL
+               OR l.status = 'usable' AND l.expiry >= CAST(:day AS date))
+          AND (coalesce(s.patient_ref, u.patient_ref) IS NULL
+               OR coalesce(s.patient_ref, u.patient_ref) IN (
+                   SELECT c.patient_ref FROM public.care_session c
+                   WHERE c.id IN ({_SESSIONS})))
+    )
+    SELECT CAST(coalesce(sum(CASE WHEN r.new
+               THEN least(r.labels, floor(greatest(r.free + coalesce(k.qty, 0), 0)))
+               ELSE r.labels END), 0) AS integer)
+    FROM (SELECT operator_id, site_id, entity_key, lot_id, new, free,
+                 count(*) AS labels FROM ready GROUP BY 1, 2, 3, 4, 5, 6) r
+    LEFT JOIN kept k
+      ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
+         = (r.operator_id, r.site_id, r.entity_key, r.lot_id)
 """)
 _RESERVED = text("""
     SELECT s.id AS reservation_id, s.lot_id, i.code AS item_code, i.base_unit,

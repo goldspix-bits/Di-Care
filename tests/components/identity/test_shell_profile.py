@@ -201,7 +201,10 @@ def test_a_page_of_an_earlier_session_gets_nothing() -> None:
         patch.object(Access, "read", return_value="site"),
         TestClient(app, base_url=settings.origin) as client,
     ):
-        for path in ("/api/v1/me", place, "/api/v1/stock-adjustments"):
+        for path in (
+            "/api/v1/me", "/api/v1/me/contexts", "/api/v1/me/places", place,
+            "/api/v1/stock-adjustments",
+        ):  # fmt: skip
             for headers in ({}, {"x-session-view": session.csrf}):
                 known = client.get(path, headers=headers)
                 assert known.status_code != 409, (path, known.text)
