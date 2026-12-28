@@ -365,3 +365,19 @@ test("a time that came twice needs a choice, and one that never came is refused"
     else process.env.TZ = zone;
   }
 });
+
+test("a time shows the zone that counts on its own day", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const { typedZone } = await import("../shell/zone.ts");
+    assert.match(typedZone("2026-07-01T10:00"), /UTC-04:00$/);
+    assert.match(typedZone("2026-12-01T10:00"), /UTC-05:00$/);
+    // Both, when the clocks go back.
+    assert.match(typedZone("2026-11-01T01:30"), /UTC-04:00 or .*UTC-05:00$/);
+    assert.match(typedZone(""), /^America/);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});

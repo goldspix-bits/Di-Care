@@ -74,6 +74,15 @@ class LoopView(Model):
     checks: tuple[Check, ...]
     # Null for a caller who may not read sessions.
     running: tuple[OnLoop, ...] | None = None
+    ready_for_seconds: Annotated[
+        int | None,
+        Field(
+            ge=0,
+            description="Seconds until a released loop needs a new release, contact"
+            " or reading",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class ReleaseRequest(Model):

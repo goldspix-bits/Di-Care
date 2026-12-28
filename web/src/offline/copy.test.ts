@@ -344,3 +344,42 @@ test("a reading of anybody on this tablet has to be sent before a start", async 
   }
   useTablet(undefined);
 });
+
+test("the strip never says that the server lacks an entry", () => {
+  // Its answer can be lost after the server saved it.
+  const waiting = [{ event_id: "event-1", body: use(), saved_at: "" }];
+  const { text } = shown({ waiting } as never);
+  assert.doesNotMatch(text(), /Nobody else can see/);
+  assert.match(text(), /as far as it knows/);
+});
+
+test("a person who saves nothing here still learns that a reading waits", async () => {
+  const offline = await import("./offline.ts");
+  let sent = 0;
+  const view = { waiting: [], otherReadings: 1 };
+  offline.watchReadings({
+    view: () => view,
+    send: async () => void sent++,
+  } as never);
+  assert.equal(offline.readingsWait(), true);
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  // It is not theirs to send, and nothing of theirs is saved in it.
+  assert.equal(sent, 0);
+  await assert.rejects(
+    offline.sendOrSave(
+      "key",
+      use(),
+      () => Promise.reject(failure(503)),
+      new AbortController().signal,
+    ),
+  );
+  offline.watchReadings(undefined);
+  assert.equal(offline.readingsWait(), false);
+  // Nobody knows yet what is in a store that is still opening.
+  offline.storeUnread(true);
+  assert.equal(offline.readingsWait(), true);
+  offline.storeUnread(false);
+  assert.equal(offline.readingsWait(), false);
+});
