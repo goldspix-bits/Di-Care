@@ -1,6 +1,6 @@
 """A small centre whose tablets lose their connection, for the browser suite.
 
-Avery manages it and Blair is the nurse. Three of four sessions have started. The
+Avery manages it and Blair is the nurse. For one step Avery only releases loops. Three of four sessions have started. The
 screens do everything else. `verify` reads what the server has in the end.
 """
 
@@ -27,6 +27,7 @@ class OfflineDrill:
             (shift["AVERY"], "manager", UUID(int=2_974)),
             (shift["BLAIR"], "capture", UUID(int=2_975)),
             (shift["KEEPER"], "warehouse", UUID(int=2_976)),
+            (shift["AVERY"], "release", UUID(int=2_977)),
         )
 
     def bindings(self) -> list[dict[str, Any]]:
@@ -38,7 +39,8 @@ class OfflineDrill:
                 scope=dict(operator_id=a, site_id=site, entity_id=x,
                            principal_id=str(person), assignment_id=str(grant)),
             )
-            for person, role, grant in self.people[:2]
+            for person, role, grant in self.people
+            if role != "warehouse"
         ]  # fmt: skip
 
     def prepare(self) -> dict[str, Any]:
@@ -60,6 +62,10 @@ class OfflineDrill:
                         now()-interval '1 hour',now()+interval '1 day')""",
                     (a, grant, person, site, x, role),
                 )
+            run(
+                "UPDATE assignment SET expires_at=now() WHERE id=%s",
+                (self.people[3][2],),
+            )
             run(
                 """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
                     status,policy_id,released_at,release_until,confirmed_version,
@@ -125,6 +131,18 @@ class OfflineDrill:
             )
         self.stock()
         return {"entity": str(x), "meter": str(METER)}
+
+    def swap(self) -> dict[str, Any]:
+        """Avery has one of the two roles at a time."""
+        with self.admin.begin() as conn:
+            for n in (0, 3):
+                conn.exec_driver_sql(
+                    """UPDATE assignment SET expires_at = CASE WHEN expires_at > now()
+                           THEN now() ELSE now() + interval '1 day' END
+                       WHERE id = %s""",
+                    (self.people[n][2],),
+                )
+        return {}
 
     def stock(self) -> None:
         from app.identity.scope import Scope

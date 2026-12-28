@@ -211,7 +211,10 @@ test("a refused sign-in or an unsent reading settles nothing", async () => {
   });
   await settle();
   await click("roster-confirm");
-  for (let n = 0; n < 5; n++) await click("roster-start");
+  for (let n = 0; n < 4; n++) await click("roster-start");
+  // Somebody else changed the session, so it is read again before a new command.
+  await click("roster-refresh");
+  await click("roster-start");
   // Only the fourth answer came from the command itself.
   assert.deepEqual(keys, ["key-1", "key-1", "key-1", "key-1", "key-2"]);
   assert.match(find("roster-start").textContent, /Retry/);

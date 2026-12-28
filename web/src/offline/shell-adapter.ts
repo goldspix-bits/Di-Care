@@ -9,7 +9,12 @@ import {
   type Context,
   type WorkingCopy,
 } from "../generated/client.js";
-import { tabletChanged, useTablet } from "./offline.js";
+import {
+  storeUnread,
+  tabletChanged,
+  useTablet,
+  watchReadings,
+} from "./offline.js";
 import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
@@ -36,6 +41,9 @@ export function mountTabletFromShell(
   let tablet: Tablet | undefined;
   let strip: ReturnType<typeof mountStrip> | undefined;
   let outage: ReturnType<typeof mountOutage> | undefined;
+  const saves = can("device.sync") || can("device.enrol");
+  // Whoever sees or decides whether the water is safe has to know of every reading.
+  const watches = can("station.read") || can("loop.read");
   const patient = () => AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
 
   async function open(): Promise<void> {
@@ -46,6 +54,7 @@ export function mountTabletFromShell(
           "This browser or address cannot save entries offline. Use paper if the connection is lost.";
       return;
     }
+    storeUnread(true);
     const shelf = await openShelf(
       `di-care/${context.operator_id}/${context.site_id}/${context.entity_id ?? "site"}`,
     );
@@ -142,6 +151,15 @@ export function mountTabletFromShell(
       store.close();
       return;
     }
+    storeUnread(false);
+    if (!saves) {
+      watchReadings(store);
+      tabletChanged();
+      // Its author can be signed in on another page of this browser.
+      const timer = window.setInterval(() => void store.load(), EVERY);
+      signal.addEventListener("abort", () => window.clearInterval(timer));
+      return;
+    }
     useTablet(store);
     const stripRoot = document.createElement("div");
     const outageRoot = document.createElement("div");
@@ -166,16 +184,18 @@ export function mountTabletFromShell(
     work(true);
   }
   // A manager sets the tablet up. The care team saves entries on it.
-  if ((can("device.sync") || can("device.enrol")) && me)
+  if ((saves || watches) && me)
     void open().catch(() => {
       if (!signal.aborted)
         root.textContent =
-          "The offline store of this tablet did not open. Use paper if the connection is lost.";
+          "The offline store of this tablet did not open, so nobody can see whether a water reading waits in it. No session starts and no loop is released here. Load the page again or use another tablet, and use paper if the connection is lost.";
     });
 
   return () => {
     controller.abort();
     useTablet(undefined);
+    watchReadings(undefined);
+    storeUnread(false);
     strip?.close();
     outage?.close();
     tablet?.close();

@@ -448,7 +448,7 @@ export function mountRoster(
 
   function stationText(station: StationView): string {
     if (operations.readingsWait?.())
-      return "A water reading waits on this tablet. Send it first";
+      return "A water reading may wait on this tablet. Whoever took it has to send it first";
     return station.out_of_service
       ? "Station out of service"
       : READINESS_LABELS[readinessOf(station)];
@@ -889,6 +889,14 @@ export function mountRoster(
             : one,
         );
       }
+      // Somebody else changed it, so nothing on this card can be used any more.
+      if (
+        state.selectedSessionId &&
+        ["stale_version", "session_ended", "transition_not_allowed"].includes(
+          formatted.code ?? "",
+        )
+      )
+        outdated.add(state.selectedSessionId);
       state.actionError = formatted.message;
     }
     keepUnanswered();

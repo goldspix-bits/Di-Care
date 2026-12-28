@@ -982,7 +982,10 @@ test("a water reading that waits on this tablet stops a start", async () => {
     find("data-loop-readiness").getAttribute("data-station-ready"),
     "false",
   );
-  assert.match(find("data-loop-readiness").textContent, /waits on this tablet/);
+  assert.match(
+    find("data-loop-readiness").textContent,
+    /may wait on this tablet/,
+  );
   // It arrived, and put the water on hold. What was known before that is worth nothing.
   readiness = "held";
   waits = false;
@@ -1487,4 +1490,25 @@ test("no scan opens for a session that changed since the list was read", async (
   find("data-roster-check-receipt").click();
   await settle();
   assert.equal(find("data-roster-open-scan").disabled, true);
+});
+
+test("a session that somebody else changed has to be read again first", async () => {
+  const { find } = setup({
+    openScan: () => {},
+    finish: async () => {
+      throw { status: 409, detail: { code: "stale_version" } };
+    },
+    readRoster: async () => ({
+      counts: {},
+      sessions: [{ ...session("A", "2026-12-01"), state: "started" }],
+      next_cursor: null,
+    }),
+  });
+  await settle();
+  find("data-roster-end-session").click();
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, true);
+  find("data-roster-refresh").click();
+  await settle();
+  assert.equal(find("data-roster-open-scan").disabled, false);
 });

@@ -657,7 +657,7 @@ test("a reading that waits on this tablet blocks its starts", async () => {
   });
   await settle();
   assert.equal(at("start", "allowed"), null);
-  assert.match(page.textContent, /waits on this tablet/);
+  assert.match(page.textContent, /may wait on this tablet/);
   // It arrived, and may have put the water on hold since the last look.
   waits = false;
   const before = looks;
@@ -1228,4 +1228,36 @@ test("no loop shows released while a reading has not reached the server", async 
   waits = false;
   await pass(10);
   assert.ok(at("loop", "loop-1/released"));
+});
+
+test("no release is decided while a reading waits on this tablet", async () => {
+  let waits = true;
+  const asked: string[] = [];
+  const sent: unknown[] = [];
+  const { at, click, type, pass, page } = setup({
+    readingsWait: () => waits,
+    readLoop: async () =>
+      loop({
+        ...HELD,
+        policy_revision: 2,
+        checks: [CHECKED],
+      } as Partial<LoopView>),
+    confirm: async (action: string) => {
+      asked.push(action);
+      // The next reading is saved while the second factor is confirmed.
+      waits = true;
+      return "proof-1";
+    },
+    releaseLoop: async (input: unknown) => sent.push(input),
+  });
+  await settle();
+  type("release-reason", "Lab check");
+  assert.equal(at("release", "loop-1")!.disabled, true);
+  await click("release", "loop-1");
+  assert.deepEqual(asked, []);
+  waits = false;
+  await pass(10);
+  await click("release", "loop-1");
+  assert.deepEqual([asked.length, sent.length], [1, 0]);
+  assert.match(page.textContent, /may wait on this tablet/);
 });

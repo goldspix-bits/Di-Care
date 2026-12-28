@@ -218,7 +218,7 @@ export function mountCentre(
   function blocked(station: StationView): string | null {
     if (!fresh() || !seen) return "Unknown";
     if (operations.readingsWait?.())
-      return "A water reading waits on this tablet. Send it first";
+      return "A water reading may wait on this tablet. Whoever took it has to send it first";
     // Until the answer is here, the server can have less than this page sent.
     if (waiting("reading")) return "A water reading is on its way";
     if (waiting("faults") && fault.station === station.station_id)
@@ -346,6 +346,10 @@ export function mountCentre(
     });
   }
 
+  // The server judged the water without this reading.
+  const readingUnsent = (): boolean =>
+    waiting("reading") || (operations.readingsWait?.() ?? false);
+
   function drawLoops(): void {
     if (!can("loop.read")) return;
     const loops = [...(seen?.loops.values() ?? [])];
@@ -354,8 +358,7 @@ export function mountCentre(
       ended(loop),
       ...loop.checks.map((check) => late(loop, check)),
     ]);
-    // The server judged the water without this reading.
-    const unsent = waiting("reading") || (operations.readingsWait?.() ?? false);
+    const unsent = readingUnsent();
     // The time of the look changes on every look, and nobody sees it.
     const drawn = loops.map((loop) => ({
       ...loop,
@@ -421,7 +424,7 @@ export function mountCentre(
     check.value !== null && Number(check.value) > Number(check.maximum);
 
   function drawRelease(item: HTMLElement, loop: LoopView): void {
-    const busy = waiting("loops") || confirming;
+    const busy = waiting("loops") || confirming || readingUnsent();
     if (confirming) {
       const node = el("p", undefined, "Confirm it in the window that opened.");
       node.setAttribute("role", "status");
@@ -462,6 +465,10 @@ export function mountCentre(
       invalid("loops", "Enter the reason for the release.");
       return;
     }
+    if (readingUnsent()) {
+      invalid("loops", REFUSALS.readings_unsent!);
+      return;
+    }
     const { loop_id, loop_version: version, policy_revision } = loop;
     confirming = true;
     work.forget("loops");
@@ -482,6 +489,11 @@ export function mountCentre(
     }
     if (work.closed()) return;
     confirming = false;
+    // One can have come in the meantime.
+    if (readingUnsent()) {
+      invalid("loops", REFUSALS.readings_unsent!);
+      return;
+    }
     // Exactly the readings that were on the screen when the person decided.
     const body = {
       released_at: iso(),
