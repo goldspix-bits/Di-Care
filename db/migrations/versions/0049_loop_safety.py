@@ -51,6 +51,7 @@ def downgrade() -> None:
     op.execute("""
         DROP TRIGGER hold_cover ON public.loop_hold;
         DROP FUNCTION public.name_hold_cover();
-        ALTER TABLE public.loop_hold DROP COLUMN acting_for, DROP COLUMN recorded_by;
+        ALTER TABLE public.loop_hold DROP COLUMN acting_for, DROP COLUMN recorded_by,
+            DROP COLUMN recorded_for;
         ALTER TABLE public.writer_contact DROP COLUMN proof_hash;
     """)

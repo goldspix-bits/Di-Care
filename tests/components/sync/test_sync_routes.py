@@ -156,13 +156,14 @@ def test_copies_and_devices_are_read_live() -> None:
     ):
         calls: list[str] = []
         with (
-            patch(SERVICE + name, return_value=found),
+            patch(SERVICE + name, return_value=found) as run,
             patch("app.sync.routes.note_contact") as noted,
         ):
-            answer = client(calls).get(path)
+            answer = client(calls).get(path, headers={"x-device-proof": "secret"})
         assert answer.status_code == 200
         # Only a tablet that got its lists counts as seen.
         assert noted.call_count == (name == "read_copy")
+        assert ("secret" in run.call_args.args) == (name == "read_copy")
         assert answer.headers["cache-control"] == "no-store"
         assert calls == ["read"] * 2
     with (
