@@ -386,6 +386,18 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ]
     assert reviews == [None, "counter_reset", None], reviews
 
+    # Casey covered Avery when this was read, and sent it later as Casey alone.
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,
+               relation,model_version,starts_at,expires_at,delegated_from)
+           VALUES (%s,%s,%s,%s,%s,'capture','v1',now()-interval '20 minutes',
+                   now()-interval '5 minutes',%s)""",
+        OWNER[0], uuid4(), CASEY, *OWNER[1:], PRIMARY.assignment_id,
+    )  # fmt: skip
+    covered = read(at=datetime.now(UTC) - timedelta(minutes=10))
+    refused("not_independent", lambda: release(covered))
+    release(read())
+
     writer(admin, avery, manager, access)
     print("Verified the independence, age and origin of holds, contact and releases.")
 

@@ -287,7 +287,19 @@ BEGIN
         SELECT FROM public.asset_reading r
         WHERE (r.operator_id, r.site_id, r.entity_key) = (op, place, ekey)
           AND r.id = ANY (evidence)
-          AND (r.actor_id IN (me, behind) OR r.acting_for IN (me, behind))
+          AND (r.actor_id IN (me, behind) OR r.acting_for IN (me, behind)
+               -- A reading can arrive after the cover under which it was taken.
+               OR EXISTS (
+                   SELECT FROM public.assignment a
+                   JOIN public.assignment original
+                     ON (original.operator_id, original.id)
+                        = (a.operator_id, a.delegated_from)
+                   WHERE a.operator_id = op AND a.principal_id = r.actor_id
+                     AND a.site_id = place
+                     AND a.entity_id IS NOT DISTINCT FROM r.entity_id
+                     AND a.starts_at <= r.captured_at
+                     AND least(a.expires_at, a.revoked_at) > r.captured_at
+                     AND original.principal_id IN (me, behind)))
     ) OR EXISTS (
         SELECT FROM public.loop_hold h
         WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id) = (op, place, ekey, target)
