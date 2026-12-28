@@ -123,20 +123,23 @@ BEGIN
 END
 $$;
 
--- Who has the job now. Only the server writes it, and nobody takes a running one.
+-- Who has the job now. Only the server writes it, and while the time runs, nobody
+-- else changes anything about it.
 ALTER TABLE public.job_lease ADD COLUMN taken_by uuid,
     ADD FOREIGN KEY (operator_id, taken_by) REFERENCES public.principal;
 CREATE FUNCTION public.name_lease_holder() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE me uuid := nullif(current_setting('care.principal_id', true), '')::uuid;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        IF NEW.fence = OLD.fence THEN
-            RETURN NEW;
-        ELSIF OLD.lease_until > clock_timestamp() THEN
+        IF OLD.lease_until > clock_timestamp()
+           AND (NEW.fence <> OLD.fence OR OLD.taken_by <> me) THEN
             RAISE EXCEPTION 'Somebody else has this job' USING ERRCODE = '23514';
+        ELSIF NEW.fence = OLD.fence THEN
+            RETURN NEW;
         END IF;
     END IF;
-    NEW.taken_by := nullif(current_setting('care.principal_id', true), '')::uuid;
+    NEW.taken_by := me;
     RETURN NEW;
 END
 $$;
