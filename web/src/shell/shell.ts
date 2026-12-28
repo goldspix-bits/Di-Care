@@ -344,6 +344,8 @@ async function offerOutage(root: HTMLElement): Promise<void> {
       if (token !== generation) return;
       if (!person)
         throw Object.assign(new Error("Wrong code"), { status: 401 });
+      // Whoever worked in another tab of this tablet is not the one here now.
+      tabs.changed();
       outageWorkspace(person);
     },
   });

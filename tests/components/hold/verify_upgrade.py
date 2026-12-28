@@ -23,25 +23,46 @@ def verify(
 ) -> None:
     """`admin` is a database of revision 0048."""
     hold, sent, device, loop = uuid4(), uuid4(), uuid4(), uuid4()
+    # Three direct holds. A command of a device had the same number each time, but was
+    # refused, came from another centre, or was no hold.
+    refused, elsewhere, reading = (uuid4() for _ in range(3))
+    direct = [refused, elsewhere, reading]
     with admin.begin() as conn:
         run = conn.exec_driver_sql
         run("SET LOCAL session_replication_role = replica")
         # The one who was covered read the meter, and somebody else sent it later.
         # The one who covered also sent a hold that names no reader at all.
-        for key, sender in ((hold, uuid4()), (sent, COVER.principal_id)):
+        for key, sender in (
+            (hold, uuid4()), (sent, COVER.principal_id), *((k, uuid4()) for k in direct),
+        ):  # fmt: skip
             run(
                 """INSERT INTO loop_hold (operator_id, site_id, entity_id, id, loop_id,
                        policy_version, actor_id, release_event_id)
                    VALUES (%s,%s,%s,%s,%s,'v1',%s,%s)""",
                 (*OWNER, key, loop, sender, uuid4()),
             )
-        run(
-            """INSERT INTO sync_result (operator_id, site_id, entity_id, device_id,
-                   sequence, event_id, recorded_by, occurred_at, body, body_hash,
-                   actor_id, status, settled_at)
-               VALUES (%s,%s,%s,%s,1,%s,%s,now(),'{}',%s,%s,'accepted',now())""",
-            (*OWNER, device, hold, COVER.principal_id, "0" * 64, BLAIR),
-        )
+        here, there = OWNER[1:], (uuid4(), None)
+        for n, (place, key, kind, status) in enumerate(
+            (
+                (here, hold, "hold", "accepted"),
+                (here, refused, "hold", "quarantined"),
+                (there, elsewhere, "hold", "accepted"),
+                (here, reading, "reading", "accepted"),
+            ),
+            1,
+        ):
+            run(
+                """INSERT INTO sync_result (operator_id, site_id, entity_id, device_id,
+                       sequence, event_id, recorded_by, occurred_at, body, body_hash,
+                       actor_id, status, reason, settled_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,now(),jsonb_build_object('kind',%s::text,
+                           'loop_id',%s::text),%s,%s,%s,%s,now())""",
+                (
+                    OWNER[0], *place, device, n, key, COVER.principal_id, kind, str(loop),
+                    "0" * 64, BLAIR, status,
+                    "command_conflict" if status == "quarantined" else None,
+                ),
+            )  # fmt: skip
         run(
             """INSERT INTO writer_contact (operator_id, site_id, entity_id, loop_id,
                    device_id, sequence, pending, last_seen_at, lease_until)
@@ -66,6 +87,13 @@ def verify(
             assert AVERY in row.recorded_for, row
             covered = "SELECT %s = ANY (recorded_for) FROM loop_hold WHERE id = %s"
             assert conn.exec_driver_sql(covered, (AVERY, sent)).scalar_one()
+            assert (
+                conn.exec_driver_sql(
+                    "SELECT count(recorded_by) FROM loop_hold WHERE id = ANY (%s)",
+                    (direct,),
+                ).scalar_one()
+                == 0
+            )
             open_leases = (
                 "SELECT count(*) FROM writer_contact WHERE lease_until > now()"
             )
@@ -97,7 +125,8 @@ def verify(
                 ("loop_hold", "id"), ("sync_result", "event_id"),
             ):  # fmt: skip
                 conn.exec_driver_sql(
-                    f"DELETE FROM {table} WHERE {column} = ANY (%s)", ([hold, sent],)
+                    f"DELETE FROM {table} WHERE {column} = ANY (%s)",
+                    ([hold, sent, *direct],),
                 )
             conn.exec_driver_sql(
                 "DELETE FROM writer_contact WHERE loop_id = %s", (loop,)

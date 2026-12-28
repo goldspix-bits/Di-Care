@@ -146,8 +146,11 @@ _SAVED = text("""
     WHERE device_id = :device AND sequence = :sequence
 """)
 _WAITING = text("""
-    SELECT status FROM public.sync_result
-    WHERE device_id = :device AND sequence = :sequence FOR UPDATE
+    SELECT s.status, d.revoked_at FROM public.sync_result s
+    JOIN public.sync_device d
+      ON (d.operator_id, d.device_id) = (s.operator_id, s.device_id)
+    WHERE s.device_id = :device AND s.sequence = :sequence
+    FOR UPDATE OF s FOR SHARE OF d
 """)
 _SETTLE = text("""
     UPDATE public.sync_result
@@ -361,6 +364,10 @@ class _Settled(Exception):
     """Another try decided about this event first. Nothing was written."""
 
 
+class _Revoked(Exception):
+    """The device was revoked before its event was carried out. Nothing was written."""
+
+
 def _run(
     access: Access, subject: str, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> tuple[str, str | None]:
@@ -370,8 +377,11 @@ def _run(
 
     def undecided(conn: Connection) -> None:
         # Holds the outcome back until this effect is saved or undone.
-        if conn.execute(_WAITING, place).one().status != "received":
+        found = conn.execute(_WAITING, place).one()
+        if found.status != "received":
             raise _Settled
+        if found.revoked_at is not None:
+            raise _Revoked
 
     try:
         if isinstance(body, UseEvent):
@@ -395,6 +405,8 @@ def _run(
     except _Settled:
         # The saved outcome counts, and not this one.
         return "quarantined", "already_settled"
+    except _Revoked:
+        return "quarantined", "device_revoked"
     except Refused as refusal:
         return "quarantined", refusal.code
     except CommandDenied:

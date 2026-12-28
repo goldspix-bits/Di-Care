@@ -171,6 +171,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     meter public.asset_meter;
     earlier numeric;
+    later numeric;
 BEGIN
     SELECT m.* INTO meter FROM public.asset_meter m
     WHERE (m.operator_id, m.site_id, m.id) = (NEW.operator_id, NEW.site_id, NEW.meter_id)
@@ -198,7 +199,14 @@ BEGIN
           AND r.entity_id IS NOT DISTINCT FROM NEW.entity_id
           AND r.review IS NULL AND r.captured_at <= NEW.captured_at
         ORDER BY r.captured_at DESC, r.received_at DESC LIMIT 1;
-        IF NEW.value < earlier THEN
+        -- They can arrive in the other order. The one that comes last then shows it.
+        SELECT r.value INTO later FROM public.asset_reading r
+        WHERE (r.operator_id, r.site_id, r.meter_id)
+              = (NEW.operator_id, NEW.site_id, NEW.meter_id)
+          AND r.entity_id IS NOT DISTINCT FROM NEW.entity_id
+          AND r.review IS NULL AND r.captured_at > NEW.captured_at
+        ORDER BY r.captured_at, r.received_at LIMIT 1;
+        IF NEW.value < earlier OR NEW.value > later THEN
             NEW.review := 'counter_reset';
         END IF;
     END IF;

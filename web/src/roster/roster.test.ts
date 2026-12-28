@@ -741,3 +741,100 @@ test("the quantity of an opened supply never goes on to the next patient", async
   change("data-roster-opened-kind", "lot");
   assert.equal(find("data-roster-opened-qty").value, "1");
 });
+
+test("a saved start is not offered again before the list was read", async () => {
+  let reads = 0;
+  const page = (one: SessionView) => ({
+    counts: {},
+    sessions: [one],
+    next_cursor: null,
+  });
+  const draft = session("A", "2026-12-01");
+  const { find } = setup({
+    start: () => Promise.reject(new Error("Connection lost")),
+    readReceipt: async () => ({ event_id: "event-1" }),
+    readRoster: async () => {
+      if (++reads === 2) throw new Error("Connection lost");
+      return page(
+        reads === 1
+          ? draft
+          : ({ ...draft, state: "started", version: 2 } as SessionView),
+      );
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find("data-roster-check-receipt").click();
+  await settle();
+  for (const button of ["start", "undelivered-submit"])
+    assert.equal(find(`data-roster-${button}`).disabled, true, button);
+  find("data-roster-refresh").click();
+  await settle();
+  find("data-roster-end-session");
+});
+
+test("the day of the centre is not lost while somebody looks up a lot", async () => {
+  let stations: (value: unknown) => void = () => {};
+  let looks = 0;
+  let lots: (value: unknown) => void = () => {};
+  const { find, change } = setup({
+    initialServiceDate: undefined,
+    patience: 1,
+    readStations: () =>
+      ++looks === 1
+        ? new Promise((resolve) => (stations = resolve))
+        : Promise.resolve({ stations: [station], service_date: "2026-12-02" }),
+    readRoster: async ({ service_date }: { service_date: string }) => ({
+      counts: {},
+      sessions: [
+        session(service_date === "2026-12-02" ? "B" : "A", service_date),
+      ],
+      next_cursor: null,
+    }),
+    findLots: () => new Promise((resolve) => (lots = resolve)),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  find('data-session-id="A"');
+  change("data-roster-opened-kind", "lot");
+  find("data-roster-opened-code").value = "L-A";
+  find("data-roster-opened-code").dispatchEvent({ type: "input" });
+  find("data-roster-opened-add").click();
+  stations({ stations: [station], service_date: "2026-12-02" });
+  await settle();
+  lots({ lots: [] });
+  await settle();
+  assert.equal(find("data-roster-date").value, "2026-12-02");
+  find('data-session-id="B"');
+});
+
+test("a refused start needs a new look at the patient for another station", async () => {
+  let tries = 0;
+  const { find, change } = setup({
+    readStations: async () => ({
+      stations: [station, { ...station, station_id: "station-2" }],
+    }),
+    start: async () => {
+      if (++tries === 1) throw new Error("Connection lost");
+      throw {
+        status: 409,
+        detail: { code: "station_out_of_service", retry: "never" },
+      };
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find('data-session-id="C"').click();
+  change("data-roster-station-select", "station-2");
+  find('data-session-id="A"').click();
+  find("data-roster-start").click();
+  await settle();
+  assert.equal(tries, 2);
+  assert.equal(find("data-roster-start").disabled, true);
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, false);
+});

@@ -44,8 +44,8 @@ _FOR_DAY = text(f"""
     WHERE l.status = 'usable' AND (l.expiry IS NULL OR l.expiry >= CAST(:day AS date))
     GROUP BY l.item_id
 """)
-# A label that is ready for a use, also a tested one of a patient who is booked. Of new
-# ones, a lot has no more than what is there, whatever its labels say.
+# A label that is ready for a use. One that belongs to a patient serves only their own
+# sessions. Of new ones, a lot has no more than what is there, whatever its labels say.
 _DIALYZERS = text(f"""
     WITH lots AS MATERIALIZED (SELECT * FROM public.lot_stock), kept AS (
         SELECT operator_id, site_id, entity_key, lot_id, sum(qty) AS qty
@@ -56,6 +56,7 @@ _DIALYZERS = text(f"""
     ), ready AS (
         SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id,
                s.lot_id IS NOT NULL AND u.patient_ref IS NULL AS new,
+               coalesce(s.patient_ref, u.patient_ref) AS patient,
                l.on_hand - l.reserved - l.absent AS free
         FROM public.serial_unit s
         LEFT JOIN lots l
@@ -69,19 +70,31 @@ _DIALYZERS = text(f"""
         WHERE s.state = 'AVAILABLE'
           AND (s.lot_id IS NULL
                OR l.status = 'usable' AND l.expiry >= CAST(:day AS date))
-          AND (coalesce(s.patient_ref, u.patient_ref) IS NULL
-               OR coalesce(s.patient_ref, u.patient_ref) IN (
-                   SELECT c.patient_ref FROM public.care_session c
-                   WHERE c.id IN ({_SESSIONS})))
-    )
-    SELECT CAST(coalesce(sum(CASE WHEN r.new
+    ), own AS (
+        SELECT least(r.labels, b.sessions) AS qty
+        FROM (SELECT patient, count(*) AS labels FROM ready
+              WHERE patient IS NOT NULL GROUP BY 1) r
+        JOIN (SELECT c.patient_ref, count(*) AS sessions FROM public.care_session c
+              WHERE c.id IN ({_SESSIONS}) GROUP BY 1) b ON b.patient_ref = r.patient
+    ), anybody AS (
+        SELECT CASE WHEN r.new
                THEN least(r.labels, floor(greatest(r.free + coalesce(k.qty, 0), 0)))
-               ELSE r.labels END), 0) AS integer)
-    FROM (SELECT operator_id, site_id, entity_key, lot_id, new, free,
-                 count(*) AS labels FROM ready GROUP BY 1, 2, 3, 4, 5, 6) r
-    LEFT JOIN kept k
-      ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
-         = (r.operator_id, r.site_id, r.entity_key, r.lot_id)
+               ELSE r.labels END AS qty
+        FROM (SELECT operator_id, site_id, entity_key, lot_id, new, free,
+                     count(*) AS labels FROM ready
+              WHERE patient IS NULL GROUP BY 1, 2, 3, 4, 5, 6) r
+        LEFT JOIN kept k
+          ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
+             = (r.operator_id, r.site_id, r.entity_key, r.lot_id)
+    )
+    SELECT CAST(coalesce(sum(qty), 0) AS integer)
+    FROM (SELECT qty FROM own UNION ALL SELECT qty FROM anybody) found
+""")
+# Something that was set aside stopped counting since then.
+_EXPIRED = text("""
+    SELECT EXISTS (SELECT FROM public.stock_reservation
+                   WHERE cancel_event_id IS NULL AND expires_at > :since
+                     AND expires_at <= clock_timestamp())
 """)
 _RESERVED = text("""
     SELECT s.id AS reservation_id, s.lot_id, i.code AS item_code, i.base_unit,
@@ -115,11 +128,17 @@ def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayP
     access.read(subject, binding, "stock.read")
     # What is free and what is set aside belong to one moment.
     with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
-        stock = stock_at(conn, binding.scope.site_id, day)
         values = {"day": day.isoformat()}
         sessions = len(conn.execute(text(_SESSIONS), values).all())
-        ready: int = conn.execute(_DIALYZERS, values).scalar_one()
-        kept = {row.item_id: row.qty for row in conn.execute(_FOR_DAY, values)}
+        # The rows stay as they were, but the clock goes on. Ask again if it ended a
+        # reservation between these questions.
+        for _ in range(5):
+            since = conn.scalar(text("SELECT clock_timestamp()"))
+            stock = stock_at(conn, binding.scope.site_id, day)
+            ready: int = conn.execute(_DIALYZERS, values).scalar_one()
+            kept = {row.item_id: row.qty for row in conn.execute(_FOR_DAY, values)}
+            if not conn.scalar(_EXPIRED, {"since": since}):
+                break
         kits = load_kits(conn).kits
     usable = {
         item.item_id: None

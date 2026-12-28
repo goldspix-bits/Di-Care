@@ -190,7 +190,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # A hold ends with a release of its own loop, not with any other event.
     first = hold()
-    unrelated = read(meter=COUNTER, unit="h", value="1")
+    unrelated = read(meter=COUNTER, unit="h", value="500")
     close = "UPDATE loop_hold SET release_event_id=%s WHERE operator_id=%s AND id=%s"
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(close, (unrelated, OWNER[0], first))
@@ -372,6 +372,19 @@ def verify(admin: Engine, runtime: Engine) -> None:
             ).scalar_one()
             == "counter_reset"
         )
+
+    # Two later readings arrive in the other order. The counter was reset all the same.
+    newest = read("190", meter=COUNTER, unit="h", at=now - timedelta(minutes=2))
+    highest = read("200", meter=COUNTER, unit="h", at=now - timedelta(minutes=4))
+    between = read("185", meter=COUNTER, unit="h", at=now - timedelta(minutes=3))
+    with admin.connect() as conn:
+        reviews: list[str | None] = [
+            conn.exec_driver_sql(
+                "SELECT review FROM asset_reading WHERE id=%s", (one,)
+            ).scalar_one()
+            for one in (newest, highest, between)
+        ]
+    assert reviews == [None, "counter_reset", None], reviews
 
     writer(admin, avery, manager, access)
     print("Verified the independence, age and origin of holds, contact and releases.")
