@@ -17,6 +17,7 @@ from app.identity.scope import scoped_transaction
 from app.jobs.network import due, make_due
 from app.network import care, money, prepared, service, supply
 from app.patients.keys import PatientKeys
+from tools.ci.services.identity import plain_owner
 from tools.demo.people import BY_LOGIN, ISSUER
 
 LIVE = (
@@ -60,6 +61,9 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     assert len(due(access)) == 5
     assert make_due(access) == (5, 0)
     assert due(access) == []
+    # An ordinary owner sees what is ready too. Otherwise the job never ends.
+    with plain_owner(admin):
+        assert due(access) == []
     for name, live in LIVE:
         made, now = read(name), live(access, me, here)
         assert made.waiting == 0 and made.oldest_at is not None
