@@ -94,7 +94,9 @@ def test_an_upgrade_keeps_the_key_the_holds_and_the_numbers(path: Path) -> None:
         with Store.open(path, KEY) as store:
             assert store.device_id == DEVICE
             assert store.shown_holds(LOOP) == (first,)
-            assert [h.hold_id for h in store.unpublished()] == [second]
+            (left,) = store.unpublished()
+            # The old file never kept who read the meter.
+            assert left.hold_id == second and left.recorded_by is None
     with Store.open(path, KEY) as store:
         assert store.next_contact() == 6
         # Two readings had the numbers 1 and 2.

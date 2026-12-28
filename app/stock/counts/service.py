@@ -155,6 +155,17 @@ def _write_count(
             raise Refused(422, "unknown_lot", (f"lines.{index}",))
         if policy and line.unit_cost and line.unit_cost.currency != policy.currency:
             raise Refused(422, "currency_mismatch", (f"lines.{index}.unit_cost",))
+    # A correction of these lots is either known here, or sees this count.
+    for lot in sorted(lots):
+        conn.execute(
+            text("SELECT public.lock_stock_lot(:operator, :site, :entity, :lot)"),
+            dict(
+                operator=scope.operator_id,
+                site=scope.site_id,
+                entity=str(scope.entity_id or "site"),
+                lot=lot,
+            ),
+        )
     # One statement decides membership. Everything below uses its rows.
     members = conn.execute(
         _MOVEMENTS, {"lots": lots, "cutoff": request.counted_at}

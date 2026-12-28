@@ -155,8 +155,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
                     added += 1
                 except DBAPIError as error:
                     state = getattr(error.orig, "sqlstate", None)
-                    # One row for each operator, or a rule about the entity.
-                    assert state in ("23505", "23514", "23502"), (
+                    # One row for each operator or period, or a rule about the entity.
+                    assert state in ("23505", "23P01", "23514", "23502"), (
                         table.relname,
                         str(error),
                     )

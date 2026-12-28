@@ -250,11 +250,18 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Another content under the same number is still refused.
     for wrong in ({"value": "62"}, {"device_id": uuid4()}, {"observed_at": before}):
         refused("command_conflict", lambda w=wrong: same(casey, {**more, **w}))  # type: ignore[misc]
-    # Now it names its reader, who cannot release the loop. A later name changes nothing.
+    # Now it names its reader, who cannot release the loop. No other name replaces it.
     refused("not_independent", lambda: release(read()))
-    assert not same(casey, dict(more, recorded_by=CASEY))
+    refused("command_conflict", lambda: same(casey, dict(more, recorded_by=CASEY)))
     refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
+    # A device names two readers. The hold still counts, and neither can release it.
+    for inner, outer in ((CASEY, AVERY), (AVERY, CASEY), (CASEY, COVER.principal_id)):
+        body = HoldRequest.model_validate(dict(old, recorded_by=inner))
+        assert record_hold(*access(casey), uuid4(), LOOP, body, outer).created
+        refused("not_independent", lambda: release(read()))
+        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)

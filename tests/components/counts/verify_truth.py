@@ -43,7 +43,11 @@ from app.stock.counts.contracts import CountRequest
 from app.stock.counts.rules import VariancePolicy
 from app.stock.counts.service import cases_at, read_cases, record_count
 from app.stock.decisions.contracts import AdjustmentRequest, DecisionRequest
-from app.stock.decisions.service import decide_adjustment, request_adjustment
+from app.stock.decisions.service import (
+    decide_adjustment,
+    read_adjustments,
+    request_adjustment,
+)
 from app.stock.planning import service as planning
 from app.stock.planning.service import _DIALYZERS, _FOR_DAY, read_plan
 from app.stock.reuse.contracts import DiscardRequest
@@ -55,6 +59,7 @@ ITEM, UNIT, DREW, COUNTS, CHECKS, STANDS_IN = (
 )
 NAMES = (
     "small", "late", "send", "hold", "wait", "held", "labels", "cover", "order", "old",
+    "race", "behind",
 )  # fmt: skip
 LOTS = {name: UUID(int=185_020 + n) for n, name in enumerate(NAMES)}
 OWNER = (PRIMARY.operator_id, PRIMARY.site_id, PRIMARY.entity_id)
@@ -489,6 +494,42 @@ def verify(admin: Engine, runtime: Engine) -> None:
         assert {c.case_id for c in cases_at(conn, now())} == listed
     approve(ask(newer))
     assert stock("old") == ("usable", "1")
+
+    # What was corrected can be taken back, until a newer count speaks for the lot.
+    def reversible() -> set[UUID]:
+        found = read_adjustments(*access(avery), reversible=True).adjustments
+        return {a.case_id for a in found}
+
+    assert newer in reversible()
+    count("old", "1")
+    assert newer not in reversible()
+
+    # Sixteen were counted, and that was approved. Then a count arrives that was made
+    # before the approval and found ten, as many as the books had. Nobody knows which.
+    _, more = count("behind", "16", ago=30)
+    approve(ask(more))
+    assert stock("behind") == ("usable", "16")
+    _, none = count("behind", "10", ago=20)
+    assert none is None and stock("behind") == ("unknown", None)
+    refused("stock_unknown", lambda: set_aside("behind", "1"))
+    count("behind", "16")
+    assert stock("behind") == ("usable", "16")
+
+    # A count waits for a correction of the same lot that is being approved.
+    _, case = count("race", "11")
+    asked = ask(case)
+    with admin.connect() as rival, ThreadPoolExecutor(1) as pool:
+        rival.exec_driver_sql(
+            "SELECT lock_stock_lot(%s,%s,%s,%s)",
+            (OWNER[0], OWNER[1], str(OWNER[2] or "site"), LOTS["race"]),
+        )
+        counting = pool.submit(count, "race", "10")
+        sleep(0.5)
+        assert not counting.done()
+        rival.rollback()
+        counting.result()
+    refused("superseded", lambda: approve(asked))
+
     page = read_cases(*access(avery), None, 200)
     assert not {newer, older} & {c.case_id for c in page.cases}
     assert page.open_cases == len(page.cases)

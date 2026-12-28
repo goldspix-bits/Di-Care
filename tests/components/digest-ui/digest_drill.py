@@ -53,6 +53,7 @@ class DigestDrill:
 
         from app.identity.access import Access, Binding, FixedRoles
         from app.identity.scope import Scope, scoped_transaction
+        from app.patients.keys import PatientKeys
         from app.reporting.digest.contracts import RevisionRequest
         from app.reporting.digest.service import revise_digest, run_monday
         from app.sessions.service import commit_roster
@@ -78,7 +79,11 @@ class DigestDrill:
             for (person, role, _), scope in zip(self.people[:2], scopes, strict=False)
         )
         access = Access(
-            self.runtime, self.shift["ISSUER"], (manager, nurse), FixedRoles()
+            self.runtime,
+            self.shift["ISSUER"],
+            (manager, nurse),
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
         )
         with scoped_transaction(self.runtime, manager.scope) as conn:
             today: date = conn.exec_driver_sql(
