@@ -21,6 +21,7 @@ from app.centre.writer.service import hold_content, record_hold
 from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
+from app.sessions.contracts import CommandReceipt
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 from app.stock.availability.service import exact
@@ -111,6 +112,7 @@ _DEVICES = text("""
     ORDER BY d.revoked_at IS NOT NULL, o.received_at DESC, d.device_id LIMIT :limit
 """)
 _DEVICE = "SELECT revoked_at FROM public.sync_device WHERE device_id = :device"
+_ARRIVED = text("SELECT received_at FROM public.observation WHERE event_id = :event")
 _ENROL = text("""
     INSERT INTO public.sync_device
         (operator_id, site_id, entity_id, device_id, key_ref, enrolled_event_id, actor_id)
@@ -252,7 +254,27 @@ def enrol_device(
     if request.proof_hash is None:
         # Only a device from before this rule can be without one.
         raise Refused(422, "proof_required", ("proof_hash",))
-    return _change(access, subject, binding, key, device_id, "device.enrolled", request)
+    try:
+        return _change(
+            access, subject, binding, key, device_id, "device.enrolled", request
+        )
+    except Refused as refusal:
+        if refusal.code != "command_conflict":
+            raise
+        # The answer was lost before devices had a proof. The same request, with one, is
+        # that enrolment. The proof is registered with the first look, as for others.
+        content = request.model_dump(mode="json", exclude={"proof_hash"})
+        with scoped_transaction(access.engine, binding.scope) as conn:
+            saved = read_saved(conn, key)
+            if saved != (
+                "device.enrolled",
+                request.occurred_at,
+                {"device_id": str(device_id), **content},
+            ):
+                raise
+            at = conn.scalar(_ARRIVED, {"event": key})
+        receipt = CommandReceipt(event_id=key, accepted_at=at)
+        return Changed(DeviceResult(receipt=receipt, device_id=device_id), False)
 
 
 def revoke_device(

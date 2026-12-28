@@ -11,7 +11,7 @@
 - Only stock that is there is offered: small shortages, held labels and late counts no longer look usable, also not for a session that they were set aside for. Missing labelled units are discarded by their label. Migration 0050.
 - In the settings, `variance` is now a list with one entry for each centre. An installation with the old form does not start. Write `operator_id`, `site_id` and `entity_id` into it.
 - Reports keep the time zone and the moment they were made for. A manager reads only the weekly reports that they got or made. Migration 0051.
-- Access ends at once when its role changes. A tablet proves which one it is when it sends entries and when it fetches its list for an outage. Migration 0052. Open the page once on each tablet after the upgrade, so that its proof is registered.
+- Access ends at once when its role changes. A tablet proves which one it is when it sends entries and when it fetches its list for an outage. Migration 0052. Open the page once on each tablet after the upgrade, signed in as somebody who gives care, so that its proof is registered.
 - A backup also keeps when a password ends and what a login may do with its groups. Older backups can still be restored, and their report says what they do not know. Restored files can be read by their owner only.
 - The head office pages are much faster after a long history. For many centres, a job can keep their figures ready, see the [install guide](../deploy/install/README.md#many-centres). A station that two billing entities share counts once in a total. Migrations 0054 and 0055.
 

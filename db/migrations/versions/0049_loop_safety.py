@@ -24,15 +24,32 @@ def upgrade() -> None:
         FROM public.asset_reading r
         WHERE (r.operator_id, r.id) = (h.operator_id, h.id)
           AND r.acting_for IS NOT NULL;
+        -- One that came from a device says there who read the meter.
+        UPDATE public.loop_hold h SET recorded_by = s.recorded_by,
+            recorded_for = public.covered_since(
+                h.operator_id, h.site_id, h.entity_id, s.recorded_by, s.occurred_at)
+        FROM public.sync_result s
+        WHERE (s.operator_id, s.event_id) = (h.operator_id, h.id);
         ALTER TABLE public.loop_hold ENABLE TRIGGER hold_change;
+    """)
+    # No writer has a proof yet, so no earlier lease counts any longer.
+    op.execute("""
+        ALTER TABLE public.writer_contact DISABLE TRIGGER writer_lease;
+        UPDATE public.writer_contact SET lease_until = NULL;
+        ALTER TABLE public.writer_contact ENABLE TRIGGER writer_lease;
     """)
 
 
 def downgrade() -> None:
     op.execute("""
         DO $$ BEGIN
-            IF EXISTS (SELECT FROM public.loop_hold
-                       WHERE acting_for IS NOT NULL OR recorded_by IS NOT NULL)
+            -- What a device sent still names the reader after a downgrade.
+            IF EXISTS (SELECT FROM public.loop_hold h
+                       WHERE h.acting_for IS NOT NULL
+                          OR h.recorded_by IS NOT NULL AND NOT EXISTS (
+                              SELECT FROM public.sync_result s
+                              WHERE (s.operator_id, s.event_id, s.recorded_by)
+                                    = (h.operator_id, h.id, h.recorded_by)))
                 OR EXISTS (SELECT FROM public.writer_contact
                            WHERE proof_hash IS NOT NULL) THEN
                 RAISE EXCEPTION 'Holds name more people, or a writer has a proof. '
@@ -51,6 +68,8 @@ def downgrade() -> None:
     op.execute("""
         DROP TRIGGER hold_cover ON public.loop_hold;
         DROP FUNCTION public.name_hold_cover();
+        DROP FUNCTION public.name_hold_reader(uuid, uuid);
+        DROP FUNCTION public.covered_since(uuid, uuid, uuid, uuid, timestamptz);
         ALTER TABLE public.loop_hold DROP COLUMN acting_for, DROP COLUMN recorded_by,
             DROP COLUMN recorded_for;
         ALTER TABLE public.writer_contact DROP COLUMN proof_hash;
