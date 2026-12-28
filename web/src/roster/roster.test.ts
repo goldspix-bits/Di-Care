@@ -892,12 +892,12 @@ test("an open card notices when the water is no longer released", async () => {
 test("a quiet look from before a refusal does not release the water again", async () => {
   let tick: () => void = () => {};
   let looks = 0;
-  let old: (value: unknown) => void = () => {};
+  const asked: ((value: unknown) => void)[] = [];
   const { find } = setup({
     readStations: () =>
       ++looks === 1
         ? Promise.resolve({ stations: [station] })
-        : new Promise((resolve) => (old = resolve)),
+        : new Promise((resolve) => asked.push(resolve)),
     every: (_: number, action: () => void) => {
       tick = action;
       return () => {};
@@ -911,7 +911,9 @@ test("a quiet look from before a refusal does not release the water again", asyn
   tick();
   find("data-roster-start").click();
   await settle();
-  old({ stations: [station] });
+  // The first of the two was asked before the refusal.
+  assert.equal(asked.length, 2);
+  asked[0]!({ stations: [station] });
   await settle();
   // Whatever draws the card again, the refusal stays.
   find("data-roster-confirm").click();
@@ -1009,6 +1011,97 @@ test("an answer about the water that is old when it arrives releases nothing", a
     Date.now = () => real() + 10 * 60_000;
     answer({ stations: [station] });
     await settle();
+    assert.equal(
+      find("data-loop-readiness").getAttribute("data-loop-readiness"),
+      "unknown",
+    );
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("a look that a command overtook is asked again at once", async () => {
+  let tick: () => void = () => {};
+  const answers: ((value: unknown) => void)[] = [];
+  const running = { ...session("A", "2026-12-01"), state: "started" };
+  const { find } = setup({
+    readStations: () =>
+      answers.length === 0 && answers.push(() => {})
+        ? Promise.resolve({ stations: [station] })
+        : new Promise((resolve) => answers.push(resolve)),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [running, session("C", "2026-12-01")],
+      next_cursor: null,
+    }),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => {};
+    },
+    finish: async () => ({
+      session: { ...running, state: "completed", version: 2 },
+      receipt: { event_id: "event-1" },
+    }),
+  });
+  await settle();
+  tick();
+  assert.equal(answers.length, 2);
+  find("data-roster-end-session").click();
+  await settle();
+  // The answer to the first question no longer counts, so there is a second one.
+  answers[1]!({ stations: [{ ...station, readiness: "held" }] });
+  await settle();
+  assert.equal(answers.length, 3);
+  answers[2]!({ stations: [{ ...station, readiness: "held" }] });
+  await settle();
+  find('data-session-id="C"').click();
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, true);
+});
+
+test("a release that is too old starts nobody after the tablet slept", async () => {
+  const real = Date.now;
+  try {
+    let started = 0;
+    let looks = 0;
+    const { find } = setup({
+      readStations: () =>
+        ++looks === 1
+          ? Promise.resolve({ stations: [station] })
+          : new Promise(() => {}),
+      start: async () => {
+        started += 1;
+        throw new Error("Connection lost");
+      },
+    });
+    await settle();
+    find("data-roster-confirm").click();
+    const button = find("data-roster-start");
+    assert.equal(button.disabled, false);
+    Date.now = () => real() + 61_000;
+    // Pressed before anything drew the screen again.
+    button.click();
+    await settle();
+    assert.equal(started, 0);
+    assert.equal(looks, 2);
+    assert.equal(find("data-roster-start").disabled, true);
+    assert.equal(
+      find("data-loop-readiness").getAttribute("data-loop-readiness"),
+      "unknown",
+    );
+  } finally {
+    Date.now = real;
+  }
+});
+
+test("a redraw shows no release that is too old", async () => {
+  const real = Date.now;
+  try {
+    const { find } = setup();
+    await settle();
+    Date.now = () => real() + 61_000;
+    find("data-roster-confirm").click();
+    assert.equal(find("data-roster-start").disabled, true);
     assert.equal(
       find("data-loop-readiness").getAttribute("data-loop-readiness"),
       "unknown",

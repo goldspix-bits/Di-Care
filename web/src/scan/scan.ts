@@ -165,6 +165,8 @@ export type ScanState = {
   lastErrorRetry: "same_key" | "refresh" | "never" | null;
   lastErrorHardStop: boolean;
   lotRefused: boolean;
+  // About the component that is being added. It stands beside the other message.
+  kitProblem: string | null;
   notice: string | null;
   recordedUse: UseView | null;
   // Whether this session has a use is asked, answered, or not known.
@@ -227,6 +229,7 @@ export function mountScan(
     lastErrorRetry: null,
     lastErrorHardStop: false,
     lotRefused: false,
+    kitProblem: null,
     notice: null,
     recordedUse: null,
     useRead: "asking",
@@ -298,6 +301,7 @@ export function mountScan(
       lastError: null,
       lastErrorRetry: null,
       lastErrorHardStop: false,
+      kitProblem: null,
       notice: null,
     } satisfies Partial<ScanState>);
     render();
@@ -307,6 +311,7 @@ export function mountScan(
   // A refused lot stops only that kit. Any other stop is about the dialyzer.
   function kitChanged(): void {
     clearPending();
+    state.kitProblem = null;
     if (state.lastErrorHardStop && !state.lotRefused) return;
     state.lastError = null;
     state.lastErrorRetry = null;
@@ -369,6 +374,10 @@ export function mountScan(
 
   // The planned amount, or nothing: staff enter what the kit does not say.
   function chooseLot(id: string | null): void {
+    if (id !== state.selectedLotId) {
+      state.substitutedFor = "";
+      state.substitutionReason = "";
+    }
     state.selectedLotId = id;
     const lot = selectedLot();
     state.componentQty =
@@ -437,6 +446,7 @@ export function mountScan(
     const mySeq = ++seq;
     state.busy = true;
     state.lotQuery = "";
+    state.kitProblem = null;
     if (!state.lastErrorHardStop) state.lastError = null;
     render();
     try {
@@ -446,15 +456,15 @@ export function mountScan(
       state.lotMatches = res.lots;
       chooseLot(res.lots.length === 1 ? res.lots[0].lot_id : null);
       if (res.lots.length === 0) {
-        state.lastError = `Unknown lot code "${trimmed}" in this scope.`;
+        state.kitProblem = `Unknown lot code "${trimmed}" in this scope.`;
       }
       render();
     } catch (err) {
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       state.lotMatches = [];
-      state.selectedLotId = null;
-      state.lastError = formatStockError(err).message;
+      chooseLot(null);
+      state.kitProblem = formatStockError(err).message;
       render();
     }
   }
@@ -464,17 +474,15 @@ export function mountScan(
     if (!lot) return;
     const qty = state.componentQty.trim();
     if (!qty) {
-      state.lastError = "Enter the quantity that was used.";
-      state.lastErrorRetry = "never";
+      state.kitProblem = "Enter the quantity that was used.";
       render();
       return;
     }
     const subFor = needsSubstitution(lot) ? state.substitutedFor : "";
     const subReason = normalizeCode(state.substitutionReason);
     if (needsSubstitution(lot) && (!subFor || !subReason)) {
-      state.lastError =
+      state.kitProblem =
         "This item is not in the kit. Choose the planned item it replaces and give a reason.";
-      state.lastErrorRetry = "never";
       render();
       return;
     }
@@ -489,9 +497,7 @@ export function mountScan(
     });
     state.lotQuery = "";
     state.lotMatches = [];
-    state.selectedLotId = null;
-    state.substitutedFor = "";
-    state.substitutionReason = "";
+    chooseLot(null);
     kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
@@ -731,6 +737,16 @@ export function mountScan(
         "data-scan-error",
         state.lastErrorHardStop ? "hard-stop" : "error",
       );
+      card.appendChild(box);
+    }
+    if (state.kitProblem) {
+      const box = el(
+        "div",
+        "dc-scan-banner dc-scan-banner-warn",
+        state.kitProblem,
+      );
+      box.setAttribute("role", "alert");
+      box.setAttribute("data-scan-kit-problem", "true");
       card.appendChild(box);
     }
     if (waitsHere()) {
@@ -1036,8 +1052,6 @@ export function mountScan(
         "change",
         () => {
           chooseLot(mSelect.value || null);
-          state.substitutedFor = "";
-          state.substitutionReason = "";
           render();
         },
         { signal },

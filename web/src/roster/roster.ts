@@ -335,6 +335,8 @@ export function mountRoster(
   let actionSeq = 0;
   let stationSeq = 0;
   let stationsAt = 0;
+  // A look is on its way, and its answer still counts.
+  let looking = false;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   // The day on screen came from the clock of this device.
   let guessed = false;
@@ -545,13 +547,15 @@ export function mountRoster(
     }));
   }
 
+  const stationsOld = (): boolean => Date.now() - stationsAt > STATIONS_LAST;
+
   /** Water that was released can be on hold a minute later. */
   async function lookAgain(): Promise<void> {
     if (disposed || state.stationsAsking) return;
     const shown = () => JSON.stringify([state.stations, state.stationsUnread]);
     const before = shown();
     // This tablet was asleep.
-    if (Date.now() - stationsAt > STATIONS_LAST) forgetStations();
+    if (stationsOld()) forgetStations();
     if (shown() !== before) render();
     const last = shown();
     await askStations(true);
@@ -564,11 +568,13 @@ export function mountRoster(
    */
   async function askStations(quiet = false): Promise<void> {
     const seq = ++stationSeq;
+    looking = true;
     if (!quiet) state.stationsAsking = true;
     const asked = Date.now();
     try {
       const found = await operations.readStations();
       if (disposed || seq !== stationSeq) return;
+      looking = false;
       state.stationsUnread = false;
       // It says how the water was when somebody asked.
       stationsAt = asked;
@@ -583,6 +589,7 @@ export function mountRoster(
       if (correctDay()) return;
     } catch {
       if (disposed || seq !== stationSeq) return;
+      looking = false;
       forgetStations();
     }
     if (quiet) return;
@@ -794,13 +801,18 @@ export function mountRoster(
     if (correctDay()) return;
     if (state.busyLoad) void refreshAll();
     else if (state.stationsAsking) void askStations();
-    // A quiet look too. The next one comes soon.
-    else stationSeq += 1;
+    // A quiet look too. What it saw may be a hold, so do not wait for the next one.
+    else if (looking) void lookAgain();
     render();
   }
 
   async function runStart(): Promise<void> {
     if (state.pendingCommand) return runPatientCommand(null);
+    if (!state.stationsAsking && stationsOld()) {
+      // Nobody drew this card since the tablet slept.
+      render();
+      return lookAgain();
+    }
     const session = selectedSession();
     const station = selectedStation();
     if (
@@ -1843,6 +1855,7 @@ export function mountRoster(
 
   function render(): void {
     if (disposed) return;
+    if (state.stations.length > 0 && stationsOld()) forgetStations();
     const style = el("style", undefined, ROSTER_STYLES);
     const shell = el("div", "dc-roster");
     const grid = el("div", "dc-roster-grid");
