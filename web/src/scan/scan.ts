@@ -2,7 +2,7 @@ import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
 import { judged } from "../shell/unanswered.js";
-import { tabletZone } from "../shell/zone.js";
+import { momentsOf, tabletZone } from "../shell/zone.js";
 import {
   formatStockError,
   isByoComplete,
@@ -157,6 +157,8 @@ export type ScanState = {
   usedAt: string;
   // Somebody typed half a time. The browser gives neither a value nor an event for it.
   halfTime: boolean;
+  // Which one, if the clocks went back and the typed time came twice.
+  whichTime: string;
   pendingKey: string | null;
   pendingOccurredAt: string | null;
   lastError: string | null;
@@ -218,6 +220,7 @@ export function mountScan(
     components: [],
     usedAt: "",
     halfTime: false,
+    whichTime: "",
     pendingKey: null,
     pendingOccurredAt: null,
     lastError: null,
@@ -291,6 +294,7 @@ export function mountScan(
       selectedLotId: null,
       usedAt: "",
       halfTime: false,
+      whichTime: "",
       lastError: null,
       lastErrorRetry: null,
       lastErrorHardStop: false,
@@ -571,10 +575,21 @@ export function mountScan(
       return;
     }
 
+    let typed = "";
+    if (state.usedAt && !state.pendingOccurredAt) {
+      const moments = momentsOf(state.usedAt).map((one) => one.toISOString());
+      typed = moments.length === 1 ? moments[0]! : state.whichTime;
+      if (!moments.includes(typed)) {
+        state.lastError = moments.length
+          ? "The clocks went back, so this time came twice. Choose which one it was."
+          : "The clocks went forward, so this time did not exist. Enter another one.";
+        render();
+        return;
+      }
+    }
+
     const key = state.pendingKey ?? nextKey();
-    const occurredAt =
-      state.pendingOccurredAt ??
-      (state.usedAt ? new Date(state.usedAt).toISOString() : nowIso());
+    const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
     state.pendingKey = key;
     state.pendingOccurredAt = occurredAt;
     state.busy = true;
@@ -1141,6 +1156,7 @@ export function mountScan(
       "input",
       () => {
         state.usedAt = at.value;
+        state.whichTime = "";
         state.halfTime = at.validity?.badInput === true;
         clearPending();
       },
@@ -1155,6 +1171,29 @@ export function mountScan(
     );
     zone.setAttribute("data-scan-zone", "true");
     atField.appendChild(zone);
+    const moments = state.usedAt ? momentsOf(state.usedAt) : [];
+    if (moments.length > 1) {
+      const which = el("select");
+      which.setAttribute("data-scan-which-time", "true");
+      which.setAttribute("aria-label", "Which of the two times");
+      const none = el("option", undefined, "Choose which one it was");
+      none.value = "";
+      which.appendChild(none);
+      moments.forEach((one, n) => {
+        const opt = el(
+          "option",
+          undefined,
+          `${n ? "After" : "Before"} the clocks went back (${tabletZone(one)})`,
+        );
+        opt.value = one.toISOString();
+        opt.selected = opt.value === state.whichTime;
+        which.appendChild(opt);
+      });
+      which.addEventListener("change", () => (state.whichTime = which.value), {
+        signal,
+      });
+      atField.appendChild(which);
+    }
     card.appendChild(atField);
 
     // Submit / Retry / Receipt check

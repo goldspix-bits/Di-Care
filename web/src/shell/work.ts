@@ -1,6 +1,6 @@
 import { keepFocus } from "./focus.js";
 import { named, people } from "./names.js";
-import { CODE_TEXT, fromCode, refusal, toCode } from "./words.js";
+import { fromCode, refusal, toCode, tooLong } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
 import { tabletZone } from "./zone.js";
 
@@ -26,10 +26,10 @@ export type WorkOptions = {
 function savedAs(text: string): string {
   const typed = text.trim();
   const kept = fromCode(toCode(typed));
-  if (typed && !kept)
-    return /[a-z0-9]/i.test(typed)
-      ? `Too long. Use at most ${CODE_TEXT} characters.`
-      : "Use letters a to z and numbers.";
+  const over = tooLong(typed);
+  if (over)
+    return `Too long. Remove ${over} ${over === 1 ? "character" : "characters"}.`;
+  if (typed && !kept) return "Use letters a to z and numbers.";
   return kept.toLowerCase() === typed.toLowerCase() ? "" : `Saved as: ${kept}`;
 }
 

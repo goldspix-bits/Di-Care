@@ -332,3 +332,36 @@ test("a time that is not complete never becomes the time now", async () => {
   await click("scan-submit");
   assert.equal(sent.length, 1);
 });
+
+test("a time that came twice needs a choice, and one that never came is refused", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const sent: Array<{ body: { occurred_at: string } }> = [];
+    const { find, record, click, choose, page } = setup({
+      recordUse: async (input: (typeof sent)[0]) => {
+        sent.push(input);
+        throw new Error("Connection lost");
+      },
+    });
+    await settle();
+    const enter = (value: string) => {
+      find("scan-used-at").value = value;
+      find("scan-used-at").dispatchEvent({ type: "input" });
+    };
+    enter("2026-03-08T02:30");
+    await record();
+    assert.equal(sent.length, 0);
+    assert.match(page.textContent, /did not exist/);
+    enter("2026-11-01T01:30");
+    await click("scan-submit");
+    assert.equal(sent.length, 0);
+    assert.match(page.textContent, /came twice/);
+    choose("scan-which-time", "2026-11-01T06:30:00.000Z");
+    await click("scan-submit");
+    assert.equal(sent[0]!.body.occurred_at, "2026-11-01T06:30:00.000Z");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
