@@ -158,11 +158,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # What each tablet keeps, in the order in which it was saved.
     tablets, papers = (uuid4(), uuid4()), [(n, uuid4()) for n in range(TREATMENTS)]
+    secrets = ("0" * 64, "1" * 64)
     kept = []
     for device in range(2):
         enrol_device(
             access, boss.subject, boss, uuid4(), tablets[device],
-            DeviceRequest(occurred_at=now, key_ref=f"safe/{run}-{device}"),
+            DeviceRequest(
+                occurred_at=now, key_ref=f"safe/{run}-{device}",
+                proof_hash=sha256(secrets[device].encode()).hexdigest(),
+            ),
         )  # fmt: skip
         bodies = [scan(n) for n in range(device, TREATMENTS, 2)]
         bodies += [reading(hour) for hour in range(device, HOURS, 2)]
@@ -183,7 +187,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
             assert repeated.receipt == paper.receipt and not new
         for start in range(0, len(kept[device]), 50):
             request = SyncRequest.model_validate(
-                {"events": kept[device][start : start + 50]}
+                {
+                    "events": kept[device][start : start + 50],
+                    "proof": secrets[device],
+                }
             )
             first = sync(*who, tablets[device], request).results
             assert sync(*who, tablets[device], request).results == first
