@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from hashlib import sha256
@@ -573,6 +574,32 @@ def verify(admin: Engine, runtime: Engine) -> None:
             return list(export_pending(*by("clerk"), client, seconds=1, most=1))
 
     assert export() == [(line, "unknown")]
+    # A colleague who may send bills reads which try is running, and says it is theirs.
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,relation,
+               model_version,starts_at,expires_at)
+           VALUES (%s,%s,%s,%s,%s,'billing','v1',now(),now()+interval '1 day')""",
+        OPERATOR, cover, ELLIS, PLACE, X,
+    )  # fmt: skip
+    colleague = replace(scope("clerk"), principal_id=ELLIS, assignment_id=cover)
+    with denied("42501"), scoped_transaction(runtime, colleague) as conn:
+        conn.exec_driver_sql(
+            """SELECT set_config('care.job_fence', fence::text, true) FROM job_lease
+               WHERE job_key = %s""",
+            (f"export:{line}",),
+        )
+        conn.exec_driver_sql(
+            """INSERT INTO export_ack (operator_id,site_id,entity_id,line_id,status,
+                   receiver_ref,actor_id) VALUES (%s,%s,%s,%s,'accepted','MADE-UP',%s)""",
+            (OPERATOR, PLACE, X, line, ELLIS),
+        )
+    # Nor can they take it over before its time is up.
+    with denied("23514"), scoped_transaction(runtime, colleague) as conn:
+        conn.exec_driver_sql(
+            "UPDATE job_lease SET fence = fence + 1 WHERE job_key = %s",
+            (f"export:{line}",),
+        )
+    owner_sql("DELETE FROM assignment WHERE id=%s", cover)
     # Also not while it is being sent, not even who may send it.
     invent("nurse")
     invent("clerk")

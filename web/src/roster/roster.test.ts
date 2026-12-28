@@ -838,3 +838,53 @@ test("a refused start needs a new look at the patient for another station", asyn
   find("data-roster-confirm").click();
   assert.equal(find("data-roster-start").disabled, false);
 });
+
+test("another station needs a new look at who sits there", async () => {
+  const { find, change } = setup({
+    readStations: async () => ({
+      stations: [station, { ...station, station_id: "station-2" }],
+    }),
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, false);
+  change("data-roster-station-select", "station-2");
+  assert.equal(find("data-roster-confirm").checked, false);
+  assert.equal(find("data-roster-start").disabled, true);
+});
+
+test("an open card notices when the water is no longer released", async () => {
+  let tick: () => void = () => {};
+  let stopped = false;
+  let answer: () => Promise<unknown> = async () => ({ stations: [station] });
+  const { find, dispose } = setup({
+    readStations: () => answer(),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => (stopped = true);
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  // Nothing changed, so nothing moves under the hand of whoever works here.
+  const button = find("data-roster-start");
+  tick();
+  await settle();
+  assert.equal(find("data-roster-start"), button);
+  assert.equal(button.disabled, false);
+
+  answer = async () => ({ stations: [{ ...station, readiness: "held" }] });
+  tick();
+  await settle();
+  assert.equal(find("data-roster-start").disabled, true);
+  answer = async () => ({ stations: [station] });
+  tick();
+  await settle();
+  assert.equal(find("data-roster-start").disabled, false);
+  answer = () => Promise.reject(new Error("Connection lost"));
+  tick();
+  await settle();
+  assert.equal(find("data-roster-start").disabled, true);
+  dispose();
+  assert.equal(stopped, true);
+});

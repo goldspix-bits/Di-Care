@@ -379,6 +379,22 @@ def verify(admin: Engine, runtime: Engine) -> None:
         kits = read_plan(*access(avery), day).kits
     assert [k.lines[0].usable for k in kits if k.code == "TRUTH-KIT"] == ["7"]
 
+    # However often that happens, the answer is never one from in between.
+    checks = iter([True] * 7 + [False])
+    looks = 0
+
+    def look(*given: Any) -> Any:
+        nonlocal looks
+        looks += 1
+        return free(*given)
+
+    with (
+        patch.object(planning, "stock_at", look),
+        patch.object(planning, "_expired", lambda *_: next(checks)),
+    ):
+        read_plan(*access(avery), day)
+    assert looks == 8
+
     # An older count that arrives later hides nothing.
     _, noon = count("late", "2")
     assert noon is not None and stock("late") == ("unknown", None)
@@ -516,6 +532,25 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 (f"TRUTH-OWN-{n}", DREW, one_of),
             )
         assert read_plan(*access(avery), pair).dialyzers_ready == planned + 1
+    # Each was used once, and the centre approves no second use.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """INSERT INTO serial_use (operator_id,site_id,entity_id,id,event_id,
+                   session_id,serial_id,patient_ref,use_no,capture,verification_kind,
+                   verified_by,actor_id)
+               SELECT operator_id,site_id,entity_id,gen_random_uuid(),
+                   gen_random_uuid(),gen_random_uuid(),id,patient_ref,1,'manual','byo_visual',
+                   actor_id,actor_id
+               FROM serial_unit WHERE serial LIKE 'TRUTH-OWN-%%'"""
+        )
+    assert read_plan(*access(avery), pair).dialyzers_ready == planned
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            """DELETE FROM serial_use WHERE serial_id IN (
+                   SELECT id FROM serial_unit WHERE serial LIKE 'TRUTH-OWN-%%')"""
+        )
 
     # The clock of a tablet runs four minutes ahead. What it sent is gone all the same
     # when somebody counts a minute later, and so is its own count when it is repeated.
