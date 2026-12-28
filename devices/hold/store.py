@@ -532,8 +532,26 @@ class Store:
         ).fetchone()
         return bool(held == 0 and unjudged == 0 and 0 < policies == current)
 
+    def name_recorder(self, hold_id: UUID, person: UUID) -> None:
+        """Say who read the meter, for a hold that does not name anybody yet.
+
+        Ask the people of that shift. A name cannot be changed afterwards.
+        """
+        with self._write():
+            added = self.connection.execute(
+                """INSERT INTO recorder SELECT reading_id, ? FROM hold
+                   WHERE reading_id = ? AND accepted_at IS NULL
+                     AND reading_id NOT IN (SELECT reading_id FROM recorder)""",
+                (str(person), str(hold_id)),
+            )
+            if added.rowcount != 1:
+                raise ValueError("No such hold waits for a name")
+
     def unpublished(self) -> tuple[Hold, ...]:
-        """Holds that the server has not accepted yet, oldest first."""
+        """Holds that the server has not accepted yet, oldest first.
+
+        One without `recorded_by` waits for `name_recorder`, and is not sent until then.
+        """
         rows = self.connection.execute(
             """SELECT r.id, r.loop_id, r.observed_at, r.policy_version, r.kind, r.value,
                       r.unit, r.maximum, p.person

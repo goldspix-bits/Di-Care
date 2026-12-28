@@ -27,7 +27,7 @@ Use one Uvicorn worker behind HTTPS. Disable request URL logging on the applicat
 }
 ```
 
-Stock counts need the site's approved exposure threshold. Add an optional `variance` object with `value_threshold_minor`, `currency` and, if seven days is wrong for the site, `review_days`. There is no default threshold. Without it, every counted difference opens a case marked `missing_threshold`. One process has one threshold, for all its bindings.
+Stock counts need the site's approved exposure threshold. Add an optional `variance` list with one entry for each centre: `operator_id`, `site_id`, `entity_id` (or null), `value_threshold_minor`, `currency` and, if seven days is wrong for the site, `review_days`. There is no default threshold. Without an entry, every counted difference of that centre opens a case marked `missing_threshold`.
 
 Billing comparisons need an optional `billing` list. Each entry maps one `booked_service`, `payer` and actual `ownership` to the `setting`, `contract`, `package` and `service` of an approved rate, with `invoice_due_days`. A session without an entry goes to review as `missing_terms`.
 
