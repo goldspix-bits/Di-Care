@@ -503,43 +503,32 @@ test("a day that ends between two reads is read again", async () => {
 
 test("pages from two moments are read again", async () => {
   let reads = 0;
+  // A is corrected and B gets a difference after the first page. The totals agree.
   const { page } = setup({
     readBillingReviews: async ({ cursor }: { cursor: string | null }) => {
-      reads++;
-      // A was corrected after the first page.
-      if (reads === 1)
-        return {
-          counts: { mismatch: 2 },
-          reviews: [review("A")],
-          next_cursor: "next",
-        };
-      return cursor || reads > 3
-        ? {
-            counts: { mismatch: 1, matched: 1 },
-            reviews: [review("B")],
-            next_cursor: null,
-          }
-        : {
-            counts: { mismatch: 1, matched: 1 },
-            reviews: [],
-            next_cursor: "next",
-          };
+      const first = ++reads === 1;
+      const counts = { mismatch: 2, matched: 1 };
+      return cursor
+        ? { counts, reviews: [review("C")], next_cursor: null }
+        : { counts, reviews: [review(first ? "A" : "B")], next_cursor: "next" };
     },
   });
   await settle();
-  assert.equal(reads, 4);
+  assert.equal(reads, 6);
   assert.doesNotMatch(page.textContent, /BOOK-A/);
   assert.match(page.textContent, /BOOK-B/);
+  assert.match(page.textContent, /BOOK-C/);
 });
 
-test("an undelivered booking with several invoices does not say there is none", async () => {
+test("a queue that never stands still says so", async () => {
+  let reads = 0;
   const { page } = setup({
-    readBillingReviews: async () => ({
+    readBillingReviews: async ({ cursor }: { cursor: string | null }) => ({
       counts: {},
-      reviews: [review("A", { invoice: null, reasons: ["not_delivered"] })],
-      next_cursor: null,
+      reviews: [review(`N${++reads}`)],
+      next_cursor: cursor ? null : "next",
     }),
   });
   await settle();
-  assert.match(page.textContent, /Several invoices/);
+  assert.match(page.textContent, /changed while it was read/);
 });

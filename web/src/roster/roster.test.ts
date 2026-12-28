@@ -960,3 +960,47 @@ test("nobody confirms a patient before a station is known", async () => {
   assert.equal(find("data-roster-confirm").checked, false);
   assert.equal(find("data-roster-start").disabled, true);
 });
+
+test("a water reading that waits on this tablet stops a start", async () => {
+  let waits = true;
+  let changed: () => void = () => {};
+  const { find } = setup({
+    readingsWait: () => waits,
+    watchHere: (act: () => void) => {
+      changed = act;
+      return () => {};
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, true);
+  assert.equal(
+    find("data-loop-readiness").getAttribute("data-station-ready"),
+    "false",
+  );
+  assert.match(find("data-loop-readiness").textContent, /waits on this tablet/);
+  waits = false;
+  changed();
+  assert.equal(find("data-roster-start").disabled, false);
+});
+
+test("an answer about the water that is old when it arrives releases nothing", async () => {
+  const real = Date.now;
+  try {
+    let answer: (value: unknown) => void = () => {};
+    const { find } = setup({
+      readStations: () => new Promise((resolve) => (answer = resolve)),
+    });
+    await settle();
+    // The tablet slept in between.
+    Date.now = () => real() + 10 * 60_000;
+    answer({ stations: [station] });
+    await settle();
+    assert.equal(
+      find("data-loop-readiness").getAttribute("data-loop-readiness"),
+      "unknown",
+    );
+  } finally {
+    Date.now = real;
+  }
+});

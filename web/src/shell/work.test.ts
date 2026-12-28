@@ -35,6 +35,10 @@ test("a field shows how its text will be saved, before it is", () => {
   assert.ok(!((field as unknown as { maxLength?: number }).maxLength! > 0));
   type("safe to use only after inspection ".repeat(3));
   assert.match(shown(), /Too long/);
+  type("a".repeat(65));
+  assert.match(shown(), /Remove 1 character/);
+  type("9".repeat(64));
+  assert.match(shown(), /Remove 3 characters/);
 });
 
 test("a text that is too long is never cut in silence", () => {
