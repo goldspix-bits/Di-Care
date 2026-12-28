@@ -357,7 +357,10 @@ def main() -> None:
         recompute_checks = (
             ROOT / "tests/components/recompute/verify_postgres.py"
         ).read_text(encoding="utf-8")
-        receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
+        receiver, erpnext = (
+            (ROOT / f"tests/doubles/{name}.py").read_text(encoding="utf-8")
+            for name in ("receiver", "erpnext")
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -414,6 +417,9 @@ exec(compile({access_checks!r}, "access_postgres.py", "exec"), access_again)
 double = types.ModuleType("tests.doubles.receiver")
 sys.modules[double.__name__] = double
 exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
+double = types.ModuleType("tests.doubles.erpnext")
+sys.modules[double.__name__] = double
+exec(compile({erpnext!r}, "erpnext.py", "exec"), double.__dict__)
 finance = {{"__name__": "finance_check"}}
 exec(compile({finance_checks!r}, "finance_postgres.py", "exec"), finance)
 safety = {{"__name__": "safety_check"}}

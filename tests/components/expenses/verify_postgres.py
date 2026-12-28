@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import httpx
 from sqlalchemy import Engine
 from sqlalchemy.exc import DBAPIError
 
@@ -14,6 +15,7 @@ from app.finance.expenses.contracts import (
     ExpenseRequest,
     ExpenseReversalRequest,
 )
+from app.finance.expenses.erpnext import ErpNext, Settings
 from app.finance.expenses.exporter import export_pending
 from app.finance.expenses.policy import ExpensePolicy
 from app.finance.expenses.service import (
@@ -26,10 +28,20 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
+from tests.doubles.erpnext import Erp
 from tests.doubles.receiver import Receiver
 from tools.ci.services.identity import BLAIR, PRIMARY
 
 DANA = UUID(int=130_050)
+BOOKS = Settings(
+    url="https://erp.example",
+    company="Example Dialysis",
+    currency="INR",
+    decimals=2,
+    expense_accounts={"maintenance": "Repairs - ED"},
+    credit_account="Creditors - ED",
+    cost_center="Main - ED",
+)
 POLICY = ExpensePolicy(limit_minor=500_000, currency="INR")
 TABLES = (
     "expense", "expense_decision", "export_line", "export_ack", "stock_movement",
@@ -287,6 +299,44 @@ def verify(admin: Engine, runtime: Engine) -> None:
     better = ask("WO-4", amount=1)
     assert decide(better, "reject").state == "rejected"
     assert export() == []
+
+    # The same job with the translator to ERPNext. The accountant there decides.
+    erp = Erp()
+    fifth = ask("WO-8", amount=123_450)
+    decide(fifth)
+
+    def post() -> list[str]:
+        soon()
+        transport = ErpNext(BOOKS, "key:secret", httpx.MockTransport(erp))
+        with httpx.Client(base_url="http://ledger", transport=transport) as client:
+            found = export_pending(access, clerk.subject, clerk, client)
+        return [status for _, status in found]
+
+    erp.lose = True
+    assert post() == ["unknown"] and len(erp.entries) == 1
+    erp.lose = False
+    assert post() == ["delayed"] and shown(fifth)[1] == "delayed"
+    refused("not_accepted", lambda: undo(fifth))
+    erp.entries[0]["docstatus"] = 1
+    assert post() == ["accepted"]
+    assert shown(fifth) == ("approved", "accepted", "ACC-JV-1")
+    taken = undo(fifth)
+    decide(taken)
+    assert post() == ["delayed"]
+    erp.entries[1]["docstatus"] = 1
+    assert post() == ["accepted"] and shown(fifth)[1] == "reversed"
+    assert [one.get("reversal_of") for one in erp.entries] == [None, "ACC-JV-1"]
+    # Independent of the service: every account of the books ends at zero.
+    ends: dict[str, float] = {}
+    for one in erp.entries:
+        for side in one["accounts"]:
+            ends[side["account"]] = (
+                ends.get(side["account"], 0)
+                + side["debit_in_account_currency"]
+                - side["credit_in_account_currency"]
+            )
+    assert set(ends.values()) == {0} and len(ends) == 2
+    assert post() == []
 
     # No expense ever moves stock, or changes a session or a bill.
     after = counts()
