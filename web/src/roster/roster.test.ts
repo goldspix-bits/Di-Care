@@ -550,7 +550,7 @@ test("an opened supply keeps the quantity it was added with", async () => {
   type("data-roster-opened-code", "L-A");
   type("data-roster-opened-qty", "1");
   find("data-roster-opened-add").click();
-  for (const part of ["kind", "code", "qty"])
+  for (const part of ["kind", "qty"])
     assert.equal(find(`data-roster-opened-${part}`).disabled, true, part);
   type("data-roster-opened-qty", "4");
   answer({
@@ -1165,17 +1165,22 @@ test("a choice of lots belongs to the code that was looked up", async () => {
   change("data-roster-opened-kind", "lot");
   await look("X");
   assert.ok(choices());
+  // Typing another code does not say that the first one was not used.
   enter("Y");
-  assert.equal(choices(), null);
+  assert.ok(choices());
   assert.equal(find("data-roster-opened-code").value, "Y");
-  await look("X");
   let late: (value: unknown) => void = () => {};
   found = () => new Promise((resolve) => (late = resolve));
-  find("data-roster-opened-add").click();
+  find("data-roster-opened-leave").click();
   assert.equal(choices(), null);
+  find("data-roster-opened-add").click();
   late({ lots: [] });
   await settle();
   assert.equal(choices(), null);
+  assert.equal(
+    find("data-roster-opened-left").getAttribute("data-roster-opened-left"),
+    "Y",
+  );
 });
 
 test("nothing is recorded on a day that only this tablet knows", async () => {
@@ -1766,4 +1771,93 @@ test("a supply that is half added is still there after a start without an answer
   find('data-session-id="A"').click();
   assert.equal(find("data-roster-opened-code").value, "L-T");
   assert.equal(find("data-roster-opened-qty").value, "2");
+});
+
+test("opened supplies that are scanned faster than the answers are all kept", async () => {
+  const answers: (() => void)[] = [];
+  const closed: { body: { opened: { lot_id: string }[] } }[] = [];
+  const openedSupplies = new Map();
+  const operations = {
+    openedSupplies,
+    findLots: ({ code }: { code: string }) =>
+      new Promise((resolve) =>
+        answers.push(() =>
+          resolve({
+            lots:
+              code === "none"
+                ? []
+                : [
+                    {
+                      lot_id: `lot-${code}`,
+                      lot_code: code,
+                      item_id: "i",
+                      item_code: "I",
+                    },
+                  ],
+          }),
+        ),
+      ),
+    closeUndelivered: async (input: (typeof closed)[0]) => {
+      closed.push(input);
+      return {
+        session: { ...session("A", "2026-12-01"), state: "missed", version: 2 },
+        receipt: { event_id: "event-1" },
+      };
+    },
+  };
+  let screen = setup(operations);
+  const type = (name: string, value: string): void => {
+    screen.find(name).value = value;
+    screen.find(name).dispatchEvent({ type: "input" });
+  };
+  const scan = (code: string): void => {
+    type("data-roster-opened-code", code);
+    screen
+      .find("data-roster-opened-code")
+      .dispatchEvent({ type: "keydown", key: "Enter" });
+  };
+  await settle();
+  screen.change("data-roster-opened-kind", "lot");
+  scan("A");
+  const field = screen.find("data-roster-opened-code");
+  assert.deepEqual(
+    [field.disabled, field.focused, field.value],
+    [false, true, ""],
+  );
+  for (const code of ["none", "B"]) scan(code);
+  type("data-roster-opened-code", "half");
+  answers.shift()!();
+  await settle();
+  assert.match(screen.page.textContent, /lot A · qty 1/);
+  assert.equal(screen.find("data-roster-opened-code").value, "half");
+  type("data-roster-opened-code", "");
+  answers.shift()!();
+  await settle();
+  // Nobody knows this one, so somebody has to decide before B has its turn.
+  assert.equal(answers.length, 0);
+  const close = async (): Promise<void> => {
+    type("data-roster-undelivered-reason", "ill");
+    screen.find("data-roster-undelivered-submit").click();
+    await settle();
+  };
+  await close();
+  assert.equal(closed.length, 0);
+  // Another patient and another screen change nothing about that.
+  screen.find('data-session-id="C"').click();
+  assert.equal(screen.page.querySelector("[data-roster-opened-left]"), null);
+  screen.dispose();
+  screen = setup(operations);
+  await settle();
+  assert.match(
+    screen.find("data-roster-opened-left").textContent,
+    /none was not added.*B/,
+  );
+  screen.find("data-roster-opened-leave").click();
+  answers.shift()!();
+  await settle();
+  await close();
+  assert.deepEqual(
+    closed[0]!.body.opened.map((one) => one.lot_id),
+    ["lot-A", "lot-B"],
+  );
 });
