@@ -211,3 +211,20 @@ test("an item is saved with its pack, and earlier deliveries are listed", async 
   );
   assert.match(page.text(), /older deliveries/);
 });
+
+test("a line that was typed and not added is never lost with the delivery", async () => {
+  let saved = 0;
+  const page = await setup({ receive: async () => void saved++ });
+  page.fill("source", "Supplier A");
+  page.fill("reference", "DN-9");
+  page.line("DZ-1 DZ-2");
+  await page.click("[data-add-line]");
+  page.fill("lot", "L7");
+  await page.click("[data-save-delivery]");
+  assert.equal(saved, 0);
+  assert.match(page.text(), /last line was not added/);
+  assert.equal(page.at("[data-field-lot]")!.value, "L7");
+  page.fill("lot", "");
+  await page.click("[data-save-delivery]");
+  assert.equal(saved, 1);
+});

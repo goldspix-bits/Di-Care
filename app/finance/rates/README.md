@@ -29,4 +29,4 @@ GRANT SELECT ON rate_decision, service_rate TO service;
 GRANT EXECUTE ON FUNCTION decide_rate(uuid, uuid, text, uuid, text) TO service;
 ```
 
-**Known gaps:** a contract that was agreed late cannot change the price of past days here. Which rate belongs to a booked service, payer and dialyzer is still part of the configuration (`billing`), without a second approver. The screen does not enter extras.
+**Known gaps:** a contract that was agreed late cannot change the price of past days here. Which rate belongs to a booked service, payer and dialyzer is still part of the configuration (`billing`), without a second approver. The screen does not enter extras. Another price keeps the ones that the rate has.

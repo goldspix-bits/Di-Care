@@ -435,7 +435,8 @@ export function mountReuse(
 
   function drawPolicies(): void {
     const busy = work.busy("policies") || confirming;
-    part("disputes", [disputes, unread], (card) => {
+    const discarding = work.busy("discard");
+    part("disputes", [disputes, unread, discarding], (card) => {
       card.appendChild(el("h2", undefined, "Reports that do not fit together"));
       if (unread) {
         const node = el("p", "dc-work-note dc-work-bad", unread);
@@ -471,15 +472,21 @@ export function mountReuse(
         }
         if (!dispute.discarded && can("stock.discard"))
           row.appendChild(
-            button("Discard this one", "pick", dispute.serial, () => {
-              dropped = {
-                serial: dispute.serial,
-                reason: "Reports do not fit together",
-              };
-              picked++;
-              work.forget("discard");
-              render();
-            }),
+            button(
+              "Discard this one",
+              "pick",
+              dispute.serial,
+              () => {
+                dropped = {
+                  serial: dispute.serial,
+                  reason: "Reports do not fit together",
+                };
+                picked++;
+                work.forget("discard");
+                render();
+              },
+              discarding,
+            ),
           );
         card.appendChild(row);
       }

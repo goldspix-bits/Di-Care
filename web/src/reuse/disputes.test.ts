@@ -77,7 +77,10 @@ test("reports that compete are shown, and the unit can be discarded", async () =
   assert.match(page.text(), /somebody else used the dialyzer meanwhile/);
   assert.equal(page.at('[data-pick="DZ-2"]'), null);
   await page.click('[data-pick="DZ-1"]');
-  await page.click("[data-discard]");
+  page.at("[data-discard]")!.click();
+  // Another one would stand in the form while this one is under way.
+  assert.equal(page.at('[data-pick="DZ-1"]')!.disabled, true);
+  await settle();
   assert.deepEqual(page.sent, [
     [
       "discard",

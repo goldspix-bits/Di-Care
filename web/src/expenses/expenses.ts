@@ -184,6 +184,8 @@ export function mountExpenses(
     const body = { requested_at: at(), evidence_id: photo!.id };
     void work.submit("enter", async (key) => {
       const { photo: read } = await operations.propose({ key, body });
+      if (photo?.id !== body.evidence_id)
+        return "This was read from another photo. Read the bill again.";
       if (read.outcome !== "proposed")
         return "This bill cannot be read here. Enter it by hand.";
       proposal = read.photo_id;

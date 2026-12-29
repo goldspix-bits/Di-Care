@@ -9,6 +9,7 @@ import type {
 } from "../generated/client.ts";
 import { createWork } from "../shell/work.js";
 import { fromCode, refusal, toCode } from "../shell/words.js";
+import { hasHundredths } from "../shell/amount.js";
 import { minor, money } from "./money.js";
 
 type Command<Body> = { key: string; body: Body };
@@ -176,6 +177,14 @@ export function mountRates(
       work.invalid("ask", "Enter the price, such as 3000 or 3000.50.");
       return;
     }
+    const present = board?.rates.find((r) => r.rate_id === draft.target);
+    const currency = fresh
+      ? draft.currency.trim().toUpperCase()
+      : present?.currency;
+    if (!ending && currency && !hasHundredths(currency)) {
+      work.invalid("ask", `A price in ${currency} cannot be entered here.`);
+      return;
+    }
     if (fresh && FIELDS.some(([name]) => !draft[name].trim())) {
       work.invalid("ask", "Enter each code as it stands in the contract.");
       return;
@@ -190,7 +199,8 @@ export function mountRates(
       amount_minor: amount ?? 0,
       effective_until: draft.until || null,
       inclusions: draft.inclusions.split(/[\s,]+/).filter(Boolean),
-      extras: [],
+      // This form does not enter them, so another price keeps them.
+      extras: present?.extras ?? [],
     };
     const target = draft.target;
     const line = Object.fromEntries(
@@ -217,8 +227,11 @@ export function mountRates(
   }
 
   function describe(change: RateChange): string {
-    if (change.kind === "end")
-      return `No rate any more from ${change.effective_from} on. Now ${money(change.present_amount_minor!)}.`;
+    if (change.kind === "end") {
+      // The request itself has no currency. The rate that it ends has one.
+      const rate = board?.rates.find((r) => r.rate_id === change.replaces_id);
+      return `No rate any more from ${change.effective_from} on.${rate ? ` Now ${money(rate.amount_minor, rate.currency)}.` : ""}`;
+    }
     const price = `${money(change.amount_minor!, change.currency!)} ${days(change.effective_from, change.effective_until)}`;
     return change.kind === "add"
       ? `New: ${price}.`
@@ -277,7 +290,12 @@ export function mountRates(
               change.inclusions.length
                 ? `Includes ${change.inclusions.join(", ")}.`
                 : ""
-            }`,
+            }${change.extras
+              .map(
+                (extra) =>
+                  ` Extra: ${extra.code} ${money(extra.amount_minor, change.currency!)}.`,
+              )
+              .join("")}`,
           ),
         );
         if (!decides || change.requested_by === operations.me)
@@ -346,6 +364,10 @@ export function mountRates(
           ],
           (value) => {
             draft.target = value;
+            draft.inclusions =
+              board?.rates
+                .find((r) => r.rate_id === value)
+                ?.inclusions.join(", ") ?? "";
             render();
           },
           asking,

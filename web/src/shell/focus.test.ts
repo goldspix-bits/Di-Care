@@ -21,12 +21,15 @@ function field(selection: [number, number] | null) {
   };
 }
 function redraw(old: ReturnType<typeof field>, fresh = field(null)) {
+  let shown = [old];
   const root = {
     ownerDocument: { activeElement: old },
     contains: () => true,
-    querySelector: () => fresh,
+    querySelectorAll: () => shown,
   };
-  keepFocus(root as unknown as HTMLElement)(() => {});
+  keepFocus(root as unknown as HTMLElement)(() => {
+    shown = [fresh];
+  });
   return fresh;
 }
 
@@ -40,4 +43,27 @@ test("a control without a selection only gets the focus", () => {
   const fresh = redraw(field(null));
   assert.equal(fresh.focused, true);
   assert.equal(fresh.range, null);
+});
+
+test("a redraw never moves the focus to the same field of another row", () => {
+  const [first, second] = [field([0, 0]), field([1, 1])];
+  const next = field(null);
+  let rows = [first, second];
+  const root = {
+    ownerDocument: { activeElement: second },
+    contains: () => true,
+    querySelectorAll: () => rows,
+  };
+  const keep = keepFocus(root as unknown as HTMLElement);
+  keep(() => {
+    rows = [field(null), next];
+  });
+  assert.equal(next.focused, true);
+  // The first row is gone, so nobody knows which of them it was.
+  const alone = field(null);
+  root.ownerDocument.activeElement = rows[1]!;
+  keep(() => {
+    rows = [alone];
+  });
+  assert.equal(alone.focused, false);
 });

@@ -36,6 +36,7 @@ export function mountInvoices(
   operations: InvoiceOperations,
 ): () => void {
   let ready: InvoiceLine[] | null = null;
+  let picked = 0;
   let answer: ImportResult | null = null;
   const draft: Record<string, string> = { source: "HIMS", revision: "1" };
   const work = createWork(root, {
@@ -53,6 +54,19 @@ export function mountInvoices(
     },
   });
   const { el, mark, button, input, part } = work;
+
+  /** Each currency on its own. An amount that is not there is not zero. */
+  function together(lines: InvoiceLine[]): string {
+    const sums = new Map<string | null, number>();
+    for (const { amount_minor, currency } of lines)
+      if (amount_minor !== null)
+        sums.set(currency, (sums.get(currency) ?? 0) + amount_minor);
+    const missing = lines.filter((line) => line.amount_minor === null).length;
+    const amounts = [...sums].map(([currency, sum]) =>
+      currency ? money(sum, currency) : "amounts without a currency",
+    );
+    return `${lines.length} lines${amounts.length ? `, together ${amounts.join(" and ")}` : ""}.${missing ? ` ${missing} without an amount.` : ""}`;
+  }
   work.add("file", "dc-work-card");
   work.add("line", "dc-work-card");
   work.add("answer", "dc-work-card");
@@ -93,19 +107,26 @@ export function mountInvoices(
       file.addEventListener("change", () => {
         const chosen = file.files?.[0];
         if (!chosen) return;
-        void chosen.text().then((csv) => {
-          if (work.closed()) return;
-          work.forget("file");
-          ready = check("file", csv);
-          render();
-        });
+        // Until this file is read, nothing of an earlier one can be sent.
+        const mine = ++picked;
+        ready = null;
+        render();
+        void chosen.text().then(
+          (csv) => {
+            if (work.closed() || mine !== picked) return;
+            work.forget("file");
+            ready = check("file", csv);
+            render();
+          },
+          () => {
+            if (work.closed() || mine !== picked) return;
+            work.invalid("file", "This file cannot be read. Choose it again.");
+          },
+        );
       });
       card.appendChild(file);
       if (!ready) return;
-      const total = ready.reduce((sum, l) => sum + (l.amount_minor ?? 0), 0);
-      card.appendChild(
-        el("p", undefined, `${ready.length} lines, together ${money(total)}.`),
-      );
+      card.appendChild(el("p", undefined, together(ready)));
       const lines = ready;
       card.appendChild(
         button(

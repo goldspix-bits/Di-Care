@@ -103,6 +103,7 @@ test("money is read and shown to the last paisa", () => {
   assert.equal(money(300050), "₹3,000.50");
   assert.equal(money(5), "₹0.05");
   assert.equal(money(-100, "USD"), "−USD 1.00");
+  assert.equal(money(3000, "JPY"), "JPY 3000 in its smallest unit");
 });
 
 test("finance asks for another price, and cannot decide", async () => {
@@ -187,4 +188,50 @@ test("the approver confirms with a second factor, and nothing goes without it", 
   await refused.click("[data-approve]");
   assert.match(refused.text(), /Nothing was sent/);
   assert.deepEqual(refused.sent, []);
+});
+
+test("the end of a rate names its own currency", async () => {
+  const end = {
+    ...change,
+    kind: "end",
+    amount_minor: null,
+    currency: null,
+    inclusions: [],
+  };
+  const dollars = { ...rate, currency: "USD" };
+  const known = await setup([], { rates: [dollars], changes: [end] });
+  assert.match(known.text(), /on\. Now USD 3,000\.00\./);
+  const unknown = await setup([], { rates: [], changes: [end] });
+  assert.doesNotMatch(unknown.text(), /₹|Now/);
+});
+
+test("another price keeps what the rate includes and its extras", async () => {
+  const extras = [{ code: "EPO", amount_minor: 50000 }];
+  const page = await setup(["finance.rate.request"], {
+    rates: [{ ...rate, inclusions: ["KIT", "LAB"], extras }],
+    changes: [{ ...change, extras }],
+  });
+  assert.match(page.text(), /Extra: EPO ₹500\.00/);
+  page.fill("target", "rate-1");
+  assert.equal(page.at("[data-field-inclusions]")!.value, "KIT, LAB");
+  page.fill("amount", "3200");
+  page.fill("from", "2027-02-01");
+  page.fill("source", "letter/8");
+  await page.click("[data-ask]");
+  const [, sent] = page.sent[0] as [string, { body: Record<string, unknown> }];
+  assert.deepEqual(sent.body.inclusions, ["KIT", "LAB"]);
+  assert.deepEqual(sent.body.extras, extras);
+});
+
+test("a price in a currency without hundredths is refused, not multiplied", async () => {
+  const page = await setup(["finance.rate.request"], {
+    rates: [{ ...rate, currency: "JPY" }],
+  });
+  page.fill("target", "rate-1");
+  page.fill("amount", "3000");
+  page.fill("from", "2027-02-01");
+  page.fill("source", "letter/8");
+  await page.click("[data-ask]");
+  assert.equal(page.sent.length, 0);
+  assert.match(page.text(), /price in JPY cannot be entered here/);
 });

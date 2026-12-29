@@ -84,6 +84,8 @@ export function mountPeople(
   let trouble: string | null = null;
   let latest = 0;
   let draft = emptyDraft();
+  // Counts how often a button filled or emptied the form.
+  let filled = 0;
   let answer = "";
   let confirming = false;
   // The access that is about to be ended, and why.
@@ -390,10 +392,11 @@ export function mountPeople(
               after: grant.expires_at,
               reason: "renewal",
             };
+            filled++;
             work.forget("ask");
             render();
           },
-          busy,
+          busy || work.busy("ask"),
         ),
       );
     if (grant.person !== operations.me)
@@ -417,39 +420,43 @@ export function mountPeople(
 
   function drawGrants(): void {
     const busy = work.busy("grants");
-    part("grants", [people, chosen, showOver, busy], (card) => {
-      card.appendChild(el("h2", undefined, "Who may work here"));
-      work.result(card, "grants");
-      if (!people) return;
-      const over = (g: Grant) => ["expired", "ended"].includes(g.state);
-      for (const grant of people.grants.filter((g) => !over(g)))
-        card.appendChild(drawGrant(grant, busy));
-      const past = people.grants.filter(over);
-      if (past.length)
-        card.appendChild(
-          button(
-            showOver ? "Hide what is over" : `Show what is over`,
-            "show-over",
-            String(showOver),
-            () => {
-              showOver = !showOver;
-              render();
-            },
-          ),
-        );
-      if (showOver)
-        for (const grant of past) card.appendChild(drawGrant(grant, busy));
-      if (people.more)
-        card.appendChild(
-          el("p", undefined, "There is older access that is not shown."),
-        );
-    });
+    part(
+      "grants",
+      [people, chosen, showOver, busy, work.busy("ask")],
+      (card) => {
+        card.appendChild(el("h2", undefined, "Who may work here"));
+        work.result(card, "grants");
+        if (!people) return;
+        const over = (g: Grant) => ["expired", "ended"].includes(g.state);
+        for (const grant of people.grants.filter((g) => !over(g)))
+          card.appendChild(drawGrant(grant, busy));
+        const past = people.grants.filter(over);
+        if (past.length)
+          card.appendChild(
+            button(
+              showOver ? "Hide what is over" : `Show what is over`,
+              "show-over",
+              String(showOver),
+              () => {
+                showOver = !showOver;
+                render();
+              },
+            ),
+          );
+        if (showOver)
+          for (const grant of past) card.appendChild(drawGrant(grant, busy));
+        if (people.more)
+          card.appendChild(
+            el("p", undefined, "There is older access that is not shown."),
+          );
+      },
+    );
   }
 
   function drawAsk(): void {
     const busy = work.busy("ask");
     // Typing alone never redraws the form. A renewal fills it.
-    part("ask", [busy, draft.after, draft.after && draft.account], (card) => {
+    part("ask", [busy, filled], (card) => {
       const disabled = { disabled: busy };
       put(
         card,
@@ -500,6 +507,7 @@ export function mountPeople(
             "true",
             () => {
               draft = emptyDraft();
+              filled++;
               render();
             },
             busy,

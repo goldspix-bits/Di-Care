@@ -240,3 +240,49 @@ test("proposed values fill the form, and a person completes and sends them", asy
     asset: null,
   });
 });
+
+test("values that were read from another photo are not taken over", async () => {
+  let answer: () => void = () => {};
+  let kept = 0;
+  const page = await setup(
+    ["finance.expense.request"],
+    {},
+    {
+      keep: async () => ({
+        evidence: {
+          evidence_id: `f-${++kept}`,
+          media_type: "image/jpeg",
+          seen_before: null,
+        },
+      }),
+      propose: () =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve({
+              photo: {
+                photo_id: "p-1",
+                outcome: "proposed",
+                fields: [{ name: "amount", value: "1250.00" }],
+              },
+            });
+        }),
+    },
+  );
+  const take = async () => {
+    const file = page.at("[data-field-photo]")! as unknown as {
+      files: unknown[];
+      dispatchEvent: (event: unknown) => void;
+    };
+    file.files = ["photo"];
+    file.dispatchEvent({ type: "change" });
+    await settle();
+  };
+  await take();
+  page.at("[data-propose]")!.click();
+  await settle();
+  await take();
+  answer();
+  await settle();
+  assert.equal(page.at("[data-field-amount]")!.value, "");
+  assert.match(page.text(), /another photo/);
+});

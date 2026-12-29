@@ -184,6 +184,17 @@ export function createLines(
   return {
     draw,
     lines: () => lines.map((line) => line.body),
+    /** Goods that were typed and not added would be lost with the save. */
+    left: (): boolean => {
+      const { quantity, lot, expiry, labels } = draft;
+      if (![quantity, lot, expiry, labels].some((text) => text.trim()))
+        return false;
+      work.invalid(
+        name,
+        "The last line was not added. Add it, or empty its fields.",
+      );
+      return true;
+    },
     // Changes whenever the form has to be drawn again.
     shown: () => [lines, draft.noExpiry],
     clear: () => {
