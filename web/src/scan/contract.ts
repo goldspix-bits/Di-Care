@@ -139,6 +139,15 @@ function describe(err: unknown): StockError {
         hardStop: false,
       };
     }
+    if (code === "dialyzer_changed") {
+      return {
+        message:
+          "Another dialyzer was recorded meanwhile, so nothing was saved. Look at the one on record. If it has to be replaced as well, begin again.",
+        retryable: "refresh",
+        code,
+        hardStop: false,
+      };
+    }
     if (code === "use_already_recorded") {
       return {
         message:

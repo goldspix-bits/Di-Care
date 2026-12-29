@@ -15,6 +15,7 @@ import {
   readingsWait,
   sendOrSave,
   sendReadingsFirst,
+  watchTablet,
 } from "../offline/offline.js";
 import { stepUp } from "../shell/step-up.js";
 import { mountCentre } from "./centre.js";
@@ -52,6 +53,7 @@ export function mountCentreFromShell(
     },
     confirm: (action, object_ref) => stepUp(csrf(), action, object_ref),
     readingsWait,
+    watchHere: watchTablet,
     recordShiftCheck: (input) =>
       recordShiftCheck({ ...input, csrf: csrf(), signal }),
     closeHandoverTask: (input) =>
