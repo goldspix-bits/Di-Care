@@ -1278,15 +1278,58 @@ test("a dialyzer looks available only while the server has just said so", async 
   assert.match(shown().textContent, /AVAILABLE/);
 });
 
-test("a dialyzer that was refused for this patient stays refused", async () => {
-  const { find, scan, page, sent } = setup({
-    readSerial: async ({ serial: code }: { serial: string }) => ({
-      ...serial,
-      serial: code,
-    }),
+test("a dialyzer that was refused for good stays refused", async () => {
+  for (const code of ["wrong_patient", "lot_expired", "lot_expiry_unknown"]) {
+    const sent: unknown[] = [];
+    const changes = {
+      unanswered: new Map(),
+      readSerial: async ({ serial: found }: { serial: string }) => ({
+        ...serial,
+        serial: found,
+      }),
+      recordUse: async (input: Sent) => {
+        sent.push(input);
+        throw { status: 409, detail: { code, fields: ["serial"] } };
+      },
+    };
+    const first = setup(changes);
+    await settle();
+    await first.scan("data-scan-serial-input", "DZ-1");
+    await first.scan("data-scan-lot-input", "planned");
+    first.find("data-scan-add-component").click();
+    await settle();
+    first.find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 1);
+    const refused = async ({ find, scan, page }: typeof first) => {
+      await scan("data-scan-serial-input", "dz-1");
+      assert.match(page.textContent, /HARD STOP/);
+      assert.doesNotMatch(find("data-scan-serial-view").className, /banner-ok/);
+      assert.equal(find("data-scan-submit").disabled, true);
+      find("data-scan-submit").click();
+      await settle();
+      assert.equal(sent.length, 1);
+    };
+    await refused(first);
+    first.dispose();
+    const second = setup(changes);
+    await settle();
+    await refused(second);
+    // Another one is judged for itself.
+    await second.scan("data-scan-serial-input", "DZ-2");
+    assert.match(second.find("data-scan-serial-view").className, /banner-ok/);
+    assert.equal(second.find("data-scan-submit").disabled, false);
+  }
+});
+
+test("a dialyzer that was too old for one day can fit an earlier one", async () => {
+  const { find, scan, type, sent } = setup({
     recordUse: async (input: Sent) => {
       sent.push(input);
-      throw { status: 409, detail: { code: "wrong_patient" } };
+      throw {
+        status: 409,
+        detail: { code: "lot_expired", fields: ["serial"] },
+      };
     },
   });
   await settle();
@@ -1296,16 +1339,30 @@ test("a dialyzer that was refused for this patient stays refused", async () => {
   await settle();
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent.length, 1);
-  await scan("data-scan-serial-input", "dz-1");
-  assert.match(page.textContent, /another patient/i);
-  assert.doesNotMatch(find("data-scan-serial-view").className, /banner-ok/);
+  type("data-scan-used-at", "2026-11-30T10:00");
+  await scan("data-scan-serial-input", "DZ-1");
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent.length, 1);
-  // Another one is judged for itself.
-  await scan("data-scan-serial-input", "DZ-2");
-  assert.match(find("data-scan-serial-view").className, /banner-ok/);
+  assert.equal(sent.length, 2);
+});
+
+test("a dialyzer without a valid expiry date never looks available", async () => {
+  for (const [expiry, owner, words] of [
+    ["2026-11-30", "OPERATOR", /expired on 2026-11-30/],
+    [null, "OPERATOR", /No expiry date/],
+    ["2026-12-31", "OPERATOR", null],
+    // Staff read the label of what a patient brings.
+    [null, "BYO", null],
+  ] as const) {
+    const { find, scan } = setup({
+      readSerial: async () => ({ ...serial, expiry, owner }),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    const shown = find("data-scan-serial-view");
+    if (words) assert.match(shown.textContent, words);
+    assert.equal(/banner-ok/.test(shown.className), words === null);
+  }
 });
 
 test("a dialyzer of a patient is not called available for everybody", async () => {

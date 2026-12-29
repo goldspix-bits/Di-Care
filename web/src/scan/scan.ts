@@ -1,3 +1,4 @@
+import { localDate } from "../roster/roster.js";
 import { savedHere } from "../offline/offline.js";
 import { elapsed } from "../shell/elapsed.js";
 import { keepFocus } from "../shell/focus.js";
@@ -8,6 +9,8 @@ import {
   formatStockError,
   isByoComplete,
   normalizeCode,
+  REFUSED_FOR_GOOD,
+  expiryWarning,
   serialHardStopReason,
 } from "./contract.js";
 import { watchTyping } from "./typing.js";
@@ -147,8 +150,8 @@ export type ScanState = {
   serial: SerialView | null;
   // How it is now is known only from the server, and until something is sent.
   serialFrom: "server" | "copy" | "before";
-  // Dialyzers that the server refused for this patient.
-  notFor: string[];
+  // Dialyzers that the server refused for good, and for which time of use.
+  refused: { serial: string; code: string; usedAt: string }[];
   capture: "barcode" | "manual";
   captureReason: string;
   // The code on screen was typed or pasted.
@@ -228,7 +231,7 @@ export function mountScan(
     serialQuery: operations.serial ?? "",
     serial: null,
     serialFrom: "server",
-    notFor: [],
+    refused: [],
     capture: operations.serial ? "manual" : "barcode",
     captureReason: operations.serial ? "Photo of the label" : "",
     typed: operations.serial !== undefined,
@@ -274,7 +277,7 @@ export function mountScan(
     // Nothing was sent, so only what was scanned is left. The rest is asked again. A
     // replacement begins again too, since another dialyzer can be on record by now.
     Object.assign(state, {
-      notFor: kept.notFor,
+      refused: kept.refused,
       selectedRecipeId: kept.selectedRecipeId,
       lotQuery: kept.lotQuery,
       lotCode: kept.lotCode,
@@ -334,6 +337,26 @@ export function mountScan(
     state.byoSerialMatches = false;
     state.byoModelMatches = false;
     state.byoNotExpired = false;
+  }
+
+  /** A look says how a dialyzer is in stock, not whether it fits this patient. */
+  function stillRefused(): boolean {
+    const serial = state.serial?.serial.toUpperCase();
+    const found = state.refused.find(
+      (one) =>
+        one.serial === serial &&
+        // One that is too old for one day can fit an earlier one.
+        (one.code === "wrong_patient" || one.usedAt === state.usedAt),
+    );
+    if (!found) return false;
+    state.serialFrom = "before";
+    state.lastError = formatStockError({
+      status: 409,
+      detail: { code: found.code, fields: ["serial"] },
+    }).message;
+    state.lastErrorRetry = "never";
+    state.lastErrorHardStop = true;
+    return true;
   }
 
   function setReplacing(on: boolean): void {
@@ -564,15 +587,7 @@ export function mountScan(
       state.busy = false;
       state.serial = view;
       state.serialFrom = view.copied ? "copy" : "server";
-      if (state.notFor.includes(view.serial.toUpperCase())) {
-        // The look says how it is in stock, not whose it is.
-        state.serialFrom = "before";
-        state.lastError = formatStockError({
-          status: 409,
-          detail: { code: "wrong_patient" },
-        }).message;
-        state.lastErrorHardStop = true;
-      }
+      stillRefused();
       state.serialQuery = "";
       state.byoSerialMatches = false;
       state.byoModelMatches = false;
@@ -810,6 +825,7 @@ export function mountScan(
     if (!state.serial || !state.selectedRecipeId) return;
     // Only a repeat may name a kit that is no longer offered.
     if (!retry && !selectedRecipe()) return;
+    if (!retry && stillRefused()) return render();
     if (state.components.length === 0 && !state.replacing) return;
     const reason = normalizeCode(state.replaceReason);
     if (state.replacing && !reason) {
@@ -1009,8 +1025,17 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       const formatted = formatStockError(err);
-      if (formatted.code === "wrong_patient" && state.serial)
-        state.notFor.push(state.serial.serial.toUpperCase());
+      if (
+        state.serial &&
+        REFUSED_FOR_GOOD.has(formatted.code) &&
+        (formatted.code === "wrong_patient" ||
+          formatted.fields.includes("serial"))
+      )
+        state.refused.push({
+          serial: state.serial.serial.toUpperCase(),
+          code: formatted.code!,
+          usedAt: state.usedAt,
+        });
       state.lastError = formatted.message;
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
@@ -1206,11 +1231,12 @@ export function mountScan(
     if (state.serial) {
       const s = state.serial;
       const stop = serialHardStopReason(s);
+      const old = expiryWarning(s, localDate(new Date(nowIso())));
       const info = el(
         "div",
         stop
           ? "dc-scan-banner dc-scan-banner-err"
-          : state.serialFrom !== "server" || s.patient_id
+          : state.serialFrom !== "server" || s.patient_id || old
             ? "dc-scan-banner"
             : "dc-scan-banner dc-scan-banner-ok",
       );
@@ -1227,6 +1253,7 @@ export function mountScan(
         ),
       );
       if (stop) info.appendChild(el("strong", undefined, stop));
+      else if (old) info.appendChild(el("strong", undefined, old));
       else if (s.patient_id)
         info.appendChild(
           el(

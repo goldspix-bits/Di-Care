@@ -344,7 +344,7 @@ test("a treatment that ended here is over for a scan, unless the server refuses 
   }
 });
 
-test("an end that the server has is remembered until the copy knows it", async () => {
+test("an end that the server has is remembered as long as an older list can live", async () => {
   for (const [body, id] of [
     [sheet, "booked-1"],
     [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
@@ -359,10 +359,22 @@ test("an end that the server has is remembered until the copy knows it", async (
     // It is not offered to be ended or entered once more.
     assert.ok(!next.view().open!.some((one) => one.session_id === id));
     assert.ok(!next.view().booked!.some((one) => one.session_id === id));
+    // A scan that is open, and a list that another tab still fetched, need it longer.
     found.copy = { ...COPY, booked: [], sessions: [], scanned: [] };
     await next.refresh(true);
+    assert.equal(next.endedHere(id), true);
+    found.copy = COPY;
+    await next.refresh(true);
+    assert.equal(next.endedHere(id), true);
+    // One that cannot be read can belong to any of them.
+    rows()[0]!.data = new ArrayBuffer(4);
+    const other = await reopen();
+    assert.equal(other.endedHere("another"), true);
+    assert.equal(other.view().unreadable, 0);
+    found.time += 73 * 3_600_000;
+    const later = await reopen();
+    assert.equal(later.endedHere("another"), false);
     assert.equal(rows().length, 0);
-    assert.equal(next.endedHere(id), false);
   }
 });
 

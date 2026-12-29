@@ -43,6 +43,25 @@ export function serialHardStopReason(serial: SerialView): string | null {
   return null;
 }
 
+/** What the state in stock does not say. The server still decides about each use. */
+export function expiryWarning(
+  { owner, expiry }: SerialView,
+  today: string,
+): string | null {
+  // Staff read the label of what a patient brings.
+  if (owner === "BYO") return null;
+  if (expiry === null)
+    return "No expiry date is on record for this dialyzer. Do not use it.";
+  return expiry < today ? `It expired on ${expiry}. Do not use it.` : null;
+}
+
+/** Another look at the stock changes nothing about these. */
+export const REFUSED_FOR_GOOD: ReadonlySet<string | null> = new Set([
+  "wrong_patient",
+  "lot_expired",
+  "lot_expiry_unknown",
+]);
+
 const HARD_STOP_CODES = new Set([
   "wrong_patient",
   "uses_exhausted",

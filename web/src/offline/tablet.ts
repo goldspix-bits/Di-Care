@@ -5,6 +5,7 @@ import type {
   Entry,
   EntryBody,
   OwnBody,
+  Row,
   Seen,
   Server,
   Shelf,
@@ -85,6 +86,8 @@ export function createTablet(options: TabletOptions) {
   let free: number | null = null;
   // Treatments whose end was entered here. The copy can still call them running.
   let over = new Set<string>();
+  // One of them cannot be read any more, so it can be any treatment.
+  let doubt = false;
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
@@ -120,18 +123,9 @@ export function createTablet(options: TabletOptions) {
     if (!copy) await copies!.keepCopy(null);
   }
 
-  /** The end of a treatment counts here until the copy knows it, or is too old. */
-  function remembered({ body, reason }: Seen): boolean {
-    if (body.kind === "use" || body.kind === "reading") return false;
-    // Since when the server has it. No copy from before that lives longer.
-    if (now() - Date.parse(reason ?? "") >= COPY_LIVES) return false;
-    return (
-      !copy ||
-      [copy.sessions, copy.scanned ?? [], copy.booked ?? []].some((some) =>
-        some.some((one) => one.session_id === body.session_id),
-      )
-    );
-  }
+  /** `reason` says since when the server has it. No copy from before lives longer. */
+  const forgotten = ({ reason }: Row): boolean =>
+    !(now() - Date.parse(reason ?? "") < COPY_LIVES);
   /** The server has it. */
   const taken = (entry: Seen): Promise<void> =>
     synced(entry)
@@ -146,8 +140,13 @@ export function createTablet(options: TabletOptions) {
     const read: Seen[] = [];
     const lost: typeof unreadable = [];
     const ended = new Set<string>();
+    let unknown = false;
     // Without its key, what is still here cannot be read, but it is here.
     for (const row of await shelf.rows()) {
+      if (row.status === TAKEN && forgotten(row)) {
+        await shelf.remove(row.event_id);
+        continue;
+      }
       try {
         if (!device) throw new Error("The key of this tablet is gone");
         const plain = await subtle.decrypt(
@@ -161,11 +160,10 @@ export function createTablet(options: TabletOptions) {
         );
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
         if (row.status !== TAKEN) read.push({ ...entry, ...row });
-        else if (remembered({ ...entry, ...row }))
-          ended.add((entry.body as OwnBody).session_id);
-        else await shelf.remove(row.event_id);
+        else ended.add((entry.body as OwnBody).session_id);
       } catch {
-        if (row.status !== TAKEN) lost.push(row.event_id);
+        if (row.status === TAKEN) unknown = true;
+        else lost.push(row.event_id);
       }
     }
     // A slower look from before knows less than what is shown.
@@ -173,6 +171,7 @@ export function createTablet(options: TabletOptions) {
     shown = look;
     entries = read;
     over = ended;
+    doubt = unknown;
     for (const { body, status: settled } of read)
       if (settled === null && !(body.kind === "use" || body.kind === "reading"))
         over.add(body.session_id);
@@ -424,7 +423,7 @@ export function createTablet(options: TabletOptions) {
     },
     refresh,
     waitsFor,
-    endedHere: (session_id: string): boolean => over.has(session_id),
+    endedHere: (session_id: string): boolean => doubt || over.has(session_id),
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {
