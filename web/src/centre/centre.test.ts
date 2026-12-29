@@ -1497,3 +1497,31 @@ test("a loop with an open hold is never called released", async () => {
   await settle();
   assert.ok(at("loop", "loop-1/held"));
 });
+
+test("a hold in the handover answer is not lost behind another problem", async () => {
+  const stop = { loop_id: "loop-1", version: 3, readiness: "held" as const };
+  // The day of the tablet is corrected, and the look for the right day hangs.
+  let days = 0;
+  const wrong = setup({
+    initialServiceDate: undefined,
+    now: () => START,
+    readStations: () =>
+      ++days === 1
+        ? Promise.resolve({ stations: [STATION], service_date: "2026-12-02" })
+        : new Promise(() => {}),
+    readShift: async () => shift({ loops: [stop] }),
+  });
+  await settle();
+  assert.equal(wrong.at("start", "allowed"), null);
+  assert.equal(wrong.at("loop", "loop-1/released"), null);
+
+  // The loop was read as out of date, just before the hold.
+  let looks = 0;
+  const stale = setup({
+    readLoop: async () => (++looks === 1 ? loop({ readiness: "stale" }) : HELD),
+    readShift: async () => shift({ loops: [stop] }),
+  });
+  await settle();
+  assert.equal(looks, 2);
+  assert.ok(stale.at("loop", "loop-1/held"));
+});

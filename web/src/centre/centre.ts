@@ -135,10 +135,8 @@ export function mountCentre(
   ];
   const loopStops = (loop: LoopView): string[] =>
     waterStops(loop.loop_id, loop.readiness, loop.holds.length > 0);
-  const shiftStops = (shift: Seen["shift"]): string[] =>
-    (shift?.loops ?? []).flatMap((one) =>
-      waterStops(one.loop_id, one.readiness, false),
-    );
+  const shiftStops = ({ loops }: Pick<ShiftReadiness, "loops">): string[] =>
+    loops.flatMap((one) => waterStops(one.loop_id, one.readiness, false));
   const faultStops = (faults: Fault[]): string[] =>
     faults.flatMap((one) =>
       one.station_id ? [`fault/${one.station_id}`] : [],
@@ -153,12 +151,17 @@ export function mountCentre(
       ...stationStops(one.stations),
       ...faultStops(one.faults),
       ...[...one.loops.values()].flatMap(loopStops),
-      ...shiftStops(one.shift),
+      // The water itself says more about a hold than the handover does.
+      ...shiftStops({
+        loops: (one.shift?.loops ?? []).filter(
+          (loop) => !one.loops.has(loop.loop_id),
+        ),
+      }),
     ]);
   // The last look that had already begun when a stop was seen.
   const stoppedAt = new Map<string, number>();
   // The last look whose handover knew of a stop that its other answers did not have.
-  let askedTwice = 0;
+  let askedTwice = -1;
   async function look(): Promise<void> {
     const turn = ++turns;
     const at = now();
@@ -170,6 +173,8 @@ export function mountCentre(
     let today: string | null = null;
     let again = false;
     const stops = new Set<string>();
+    // Only what the handover said.
+    const told = new Set<string>();
     let news = false;
     // A stop counts as soon as it is read, whatever else is still asked.
     const saw = (found: string[]): void => {
@@ -213,6 +218,7 @@ export function mountCentre(
         input: Parameters<typeof operations.readShift>[0],
       ) => {
         const found = await operations.readShift(input);
+        for (const one of shiftStops(found)) told.add(one);
         saw(shiftStops(found));
         return found;
       };
@@ -278,25 +284,27 @@ export function mountCentre(
     if (isLate) return;
     applied = turn;
     if (next) seen = next;
+    // The handover was read last, so a stop that only it knows is newer than the rest.
+    const own = new Set(
+      next?.stations.flatMap((one) => {
+        const loop = next!.loops.get(one.loop_id);
+        return loop
+          ? loopStops(loop)
+          : waterStops(one.loop_id, one.readiness, false);
+      }),
+    );
+    const mineToo = new Set(next?.stations.map((one) => one.loop_id));
+    const newer = [...told].some(
+      (one) => mineToo.has(one.slice(one.indexOf("/") + 1)) && !own.has(one),
+    );
+    if (newer) doubt();
     problem = failed;
     const wrongDay = guessed && today !== null && today !== day.date;
     if (today !== null) guessed = false;
     if (wrongDay) day.date = today!;
     render();
     if (wrongDay) return void look();
-    // The handover was read last, so the stop is newer than what the stations say.
-    const newer = next?.stations.some(
-      (one) =>
-        one.readiness === "released" &&
-        stops.has(`loop/${one.loop_id}`) &&
-        !(
-          next!.loops.has(one.loop_id) &&
-          loopStops(next!.loops.get(one.loop_id)!).length > 0
-        ),
-    );
     if (!newer) return;
-    doubt();
-    render();
     const before = askedTwice;
     askedTwice = turn;
     if (before !== turn - 1) void look();
