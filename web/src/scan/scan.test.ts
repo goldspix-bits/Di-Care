@@ -938,6 +938,7 @@ test("a lot scanned too early is not forgotten when the one before it is added",
   await settle();
   assert.equal(sent.length, 0);
   find("data-scan-leave-out").click();
+  assert.equal(find("data-scan-lot-input").focused, true);
   await settle();
   find("data-scan-submit").click();
   await settle();
@@ -1023,6 +1024,8 @@ test("codes that are scanned faster than the server answers are all kept", async
   await scan("data-scan-serial-input", "DZ-1");
   // One while the dialyzer is looked up, and two while the first lot is.
   assert.equal(find("data-scan-lot-input").disabled, false);
+  // A scanner types into whatever has the focus.
+  assert.equal(find("data-scan-lot-input").focused, true);
   await scan("data-scan-lot-input", "A");
   answers.shift()!();
   await settle();

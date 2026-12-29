@@ -435,6 +435,8 @@ export function mountScan(
     state.notice = null;
     clearPending();
     render();
+    // The next scan is the first lot, and it can come before the answer.
+    focusSelector('[data-scan-lot-input="true"]');
     try {
       const view = await operations.readSerial({ serial: trimmed });
       if (disposed || mySeq !== seq) return;
@@ -1383,6 +1385,7 @@ export function mountScan(
         () => {
           leaveOut();
           render();
+          focusSelector('[data-scan-lot-input="true"]');
           nextLot();
         },
         { signal },
