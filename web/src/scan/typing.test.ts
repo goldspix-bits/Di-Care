@@ -37,3 +37,60 @@ test("a correction is typed, and the next code starts again", () => {
   typing.changed("", "deleteContentBackward");
   assert.equal(typing.byHand(), false);
 });
+
+test("a code that somebody brings back or drops in was not scanned", () => {
+  for (const how of ["historyUndo", "historyRedo", "insertFromDrop"]) {
+    const typing = watchTyping(() => 0);
+    typing.changed("D", "deleteContentBackward");
+    typing.changed("DZ-7", how);
+    assert.equal(typing.byHand(), true, how);
+  }
+});
+
+test("a code that was there already is corrected by hand, however short it is", () => {
+  const typing = watchTyping(() => 0);
+  typing.changed("DZ");
+  typing.changed("D", "deleteContentBackward");
+  typing.changed("DZ", "insertText");
+  assert.equal(typing.byHand(), true);
+  // A scanner types over everything that was selected.
+  typing.changed("D", "insertText");
+  typing.changed("DZ", "insertText");
+  assert.equal(typing.byHand(), false);
+});
+
+test("a short code that is typed slowly was not scanned", () => {
+  assert.equal(enter("DZ", 180).byHand(), true);
+  assert.equal(enter("DZ", 8).byHand(), false);
+});
+
+test("a scanned code in which a character is replaced was entered by hand", () => {
+  const typing = enter("DZ-00017", 8);
+  typing.changed("DZ-00018", "insertText");
+  assert.equal(typing.byHand(), true);
+});
+
+test("a character that is added after a pause was entered by hand", () => {
+  assert.equal(enter("DZ-00017", 8, [8]).byHand(), false);
+  let at = 0;
+  const typing = watchTyping(() => at);
+  typing.changed("DZ-0001", "insertText");
+  at = 900;
+  typing.changed("DZ-00017", "insertText");
+  assert.equal(typing.byHand(), true);
+});
+
+test("one character cannot tell a scanner from a hand", () => {
+  const typing = watchTyping(() => 0);
+  typing.changed("DZ-00017", "insertText");
+  typing.changed("8", "insertText");
+  assert.equal(typing.byHand(), true);
+});
+
+test("only plain text at once can come from a scanner", () => {
+  for (const how of ["insertCompositionText", "insertReplacementText"]) {
+    const typing = watchTyping(() => 0);
+    typing.changed("DZ-00017", how);
+    assert.equal(typing.byHand(), true, how);
+  }
+});

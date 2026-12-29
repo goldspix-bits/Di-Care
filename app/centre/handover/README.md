@@ -18,7 +18,7 @@ Stations, kits and staff each have a status: `ready`, `short` or `unknown`. **Un
 | --- | --- |
 | Bookings | Sessions of the shift that are not finished, cancelled or missed. Null without an imported roster |
 | Stations | Stations without an open fault |
-| Kits | Whole kits that the usable stock allows on that day, for the recipe in `recipe_id`. Stock reserved for a session of this shift counts |
+| Kits | Whole kits that the usable stock allows on that day, for the newest revision of the kit in `recipe_id`. Stock reserved for a session of this shift counts |
 | Staff | The numbers that a person entered in the last check. The product has no staff roster |
 | Loops | The state now of each loop that serves a working station |
 | Readings | Checks of the loop policy without a recent, usable reading |
@@ -33,6 +33,7 @@ A check is saved only if every gap has an owner and a due time. Send one task wi
 
 - The server counts again when it saves. If a new gap appeared, the answer is `owner_required`, with the gaps in `fields`.
 - `previous_revision` is the revision that the person saw. `stale_check` means that somebody else saved first.
+- `recipe_superseded` means that the kit has a newer revision. The readiness names it in `newer_recipe_id`. Read the shift with that one, and save the check with it.
 - A gap closes only when a later check no longer finds it. Nobody can close it by hand (`gap_open`).
 - A new task with the same kind, reason and subject replaces the open one.
 - `action` and `clinical` tasks stay open until somebody closes them, even when all gaps are gone.
