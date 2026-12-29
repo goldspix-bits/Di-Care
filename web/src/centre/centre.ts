@@ -124,23 +124,24 @@ export function mountCentre(
   };
 
   // Looking.
-  /** Two looks can be read in another order than they were asked. */
-  function keepHolds(into: Seen, from: Seen): boolean {
-    let kept = false;
-    for (const [id, loop] of from.loops) {
-      const mine = into.loops.get(id);
-      const stops = loop.readiness !== "released" || loop.holds.length > 0;
-      if (
-        !mine ||
-        !stops ||
-        Date.parse(loop.checked_at) <= Date.parse(mine.checked_at)
-      )
-        continue;
-      into.loops.set(id, loop);
-      kept = true;
-    }
-    return kept;
+  /** The stations that this answer stops, whatever the time says. */
+  function stopsOf(one: Seen): Set<string> {
+    return new Set(
+      one.stations
+        .filter((station) => {
+          const loop = one.loops.get(station.loop_id);
+          return (
+            station.out_of_service ||
+            station.readiness !== "released" ||
+            one.faults.some((f) => f.station_id === station.station_id) ||
+            (loop && (loop.readiness !== "released" || loop.holds.length > 0))
+          );
+        })
+        .map((station) => station.station_id),
+    );
   }
+  // The last look that had already begun when a stop was seen, for each station.
+  const stoppedAt = new Map<string, number>();
   async function look(): Promise<void> {
     const turn = ++turns;
     const at = now();
@@ -205,13 +206,26 @@ export function mountCentre(
       failed = refusal(error, REFUSALS) ?? "No connection to the server.";
     }
     if (work.closed()) return;
-    // A slow answer never replaces a later one. Only a hold that the server read later
-    // counts in both.
-    if (turn < applied) {
-      if (seen && next && keepHolds(seen, next)) render();
-      return;
+    // Looks can be read in another order than they began. Only one that began after a
+    // stop was seen can end it.
+    if (next) {
+      const stops = stopsOf(next);
+      const known = seen ? stopsOf(seen) : new Set<string>();
+      const unsure = next.stations.some(
+        ({ station_id }) =>
+          !stops.has(station_id) && turn <= (stoppedAt.get(station_id) ?? 0),
+      );
+      const late = turn < applied;
+      const news = late && [...stops].some((id) => !known.has(id));
+      for (const id of stops) stoppedAt.set(id, turns);
+      if (news) doubt();
+      if (news || (unsure && !late)) {
+        render();
+        return void look();
+      }
     }
-    if (seen && next) keepHolds(next, seen);
+    // A slow answer never replaces a later one.
+    if (turn < applied) return;
     applied = turn;
     if (next) seen = next;
     problem = failed;
