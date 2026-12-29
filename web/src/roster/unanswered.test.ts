@@ -464,3 +464,19 @@ test("a repeat says for whom it is, also when the roster cannot be read", async 
   assert.match(text, /SOURCE-A on 2026-12-01, Completed/);
   second.dispose();
 });
+
+test("a session that ended meanwhile does not say that nothing was saved", async () => {
+  const keys: string[] = [];
+  const { click, find } = setup({
+    start: async ({ key }: { key: string }) => {
+      keys.push(key);
+      throw { status: 401, detail: { code: "login_required", retry: "never" } };
+    },
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  assert.match(find("roster-start").textContent, /Retry/);
+  await click("roster-start");
+  assert.deepEqual(keys, ["key-1", "key-1"]);
+});

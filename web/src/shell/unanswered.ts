@@ -46,3 +46,10 @@ export function judged(err: unknown): boolean {
     detail?.code !== "readings_unsent"
   );
 }
+
+/**
+ * The server checks the sign-in once more after it saved a command. So this answer
+ * leaves open whether the command was carried out, also for a first try.
+ */
+export const sessionEnded = (err: unknown): boolean =>
+  (err as { status?: unknown } | null)?.status === 401;

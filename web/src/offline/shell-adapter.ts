@@ -10,6 +10,8 @@ import {
   type WorkingCopy,
 } from "../generated/client.js";
 import {
+  canStore,
+  lookIntoStore,
   storeUnread,
   tabletChanged,
   useTablet,
@@ -47,14 +49,12 @@ export function mountTabletFromShell(
   const patient = () => AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
 
   async function open(): Promise<void> {
-    // Browsers give a key store only to pages with a secure address.
-    if (!globalThis.isSecureContext || !globalThis.indexedDB) {
+    if (!canStore()) {
       if (can("device.enrol"))
         root.textContent =
-          "This browser or address cannot save entries offline. Use paper if the connection is lost.";
+          "This address cannot save entries offline. Use paper if the connection is lost.";
       return;
     }
-    storeUnread(true);
     const shelf = await openShelf(
       `di-care/${context.operator_id}/${context.site_id}/${context.entity_id ?? "site"}`,
     );
@@ -146,21 +146,24 @@ export function mountTabletFromShell(
       },
     });
     tablet = store;
+    shelf.watch(() => void lookIntoStore());
     await store.load();
     if (signal.aborted) {
       store.close();
       return;
     }
-    storeUnread(false);
+    if (saves) useTablet(store);
+    else watchReadings(store);
+    // The first look can have missed what another page saved meanwhile. Only a look
+    // that begins now, while this page hears of changes, says that nothing waits.
+    void lookIntoStore();
     if (!saves) {
-      watchReadings(store);
       tabletChanged();
       // Its author can be signed in on another page of this browser.
-      const timer = window.setInterval(() => void store.load(), EVERY);
+      const timer = window.setInterval(() => void lookIntoStore(), EVERY);
       signal.addEventListener("abort", () => window.clearInterval(timer));
       return;
     }
-    useTablet(store);
     const stripRoot = document.createElement("div");
     const outageRoot = document.createElement("div");
     root.replaceChildren(stripRoot, outageRoot);
@@ -174,7 +177,7 @@ export function mountTabletFromShell(
     });
     // Only somebody who may scan gets the copy.
     const work = (hurry = false): void => {
-      void store.send(hurry);
+      void lookIntoStore().then(() => store.send(hurry));
       if (options.openScan) void store.refresh(hurry);
     };
     const timer = window.setInterval(() => work(), EVERY);

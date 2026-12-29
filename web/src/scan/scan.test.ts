@@ -107,7 +107,7 @@ function setup(changes: Partial<Record<keyof ScanOperations, unknown>> = {}) {
     node.value = value;
     node.dispatchEvent({ type: "input" });
   };
-  return { page, find, scan, choose, type, sent };
+  return { root, page, find, scan, choose, type, sent };
 }
 
 test("a lot code shared by two items waits for a choice", async () => {
@@ -627,11 +627,14 @@ test("a problem with a component never hides why the dialyzer is stopped", async
   type("data-scan-component-qty", "1");
   find("data-scan-add-component").click();
   both(/Choose the planned item/);
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "none");
   both(/Unknown lot code/);
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "broken");
   both(/./);
   assert.ok(find("data-scan-kit-problem"));
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "planned");
   find("data-scan-add-component").click();
   both(/./);
@@ -649,6 +652,7 @@ test("the reason for one substitution never goes on to another lot", async () =>
   await scan("data-scan-lot-input", "AVF");
   choose("data-scan-substituted-for", "item-BL");
   type("data-scan-substitution-reason", "Out of stock");
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "TUBE");
   type("data-scan-component-qty", "1");
   find("data-scan-add-component").click();
@@ -844,4 +848,262 @@ test("removing another lot does not settle one that is unknown", async () => {
   await scan("data-scan-lot-input", "none");
   find("data-scan-remove-component").click();
   find("data-scan-leave-out");
+});
+
+test("a lot is not added while another code is in the field", async () => {
+  const { find, scan, type, sent, page } = setup();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  type("data-scan-lot-input", "L-9");
+  find("data-scan-add-component").click();
+  assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+  assert.match(page.textContent, /Another code is in the field/);
+  assert.equal(find("data-scan-lot-input").value, "L-9");
+  // The first one was meant after all.
+  type("data-scan-lot-input", "");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent[0]!.body.kit!.components.length, 1);
+});
+
+test("the next lot waits until the last one is added or left out", async () => {
+  for (const code of ["other", "none", "lost"]) {
+    const asked: string[] = [];
+    const { find, scan, sent, page } = setup({
+      findLots: async ({ code }: { code: string }) => {
+        asked.push(code);
+        if (code === "lost") throw new Error("Connection lost");
+        return {
+          lots:
+            code === "none"
+              ? []
+              : [code === "other" ? lot("2", "AVF") : lot("1", "BL")],
+        };
+      },
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", code);
+    if (code === "other") find("data-scan-add-component").click();
+    await scan("data-scan-lot-input", "planned");
+    assert.deepEqual(asked, [code]);
+    assert.match(page.textContent, new RegExp(`${code}.*was not added`));
+    assert.equal(find("data-scan-lot-input").value, "");
+    // The same code again is another try, if the first one found nothing.
+    const tries = code === "other" ? [code] : [code, code];
+    if (code !== "other") await scan("data-scan-lot-input", code);
+    assert.deepEqual(asked, tries);
+    // The other one was scanned already, so it comes next by itself.
+    find("data-scan-leave-out").click();
+    await settle();
+    assert.deepEqual(asked, [...tries, "planned"]);
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0);
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent[0]!.body.kit!.components.length, 1, code);
+  }
+});
+
+test("a lot scanned too early is not forgotten when the one before it is added", async () => {
+  const { find, scan, type, sent, page } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [{ ...lot(code, "BL"), lot_code: code }],
+    }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  for (const code of ["A", "B", "C", "B"])
+    await scan("data-scan-lot-input", code);
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  find("data-scan-lot-match");
+  // Leaving out the lot that is shown takes nothing else away.
+  type("data-scan-lot-input", "half");
+  find("data-scan-leave-out").click();
+  await settle();
+  assert.equal(find("data-scan-lot-input").value, "half");
+  type("data-scan-lot-input", "");
+  find("data-scan-add-component").click();
+  await settle();
+  // B was scanned twice, and only a person knows why.
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  find("data-scan-leave-out").click();
+  assert.equal(find("data-scan-lot-input").focused, true);
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-A", "lot-C"],
+  );
+  assert.equal(page.querySelector("[data-scan-leave-out]"), null);
+});
+
+test("two items with the same lot code are both kept", async () => {
+  const { find, scan, choose, sent } = setup({
+    findLots: async () => ({ lots: [lot("1", "BL"), lot("3", "BL")] }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "both");
+  choose("data-scan-lot-match", "lot-1");
+  await scan("data-scan-lot-input", "both");
+  assert.equal(find("data-scan-add-component").disabled, false);
+  find("data-scan-add-component").click();
+  await settle();
+  choose("data-scan-lot-match", "lot-3");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-1", "lot-3"],
+  );
+});
+
+test("a dialyzer that another tablet recorded meanwhile is shown as the one on record", async () => {
+  for (const code of ["same_dialyzer", "before_recorded_use", "lot_expired"]) {
+    let reads = 0;
+    const next = {
+      serial: "SYN-2",
+      use_no: 1,
+      max_uses: 1,
+      ownership: "FIRST",
+      capture: "barcode",
+      reason: "clotted",
+      occurred_at: "2026-12-01T08:00:00Z",
+    };
+    const { page, find, scan, type } = setup({
+      readUse: async () =>
+        ++reads === 1 ? recorded : { ...recorded, replacements: [next] },
+      readSerial: async () => ({ ...serial, serial: "SYN-2" }),
+      replaceDialyzer: async () => {
+        throw {
+          status: 409,
+          detail: { code, retry: "never", fields: ["serial"] },
+        };
+      },
+    });
+    await settle();
+    find("data-scan-replace").click();
+    await scan("data-scan-serial-input", "SYN-2");
+    type("data-scan-replace-reason", "clotted");
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(reads, 2);
+    assert.equal(
+      find("data-scan-replacement").getAttribute("data-scan-replacement"),
+      "SYN-2",
+    );
+    // Its supplies are deducted only if they were recorded with it.
+    if (code === "same_dialyzer")
+      assert.match(page.textContent, /on record already.*supplies/);
+  }
+});
+
+test("codes that are scanned faster than the server answers are all kept", async () => {
+  const answers: (() => void)[] = [];
+  const slow = <T>(value: T) =>
+    new Promise<T>((resolve) => answers.push(() => resolve(value)));
+  const { find, scan, type, sent, page } = setup({
+    readSerial: () => slow(serial),
+    findLots: ({ code }: { code: string }) =>
+      slow({ lots: [{ ...lot(code, "BL"), lot_code: code }] }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  // One while the dialyzer is looked up, and two while the first lot is.
+  assert.equal(find("data-scan-lot-input").disabled, false);
+  // A scanner types into whatever has the focus.
+  assert.equal(find("data-scan-lot-input").focused, true);
+  await scan("data-scan-lot-input", "A");
+  answers.shift()!();
+  await settle();
+  assert.equal(find("data-scan-lot-input").disabled, false);
+  await scan("data-scan-lot-input", "B");
+  await scan("data-scan-lot-input", "B");
+  assert.match(find("data-scan-lots-next").textContent, /B, B/);
+  type("data-scan-lot-input", "C-ha");
+  answers.shift()!();
+  await settle();
+  // Half a code in the field survives the answer.
+  assert.equal(find("data-scan-lot-input").value, "C-ha");
+  type("data-scan-lot-input", "");
+  for (let n = 0; n < 3; n++) {
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0);
+    find("data-scan-add-component").click();
+    answers.shift()?.();
+    await settle();
+  }
+  assert.equal(page.querySelector("[data-scan-lots-next]"), null);
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-A", "lot-B", "lot-B"],
+  );
+});
+
+test("a refused dialyzer takes no lot away that is scanned after it", async () => {
+  for (const refused of ["unknown", "held", "none queued"]) {
+    const answers: (() => void)[] = [];
+    const { find, scan, type } = setup({
+      readSerial: () =>
+        new Promise((resolve, reject) =>
+          answers.push(() =>
+            refused === "held"
+              ? resolve({ ...serial, state: "HELD" })
+              : reject({ status: 404, detail: { code: "unknown_serial" } }),
+          ),
+        ),
+      findLots: () => new Promise(() => {}),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    if (refused === "none queued") type("data-scan-lot-input", "LOT-");
+    else await scan("data-scan-lot-input", "A");
+    answers[0]!();
+    await settle();
+    // A is looked up now, or half a code is on its way.
+    const field = find("data-scan-lot-input");
+    assert.deepEqual([field.disabled, field.focused], [false, true], refused);
+    assert.equal(find("data-scan-serial-input").focused, false);
+  }
+});
+
+test("the start of a queued lookup never empties the field under a scanner", async () => {
+  let answer: () => void = () => {};
+  const { root, find, scan, type } = setup({
+    readSerial: () =>
+      new Promise((resolve) => (answer = () => resolve(serial))),
+    findLots: () => new Promise(() => {}),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "A");
+  type("data-scan-lot-input", "12");
+  // A browser moves the caret to the start as soon as the text is gone.
+  const drawn: string[] = [];
+  const target = root as unknown as FakeElement;
+  const draw = target.replaceChildren.bind(target);
+  target.replaceChildren = (...nodes) => {
+    draw(...nodes);
+    drawn.push(find("data-scan-lot-input").value);
+  };
+  answer();
+  await settle();
+  assert.ok(drawn.length > 1);
+  assert.deepEqual([...new Set(drawn)], ["12"]);
 });

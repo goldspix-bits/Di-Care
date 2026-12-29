@@ -79,6 +79,8 @@ export type TabletView = {
   otherReadings: number;
   // Rows that this key cannot open.
   unreadable: number;
+  // Readings of anybody that the server did not count, until their author settles them.
+  uncounted?: number;
   refused: string | null;
   device_id: string | null;
   // Since when the copy for a scan is unchanged, and which sessions it offers.

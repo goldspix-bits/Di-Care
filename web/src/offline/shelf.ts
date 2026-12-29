@@ -13,9 +13,13 @@ const answer = <T>(request: IDBRequest<T>): Promise<T> =>
   });
 
 /** Opens the storage of this browser for one site. */
-export async function openShelf(
-  name: string,
-): Promise<Shelf & CopyShelf & { proof: () => Promise<string> }> {
+export async function openShelf(name: string): Promise<
+  Shelf &
+    CopyShelf & {
+      proof: () => Promise<string>;
+      watch: (act: () => void) => void;
+    }
+> {
   const opening = indexedDB.open(name, 1);
   opening.onupgradeneeded = () => {
     opening.result.createObjectStore("device");
@@ -29,6 +33,8 @@ export async function openShelf(
   };
   const db = await answer(opening);
   db.onversionchange = () => db.close();
+  // Tells the other pages of this browser, and not this one.
+  const pages = new BroadcastChannel(name);
 
   async function write(
     store: "device" | "entries",
@@ -41,6 +47,11 @@ export async function openShelf(
     const ended = done(transaction);
     act(transaction.objectStore(store));
     await ended;
+    try {
+      if (store === "entries") pages.postMessage(null);
+    } catch {
+      // This page is closing. The entry is stored all the same.
+    }
   }
   function find(
     store: IDBObjectStore,
@@ -114,6 +125,13 @@ export async function openShelf(
       write("device", (store) =>
         copy ? store.put(copy, "copy") : store.delete("copy"),
       ),
-    close: () => db.close(),
+    /** Calls `act` after another page of this browser changed the entries. */
+    watch: (act) => {
+      pages.onmessage = act;
+    },
+    close: () => {
+      pages.close();
+      db.close();
+    },
   };
 }
