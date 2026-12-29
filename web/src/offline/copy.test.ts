@@ -543,3 +543,27 @@ test("a store that did not open is not trusted because another page used it", as
   assert.equal(offline.readingsWait(), false);
   offline.watchReadings(undefined);
 });
+
+test("an older look never clears what a newer one could not read", async () => {
+  const offline = await import("./offline.ts");
+  const looks: { yes: () => void; no: () => void }[] = [];
+  offline.watchReadings({
+    load: () =>
+      new Promise<void>((yes, fail) =>
+        looks.push({ yes, no: () => fail(new Error("closed")) }),
+      ),
+    view: () => ({ waiting: [], otherReadings: 0 }),
+  } as never);
+  const start = offline.sendReadingsFirst();
+  const newer = offline.lookIntoStore();
+  looks[1]!.no();
+  await newer;
+  looks[0]!.yes();
+  await assert.rejects(start, { detail: { code: "readings_unsent" } });
+  assert.equal(offline.readingsWait(), true);
+  const later = offline.lookIntoStore();
+  looks[2]!.yes();
+  await later;
+  assert.equal(offline.readingsWait(), false);
+  offline.watchReadings(undefined);
+});

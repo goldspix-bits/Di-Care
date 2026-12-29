@@ -1,7 +1,7 @@
 import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
-import { judged } from "../shell/unanswered.js";
+import { judged, sessionEnded } from "../shell/unanswered.js";
 import { momentsOf, tabletZone, typedZone } from "../shell/zone.js";
 import {
   formatStockError,
@@ -779,7 +779,8 @@ export function mountScan(
         (formatted.code?.startsWith("lot_") ?? false) &&
         !formatted.fields.includes("serial");
       // A repeat may be refused before its turn. That says nothing about the first.
-      if (retry && !judged(err)) state.lastErrorRetry = "same_key";
+      if (sessionEnded(err) || (retry && !judged(err)))
+        state.lastErrorRetry = "same_key";
       if (state.lastErrorRetry !== "same_key") clearPending();
       if (formatted.code === "use_already_recorded") {
         // The message stays, whatever the read says.

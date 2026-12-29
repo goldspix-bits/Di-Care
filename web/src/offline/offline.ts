@@ -108,16 +108,21 @@ export async function readOrCopy<T>(
   }
 }
 
+// Of two looks at the same time, only the one that began later counts.
+let looks = 0;
+let lookAnswered = 0;
 /** After another page of this browser may have changed the store. */
 export async function lookIntoStore(): Promise<void> {
   const store = tablet ?? watched;
   // While no store is known here, a start could not ask it.
   if (!store) return;
+  const look = ++looks;
   const read = await store.load().then(
     () => true,
     () => false,
   );
-  if (store !== (tablet ?? watched)) return;
+  if (store !== (tablet ?? watched) || look < lookAnswered) return;
+  lookAnswered = look;
   if (unread !== read) return;
   unread = !read;
   tabletChanged();

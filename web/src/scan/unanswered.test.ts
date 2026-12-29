@@ -407,3 +407,19 @@ test("a time shows the zone that counts on its own day", async () => {
     else process.env.TZ = zone;
   }
 });
+
+test("a session that ended meanwhile does not say that nothing was saved", async () => {
+  const keys: string[] = [];
+  const { click, record, find } = setup({
+    recordUse: async ({ key }: { key: string }) => {
+      keys.push(key);
+      throw { status: 401, detail: { code: "login_required", retry: "never" } };
+    },
+  });
+  await settle();
+  await record();
+  assert.equal(find("scan-serial-input").disabled, true);
+  await click("scan-submit");
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+});

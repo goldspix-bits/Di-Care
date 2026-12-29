@@ -1747,3 +1747,23 @@ test("the tablet's store redraws the roster only if something changed", async ()
   changed();
   assert.equal(find("data-roster-station-select"), before);
 });
+
+test("a supply that is half added is still there after a start without an answer", async () => {
+  const { find, change } = setup({ ...opening, start: async () => lost() });
+  await settle();
+  change("data-roster-opened-kind", "lot");
+  for (const [field, value] of [
+    ["data-roster-opened-code", "L-T"],
+    ["data-roster-opened-qty", "2"],
+  ] as const) {
+    find(field).value = value;
+    find(field).dispatchEvent({ type: "input" });
+  }
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  find('data-session-id="C"').click();
+  find('data-session-id="A"').click();
+  assert.equal(find("data-roster-opened-code").value, "L-T");
+  assert.equal(find("data-roster-opened-qty").value, "2");
+});

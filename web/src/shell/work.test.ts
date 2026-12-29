@@ -45,3 +45,26 @@ test("a text that is too long is never cut in silence", () => {
   assert.equal(toCode("a".repeat(64)).length, 64);
   assert.equal(toCode("a".repeat(65)), "");
 });
+
+test("a session that ended meanwhile keeps the request, because it may be saved", async () => {
+  const { root, page } = createPage();
+  const keys: string[] = [];
+  const draw = () =>
+    work.part("card", null, (card) => work.result(card, "card"));
+  const work = createWork(root, {
+    render: draw,
+    look: async () => {},
+    refusals: {},
+    me: "me",
+  });
+  work.add("card");
+  await work.submit("card", async (key) => {
+    keys.push(key);
+    throw { status: 401, detail: { code: "login_required" } };
+  });
+  assert.match(page.textContent, /session ended.*may be saved/);
+  page.querySelector("[data-retry]")!.click();
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+});

@@ -12,7 +12,7 @@ import {
 } from "./contract.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
-import { judged } from "../shell/unanswered.js";
+import { judged, sessionEnded } from "../shell/unanswered.js";
 import type {
   BookingHistory,
   LotView,
@@ -525,15 +525,15 @@ export function mountRoster(
     const id = state.selectedSessionId;
     if (!id) return;
     const session = selectedSession();
-    openedSupplies.delete(id);
+    const { opened, openedKind, openedCode, openedQty } = state;
+    if (
+      (opened.length > 0 || openedCode.trim()) &&
+      (!session || session.state === "draft")
+    )
+      openedSupplies.set(id, { opened, openedKind, openedCode, openedQty });
+    else openedSupplies.delete(id);
     if (!state.pendingCommand) {
       unanswered.delete(id);
-      const { opened, openedKind, openedCode, openedQty } = state;
-      if (
-        (opened.length > 0 || openedCode.trim()) &&
-        (!session || session.state === "draft")
-      )
-        openedSupplies.set(id, { opened, openedKind, openedCode, openedQty });
       return;
     }
     unanswered.set(id, {
@@ -567,7 +567,7 @@ export function mountRoster(
     const kept = sessionId ? unanswered.get(sessionId) : undefined;
     const { label: _, ...card } = kept ?? { label: "", ...emptyCard() };
     Object.assign(state, card);
-    if (sessionId && !kept) Object.assign(state, openedSupplies.get(sessionId));
+    if (sessionId) Object.assign(state, openedSupplies.get(sessionId));
   }
 
   // If the next load fails, no patient of the old date may stay on screen.
@@ -866,7 +866,9 @@ export function mountRoster(
 
   /** A first refusal is an answer. A repeat may be refused before its turn. */
   function settled(err: unknown, retryable: string, retry: boolean): boolean {
-    return retryable !== "same_key" && (!retry || judged(err));
+    return (
+      retryable !== "same_key" && !sessionEnded(err) && (!retry || judged(err))
+    );
   }
 
   function transmit(command: PendingCommand): Promise<SessionResult> {

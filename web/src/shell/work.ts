@@ -1,5 +1,6 @@
 import { keepFocus } from "./focus.js";
 import { named, people } from "./names.js";
+import { sessionEnded } from "./unanswered.js";
 import { fromCode, refusal, toCode, tooLong } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
 import { typedZone } from "./zone.js";
@@ -9,6 +10,7 @@ type Sent = {
   key: string;
   run: (key: string) => Promise<string>;
   lost: boolean;
+  ended?: boolean;
 };
 
 export type WorkOptions = {
@@ -254,7 +256,8 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
       await options.look();
     } catch (error) {
       if (disposed) return;
-      const text = refusal(error, options.refusals);
+      job.ended = sessionEnded(error);
+      const text = job.ended ? null : refusal(error, options.refusals);
       if (text === null) job.lost = true;
       else {
         sent.delete(name);
@@ -280,7 +283,9 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
       const node = el(
         "p",
         "dc-work-note dc-work-bad",
-        "No answer arrived. Nobody knows yet whether this was saved.",
+        job.ended
+          ? "Your session ended. This may be saved already. Sign in again and look before you enter it once more."
+          : "No answer arrived. Nobody knows yet whether this was saved.",
       );
       node.setAttribute("role", "alert");
       mark(node, "unanswered", name);
