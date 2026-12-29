@@ -37,6 +37,10 @@ export function serialHardStopReason(serial: SerialView): string | null {
   if (serial.in_use) {
     return "Serial is currently in use by another running session.";
   }
+  // Staff read the label of what a patient brings.
+  if (serial.owner !== "BYO" && serial.expiry === null) {
+    return "No expiry date is on record for this dialyzer, so it cannot be used.";
+  }
   if (serial.uses >= serial.max_uses) {
     return `Uses exhausted (${serial.uses}/${serial.max_uses}) — cannot be used again.`;
   }
@@ -44,15 +48,15 @@ export function serialHardStopReason(serial: SerialView): string | null {
 }
 
 /** What the state in stock does not say. The server still decides about each use. */
-export function expiryWarning(
-  { owner, expiry }: SerialView,
-  today: string,
-): string | null {
+export function labelNote(serial: SerialView, today: string): string {
+  const { owner, expiry, patient_id } = serial;
   // Staff read the label of what a patient brings.
-  if (owner === "BYO") return null;
-  if (expiry === null)
-    return "No expiry date is on record for this dialyzer. Do not use it.";
-  return expiry < today ? `It expired on ${expiry}. Do not use it.` : null;
+  if (owner !== "BYO" && expiry && expiry < today)
+    return `It expired on ${expiry}. Do not use it.`;
+  const whose = patient_id
+    ? "It belongs to one patient. Compare the name"
+    : "Compare the patient";
+  return `${whose} and the expiry date${expiry ? ` (${expiry})` : ""} with its label. The server checks them only when you record.`;
 }
 
 /** Another look at the stock changes nothing about these. */

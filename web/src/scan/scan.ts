@@ -8,9 +8,9 @@ import { momentsOf, tabletZone, typedZone } from "../shell/zone.js";
 import {
   formatStockError,
   isByoComplete,
+  labelNote,
   normalizeCode,
   REFUSED_FOR_GOOD,
-  expiryWarning,
   serialHardStopReason,
 } from "./contract.js";
 import { watchTyping } from "./typing.js";
@@ -150,8 +150,8 @@ export type ScanState = {
   serial: SerialView | null;
   // How it is now is known only from the server, and until something is sent.
   serialFrom: "server" | "copy" | "before";
-  // Dialyzers that the server refused for good, and for which time of use.
-  refused: { serial: string; code: string; usedAt: string }[];
+  // What the server refused for good: a dialyzer or a lot, and for which time of use.
+  refused: { what: string; code: string; usedAt: string }[];
   capture: "barcode" | "manual";
   captureReason: string;
   // The code on screen was typed or pasted.
@@ -339,24 +339,42 @@ export function mountScan(
     state.byoNotExpired = false;
   }
 
-  /** A look says how a dialyzer is in stock, not whether it fits this patient. */
+  const serialKey = (): string =>
+    `serial/${state.serial?.serial.toUpperCase()}`;
+  /** Another look, or another lot, changes nothing about what was refused for good. */
   function stillRefused(): boolean {
-    const serial = state.serial?.serial.toUpperCase();
-    const found = state.refused.find(
-      (one) =>
-        one.serial === serial &&
-        // One that is too old for one day can fit an earlier one.
-        (one.code === "wrong_patient" || one.usedAt === state.usedAt),
-    );
-    if (!found) return false;
-    state.serialFrom = "before";
-    state.lastError = formatStockError({
-      status: 409,
-      detail: { code: found.code, fields: ["serial"] },
-    }).message;
-    state.lastErrorRetry = "never";
-    state.lastErrorHardStop = true;
-    return true;
+    const here = [
+      { what: serialKey(), expiry: state.serial?.expiry, field: "serial" },
+      ...state.components.map(({ lot }, n) => ({
+        what: `lot/${lot.lot_id}`,
+        expiry: lot.expiry,
+        field: `kit.components.${n}`,
+      })),
+    ];
+    // One that is too old for one day can fit an earlier one.
+    const fits = (expiry: string | null | undefined, refusedAt: string) =>
+      state.usedAt !== "" &&
+      (refusedAt === "" || state.usedAt < refusedAt) &&
+      !!expiry &&
+      state.usedAt.slice(0, 10) <= expiry;
+    for (const { what, expiry, field } of here) {
+      const found = state.refused.find(
+        (one) =>
+          one.what === what &&
+          !(one.code === "lot_expired" && fits(expiry, one.usedAt)),
+      );
+      if (!found) continue;
+      if (field === "serial") state.serialFrom = "before";
+      state.lastError = formatStockError({
+        status: 409,
+        detail: { code: found.code, fields: [field] },
+      }).message;
+      state.lastErrorRetry = "never";
+      state.lastErrorHardStop = true;
+      state.lotRefused = field !== "serial";
+      return true;
+    }
+    return false;
   }
 
   function setReplacing(on: boolean): void {
@@ -422,6 +440,7 @@ export function mountScan(
     state.lastError = null;
     state.lastErrorRetry = null;
     state.lastErrorHardStop = false;
+    stillRefused();
   }
 
   function focusSelector(selector: string): void {
@@ -1025,17 +1044,22 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       const formatted = formatStockError(err);
-      if (
-        state.serial &&
-        REFUSED_FOR_GOOD.has(formatted.code) &&
-        (formatted.code === "wrong_patient" ||
-          formatted.fields.includes("serial"))
-      )
-        state.refused.push({
-          serial: state.serial.serial.toUpperCase(),
-          code: formatted.code!,
-          usedAt: state.usedAt,
-        });
+      if (REFUSED_FOR_GOOD.has(formatted.code)) {
+        const n = formatted.fields
+          .map((field) => /^kit\.components\.(\d+)$/.exec(field)?.[1])
+          .find(Boolean);
+        const lot = n && state.components[Number(n)]?.lot_id;
+        if (
+          lot ||
+          formatted.fields.includes("serial") ||
+          !formatted.fields.length
+        )
+          state.refused.push({
+            what: lot ? `lot/${lot}` : serialKey(),
+            code: formatted.code!,
+            usedAt: state.usedAt,
+          });
+      }
       state.lastError = formatted.message;
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
@@ -1231,14 +1255,10 @@ export function mountScan(
     if (state.serial) {
       const s = state.serial;
       const stop = serialHardStopReason(s);
-      const old = expiryWarning(s, localDate(new Date(nowIso())));
       const info = el(
         "div",
-        stop
-          ? "dc-scan-banner dc-scan-banner-err"
-          : state.serialFrom !== "server" || s.patient_id || old
-            ? "dc-scan-banner"
-            : "dc-scan-banner dc-scan-banner-ok",
+        // Never green: only the server knows whether it fits this patient today.
+        stop ? "dc-scan-banner dc-scan-banner-err" : "dc-scan-banner",
       );
       info.setAttribute("data-scan-serial-view", s.serial);
       info.appendChild(
@@ -1252,16 +1272,8 @@ export function mountScan(
               : `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
         ),
       );
-      if (stop) info.appendChild(el("strong", undefined, stop));
-      else if (old) info.appendChild(el("strong", undefined, old));
-      else if (s.patient_id)
-        info.appendChild(
-          el(
-            "strong",
-            undefined,
-            "It belongs to one patient. Compare the name on its label. The server checks it when you record.",
-          ),
-        );
+      const today = localDate(new Date(nowIso()));
+      info.appendChild(el("strong", undefined, stop ?? labelNote(s, today)));
       card.appendChild(info);
 
       if (s.owner === "BYO") {
@@ -1962,7 +1974,10 @@ export function mountScan(
         lastErrorRetry: "same_key",
       });
     else if (
-      (lotsOpen() || state.usedAt || state.halfTime) &&
+      (lotsOpen() ||
+        state.usedAt ||
+        state.halfTime ||
+        state.refused.length > 0) &&
       !state.pendingKey
     )
       unanswered?.set(state.sessionId, {

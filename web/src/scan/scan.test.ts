@@ -209,6 +209,9 @@ test("the keyboard focus survives a redraw", async () => {
 test("a refused lot can be replaced and recorded", async () => {
   const sent: Sent[] = [];
   const { find, scan, page } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [lot(code, "BL")],
+    }),
     recordUse: async (input: Sent) => {
       sent.push(input);
       if (sent.length === 1)
@@ -231,7 +234,7 @@ test("a refused lot can be replaced and recorded", async () => {
   await settle();
   assert.equal(find("data-scan-submit").disabled, true);
 
-  await scan("data-scan-lot-input", "planned");
+  await scan("data-scan-lot-input", "another");
   assert.match(page.textContent, /lot_expired/);
   find("data-scan-remove-component").click();
   find("data-scan-add-component").click();
@@ -1252,7 +1255,6 @@ test("a dialyzer looks available only while the server has just said so", async 
   const shown = () => find("data-scan-serial-view");
   await scan("data-scan-serial-input", "DZ-1");
   assert.match(shown().textContent, /AVAILABLE/);
-  assert.match(shown().className, /banner-ok/);
   await scan("data-scan-lot-input", "planned");
   find("data-scan-add-component").click();
   await settle();
@@ -1286,6 +1288,7 @@ test("a dialyzer that was refused for good stays refused", async () => {
       readSerial: async ({ serial: found }: { serial: string }) => ({
         ...serial,
         serial: found,
+        expiry: code === "lot_expiry_unknown" ? undefined : "2026-11-29",
       }),
       recordUse: async (input: Sent) => {
         sent.push(input);
@@ -1311,19 +1314,28 @@ test("a dialyzer that was refused for good stays refused", async () => {
       assert.equal(sent.length, 1);
     };
     await refused(first);
+    // Another time changes nothing, unless the dialyzer was still good then.
+    first.type("data-scan-used-at", "2026-11-30T10:00");
+    await refused(first);
+    first.type("data-scan-used-at", "");
+    // Without anything else on the screen, the refusal is still known later.
+    first.find("data-scan-remove-component").click();
     first.dispose();
     const second = setup(changes);
+    await settle();
+    await second.scan("data-scan-lot-input", "planned");
+    second.find("data-scan-add-component").click();
     await settle();
     await refused(second);
     // Another one is judged for itself.
     await second.scan("data-scan-serial-input", "DZ-2");
-    assert.match(second.find("data-scan-serial-view").className, /banner-ok/);
     assert.equal(second.find("data-scan-submit").disabled, false);
   }
 });
 
 test("a dialyzer that was too old for one day can fit an earlier one", async () => {
   const { find, scan, type, sent } = setup({
+    readSerial: async () => ({ ...serial, expiry: "2026-11-30" }),
     recordUse: async (input: Sent) => {
       sent.push(input);
       throw {
@@ -1346,6 +1358,41 @@ test("a dialyzer that was too old for one day can fit an earlier one", async () 
   assert.equal(sent.length, 2);
 });
 
+test("a refused lot stops the recording as long as it is listed", async () => {
+  const { find, scan, page, sent } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [{ ...lot(code, "BL"), lot_code: code, expiry: "2026-11-30" }],
+    }),
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      throw {
+        status: 409,
+        detail: { code: "lot_expired", fields: ["kit.components.0"] },
+      };
+    },
+  });
+  await settle();
+  const add = async (code: string) => {
+    await scan("data-scan-lot-input", code);
+    find("data-scan-add-component").click();
+    await settle();
+  };
+  await scan("data-scan-serial-input", "DZ-1");
+  await add("old");
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 1);
+  await add("new");
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.match(page.textContent, /HARD STOP: lot_expired/);
+  assert.equal(find("data-scan-submit").disabled, true);
+  page.querySelectorAll("[data-scan-remove-component]")[0]!.click();
+  assert.equal(find("data-scan-submit").disabled, false);
+  // It does not come back by another scan either.
+  await add("old");
+  assert.equal(find("data-scan-submit").disabled, true);
+});
+
 test("a dialyzer without a valid expiry date never looks available", async () => {
   for (const [expiry, owner, words] of [
     ["2026-11-30", "OPERATOR", /expired on 2026-11-30/],
@@ -1361,7 +1408,10 @@ test("a dialyzer without a valid expiry date never looks available", async () =>
     await scan("data-scan-serial-input", "DZ-1");
     const shown = find("data-scan-serial-view");
     if (words) assert.match(shown.textContent, words);
-    assert.equal(/banner-ok/.test(shown.className), words === null);
+    // The server alone knows the patient and the day at the centre.
+    assert.doesNotMatch(shown.className, /banner-ok/);
+    if (!words) assert.match(shown.textContent, /server checks/);
+    find("data-scan-submit");
   }
 });
 

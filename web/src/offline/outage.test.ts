@@ -366,14 +366,25 @@ test("an end that the server has is remembered as long as an older list can live
     found.copy = COPY;
     await next.refresh(true);
     assert.equal(next.endedHere(id), true);
-    // One that cannot be read can belong to any of them.
-    rows()[0]!.data = new ArrayBuffer(4);
-    const other = await reopen();
-    assert.equal(other.endedHere("another"), true);
-    assert.equal(other.view().unreadable, 0);
+    // One that cannot be read can belong to any of them, sent or not.
+    const [whole] = rows();
+    const { data, status } = whole!;
+    for (const kind of [status, null]) {
+      Object.assign(whole!, { data: new ArrayBuffer(4), status: kind });
+      const other = await reopen();
+      assert.equal(other.endedHere("another"), true);
+      assert.equal(other.view().unreadable, 1);
+    }
+    Object.assign(whole!, { data, status });
+    // The clock of the tablet was days behind. The list has the server's time.
+    found.time += 96 * 3_600_000;
+    found.copy = { ...COPY, taken_at: new Date(found.time).toISOString() };
+    await next.refresh(true);
+    const right = await reopen();
+    assert.equal(right.endedHere(id), true);
     found.time += 73 * 3_600_000;
     const later = await reopen();
-    assert.equal(later.endedHere("another"), false);
+    assert.equal(later.endedHere(id), false);
     assert.equal(rows().length, 0);
   }
 });
