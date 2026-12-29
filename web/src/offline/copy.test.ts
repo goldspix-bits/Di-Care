@@ -15,6 +15,8 @@ const { createTablet } = await import("./tablet.ts");
 const { mountStrip } = await import("./strip.ts");
 const { readOrCopy, useTablet } = await import("./offline.ts");
 
+const reading = (): EntryBody =>
+  ({ kind: "reading", request: { value: "0.05" } }) as EntryBody;
 const START = Date.parse("2026-12-24T08:00:00Z");
 const use = (serial = "SERIAL-9"): EntryBody => ({
   kind: "use",
@@ -162,6 +164,7 @@ function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
       setUp: note("setUp"),
       send: note("send"),
       dismiss: note("dismiss"),
+      forgetUnreadable: note("forget"),
       view: () => ({
         enrolled: true,
         reached: true,
@@ -326,9 +329,13 @@ test("a reading of anybody on this tablet has to be sent before a start", async 
     [{ waiting: [], otherReadings: 1 }, true],
     [{ waiting: [{ body: { kind: "reading" } }], otherReadings: 0 }, true],
     [{ waiting: [{ body: { kind: "use" } }], otherReadings: 0 }, false],
+    // Nobody can say what it was, so it can be a reading above the limit.
+    [{ waiting: [], otherReadings: 0, unreadable: 1 }, true],
+    [{ waiting: [], otherReadings: 0, uncounted: 1 }, true],
   ] as const) {
     let sent = 0;
     useTablet({
+      load: async () => undefined,
       view: () => view,
       send: async () => {
         sent++;
@@ -358,6 +365,7 @@ test("a person who saves nothing here still learns that a reading waits", async 
   let sent = 0;
   const view = { waiting: [], otherReadings: 1 };
   offline.watchReadings({
+    load: async () => undefined,
     view: () => view,
     send: async () => void sent++,
   } as never);
@@ -382,4 +390,229 @@ test("a person who saves nothing here still learns that a reading waits", async 
   assert.equal(offline.readingsWait(), true);
   offline.storeUnread(false);
   assert.equal(offline.readingsWait(), false);
+});
+
+test("a reading that another page of this browser saved is seen before a start", async () => {
+  const offline = await import("./offline.ts");
+  const here = await setup();
+  const there = await setup(undefined, { store: here.store });
+  await there.tablet.save("a", reading());
+  assert.equal(here.tablet.view().waiting.length, 0);
+  offline.watchReadings(here.tablet);
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  // The author has it sent first, wherever it was saved.
+  offline.watchReadings(undefined);
+  useTablet(here.tablet);
+  await offline.sendReadingsFirst();
+  assert.equal(here.seen.sent.length, 1);
+  // A store that no longer opens can hold one too.
+  here.store.shelf.rows = async () => Promise.reject(new Error("closed"));
+  assert.equal(offline.readingsWait(), false);
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  // The screens know it as well, until the store opens again.
+  assert.equal(offline.readingsWait(), true);
+  offline.storeUnread(false);
+  useTablet(undefined);
+});
+
+test("a slow look into the store never hides what was saved since", async () => {
+  const { tablet, store } = await setup();
+  const { rows } = store.shelf;
+  let go: () => void = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  let slow: Promise<void> = Promise.resolve();
+  await new Promise<void>((asked) => {
+    store.shelf.rows = async () => {
+      const found = await rows();
+      asked();
+      await held;
+      return found;
+    };
+    slow = tablet.load();
+  });
+  store.shelf.rows = rows;
+  await tablet.save("a", reading());
+  go();
+  await slow;
+  assert.equal(tablet.view().waiting.length, 1);
+});
+
+test("an entry that cannot be read stops the water until a manager removes it", async () => {
+  const { tablet, store } = await setup();
+  for (const key of ["a", "b"]) await tablet.save(key, reading());
+  const spoil = () =>
+    store.held.rows.forEach((row) => (row.data = new ArrayBuffer(20)));
+  spoil();
+  await tablet.load();
+  assert.equal(tablet.view().unreadable, 2);
+  await tablet.save("c", reading());
+  await tablet.forgetUnreadable();
+  assert.equal(tablet.view().unreadable, 0);
+  assert.equal(tablet.view().waiting.length, 1);
+});
+
+test("only a manager may remove what cannot be read", () => {
+  for (const canSetUp of [false, true]) {
+    const { at, calls } = shown({ unreadable: 1 }, canSetUp);
+    assert.equal(at("[data-forget-unreadable]") !== null, canSetUp);
+    at("[data-forget-unreadable]")?.click();
+    assert.deepEqual(calls, canSetUp ? ["forget/"] : []);
+  }
+});
+
+test("a browser that hides its storage can hide a reading", async () => {
+  const { canStore, readingsWait, storeUnread } = await import("./offline.ts");
+  // Another address is another store, and this one never kept anything.
+  assert.equal(canStore({ isSecureContext: false }), false);
+  assert.equal(readingsWait(), false);
+  assert.equal(canStore({ isSecureContext: true, indexedDB: {} }), true);
+  storeUnread(false);
+  for (const page of [
+    { isSecureContext: true },
+    {
+      isSecureContext: true,
+      get indexedDB(): unknown {
+        throw new Error("SecurityError");
+      },
+    },
+  ]) {
+    assert.throws(() => canStore(page));
+    assert.equal(readingsWait(), true);
+    storeUnread(false);
+  }
+});
+
+test("a reading that the server did not count stops the water until its author has dealt with it", async () => {
+  const { store, tablet } = await setup(verdict("quarantined", "clock_ahead"));
+  await tablet.save("a", reading());
+  await tablet.save("u", use());
+  await tablet.send(true);
+  const other = await setup(undefined, { store, me: "blair" });
+  for (const one of [tablet, other.tablet]) {
+    assert.equal(one.view().uncounted, 1);
+    useTablet(one);
+    const { readingsWait } = await import("./offline.ts");
+    assert.equal(readingsWait(), true);
+  }
+  await tablet.dismiss("a");
+  assert.equal(tablet.view().uncounted, 0);
+  // Received, and only its contradiction is still open.
+  await tablet.save("c", reading());
+  await store.shelf.settle("c", "contested", "");
+  await tablet.load();
+  assert.equal(tablet.view().uncounted, 0);
+  useTablet(undefined);
+  const { text } = shown({
+    attention: [
+      {
+        event_id: "a",
+        status: "quarantined",
+        reason: "clock_ahead",
+        recorded_by: "avery",
+        saved_at: "",
+        body: reading(),
+      },
+    ],
+  } as never);
+  assert.match(text(), /Read the meter again/);
+});
+
+test("a store that did not open is not trusted because another page used it", async () => {
+  const offline = await import("./offline.ts");
+  const { tablet, store } = await setup();
+  offline.storeUnread(true);
+  await offline.lookIntoStore();
+  assert.equal(offline.readingsWait(), true);
+  // As soon as a start can ask it, a look that succeeds is enough.
+  offline.watchReadings(tablet);
+  await offline.lookIntoStore();
+  assert.equal(offline.readingsWait(), false);
+  const { rows } = store.shelf;
+  store.shelf.rows = async () => Promise.reject(new Error("closed"));
+  let heard = 0;
+  const stop = offline.watchTablet(() => heard++);
+  await offline.lookIntoStore();
+  stop();
+  assert.deepEqual([offline.readingsWait(), heard], [true, 1]);
+  store.shelf.rows = rows;
+  await offline.lookIntoStore();
+  assert.equal(offline.readingsWait(), false);
+  offline.watchReadings(undefined);
+});
+
+test("an older look never clears what a newer one could not read", async () => {
+  const offline = await import("./offline.ts");
+  const looks: { yes: () => void; no: () => void }[] = [];
+  offline.watchReadings({
+    load: () =>
+      new Promise<void>((yes, fail) =>
+        looks.push({ yes, no: () => fail(new Error("closed")) }),
+      ),
+    view: () => ({ waiting: [], otherReadings: 0 }),
+  } as never);
+  const start = offline.sendReadingsFirst();
+  const newer = offline.lookIntoStore();
+  looks[1]!.no();
+  await newer;
+  looks[0]!.yes();
+  await assert.rejects(start, { detail: { code: "readings_unsent" } });
+  assert.equal(offline.readingsWait(), true);
+  const later = offline.lookIntoStore();
+  looks[2]!.yes();
+  await later;
+  assert.equal(offline.readingsWait(), false);
+  offline.watchReadings(undefined);
+});
+
+test("a start waits for a newer look, because it can know more", async () => {
+  const offline = await import("./offline.ts");
+  const looks: (() => void)[] = [];
+  let otherReadings = 0;
+  offline.watchReadings({
+    load: () => new Promise<void>((yes) => looks.push(yes)),
+    view: () => ({ waiting: [], otherReadings }),
+  } as never);
+  let allowed = false;
+  const start = offline.sendReadingsFirst().then(() => (allowed = true));
+  // Another page has just saved a reading.
+  void offline.lookIntoStore();
+  looks[0]!();
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(allowed, false);
+  otherReadings = 1;
+  looks[1]!();
+  await assert.rejects(start, { detail: { code: "readings_unsent" } });
+  offline.watchReadings(undefined);
+});
+
+test("a start looks once more after it sent what waited", async () => {
+  const offline = await import("./offline.ts");
+  const { tablet, store } = await setup();
+  const { load } = tablet;
+  let sent = false;
+  useTablet({
+    ...tablet,
+    send: async () => {
+      await tablet.send(true);
+      sent = true;
+    },
+    load: async () => {
+      // Another page saves one while the first is sent.
+      if (sent) {
+        sent = false;
+        const there = await setup(undefined, { store });
+        await there.tablet.save("b", reading());
+      }
+      await load();
+    },
+  });
+  await tablet.save("a", reading());
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  useTablet(undefined);
 });

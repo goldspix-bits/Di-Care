@@ -482,6 +482,13 @@ test("a broken asset has an owner, a due time and a way back", async () => {
   await click("save-fault");
   assert.ok(at("refused", "faults"));
   assert.equal(opened.length, 0);
+  type("due-fault", DUE);
+  await click("owner-me", "fault");
+  await click("save-fault");
+  assert.equal(opened.pop()!.body.station_id, null);
+  assert.match(at("saved", "faults")!.textContent, /stopped no station/);
+  type("asset", "chair");
+  type("reason", "Arm is broken!");
   type("station", "station-1");
   type("due-fault", DUE);
   await click("owner-me", "fault");

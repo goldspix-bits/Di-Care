@@ -1,4 +1,4 @@
-import type { UnansweredCard, UnansweredFile } from "./roster.ts";
+import type { OpenedDraft, UnansweredCard, UnansweredFile } from "./roster.ts";
 import type {
   BookingHistory,
   CommandReceipt,
@@ -91,6 +91,8 @@ export type RosterOperations = {
   unanswered?: Map<string, UnansweredCard>;
   // The file that has no answer yet. It outlives the screen too.
   unansweredFile?: Map<string, UnansweredFile>;
+  // Supplies that somebody entered as opened, by session, and did not record yet.
+  openedSupplies?: Map<string, OpenedDraft>;
   // Looks again whether the water is still released. The result ends that.
   every?: (milliseconds: number, action: () => void) => () => void;
   // Whether a water reading on this tablet has not reached the server yet.
