@@ -15,7 +15,7 @@
 - Without a key for the operator, an installation stores no roster, walk-in, photo reading or bill file. Make a key before the upgrade if there is none. The new command `reseal` moves what is stored to the current key. Migration 0053. It cannot be taken back once a key change is recorded.
 - A backup also keeps when a password ends and what a login may do with its groups. Older backups can still be restored, and their report says what they do not know. Restored files can be read by their owner only.
 - The head office pages are much faster after a long history. For many centres, a job can keep their figures ready, see the [install guide](../deploy/install/README.md#many-centres). A station that two billing entities share counts once in a total. Migrations 0054 and 0055.
-- A unit that was sent to another place can no longer be labelled again or discarded at the old one. A faulty device can be put away before its replacement is sent. A rate changes from today on, by the date of the centre. Migration 0056.
+- A unit that was sent to another place can no longer be labelled again or discarded at the old one. A faulty device can be put away before its replacement is sent. A rate changes from today on, by the date of the centre. A weekly report about the installation that could not be sent for 90 days is cleared, so that it does not hold up the later ones. Migration 0056.
 
 ## 0.2.0
 

@@ -61,7 +61,7 @@ def ask(
     access: Access, subject: str, binding: Binding, reader: Reader, question: Question
 ) -> Answer:
     access.read(subject, binding, "assist.ask")
-    today, now, zone = _today(access, binding)
+    today, now, _ = _today(access, binding)
     this = today - timedelta(days=today.weekday())
     weeks = tuple(this - timedelta(days=7 * n) for n in (1, 2, 3))
     model = reader.model
@@ -94,7 +94,7 @@ def ask(
     try:
         if topic == "stock_difference":
             assert week
-            return _stock(access, subject, binding, model, week, now, zone)
+            return _stock(access, subject, binding, model, week, now)
         if topic == "scan_coverage":
             assert week
             return _coverage(access, subject, binding, model, week, now)
@@ -122,7 +122,6 @@ def _stock(
     model: str,
     week: date,
     now: datetime,
-    zone: str,
 ) -> Answer:
     access.read(subject, binding, "variance.read")
     end = week + timedelta(days=7)
@@ -138,13 +137,15 @@ def _stock(
         except PermissionError:
             continue
         seen.add(place)
+        # The week begins at midnight of each centre.
+        zone = ZoneInfo(_today(access, other)[2])
         sums: dict[str, int] = defaultdict(int)
         cases = unknown = 0
         cursor = None
         while True:
             page = read_cases(access, subject, other, cursor, MAX_PAGE)
             for case in page.cases:
-                if not week <= case.counted_at.astimezone(ZoneInfo(zone)).date() < end:
+                if not week <= case.counted_at.astimezone(zone).date() < end:
                     continue
                 cases += 1
                 if case.exposure_minor is None or case.currency is None:

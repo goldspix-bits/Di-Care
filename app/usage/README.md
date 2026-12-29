@@ -22,7 +22,7 @@ Nothing else is sent: no patients, staff, sessions, numbers of scans, or names o
 
 Nothing is sent until an administrator has seen the notice on the Setup screen and continued, or until the configuration of an unattended setup says `on`. After that, one report goes out for the installation, one after each upgrade, and one for each full week.
 
-Switching off works at once. Reports that still wait are cleared and never sent. After switching on again, the first weekly report covers the next full week.
+Switching off works at once. Reports that still wait are cleared and never sent. So is a weekly report that could not be sent for 90 days. After switching on again, the first weekly report covers the next full week.
 
 ## Set it up
 

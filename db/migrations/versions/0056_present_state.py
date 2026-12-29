@@ -1,8 +1,10 @@
-"""Let three rules look at what is true now.
+"""Let four rules look at what is true now.
 
 A unit that was sent to another place gets no second label at the old one. A faulty
 device that was put away first can still be replaced. A rate changes from today on,
 where today is the day of the centre and not the day in the time zone of the server.
+A weekly report about the installation that waited too long is cleared. The project
+refuses it after 90 days, and it would hold up every later one.
 """
 
 from pathlib import Path
@@ -41,6 +43,15 @@ CHANGES = (
         "check_rate_end",
         "NEW.effective_until < current_date",
         f"NEW.effective_until < {DAY.format('NEW')}",
+    ),
+    (
+        "usage/0045.sql",
+        "usage_prepare",
+        "    -- Only a week that lies wholly after the switch was turned on.\n",
+        """    UPDATE public.usage_report r SET cleared_at = clock_timestamp()
+    WHERE r.sent_at IS NULL AND r.cleared_at IS NULL
+      AND r.week_start <= (statement_timestamp() AT TIME ZONE 'UTC')::date - 90;
+    -- Only a week that lies wholly after the switch was turned on.\n""",
     ),
 )
 

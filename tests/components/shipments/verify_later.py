@@ -1,12 +1,16 @@
 """Rules that have to look at the present: a sent unit, a device put away, a day here."""
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine
 
+from app.assist.gateway import StandIn, dot, hide
+from app.assist.photos.contracts import PhotoReviewRequest
+from app.assist.photos.service import read_photo, review_photo
 from app.finance.rates.contracts import (
     RateDecisionRequest,
     RateEndRequest,
@@ -23,6 +27,7 @@ from app.hardware.service import Step, board, change
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.lifecycle import Refused
 from app.stock.availability.service import read_availability
 from app.stock.receiving.contracts import (
@@ -88,7 +93,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
                     one.scope.entity_id, one.role,
                 ),
             )  # fmt: skip
-    access = Access(runtime, "demo", held, FixedRoles())
+    keys = PatientKeys(synthetic=True)
+    access = Access(runtime, "demo", held, FixedRoles(), patients=keys)
     who = (access, keeper.subject, keeper)
 
     # A unit that was sent away gets no second label here, and is not discarded here.
@@ -157,6 +163,51 @@ def verify(admin: Engine, runtime: Engine) -> None:
     (done,) = board(access, boss.subject, boss).cases
     assert (done.replacement_tag, done.settled) == (spare, "quarantined")
     assert done.closed_at is not None
+
+    # Two people confirm one photo at once. The second learns that it is decided.
+    def confirm(photo: UUID) -> str:
+        request = PhotoReviewRequest(
+            reviewed_at=now(), decision="confirmed", fields={"serial": stays}
+        )
+        try:
+            review_photo(access, nurse.subject, nurse, uuid4(), photo, request)
+        except Refused as error:
+            return error.code
+        return "done"
+
+    for _ in range(5):
+        photo = read_photo(
+            access, nurse.subject, nurse, StandIn(), uuid4(), now(), "label",
+            hide(dot(), "label", {"serial": {"value": stays, "confidence": 0.9}}),
+        ).result.photo.photo_id  # fmt: skip
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(confirm, (photo, photo))) == [
+                "already_decided",
+                "done",
+            ]
+
+    # A report that the project would refuse as too old must not stop the later ones.
+    with admin.connect() as conn:
+        sql = conn.exec_driver_sql
+        sql("SELECT public.usage_choose(true, 'configuration', NULL, NULL)")
+        for weeks in (14, 2):
+            sql(
+                """INSERT INTO usage_report (deployment_id, event, deployment_type,
+                       release, week_start, scan_used)
+                   SELECT deployment_id, 'week', 'self_hosted', '0.0.1',
+                       date_trunc('week', now() AT TIME ZONE 'UTC')::date - %s, true
+                   FROM installation""",
+                (weeks * 7,),
+            )
+        sql("SELECT public.usage_prepare('0.0.1', 'self_hosted')")
+        waiting = sql(
+            """SELECT (date_trunc('week', now() AT TIME ZONE 'UTC')::date - week_start)/7
+               FROM usage_report WHERE event = 'week' AND release = '0.0.1'
+                 AND sent_at IS NULL AND cleared_at IS NULL"""
+        )
+        found: list[int] = list(waiting.scalars())
+        assert 14 not in found and 2 in found, found
+        conn.rollback()
 
     # Today is the day of the centre. One of these two zones always has another date.
     zone = "Etc/GMT+12" if now().hour < 12 else "Pacific/Kiritimati"
