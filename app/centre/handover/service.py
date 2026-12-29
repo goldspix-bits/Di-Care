@@ -51,18 +51,19 @@ _LOOPS = text("""
            confirmed_version, confirmed_at, confirmed_until
     FROM public.centre_loop WHERE loop_id = ANY(:loops) ORDER BY loop_id
 """)
-MISSING = """
+_MISSING = """
     SELECT c.loop_id, c.kind FROM public.loop_check c
     WHERE c.loop_id = ANY(:loops) AND c.revision = (
         SELECT max(p.revision) FROM public.loop_policy p WHERE p.loop_id = c.loop_id)
       AND NOT coalesce((
         SELECT r.review IS NULL AND r.captured_at
-               > clock_timestamp() - c.max_age_minutes * interval '1 minute'
+               > {clock} - c.max_age_minutes * interval '1 minute'
         FROM public.asset_reading r JOIN public.asset_meter m ON m.id = r.meter_id
         WHERE m.loop_id = c.loop_id AND m.kind = c.kind
         ORDER BY r.received_at DESC LIMIT 1), false)
     ORDER BY c.loop_id, c.kind
 """
+MISSING = _MISSING.format(clock="clock_timestamp()")
 _RECIPE = text("""
     SELECT item_id, sum(qty) AS qty FROM public.recipe_component
     WHERE recipe_id = :recipe GROUP BY item_id
@@ -82,7 +83,7 @@ _STOCK = text(f"""
     LEFT JOIN LATERAL (
         SELECT sum(r.qty) AS qty FROM public.stock_reservation r
         WHERE r.lot_id = a.lot_id AND r.cancel_event_id IS NULL
-          AND r.expires_at > clock_timestamp()
+          AND r.expires_at > :now
           AND NOT EXISTS (
               SELECT FROM public.care_session c
               WHERE c.id = r.source_ref AND (c.state IN ('cancelled', 'missed')
@@ -147,12 +148,13 @@ class Closed:
 
 
 def missing_readings(
-    conn: Connection, loop_ids: Sequence[UUID]
+    conn: Connection, loop_ids: Sequence[UUID], at: datetime | None = None
 ) -> tuple[MissingReading, ...]:
     """Checks without a current reading, on the caller's scoped transaction."""
+    asked = MISSING if at is None else _MISSING.format(clock=":now")
     return tuple(
         MissingReading(loop_id=row.loop_id, kind=row.kind)
-        for row in conn.execute(text(MISSING), {"loops": list(loop_ids)})
+        for row in conn.execute(text(asked), {"loops": list(loop_ids), "now": at})
     )
 
 
@@ -165,7 +167,9 @@ def _look(
     fresh: bool,
 ) -> ShiftReadiness:
     """Without `fresh`, the last check supplies the staff and a missing recipe."""
-    given = {"on": day, "day": day.isoformat(), "shift": shift}
+    # What ends by itself is judged at one moment, the one of the snapshot.
+    now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    given = {"on": day, "day": day.isoformat(), "shift": shift, "now": now}
     last = conn.execute(_LAST, given).one_or_none()
     if last is not None and not fresh:
         recipe_id = recipe_id or last.recipe_id
@@ -176,8 +180,7 @@ def _look(
     out = faulty(conn)
     working = [s for s in conn.execute(_STATIONS).all() if s.station_id not in out]
     loop_ids = sorted({s.loop_id for s in working})
-    blocked = blocks(conn)
-    now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    blocked = blocks(conn, now)
     loops = []
     for row in conn.execute(_LOOPS, {"loops": loop_ids}).mappings():
         facts = dict(row)
@@ -190,7 +193,7 @@ def _look(
                 readiness=combine(state.readiness(now), blocked.get(loop_id)),
             )
         )
-    missing = missing_readings(conn, loop_ids)
+    missing = missing_readings(conn, loop_ids, now)
     recipe: dict[UUID, Decimal] = {}
     newer: UUID | None = None
     if recipe_id is not None:

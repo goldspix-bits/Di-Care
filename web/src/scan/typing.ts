@@ -20,7 +20,8 @@ export function watchTyping(now: () => number = () => performance.now()) {
         gaps = [];
         byHand = false;
       }
-      if (inputType === "insertFromPaste" || inputType === "insertFromDrop")
+      // A scanner only inserts text. Undo, paste and drop come from somebody.
+      if (/^(history|insertFrom|insertReplacement)/.test(inputType))
         byHand = true;
       else if (value.length > 0 && value.length < length) byHand = true;
       else if (last !== null && value.length === length + 1)

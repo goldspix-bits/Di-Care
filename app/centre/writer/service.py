@@ -67,7 +67,8 @@ _BLOCKS = text("""
     SELECT loop_id, 'held' AS state FROM public.loop_hold WHERE release_event_id IS NULL
     UNION ALL
     SELECT loop_id, 'unknown' FROM public.writer_contact
-    WHERE (lease_until > clock_timestamp()) IS NOT TRUE
+    WHERE (lease_until > coalesce(CAST(:at AS timestamptz), clock_timestamp()))
+        IS NOT TRUE
     UNION ALL
     SELECT loop_id, 'stale' FROM public.centre_loop
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
@@ -102,10 +103,11 @@ class Held:
     created: bool
 
 
-def blocks(conn: Connection) -> dict[UUID, Readiness]:
-    """Loops in this scope that cannot start, with the strongest reason."""
+def blocks(conn: Connection, at: datetime | None = None) -> dict[UUID, Readiness]:
+    """Loops in this scope that cannot start, `at` that time or now, and the strongest
+    reason."""
     found: dict[UUID, Readiness] = {}
-    for row in conn.execute(_BLOCKS):
+    for row in conn.execute(_BLOCKS, {"at": at}):
         if _STRENGTH[row.state] > _STRENGTH[found.get(row.loop_id, "released")]:
             found[row.loop_id] = row.state
     return found

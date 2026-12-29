@@ -295,19 +295,40 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert look().tasks == ()
 
     # Kits set aside for this shift still count for it. Others do not.
-    def set_aside(source: UUID) -> None:
+    def set_aside(source: UUID, until: datetime = DUE) -> None:
         reserve(
             *access(nurse), uuid4(),
             ReserveRequest(
                 reserved_at=now(), lot_id=SPARE_LOT, quantity="1", source_ref=source,
-                expires_at=DUE,
+                expires_at=until,
             ),
         )  # fmt: skip
 
+    # Everything is judged at one moment, however long the look takes.
+    def linger(conn: Connection) -> set[UUID]:
+        sleep(2)
+        return faulty(conn)
+
+    asked: list[datetime | None] = []
+
+    def note(conn: Connection, at: datetime | None = None) -> dict[UUID, Any]:
+        asked.append(at)
+        return {}
+
+    have = look().kits.have
+    assert have is not None
+    set_aside(uuid4(), now() + timedelta(seconds=1.5))
+    with (
+        patch("app.centre.handover.service.faulty", linger),
+        patch.object(service, "blocks", note),
+    ):
+        seen = look()
+    assert (seen.kits.have, asked) == (have - 1, [seen.as_of])
+    assert look().kits.have == have
     set_aside(session)
     assert look().kits.have == 18
     # One that ends while the stock is counted was never in the way of its own shift.
-    ended = text(str(service._STOCK).replace("clock_timestamp()", "'infinity'"))
+    ended = text(str(service._STOCK).replace(":now", "'infinity'"))
     with patch.object(service, "_STOCK", ended):
         assert look().kits.have == 18
     set_aside(uuid4())

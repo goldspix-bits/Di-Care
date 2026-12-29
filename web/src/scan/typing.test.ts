@@ -37,3 +37,12 @@ test("a correction is typed, and the next code starts again", () => {
   typing.changed("", "deleteContentBackward");
   assert.equal(typing.byHand(), false);
 });
+
+test("a code that somebody brings back or drops in was not scanned", () => {
+  for (const how of ["historyUndo", "historyRedo", "insertFromDrop"]) {
+    const typing = watchTyping(() => 0);
+    typing.changed("D", "deleteContentBackward");
+    typing.changed("DZ-7", how);
+    assert.equal(typing.byHand(), true, how);
+  }
+});
