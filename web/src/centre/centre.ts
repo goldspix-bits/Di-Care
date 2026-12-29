@@ -115,7 +115,7 @@ export function mountCentre(
   const fault = { asset: "", station: "", reason: "", owner: "", due: "" };
   const entries = new Map<string, Entries>();
   const outcomes = new Map<string, string>();
-  const release = { reason: "" };
+  const releases = new Map<string, string>();
   let confirming = false;
 
   const iso = (): string => new Date(now()).toISOString();
@@ -623,9 +623,9 @@ export function mountCentre(
     item.appendChild(
       input(
         "Reason for the release, for example lab check",
-        "release-reason",
-        release.reason,
-        (value) => (release.reason = value),
+        `release-reason-${loop.loop_id}`,
+        releases.get(loop.loop_id) ?? "",
+        (value) => releases.set(loop.loop_id, value),
         { disabled: busy, code: true },
       ),
     );
@@ -641,7 +641,7 @@ export function mountCentre(
   }
 
   async function decide(loop: LoopView): Promise<void> {
-    const reason = toCode(release.reason);
+    const reason = toCode(releases.get(loop.loop_id) ?? "");
     const readings = loop.checks.flatMap((check) => check.reading_id ?? []);
     if (loop.policy_revision === null) {
       invalid("loops", REFUSALS.policy_missing!);
@@ -694,7 +694,7 @@ export function mountCentre(
     };
     void submit("loops", async (key) => {
       await operations.releaseLoop({ loop_id, version, key, body });
-      release.reason = "";
+      releases.delete(loop_id);
       return `The release of water loop ${loop_id} was accepted. Its state now stands beside it.`;
     });
   }

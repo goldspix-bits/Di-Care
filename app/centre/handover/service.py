@@ -72,20 +72,25 @@ _NEWER = text("""
     JOIN public.kit_recipe n ON n.code = k.code AND n.revision > k.revision
     WHERE k.id = :recipe ORDER BY n.revision DESC LIMIT 1
 """)
-# What was set aside for a session of this shift is there for this shift.
+# What was set aside for a session of this shift is there for this shift. Only the
+# others are counted, once, because a reservation can end between two looks at it.
 _STOCK = text(f"""
     SELECT a.item_id, a.status, a.late,
-           greatest(a.on_hand - a.reserved - a.absent + coalesce(o.qty, 0), 0) AS there
+           greatest(a.on_hand - a.absent - coalesce(o.qty, 0), 0) AS there
     FROM (SELECT l.*, l.status = 'usable' AND l.expiry < CAST(:on AS date) AS late
           FROM public.lot_stock l) a
     LEFT JOIN LATERAL (
         SELECT sum(r.qty) AS qty FROM public.stock_reservation r
         WHERE r.lot_id = a.lot_id AND r.cancel_event_id IS NULL
           AND r.expires_at > clock_timestamp()
-          AND r.source_ref IN (
-              SELECT b.id FROM ({_SHIFT}) b
-              WHERE b.state IN ('draft', 'started') AND NOT EXISTS (
-                  SELECT FROM public.serial_use u WHERE u.session_id = b.id))
+          AND NOT EXISTS (
+              SELECT FROM public.care_session c
+              WHERE c.id = r.source_ref AND (c.state IN ('cancelled', 'missed')
+                  OR EXISTS (
+                      SELECT FROM public.serial_use u WHERE u.session_id = c.id)))
+          AND NOT EXISTS (
+              SELECT FROM ({_SHIFT}) b
+              WHERE b.id = r.source_ref AND b.state IN ('draft', 'started'))
     ) o ON true
     WHERE a.item_id = ANY(:items)
 """)
@@ -254,7 +259,9 @@ def _require_valid(
     strange = given - set(seen.gaps)
     if strange or any(t.kind == "gap" and t.subject_ref for t in tasks):
         raise Refused(422, "not_a_gap", tuple(sorted(strange)) or ("tasks",))
-    if any(task.due_at <= seen.as_of for task in tasks):
+    # After the wait for the lock, and not when the figures were read.
+    now = conn.scalar(text("SELECT clock_timestamp()"))
+    if any(task.due_at <= now for task in tasks):
         raise Refused(422, "due_in_past", ("due_at",))
     kept = {t.reason: t.owner_id for t in seen.tasks if t.kind == "gap"}
     owners = {task.owner_id for task in tasks}

@@ -698,7 +698,7 @@ test("a release sends the readings that were on the screen, with a proof", async
   await click("release", "loop-1");
   assert.deepEqual([asked, sent], [[], []]);
   assert.match(page.textContent, /Enter the reason/);
-  const field = at("field-release-reason")!;
+  const field = at("field-release-reason-loop-1")!;
   field.value = "Lab check";
   field.dispatchEvent({ type: "input" } as never);
   await click("release", "loop-1");
@@ -747,7 +747,7 @@ test("nothing is released without a proof, a policy or every reading", async () 
       },
     });
     await settle();
-    const field = at("field-release-reason")!;
+    const field = at("field-release-reason-loop-1")!;
     field.value = "x";
     field.dispatchEvent({ type: "input" } as never);
     await click("release", "loop-1");
@@ -1258,7 +1258,7 @@ test("no release is decided while a reading waits on this tablet", async () => {
     releaseLoop: async (input: unknown) => sent.push(input),
   });
   await settle();
-  type("release-reason", "Lab check");
+  type("release-reason-loop-1", "Lab check");
   assert.equal(at("release", "loop-1")!.disabled, true);
   await click("release", "loop-1");
   assert.deepEqual(asked, []);
@@ -1822,4 +1822,38 @@ test("a kit that a colleague saved since is not replaced by a manager's older ch
   await click("shift-keep");
   await click("save-shift");
   assert.equal(saved[0]!.body.recipe_id, "B-1");
+});
+
+test("each loop is released with its own reason", async () => {
+  const sent: { loop_id: string; body: { reason: string } }[] = [];
+  const { type, click } = setup({
+    readStations: async () => ({
+      stations: [
+        STATION,
+        { ...STATION, station_id: "station-2", loop_id: "loop-2" },
+      ],
+    }),
+    readLoop: async ({ loop_id }: { loop_id: string }) =>
+      loop({
+        ...HELD,
+        loop_id,
+        policy_revision: 2,
+        checks: [CHECKED],
+      } as Partial<LoopView>),
+    releaseLoop: async (input: (typeof sent)[number]) => {
+      sent.push(input);
+    },
+  });
+  await settle();
+  type("release-reason-loop-1", "Lab check");
+  type("release-reason-loop-2", "Filter changed");
+  await click("release", "loop-1");
+  await click("release", "loop-2");
+  assert.deepEqual(
+    sent.map((one) => [one.loop_id, one.body.reason]),
+    [
+      ["loop-1", "lab_check"],
+      ["loop-2", "filter_changed"],
+    ],
+  );
 });

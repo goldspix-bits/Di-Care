@@ -513,7 +513,11 @@ export function mountScan(
 
   const typing = watchTyping();
   // The last code that was looked up. A reason belongs to one serial only.
-  let lookedUp = "";
+  let lookedUp = (
+    state.serial?.serial ??
+    operations.serial ??
+    ""
+  ).toUpperCase();
 
   async function lookupSerial(code: string): Promise<void> {
     const trimmed = code.trim();

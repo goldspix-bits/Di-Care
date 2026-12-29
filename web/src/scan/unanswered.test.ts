@@ -1163,3 +1163,12 @@ test("the reason for one serial is not kept for another one", async () => {
   await scan("scan-serial-input", "DZ-1");
   assert.equal(find("scan-capture-reason").value, "");
 });
+
+test("a code that replaces the one from a photo does not keep its reason", async () => {
+  const { find, scan } = setup({ serial: "DZ-PHOTO" });
+  await settle();
+  find("scan-serial-input").value = "DZ-OTHER-1";
+  find("scan-serial-input").dispatchEvent({ type: "input" });
+  await scan("scan-serial-input", "DZ-OTHER-1");
+  assert.equal(find("scan-capture-reason").value, "");
+});

@@ -4,12 +4,14 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from time import sleep
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, text
 
+from app.centre.handover import rules, service
 from app.centre.handover.contracts import (
     CheckRequest,
     CloseTaskRequest,
@@ -304,6 +306,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     set_aside(session)
     assert look().kits.have == 18
+    # One that ends while the stock is counted was never in the way of its own shift.
+    ended = text(str(service._STOCK).replace("clock_timestamp()", "'infinity'"))
+    with patch.object(service, "_STOCK", ended):
+        assert look().kits.have == 18
     set_aside(uuid4())
     assert (look().kits.have, look().kits.short) == (17, 1)
     # Only people who work here can own a task.
@@ -314,6 +320,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 now()-interval '1 hour',now()+interval '1 day')""",
             (OWNER[0], UUID(int=90_990), BLAIR, OWNER[1]),
         )
+    # Its time can also run out while the check waits for another one.
+    slow = rules.kits
+
+    def wait(*given: Any) -> Any:
+        sleep(2)
+        return slow(*given)
+
+    with patch.object(rules, "kits", wait):
+        soon = gap("kits_short", due_at=now() + timedelta(seconds=1.5))
+        refused("due_in_past", lambda: check(2, soon))
     # A gap that stays keeps its task. A new one for the same gap replaces it.
     third = check(2, gap("kits_short"))
     (kept,) = third.tasks
