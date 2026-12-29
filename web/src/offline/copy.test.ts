@@ -427,7 +427,14 @@ test("two windows learn about two dialyzers, and forget neither", async () => {
 
 test("what another window learned since the look stops a recording here", async () => {
   const view = { ...serial("SERIAL-9"), version: 1, state: "AVAILABLE" };
-  for (const act of ["used", "exhausted", "refreshed", "same"]) {
+  for (const act of [
+    "used",
+    "exhausted",
+    "refreshed",
+    "newer",
+    "alike",
+    "same",
+  ]) {
     const one = await setup();
     await one.tablet.refresh();
     const two = await setup(undefined, { store: one.store });
@@ -445,15 +452,24 @@ test("what another window learned since the look stops a recording here", async 
       one.seen.copy = () => ({ ...COPY, serials: [serial("SERIAL-10")] });
       await one.tablet.refresh(true);
     }
+    if (act === "newer" || act === "alike") {
+      // The new list has it, and says nothing about what happened before.
+      const listed = act === "newer" ? { ...view, version: 2 } : view;
+      await one.tablet.learn("SERIAL-9", null);
+      one.seen.time += 600_000;
+      one.seen.copy = () => ({ ...COPY, serials: [listed] });
+      await one.tablet.refresh(true);
+    }
     const save = two.tablet.save("a", use(), seen);
-    if (act === "same") assert.equal(await save, true);
+    const free = act === "same" || act === "alike";
+    if (free) assert.equal(await save, true);
     else
       await assert.rejects(save, {
         status: 409,
         detail: { code: "serial_changed", fields: ["serial"] },
       });
     await two.tablet.load();
-    assert.equal(two.tablet.changedHere(seen), act !== "same", act);
+    assert.equal(two.tablet.changedHere(seen), !free, act);
   }
 });
 
@@ -477,9 +493,13 @@ test("a list that cannot be corrected is not used any more", async () => {
   store.copies.keepCopy = async () => {
     throw new Error("QuotaExceededError");
   };
+  const looked = { view: serial("SERIAL-9") as never, at: seen.time };
+  seen.time += 1000;
   await tablet.learn("SERIAL-9", null);
   await tablet.load();
   assert.equal(tablet.copy(), null);
+  // This window still knows that it changed.
+  assert.equal(tablet.changedHere(looked), true);
 });
 
 test("a use from before this version is sent again, whatever its receipt says", async () => {
@@ -838,4 +858,41 @@ test("a use that this tablet cannot save may still have arrived", async () => {
     },
   );
   useTablet(undefined);
+});
+
+test("what is learned before the first list came is not forgotten", async () => {
+  for (const here of [true, false]) {
+    const one = await setup();
+    const two = here ? one : await setup(undefined, { store: one.store });
+    let answer: (copy: unknown) => void = () => {};
+    one.seen.copy = () => new Promise((resolve) => (answer = resolve));
+    const asked = one.tablet.refresh();
+    await tick();
+    await two.tablet.learn("SERIAL-9", {
+      ...serial("SERIAL-9"),
+      state: "EXHAUSTED",
+    } as never);
+    // It is no list yet.
+    assert.equal(two.tablet.copy(), null);
+    answer(COPY);
+    await asked;
+    const found = one.tablet
+      .copy()!
+      .serials.filter((one) => one.serial === "SERIAL-9");
+    assert.deepEqual(
+      found.map(({ state }) => state),
+      ["EXHAUSTED"],
+    );
+  }
+});
+
+test("a list that cannot be read for a correction is not used any more", async () => {
+  const { tablet, store } = await setup();
+  await tablet.refresh();
+  store.copies.copy = async () => {
+    throw new Error("UnknownError");
+  };
+  await tablet.learn("SERIAL-9", null);
+  assert.equal(tablet.copy(), null);
+  assert.equal(store.held.copy, null);
 });

@@ -78,6 +78,8 @@ export type Correction = {
 };
 export type KeptCopy = WorkingCopy & {
   corrected?: Correction[];
+  // There is no list yet, only corrections for the one that comes.
+  none?: true;
   // By the clock of this tablet.
   kept_at?: number;
 };

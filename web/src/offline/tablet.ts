@@ -67,6 +67,15 @@ function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
   line = turn.catch(() => {});
   return turn;
 }
+const NO_LIST: KeptCopy = {
+  none: true,
+  taken_at: "",
+  complete: false,
+  sessions: [],
+  kits: [],
+  serials: [],
+  lots: [],
+};
 const refusal = (code: string): Error =>
   Object.assign(new Error(code), {
     status: 409,
@@ -105,6 +114,8 @@ export function createTablet(options: TabletOptions) {
   let sending: Promise<void> | null = null;
   let closed = false;
   let copy: KeptCopy | null = null;
+  // What was learned while there was no list.
+  let early: Correction[] = [];
   // It could not be corrected, so it counts no more until there is a new one.
   let spoiled = false;
   let copyDue = 0;
@@ -135,6 +146,7 @@ export function createTablet(options: TabletOptions) {
       copy = null;
       return;
     }
+    early = [];
     const sealed = device && copies ? await copies.copy() : null;
     let kept: KeptCopy | null = null;
     try {
@@ -145,14 +157,17 @@ export function createTablet(options: TabletOptions) {
         sealed.data,
       );
       const found = JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
-      if (now() - Date.parse(found.taken_at) < COPY_LIVES) kept = found;
+      if (now() - Date.parse(found.taken_at) < COPY_LIVES) {
+        kept = found;
+        if (found.none) early = found.corrected ?? [];
+      }
     } catch {
       // Unreadable is as good as none.
     } finally {
       // Until here, somebody may still use the one from before.
-      copy = kept;
+      copy = kept?.none ? null : kept;
     }
-    if (!copy) await copies!.keepCopy(null);
+    if (!kept) await copies!.keepCopy(null);
   }
 
   function correct(found: KeptCopy, changes: Correction[]): KeptCopy {
@@ -177,14 +192,23 @@ export function createTablet(options: TabletOptions) {
   ): Promise<void> {
     if (!copies || !device) return;
     await copyTurn(async () => {
-      // Another page of this browser can have changed it.
-      await loadCopy();
-      if (!copy) return;
-      copy = correct(copy, [{ serial, view, at: now() }]);
+      const news = [{ serial, view, at: now() }];
       try {
-        await copies.keepCopy(await seal("copy", copy));
+        // Another page of this browser can have changed it.
+        await loadCopy();
+        // A list that was asked for before this can still come.
+        const next = copy
+          ? correct(copy, news)
+          : correct({ ...NO_LIST, taken_at: new Date(now()).toISOString() }, [
+              ...early.filter((one) => !same(one.serial, serial)),
+              ...news,
+            ]);
+        await copies.keepCopy(await seal("copy", next));
+        if (copy) copy = next;
+        else early = next.corrected!;
       } catch {
         // No list is better than one that calls a used dialyzer available.
+        early = [...(copy?.corrected ?? early), ...news];
         copy = null;
         spoiled = true;
         await copies.keepCopy(null).then(
@@ -449,7 +473,8 @@ export function createTablet(options: TabletOptions) {
         await copyTurn(async () => {
           await loadCopy();
           // What was learned meanwhile can be newer than this answer.
-          const newer = copy?.corrected?.filter(({ at }) => at >= since) ?? [];
+          const known = copy ? (copy.corrected ?? []) : early;
+          const newer = known.filter(({ at }) => at >= since);
           const kept = { ...correct(found, newer), kept_at: now() };
           await copies.keepCopy(await seal("copy", kept));
           spoiled = false;
@@ -486,18 +511,16 @@ export function createTablet(options: TabletOptions) {
     );
   /** Since somebody looked at it, the server said something else, to any page. */
   function changedHere({ view, at }: Looked): boolean {
-    const newer = copy?.corrected?.find((one) => same(one.serial, view.serial));
-    if (newer && newer.at > at)
-      return (
-        newer.view?.version !== view.version ||
-        newer.view.state !== view.state ||
-        newer.view.in_use !== view.in_use
-      );
-    // A whole list from after the look names every dialyzer that can be used.
+    const its = (one: { serial: string }) => same(one.serial, view.serial);
+    const news = (copy?.corrected ?? early).filter(its).at(-1);
+    if ((news?.at ?? copy?.kept_at ?? 0) <= at) return false;
+    const known = news ? news.view : copy!.serials.find(its);
+    // A whole list names every dialyzer that can be used.
+    if (!known) return news !== undefined || copy!.complete;
     return (
-      (copy?.kept_at ?? 0) > at &&
-      copy!.complete &&
-      !copy!.serials.some((one) => same(one.serial, view.serial))
+      known.version !== view.version ||
+      known.state !== view.state ||
+      known.in_use !== view.in_use
     );
   }
   const waitsFor = (session_id: string): boolean =>
