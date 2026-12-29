@@ -554,7 +554,8 @@ export function mountRoster(
       return;
     }
     unanswered.set(id, {
-      confirmedAt: state.confirmedAt,
+      // Somebody else can sit there by the time this card is open again.
+      confirmedAt: null,
       finishOutcome: state.finishOutcome,
       finishReason: state.finishReason,
       undeliveredOutcome: state.undeliveredOutcome,

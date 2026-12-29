@@ -1304,3 +1304,50 @@ test("a look that began before a stop was seen never ends it", async () => {
       assert.equal(looks, 4);
     }
 });
+
+test("an answer that is not used still stops the stations it stops", async () => {
+  const second = { ...STATION, station_id: "station-2", loop_id: "loop-2" };
+  const closed = { out_of_service: true };
+  // Two looks overlap, and each one knows of another outage.
+  const [older, newer] = [later<unknown>(), later<unknown>()];
+  let looks = 0;
+  const one = setup({
+    readStations: () =>
+      [
+        Promise.resolve({ stations: [STATION, second] }),
+        older.promise,
+        newer.promise,
+      ][looks++] ?? new Promise(() => {}),
+  });
+  await settle();
+  await one.pass(10);
+  await one.pass(10);
+  older.resolve({ stations: [{ ...STATION, ...closed }, second] });
+  await settle();
+  assert.ok(one.at("start", "allowed"));
+  newer.resolve({ stations: [STATION, { ...second, ...closed }] });
+  await settle();
+  assert.equal(one.at("start", "allowed"), null);
+
+  // The handover changes while a look asks for its kit, and the next look hangs.
+  let hold = false;
+  let reads = 0;
+  const two = setup({
+    readKits: async () => ({
+      kits: [{ recipe_id: "KIT-A", code: "KIT-A", revision: 1 }],
+    }),
+    readLoop: () => {
+      if (hold && ++reads > 1) return new Promise(() => {});
+      return Promise.resolve(hold ? HELD : loop());
+    },
+    readShift: async ({ recipe_id }: { recipe_id: string | null }) =>
+      shift({ gaps: [], revision: hold ? (recipe_id ? 3 : 4) : 2, recipe_id }),
+  });
+  await settle();
+  two.type("recipe", "KIT-A");
+  await settle();
+  assert.ok(two.at("start", "allowed"));
+  hold = true;
+  await two.pass(10);
+  assert.equal(two.at("start", "allowed"), null);
+});

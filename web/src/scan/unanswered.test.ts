@@ -659,3 +659,65 @@ test("a lot of another kit that needs a reason is looked up again", async () => 
   assert.equal(seen("scan-remove-component"), null);
   assert.ok(seen("scan-add-component"));
 });
+
+test("a recording that another window keeps here is shown at once", async () => {
+  let waits = false;
+  let moved = () => {};
+  const { page } = setup({
+    waitsHere: () => waits,
+    watchHere: (changed: () => void) => ((moved = changed), () => {}),
+  });
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+  waits = true;
+  moved();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /Do not enter it again/);
+});
+
+test("the record is asked for once at a time", async () => {
+  const answers: { yes: (use: unknown) => void; no: (e: unknown) => void }[] =
+    [];
+  const missing = { status: 404, detail: { code: "use_not_recorded" } };
+  const { find, page, seen } = setup({
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  answers[0]!.no(new Error("Connection lost"));
+  await settle();
+  const again = find("scan-read-use");
+  again.click();
+  again.click();
+  assert.equal(answers.length, 2);
+  assert.equal(seen("scan-read-use"), null);
+  answers[1]!.no(missing);
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+});
+
+test("a use that was read is never replaced by an older look that found none", async () => {
+  const answers: { yes: (use: unknown) => void; no: (e: unknown) => void }[] =
+    [];
+  let waits = true;
+  let moved = () => {};
+  const { page } = setup({
+    waitsHere: () => waits,
+    watchHere: (changed: () => void) => ((moved = changed), () => {}),
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  waits = false;
+  moved();
+  answers[0]!.yes(recorded);
+  await settle();
+  answers[1]!.no({ status: 404, detail: { code: "use_not_recorded" } });
+  await settle();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  answers[2]!.yes(recorded);
+  await settle();
+  assert.match(page.textContent, /DZ-OLD/);
+});

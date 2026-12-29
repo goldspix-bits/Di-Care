@@ -480,3 +480,29 @@ test("a session that ended meanwhile does not say that nothing was saved", async
   await click("roster-start");
   assert.deepEqual(keys, ["key-1", "key-1"]);
 });
+
+test("coming back to a patient needs a new look at who is in the chair", async () => {
+  let refused = false;
+  const { find, type, click, seen } = setup({
+    unanswered: new Map(),
+    closeUndelivered: () =>
+      refused
+        ? Promise.reject({
+            status: 409,
+            detail: { code: "unknown_lot", retry: "never" },
+          })
+        : lost(),
+  });
+  await settle();
+  await click("roster-confirm");
+  type("roster-undelivered-reason", "ill");
+  await click("roster-undelivered-submit");
+  await click('session-id="C"');
+  await click('session-id="A"');
+  refused = true;
+  await click("roster-send-again");
+  assert.equal(seen("roster-send-again"), null);
+  assert.equal(find("roster-start").disabled, true);
+  await click("roster-confirm");
+  assert.equal(find("roster-start").disabled, false);
+});

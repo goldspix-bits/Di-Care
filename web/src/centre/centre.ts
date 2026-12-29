@@ -151,6 +151,7 @@ export function mountCentre(
     let next: Seen | null = null;
     let failed: string | null = null;
     let today: string | null = null;
+    let again = false;
     try {
       const [{ stations, service_date }, { faults }, shift] = await Promise.all(
         [
@@ -188,7 +189,7 @@ export function mountCentre(
           recipe_id: null,
         });
         // Another one was saved in between. The next look compares again.
-        if (saved.revision !== shift.revision) return void look();
+        again = saved.revision !== shift.revision;
         savedKit = saved.recipe_id;
       }
       next = {
@@ -216,10 +217,11 @@ export function mountCentre(
           !stops.has(station_id) && turn <= (stoppedAt.get(station_id) ?? 0),
       );
       const late = turn < applied;
-      const news = late && [...stops].some((id) => !known.has(id));
+      const news = [...stops].some((id) => !known.has(id));
       for (const id of stops) stoppedAt.set(id, turns);
-      if (news) doubt();
-      if (news || (unsure && !late)) {
+      // It is not shown, so what is shown allows nothing any more.
+      if (news && (late || unsure || again)) doubt();
+      if (late ? news : unsure || again) {
         render();
         return void look();
       }

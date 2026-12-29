@@ -394,10 +394,13 @@ export function mountScan(
 
   // Counts what was read, so that a slower answer to a command does not replace it.
   let usesRead = 0;
+  // The last request that was already made when a use was read.
+  let useKnownAt = 0;
   async function loadRecordedUse(): Promise<void> {
     const mine = ++useSeq;
     try {
       const use = await operations.readUse({ session_id: state.sessionId });
+      useKnownAt = useSeq;
       if (disposed || mine !== useSeq) return;
       usesRead += 1;
       state.recordedUse = use;
@@ -405,12 +408,18 @@ export function mountScan(
       state.savedUnseen = false;
     } catch (err) {
       if (disposed || mine !== useSeq) return;
-      state.useRead =
-        !state.savedUnseen && formatStockError(err).code === "use_not_recorded"
-          ? "answered"
-          : "unknown";
+      const none = formatStockError(err).code === "use_not_recorded";
+      // It was read before the use that an earlier request found.
+      if (none && mine <= useKnownAt) return loadRecordedUse();
+      state.useRead = none && !state.savedUnseen ? "answered" : "unknown";
     }
     render();
+  }
+
+  function lookForUse(): void {
+    state.useRead = "asking";
+    render();
+    void loadRecordedUse();
   }
 
   /** It is saved, and only the server knows which dialyzer is on record by now. */
@@ -657,11 +666,11 @@ export function mountScan(
   const unwatch = operations.watchHere?.(() => {
     const before = waited;
     waited = waitsHere();
-    if (!before || waited) return;
+    if (before === waited) return;
+    // Another window can have put it here.
+    if (waited) return render();
     // If it did not count, the tablet's own list says why.
-    state.useRead = "asking";
-    render();
-    void loadRecordedUse();
+    lookForUse();
   });
 
   /** Drawing the screen again empties a field that holds half a time. */
@@ -1593,9 +1602,13 @@ export function mountScan(
         const again = el("button", "dc-scan-btn", "Check again");
         again.type = "button";
         again.setAttribute("data-scan-read-use", "true");
-        again.addEventListener("click", () => void loadRecordedUse(), {
-          signal,
-        });
+        again.addEventListener(
+          "click",
+          () => {
+            if (state.useRead === "unknown") lookForUse();
+          },
+          { signal },
+        );
         card.appendChild(again);
       }
       return card;
