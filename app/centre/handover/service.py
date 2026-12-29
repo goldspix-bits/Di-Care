@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +32,8 @@ from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 
+# How often a check looks again, if the figures change while it is saved.
+TRIES = 5
 # Sessions that still need a station. One with its recorded use has its kit.
 _SHIFT = """
     SELECT s.id, s.state FROM public.care_session s
@@ -198,10 +201,12 @@ def _look(
     loop_ids = sorted({s.loop_id for s in working})
     blocked = blocks(conn, now)
     loops = []
+    ending: list[datetime | None] = []
     for row in conn.execute(_LOOPS, {"loops": loop_ids}).mappings():
         facts = dict(row)
         loop_id = facts.pop("loop_id")
         state = LoopState(**facts)
+        ending += [state.release_until, state.confirmed_until]
         loops.append(
             LoopReadiness(
                 loop_id=loop_id,
@@ -243,7 +248,10 @@ def _look(
     if (
         later.midnight
         or later.freed
-        or any(now < end <= later.now for end in ends(conn).values())
+        or any(
+            end is not None and now < end <= later.now
+            for end in (*ending, *ends(conn).values())
+        )
     ):
         return None
     return ShiftReadiness(
@@ -262,6 +270,10 @@ def _look(
         tasks=tuple(Task(**row) for row in conn.execute(_TASKS, given).mappings()),
         newer_recipe_id=newer,
     )
+
+
+class _Moved(Exception):
+    """The figures changed before they were saved."""
 
 
 def _see(
@@ -331,12 +343,8 @@ def record_check(
 ) -> Checked:
     access.read(subject, binding, "handover.record")
     scope = binding.scope
-    # The lock below shows whether another check came in between.
-    looked = _see(
-        access, binding, day, shift, request.recipe_id, request.staff, fresh=True
-    )
 
-    def write(conn: Connection) -> None:
+    def write(looked: ShiftReadiness, conn: Connection) -> None:
         base: dict[str, Any] = dict(
             operator=scope.operator_id,
             site=scope.site_id,
@@ -353,13 +361,17 @@ def record_check(
         revision = 0 if last is None else last.revision
         if not looked.revision == revision == request.previous_revision:
             raise Refused(409, "stale_check", retry="after_refresh")
-        # Also one that was published since the figures were read.
-        if conn.scalar(_NEWER, {"recipe": looked.recipe_id}) is not None:
+        # The wait for the lock can have been long, and the figures old by now.
+        found = _look(conn, day, shift, request.recipe_id, request.staff, fresh=True)
+        if found is None or found != looked.model_copy(
+            update={"as_of": found.as_of, "tasks": found.tasks}
+        ):
+            raise _Moved
+        if found.newer_recipe_id is not None:
             raise Refused(
                 409, "recipe_superseded", ("recipe_id",), retry="after_refresh"
             )
-        tasks = tuple(Task(**row) for row in conn.execute(_TASKS, given).mappings())
-        seen = looked.model_copy(update={"tasks": tasks})
+        seen = looked.model_copy(update={"tasks": found.tasks})
         _require_valid(conn, seen, request.tasks)
         conn.execute(
             _ADD_CHECK,
@@ -401,20 +413,25 @@ def record_check(
                 ),
             )
 
-    receipt, created = run_command(
-        access,
-        subject,
-        binding,
-        key,
-        "shift.checked",
-        request.checked_at,
-        {
-            "service_date": day.isoformat(),
-            "shift_code": shift,
-            **request.model_dump(mode="json"),
-        },
-        write,
-    )
+    payload = {
+        "service_date": day.isoformat(),
+        "shift_code": shift,
+        **request.model_dump(mode="json"),
+    }
+    for _ in range(TRIES):
+        looked = _see(
+            access, binding, day, shift, request.recipe_id, request.staff, fresh=True
+        )
+        try:
+            receipt, created = run_command(
+                access, subject, binding, key, "shift.checked", request.checked_at,
+                payload, partial(write, looked),
+            )  # fmt: skip
+            break
+        except _Moved:
+            continue
+    else:
+        raise Refused(409, "stale_check", retry="after_refresh")
     view = _see(access, binding, day, shift)
     return Checked(CheckResult(receipt=to_receipt(receipt), shift=view), created)
 

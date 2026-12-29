@@ -627,12 +627,6 @@ export function mountScan(
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
-    if (state.lotQuery.trim()) {
-      state.kitProblem =
-        "Another code is in the field. Clear the field to add the lot that is shown.";
-      render();
-      return;
-    }
     const qty = state.componentQty.trim();
     if (!qty) {
       state.kitProblem = "Enter the quantity that was used.";
@@ -656,6 +650,10 @@ export function mountScan(
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
     });
+    // A code that was scanned into the field meanwhile has its turn now.
+    const next = state.lotQuery.trim();
+    if (next) state.lotsNext.push(next);
+    state.lotQuery = "";
     leaveOut();
     kitChanged();
     render();

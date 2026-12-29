@@ -296,11 +296,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert look().tasks == ()
 
     # Kits set aside for this shift still count for it. Others do not.
-    def set_aside(source: UUID, until: datetime = DUE) -> None:
+    def set_aside(source: UUID, until: datetime = DUE, lot: UUID = SPARE_LOT) -> None:
         reserve(
             *access(nurse), uuid4(),
             ReserveRequest(
-                reserved_at=now(), lot_id=SPARE_LOT, quantity="1", source_ref=source,
+                reserved_at=now(), lot_id=lot, quantity="1", source_ref=source,
                 expires_at=until,
             ),
         )  # fmt: skip
@@ -337,6 +337,20 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with patch.object(service, "blocks", note), patch.object(service, "ends", over):
         assert look().as_of == asked[-1]
     assert len(asked) == 2
+    # The same for a release of the water that ends.
+    asked.clear()
+    until = """UPDATE centre_loop SET release_until = %s, version = version + 1,
+        confirmed_version = version + 1 WHERE loop_id = %s"""
+    with admin.begin() as conn:
+        conn.exec_driver_sql(until, (now() + timedelta(seconds=1.5), LOOP))
+    with (
+        patch("app.centre.handover.service.faulty", linger),
+        patch.object(service, "blocks", note),
+    ):
+        assert [one.readiness for one in look().loops] == ["stale"]
+    assert len(asked) == 2
+    with admin.begin() as conn:
+        conn.exec_driver_sql(until, (now() + timedelta(hours=1), LOOP))
     # The moment is never later than what the look could see.
     with scoped_transaction(runtime, HERE, one_moment=True) as conn:
         begun = conn.scalar(text("SELECT transaction_timestamp()"))
@@ -462,7 +476,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def publish(conn: Connection) -> Any:
         """The newer revision arrives after the figures of a check were read."""
         out = faulty(conn)
-        if look_first.pop(0):
+        if look_first and look_first.pop():
             with ThreadPoolExecutor(1) as other:
                 lines = [(uuid4(), TUBING, "2"), (uuid4(), SALINE, "0.5")]
                 other.submit(
@@ -470,7 +484,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 ).result(20)
         return out
 
-    look_first = [True, False]
+    look_first = [True]
     with patch("app.centre.handover.service.faulty", publish):
         refused("recipe_superseded", lambda: check(7))
     assert look().revision == 7
@@ -482,7 +496,24 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Whoever reads the shift sees what the newer kit needs, also before the change.
     assert look().kits == look(recipe=newer).kits and look().kits.have == 9
     assert "kits_short" in look(recipe=None).gaps
-    assert check(7, gap("kits_short"), recipe=newer).recipe_id == newer
+
+    # What changes while a check waits for another one is in the check that is saved.
+    def take(conn: Connection) -> set[UUID]:
+        out = faulty(conn)
+        while waiting:
+            waiting.pop()()
+        return out
+
+    waiting: list[Callable[[], None]] = [
+        lambda: set_aside(uuid4(), lot=LOTS[TUBING])
+    ] * 2
+    with patch("app.centre.handover.service.faulty", take):
+        assert check(7, gap("kits_short"), recipe=newer).recipe_id == newer
+    with admin.connect() as conn:
+        counts = conn.exec_driver_sql(
+            """SELECT kits FROM shift_check WHERE recipe_id = %s""", (newer,)
+        ).all()
+    assert [row.kits for row in counts] == [8]
 
     # Another shift, scope and operator are separate.
     other = read_shift(*access(manager), DAY, "PM", RECIPE)

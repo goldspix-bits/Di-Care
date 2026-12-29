@@ -124,7 +124,10 @@ try {
   // And this page hears of what another one changes.
   const change = (back) =>
     beside.evaluate(async (back) => {
-      await globalThis.heard;
+      await Promise.race([
+        globalThis.heard,
+        new Promise((_, no) => setTimeout(() => no(new Error("No page told of a change")), 10000)),
+      ]);
       const { pages } = globalThis;
       const answer = (request) =>
         new Promise((resolve, reject) => {

@@ -79,3 +79,10 @@ test("a character that is added after a pause was entered by hand", () => {
   typing.changed("DZ-00017", "insertText");
   assert.equal(typing.byHand(), true);
 });
+
+test("one character cannot tell a scanner from a hand", () => {
+  const typing = watchTyping(() => 0);
+  typing.changed("DZ-00017", "insertText");
+  typing.changed("8", "insertText");
+  assert.equal(typing.byHand(), true);
+});

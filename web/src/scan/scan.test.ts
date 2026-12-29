@@ -852,22 +852,25 @@ test("removing another lot does not settle one that is unknown", async () => {
   find("data-scan-leave-out");
 });
 
-test("a lot is not added while another code is in the field", async () => {
-  const { find, scan, type, sent, page } = setup();
+test("a code that is still in the field has its turn after the lot that is added", async () => {
+  const { find, scan, type, sent } = setup();
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
   await scan("data-scan-lot-input", "planned");
   type("data-scan-lot-input", "L-9");
   find("data-scan-add-component").click();
-  assert.equal(page.querySelector("[data-scan-remove-component]"), null);
-  assert.match(page.textContent, /Another code is in the field/);
-  assert.equal(find("data-scan-lot-input").value, "L-9");
-  // The first one was meant after all.
-  type("data-scan-lot-input", "");
+  await settle();
+  find("data-scan-remove-component");
+  assert.equal(find("data-scan-lot-input").value, "");
+  // It was opened too, so nothing is recorded before somebody decides about it.
+  assert.match(find("data-scan-leave-out").textContent, /L-9/);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
   find("data-scan-add-component").click();
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent[0]!.body.kit!.components.length, 1);
+  assert.equal(sent[0]!.body.kit!.components.length, 2);
 });
 
 test("the next lot waits until the last one is added or left out", async () => {

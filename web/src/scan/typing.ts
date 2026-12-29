@@ -41,6 +41,8 @@ export function watchTyping(now: () => number = () => performance.now()) {
       const few = gaps.length > 3 ? 1 : 0;
       return (
         byHand ||
+        // Nothing tells whether one character came from a scanner.
+        before.length === 1 ||
         gaps.some((gap) => gap > PAUSE) ||
         (slow > few && slow * 2 >= gaps.length)
       );
