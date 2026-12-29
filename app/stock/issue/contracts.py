@@ -16,7 +16,7 @@ from app.sessions.contracts import (
     SessionView,
 )
 
-CONTRACT_VERSION = "1.2.0"
+CONTRACT_VERSION = "1.3.0"
 
 Signed = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,14}(\.[0-9]{1,6})?$")]
 SerialState = Literal["AVAILABLE", "EXHAUSTED", "DISCARDED", "HELD"]
@@ -98,6 +98,13 @@ class ReplacementRequest(Model):
     byo_check: ByoCheck | None = None
     reason: Reason
     kit: Kit | None = None
+    replaces: Annotated[
+        Serial | None,
+        Field(
+            description="The last dialyzer on record when somebody chose to replace it",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
     @model_validator(mode="after")
     def explain_manual_capture(self) -> "ReplacementRequest":

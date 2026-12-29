@@ -37,7 +37,8 @@ export type ScanOperations = {
   ended?: boolean;
   // Confirmed from a photo. Whoever records it still looks it up.
   serial?: string;
-  readKits: () => Promise<KitList>;
+  // `copied` says that they come from the copy on this tablet, so they can be old.
+  readKits: () => Promise<KitList & { copied?: boolean }>;
   readSerial: (input: { serial: string }) => Promise<SerialView>;
   findLots: (input: { code: string }) => Promise<LotList>;
   recordUse: (input: {
