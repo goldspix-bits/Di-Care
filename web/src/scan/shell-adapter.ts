@@ -6,6 +6,7 @@ import {
   readUse,
   recordUse,
   replaceDialyzer,
+  type KitList,
 } from "../generated/client.js";
 import {
   readOrCopy,
@@ -48,9 +49,9 @@ export function mountScanFromShell(
     ended: operations.ended ?? false,
     ...(operations.serial ? { serial: operations.serial } : {}),
     readKits: () =>
-      readOrCopy(
+      readOrCopy<KitList & { copied?: boolean }>(
         (signal) => readKits({ signal }),
-        ({ kits }) => ({ kits }),
+        ({ kits }) => ({ kits, copied: true }),
         controller.signal,
       ),
     readSerial: ({ serial }) =>

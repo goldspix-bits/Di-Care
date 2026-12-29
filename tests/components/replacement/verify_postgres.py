@@ -168,6 +168,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert seen.replacements[0].reason == "clotted"
     assert on_hand() == {item: "18", tubing: "19"}
     refused("use_already_recorded", lambda: use(session, third))
+    # It was meant for the first one, and another one is on record by now.
+    refused("dialyzer_changed", lambda: swap(session, third, replaces=first))
 
     # Two people replace it at once. Both units count only if both were really used,
     # and each replaces the one before it.
@@ -209,7 +211,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         FinishRequest(occurred_at=now(), outcome="completed"), stock,
     ).result.session  # fmt: skip
     request = ReplacementRequest.model_validate(
-        scan(later, kit=False, reason="leaked", occurred_at=at)
+        scan(later, kit=False, reason="leaked", occurred_at=at, replaces=late)
     )
     for created in (True, False):
         saved = replace_dialyzer(*who, key, other.session_id, ended.version, request)

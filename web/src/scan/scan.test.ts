@@ -345,6 +345,8 @@ test("a replaced dialyzer needs a scan and a reason, and no whole kit", async ()
         capture_reason: null,
         byo_check: null,
         reason: "clotted",
+        // The one that was on record when somebody chose to replace it.
+        replaces: "DZ-1",
         kit: null,
       },
     },
