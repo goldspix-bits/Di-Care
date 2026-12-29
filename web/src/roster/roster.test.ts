@@ -1551,7 +1551,11 @@ test("a hold that a command overtook leaves no release on screen meanwhile", asy
   find('data-session-id="C"').click();
   find("data-roster-confirm").click();
   assert.equal(find("data-roster-start").disabled, true);
+  // Nobody knows whether this one was read before the hold.
   answers[2]!({ stations: [station] });
+  await settle();
+  assert.equal(find("data-roster-start").disabled, true);
+  answers[3]!({ stations: [station] });
   await settle();
   assert.equal(find("data-roster-start").disabled, false);
 });
@@ -2034,4 +2038,54 @@ test("the answer about an opened supply never lands on another patient", async (
   assert.equal(find("data-roster-opened-add").disabled, false);
   assert.equal(page.querySelector("[data-roster-opened-left]"), null);
   assert.equal(supplies.get("A")?.openedAsk?.code, "X");
+});
+
+test("opened supplies are settled before a start, and never vanish with one", async () => {
+  const started: unknown[] = [];
+  let state = "draft";
+  const operations = {
+    ...opening,
+    openedSupplies: new Map(),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [
+        { ...session("A", "2026-12-01"), state },
+        session("C", "2026-12-01"),
+      ],
+      next_cursor: null,
+    }),
+    start: (input: unknown) => {
+      started.push(input);
+      return lost();
+    },
+  };
+  const { find, page } = setup(operations);
+  await settle();
+  const code = find("data-roster-opened-code");
+  code.value = "DZ-3";
+  code.dispatchEvent({ type: "input" });
+  find("data-roster-opened-add").click();
+  await settle();
+  find("data-roster-opened-remove");
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  await settle();
+  assert.equal(started.length, 0);
+  assert.match(
+    find("data-roster-action-error").textContent,
+    /still listed as opened/,
+  );
+  // Somebody starts it on another tablet.
+  state = "started";
+  find("data-roster-refresh").click();
+  await settle();
+  find("data-roster-end-session");
+  find("data-roster-opened-remove");
+  find('data-session-id="C"').click();
+  find('data-session-id="A"').click();
+  assert.match(page.textContent, /no recording has them/);
+  find("data-roster-opened-remove").click();
+  assert.equal(page.querySelector("[data-roster-opened-kept]"), null);
+  find('data-session-id="C"').click();
+  assert.equal(operations.openedSupplies.size, 0);
 });

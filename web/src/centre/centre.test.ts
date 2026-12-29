@@ -1269,29 +1269,38 @@ test("no release is decided while a reading waits on this tablet", async () => {
   assert.match(page.textContent, /may wait on this tablet/);
 });
 
-test("a release that was read before a hold never hides it", async () => {
-  const at20 = "2026-12-01T08:00:20Z";
-  const held = { ...HELD, checked_at: at20 };
-  const released = loop({ checked_at: "2026-12-01T08:00:15Z" });
-  for (const heldFirst of [true, false]) {
-    const [older, newer] = [later<LoopView>(), later<LoopView>()];
-    let looks = 0;
-    const { at, pass } = setup({
-      readLoop: () =>
-        [Promise.resolve(loop()), older.promise, newer.promise][looks++] ??
-        new Promise(() => {}),
-    });
-    await settle();
-    await pass(10);
-    await pass(10);
-    // The look that was asked first can be read last, and arrive in any order.
-    if (heldFirst) older.resolve(held);
-    else newer.resolve(released);
-    await settle();
-    if (heldFirst) newer.resolve(released);
-    else older.resolve(held);
-    await settle();
-    assert.equal(at("start", "allowed"), null, String(heldFirst));
-    assert.ok(at("loop", "loop-1/held"));
-  }
+test("a look that began before a stop was seen never ends it", async () => {
+  const closed = { ...STATION, out_of_service: true };
+  const kinds: [string, [unknown, LoopView], RegExp][] = [
+    ["hold", [STATION, HELD], /./],
+    ["outage", [closed, loop()], /Out of service/],
+  ];
+  for (const [name, [stopped, water], text] of kinds)
+    for (const stopFirst of [true, false]) {
+      // The look that was asked first is read last, and arrives in any order.
+      const [older, newer] = [later<LoopView>(), later<LoopView>()];
+      let looks = 0;
+      let reads = 0;
+      const { at, page, pass } = setup({
+        readStations: async () => ({
+          stations: [[STATION, stopped, STATION, STATION][looks++]],
+        }),
+        readLoop: () =>
+          [Promise.resolve(loop()), older.promise, newer.promise][reads++] ??
+          new Promise(() => {}),
+      });
+      await settle();
+      await pass(10);
+      await pass(10);
+      if (stopFirst) older.resolve(water);
+      else newer.resolve(loop());
+      await settle();
+      if (stopFirst) assert.match(page.textContent, text);
+      if (stopFirst) newer.resolve(loop());
+      else older.resolve(water);
+      await settle();
+      assert.equal(at("start", "allowed"), null, `${name} ${stopFirst}`);
+      // Only a look that began after it was seen can end it, and it is on its way.
+      assert.equal(looks, 4);
+    }
 });
