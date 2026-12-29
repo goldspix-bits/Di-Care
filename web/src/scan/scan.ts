@@ -586,12 +586,28 @@ export function mountScan(
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
     });
-    const again = state.leftover.findIndex((c) => c.lot_id === lot.lot_id);
-    if (again >= 0) state.leftover.splice(again, 1);
     leaveOut();
     kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
+    nextLot();
+  }
+
+  /** As it was, if the kit still plans it. Otherwise it needs its place in this kit. */
+  function addAgain(one: AddedComponent): void {
+    const planned = selectedRecipe()?.components ?? [];
+    state.leftover = state.leftover.filter((other) => other !== one);
+    if (planned.some((c) => c.item_code === one.item_code))
+      state.components.push({
+        ...one,
+        substituted_for: null,
+        substitution_reason: null,
+      });
+    else if (planned.some((c) => c.item_id === one.substituted_for))
+      state.components.push(one);
+    else state.lotsNext.push(one.lot_code);
+    kitChanged();
+    render();
     nextLot();
   }
 
@@ -1354,6 +1370,15 @@ export function mountScan(
         );
         const out = el("button", "dc-scan-btn", "Not used");
         out.type = "button";
+        const again = el("button", "dc-scan-btn", "Add it again");
+        again.type = "button";
+        again.setAttribute("data-scan-leftover-again", "true");
+        again.setAttribute(
+          "aria-label",
+          `Add ${c.item_code} lot ${c.lot_code} again`,
+        );
+        again.addEventListener("click", () => addAgain(c), { signal });
+        li.appendChild(again);
         out.setAttribute("data-scan-leftover-out", "true");
         out.setAttribute(
           "aria-label",
@@ -1666,7 +1691,7 @@ export function mountScan(
         lastError: state.lastError ?? "No answer came. Send it again.",
         lastErrorRetry: "same_key",
       });
-    else if (lotsOpen() && !waitsHere())
+    else if (lotsOpen() && !state.pendingKey)
       unanswered?.set(state.sessionId, {
         ...state,
         busy: false,
