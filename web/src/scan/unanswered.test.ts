@@ -950,3 +950,30 @@ test("kits from the copy on this tablet are read again before anything is sent",
   assert.equal(sent.length, 2);
   assert.equal(find("scan-submit").disabled, false);
 });
+
+test("a lot that is scanned while the kits are read again is looked up", async () => {
+  const sent: unknown[] = [];
+  let answer: (value: unknown) => void = () => {};
+  let asked = 0;
+  const copied = { kits: [kit("rev-1", "3")], copied: true };
+  const { seen, scan, click } = setup({
+    readKits: () =>
+      ++asked === 1
+        ? Promise.resolve(copied)
+        : new Promise((resolve) => (answer = resolve)),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  await click("scan-submit");
+  await scan("scan-lot-input", "L-7");
+  answer(copied);
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.ok(seen("scan-add-component"));
+});

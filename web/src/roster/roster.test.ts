@@ -293,8 +293,14 @@ test("opened supplies stay with the session they were added to", async () => {
 
 test("the keyboard focus survives a redraw and a running command", async () => {
   let finish: (value: unknown) => void = () => {};
+  const running = { ...session("B", "2026-12-01"), state: "started" };
   const { page, find } = setup({
-    start: () => new Promise((resolve) => (finish = resolve)),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [session("C", "2026-12-01"), running],
+      next_cursor: null,
+    }),
+    finish: () => new Promise((resolve) => (finish = resolve)),
   });
   await settle();
   const focused = () => page.ownerDocument.activeElement;
@@ -306,13 +312,14 @@ test("the keyboard focus survives a redraw and a running command", async () => {
   assert.ok(focused() === find('data-session-id="C"'));
   press("data-roster-confirm");
   assert.ok(focused() === find("data-roster-confirm"));
-  press("data-roster-start");
+  press('data-session-id="B"');
+  press("data-roster-end-session");
   finish({
-    session: { ...session("C", "2026-12-01"), version: 2 },
+    session: { ...running, version: 2 },
     receipt: { event_id: "event-1" },
   });
   await settle();
-  assert.ok(focused() === find("data-roster-start"));
+  assert.ok(focused() === find("data-roster-end-session"));
 });
 
 test("another day's patients never stay listed under a new date", async () => {
@@ -456,6 +463,7 @@ test("a late receipt never clears another patient's command", async () => {
   answer({ event_id: "event-A" });
   await settle();
   assert.doesNotMatch(page.textContent, /already saved/);
+  find("data-roster-confirm").click();
   find("data-roster-start").click();
   await settle();
   assert.deepEqual(keys, ["key-1", "key-2", "key-2"]);
@@ -508,6 +516,7 @@ test("a file whose answer was lost keeps its key beside a patient's command", as
   await settle();
   find("data-roster-commit").click();
   await settle();
+  find("data-roster-confirm").click();
   find("data-roster-start").click();
   await settle();
   assert.deepEqual(sent, ["key-1", "key-2", "key-1", "key-2"]);
@@ -723,6 +732,7 @@ test("an earlier look at the stations never lifts a later refusal", async () => 
   await settle();
   find("data-roster-refresh").click();
   await settle();
+  find("data-roster-confirm").click();
   find("data-roster-start").click();
   await settle();
   stations({ stations: [station] });

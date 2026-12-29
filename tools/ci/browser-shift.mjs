@@ -128,6 +128,8 @@ await run(async () => {
   );
   const startSeen = await loseNextReply("**/sessions/*/start");
   await start(1);
+  // The one in the chair is checked again before it is repeated.
+  await at("roster-confirm").check();
   await page.getByRole("button", { name: "Retry start (same key)" }).click();
   await says("Started SHIFT-1");
   await startSeen();
