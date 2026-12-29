@@ -683,9 +683,26 @@ export function mountRoster(
     const age = elapsed();
     try {
       const found = await operations.readStations();
+      if (disposed) return;
+      const stopped = found.stations.filter(
+        (one) => one.readiness !== "released" || one.out_of_service,
+      );
+      if (seq <= stationsKnown) {
+        // A later request can have been read earlier, so only a new one can decide.
+        const doubt = new Set(stopped.map((one) => one.station_id));
+        if (!state.stations.some((s) => doubt.has(s.station_id) && isReady(s)))
+          return;
+        state.stations = state.stations.map((one) =>
+          doubt.has(one.station_id) ? { ...one, readiness: "unknown" } : one,
+        );
+        askAgain();
+        return;
+      }
       // A slow answer still counts until a later one is here. It can be a hold.
-      if (disposed || seq <= stationsKnown) return;
       stationsKnown = seq;
+      // What is on its way may have been read before this hold.
+      const again = seq < stationSeq && stopped.length > 0;
+      if (again) stationsKnown = stationSeq;
       if (seq === stationSeq) looking = false;
       state.stationsUnread = false;
       // It says how the water was when somebody asked.
@@ -700,6 +717,7 @@ export function mountRoster(
       // The clock of this device was wrong, and nobody chose this day.
       centreDay = day;
       if (correctDay()) return;
+      if (again) return askAgain();
     } catch {
       if (disposed || seq !== stationSeq) return;
       looking = false;
@@ -709,6 +727,14 @@ export function mountRoster(
     }
     if (quiet) return;
     if (seq === stationSeq) state.stationsAsking = false;
+    render();
+  }
+
+  /** Only a request that starts now can end what the last answer stopped. */
+  function askAgain(): void {
+    void askStations(!state.stationsAsking).then(() => {
+      if (!disposed && stationsNow() !== stationsDrawn) render();
+    });
     render();
   }
 
