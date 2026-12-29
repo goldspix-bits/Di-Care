@@ -124,6 +124,23 @@ export function mountCentre(
   };
 
   // Looking.
+  /** Two looks can be read in another order than they were asked. */
+  function keepHolds(into: Seen, from: Seen): boolean {
+    let kept = false;
+    for (const [id, loop] of from.loops) {
+      const mine = into.loops.get(id);
+      const stops = loop.readiness !== "released" || loop.holds.length > 0;
+      if (
+        !mine ||
+        !stops ||
+        Date.parse(loop.checked_at) <= Date.parse(mine.checked_at)
+      )
+        continue;
+      into.loops.set(id, loop);
+      kept = true;
+    }
+    return kept;
+  }
   async function look(): Promise<void> {
     const turn = ++turns;
     const at = now();
@@ -187,8 +204,14 @@ export function mountCentre(
     } catch (error) {
       failed = refusal(error, REFUSALS) ?? "No connection to the server.";
     }
-    // A slow answer never replaces a later one.
-    if (work.closed() || turn < applied) return;
+    if (work.closed()) return;
+    // A slow answer never replaces a later one. Only a hold that the server read later
+    // counts in both.
+    if (turn < applied) {
+      if (seen && next && keepHolds(seen, next)) render();
+      return;
+    }
+    if (seen && next) keepHolds(next, seen);
     applied = turn;
     if (next) seen = next;
     problem = failed;

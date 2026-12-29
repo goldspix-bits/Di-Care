@@ -1268,3 +1268,30 @@ test("no release is decided while a reading waits on this tablet", async () => {
   assert.deepEqual([asked.length, sent.length], [1, 0]);
   assert.match(page.textContent, /may wait on this tablet/);
 });
+
+test("a release that was read before a hold never hides it", async () => {
+  const at20 = "2026-12-01T08:00:20Z";
+  const held = { ...HELD, checked_at: at20 };
+  const released = loop({ checked_at: "2026-12-01T08:00:15Z" });
+  for (const heldFirst of [true, false]) {
+    const [older, newer] = [later<LoopView>(), later<LoopView>()];
+    let looks = 0;
+    const { at, pass } = setup({
+      readLoop: () =>
+        [Promise.resolve(loop()), older.promise, newer.promise][looks++] ??
+        new Promise(() => {}),
+    });
+    await settle();
+    await pass(10);
+    await pass(10);
+    // The look that was asked first can be read last, and arrive in any order.
+    if (heldFirst) older.resolve(held);
+    else newer.resolve(released);
+    await settle();
+    if (heldFirst) newer.resolve(released);
+    else older.resolve(held);
+    await settle();
+    assert.equal(at("start", "allowed"), null, String(heldFirst));
+    assert.ok(at("loop", "loop-1/held"));
+  }
+});

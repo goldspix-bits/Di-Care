@@ -1577,9 +1577,45 @@ test("a slow look that finds a hold counts although a newer one is on its way", 
   await settle();
   find('data-loop-readiness="held"');
   assert.equal(find("data-roster-start").disabled, true);
+  // Nobody knows whether this one was read before the hold. One asked later decides.
   answers[2]!({ stations: [station] });
   await settle();
+  find('data-loop-readiness="held"');
+  answers[3]!({ stations: [station] });
+  await settle();
   find('data-loop-readiness="released"');
+});
+
+test("a hold that arrives after a newer release is not lost", async () => {
+  let tick: () => void = () => {};
+  const answers: ((value: unknown) => void)[] = [];
+  const { find } = setup({
+    readStations: () =>
+      answers.length === 0 && answers.push(() => {})
+        ? Promise.resolve({ stations: [station] })
+        : new Promise((resolve) => answers.push(resolve)),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => {};
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  tick();
+  find("data-roster-refresh").click();
+  await settle();
+  answers[2]!({ stations: [station] });
+  await settle();
+  assert.equal(find("data-roster-start").disabled, false);
+  // It was asked first, but it may have been read last.
+  answers[1]!({ stations: [{ ...station, readiness: "held" }] });
+  await settle();
+  find('data-loop-readiness="unknown"');
+  assert.equal(find("data-roster-start").disabled, true);
+  answers[3]!({ stations: [station] });
+  await settle();
+  assert.equal(find("data-roster-start").disabled, false);
+  assert.equal(answers.length, 4);
 });
 
 test("a late answer to a start never undoes what was read since", async () => {

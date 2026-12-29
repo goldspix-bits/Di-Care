@@ -176,7 +176,7 @@ test("another kit brings its own quantities", async () => {
   assert.equal(find("scan-component-qty").value, "1");
   await click("scan-add-component");
   choose("scan-recipe-select", "three");
-  // What was added for the other kit was planned for it.
+  // What was added before was planned for it.
   assert.equal(seen("scan-remove-component"), null);
   assert.match(page.textContent, /Add the lots again/);
 });
@@ -455,7 +455,7 @@ test("supplies of another kit wait for a decision, whatever else is wrong", asyn
   await click("scan-submit");
   // Without a decision, the stock of that lot would never be deducted.
   assert.equal(sent.length, 1);
-  assert.match(page.textContent, /added for the other kit/);
+  assert.match(page.textContent, /added before/);
   // Added again, it is settled.
   await scan("scan-lot-input", "L-7");
   await click("scan-add-component");
@@ -500,4 +500,124 @@ test("a second pack of a lot never takes the place of one that failed", async ()
   await click("scan-add-component");
   assert.equal(page.querySelectorAll("[data-scan-remove-component]").length, 2);
   assert.equal(seen("scan-lot-again"), null);
+});
+
+test("supplies that were scanned before the record was known are not forgotten", async () => {
+  let known: (use: unknown) => void = () => {};
+  const sent: { body: { kit: { components: unknown[] } | null } }[] = [];
+  const { find, seen, scan, click, page } = setup({
+    readUse: () => new Promise((resolve) => (known = resolve)),
+    replaceDialyzer: (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  await scan("scan-lot-input", "L-7");
+  await scan("scan-lot-input", "L-7");
+  known(recorded);
+  await settle();
+  await click("scan-replace");
+  await scan("scan-serial-input", "DZ-1");
+  find("scan-replace-reason").value = "clotted";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  assert.equal(sent.length, 0);
+  // The one that was found and the one that waited still have their turn.
+  await click("scan-add-component");
+  await click("scan-add-component");
+  assert.equal(seen("scan-leftover"), null);
+  // Leaving the replacement needs a decision about each of them too.
+  await click("scan-keep");
+  assert.match(page.textContent, /Lots are still listed/);
+  assert.ok(seen("scan-replace-reason"));
+  await click("scan-submit");
+  assert.equal(sent[0]!.body.kit!.components.length, 2);
+});
+
+test("supplies of a saved recording are not asked about again", async () => {
+  const { find, seen, record, click } = setup({
+    recordUse: async () => ({
+      use: recorded,
+      session: { version: 3 },
+      receipt: { event_id: "event-1" },
+    }),
+    replaceDialyzer: lost,
+  });
+  await settle();
+  await record();
+  find("recorded-use-id");
+  assert.equal(seen("scan-remove-component"), null);
+  await click("scan-replace");
+  assert.equal(seen("scan-leftover"), null);
+  await click("scan-keep");
+  assert.equal(seen("scan-replace-reason"), null);
+});
+
+test("supplies that were added stay when somebody leaves the screen", async () => {
+  const versions: number[] = [];
+  const operations = {
+    unanswered: new Map(),
+    findLots: ({ code }: { code: string }) =>
+      code === "slow"
+        ? new Promise(() => {})
+        : Promise.resolve({
+            lots: [
+              {
+                lot_id: "lot-1",
+                lot_code: code,
+                item_id: "item-BL",
+                item_code: "BL",
+                base_unit: "each",
+              },
+            ],
+          }),
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  await first.scan("scan-lot-input", "slow");
+  first.dispose();
+  const other = setup({ ...operations, sessionId: "session-2" });
+  await settle();
+  assert.equal(other.seen("scan-remove-component"), null);
+  other.dispose();
+  const second = setup({
+    ...operations,
+    serial: "DZ-PHOTO",
+    sessionVersion: 3,
+    recordUse: (input: { version: number }) => {
+      versions.push(input.version);
+      return lost();
+    },
+  });
+  await settle();
+  assert.ok(second.seen("scan-remove-component"));
+  assert.ok(second.seen("scan-lot-again"));
+  assert.equal(second.find("scan-serial-input").disabled, false);
+  // The dialyzer and the state of the session are the ones of now.
+  assert.equal(second.find("scan-serial-input").value, "DZ-PHOTO");
+  await second.click("scan-leave-out");
+  second.dispose();
+  const third = setup({
+    ...operations,
+    sessionVersion: 3,
+    recordUse: (input: { version: number }) => {
+      versions.push(input.version);
+      return lost();
+    },
+  });
+  await settle();
+  await third.scan("scan-serial-input", "DZ-1");
+  await third.click("scan-submit");
+  assert.deepEqual(versions, [3]);
+  third.dispose();
+  const fourth = setup({ ...operations, unanswered: new Map() });
+  await settle();
+  await fourth.scan("scan-lot-input", "L-7");
+  await fourth.click("scan-leave-out");
+  fourth.dispose();
 });
