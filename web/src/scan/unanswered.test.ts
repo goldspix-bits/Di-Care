@@ -659,3 +659,294 @@ test("a lot of another kit that needs a reason is looked up again", async () => 
   assert.equal(seen("scan-remove-component"), null);
   assert.ok(seen("scan-add-component"));
 });
+
+test("a recording that another window keeps here is shown at once", async () => {
+  let waits = false;
+  let moved = () => {};
+  const { page } = setup({
+    waitsHere: () => waits,
+    watchHere: (changed: () => void) => ((moved = changed), () => {}),
+  });
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+  waits = true;
+  moved();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  assert.match(page.textContent, /Do not enter it again/);
+});
+
+test("the record is asked for once at a time", async () => {
+  const answers: { yes: (use: unknown) => void; no: (e: unknown) => void }[] =
+    [];
+  const missing = { status: 404, detail: { code: "use_not_recorded" } };
+  const { find, page, seen } = setup({
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  answers[0]!.no(new Error("Connection lost"));
+  await settle();
+  const again = find("scan-read-use");
+  again.click();
+  again.click();
+  assert.equal(answers.length, 2);
+  assert.equal(seen("scan-read-use"), null);
+  answers[1]!.no(missing);
+  await settle();
+  assert.match(page.textContent, /No accepted use recorded/);
+});
+
+test("a use that was read is never replaced by an older look that found none", async () => {
+  const answers: { yes: (use: unknown) => void; no: (e: unknown) => void }[] =
+    [];
+  let waits = true;
+  let moved = () => {};
+  const { page } = setup({
+    waitsHere: () => waits,
+    watchHere: (changed: () => void) => ((moved = changed), () => {}),
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  waits = false;
+  moved();
+  answers[0]!.yes(recorded);
+  await settle();
+  answers[1]!.no({ status: 404, detail: { code: "use_not_recorded" } });
+  await settle();
+  assert.doesNotMatch(page.textContent, /No accepted use recorded/);
+  answers[2]!.yes(recorded);
+  await settle();
+  assert.match(page.textContent, /DZ-OLD/);
+});
+
+test("another recording that waits here takes no unanswered replacement away", async () => {
+  const sent: unknown[] = [];
+  let waits = false;
+  const operations = {
+    unanswered: new Map(),
+    waitsHere: () => waits,
+    readUse: async () => recorded,
+    replaceDialyzer: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.click("scan-replace");
+  await first.scan("scan-serial-input", "DZ-NEW");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.click("scan-submit");
+  waits = true;
+  first.dispose();
+  waits = false;
+  const second = setup(operations);
+  await settle();
+  await second.click("scan-submit");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("a kit that was replaced meanwhile is chosen again", async () => {
+  const sent: unknown[] = [];
+  let kits = [kit("rev-1", "3")];
+  const operations = {
+    unanswered: new Map(),
+    readKits: async () => ({ kits }),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  kits = [kit("rev-2", "1"), kit("three", "3")];
+  const second = setup(operations);
+  await settle();
+  assert.ok(second.seen("scan-leftover"));
+  assert.equal(second.find("scan-recipe-select").value, "");
+  second.dispose();
+  // As long as the kits are not read, nobody knows whether this one still counts.
+  const early = setup({ ...operations, readKits: () => new Promise(() => {}) });
+  await early.scan("scan-serial-input", "DZ-1");
+  assert.equal(early.find("scan-submit").disabled, true);
+  early.dispose();
+  const third = setup(operations);
+  await settle();
+  await third.scan("scan-serial-input", "DZ-1");
+  assert.equal(third.find("scan-submit").disabled, true);
+  third.choose("scan-recipe-select", "rev-2");
+  await third.click("scan-leftover-again");
+  await third.click("scan-submit");
+  assert.equal(
+    (sent[0] as { body: { kit: { recipe_id: string } } }).body.kit.recipe_id,
+    "rev-2",
+  );
+});
+
+test("a restored kit is not recorded before the kits are read", async () => {
+  let ready: (value: unknown) => void = () => {};
+  const operations = { unanswered: new Map(), recordUse: lost };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  const second = setup({
+    ...operations,
+    readKits: () => new Promise((resolve) => (ready = resolve)),
+  });
+  await second.scan("scan-serial-input", "DZ-1");
+  assert.ok(second.seen("scan-remove-component"));
+  assert.equal(second.find("scan-submit").disabled, true);
+  ready({ kits: [kit("three", "3")] });
+  await settle();
+  assert.equal(second.find("scan-submit").disabled, false);
+});
+
+test("a refused repeat is not corrected with a kit that nobody read again", async () => {
+  let refuse = false;
+  let sent = 0;
+  const operations = {
+    unanswered: new Map(),
+    recordUse: () => {
+      sent += 1;
+      return refuse
+        ? Promise.reject({
+            status: 409,
+            detail: { code: "lot_expired", retry: "never" },
+          })
+        : lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.record();
+  first.dispose();
+  refuse = true;
+  const second = setup({ ...operations, readKits: lost });
+  await settle();
+  await second.click("scan-submit");
+  assert.equal(sent, 2);
+  await second.click("scan-remove-component");
+  await second.scan("scan-serial-input", "DZ-1");
+  await second.scan("scan-lot-input", "L-7");
+  await second.click("scan-add-component");
+  assert.equal(second.find("scan-submit").disabled, true);
+});
+
+test("a replacement that was not sent begins again with the present dialyzer", async () => {
+  let read: (use: unknown) => void = () => {};
+  const operations = {
+    unanswered: new Map(),
+    readUse: async (): Promise<unknown> => recorded,
+    replaceDialyzer: lost,
+  };
+  const first = setup(operations);
+  await settle();
+  await first.click("scan-replace");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  const second = setup({
+    ...operations,
+    readUse: () => new Promise((resolve) => (read = resolve)),
+  });
+  await settle();
+  assert.equal(second.seen("scan-replace-reason"), null);
+  assert.ok(second.seen("scan-remove-component"));
+  read({ ...recorded, serial: "DZ-B" });
+  await settle();
+  assert.match(second.page.textContent, /DZ-B/);
+  await second.click("scan-replace");
+  assert.equal(second.find("scan-replace-reason").value, "");
+  assert.ok(second.seen("scan-leftover"));
+});
+
+test("a reason for one dialyzer never counts for the next one", async () => {
+  const sent: { body: { replaces?: string } }[] = [];
+  const next = { ...recorded, serial: "DZ-B", reason: "leaked" };
+  let changed = false;
+  const { find, seen, scan, click, page } = setup({
+    readUse: async () =>
+      changed ? { ...recorded, replacements: [next] } : recorded,
+    replaceDialyzer: (input: (typeof sent)[number]) => {
+      sent.push(input);
+      changed = true;
+      return Promise.reject({
+        status: 409,
+        detail: { code: "dialyzer_changed", retry: "after_refresh" },
+      });
+    },
+  });
+  await settle();
+  await click("scan-replace");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  await scan("scan-serial-input", "DZ-1");
+  find("scan-replace-reason").value = "clotted";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  assert.equal(sent[0]!.body.replaces, "DZ-OLD");
+  assert.match(page.textContent, /Another dialyzer was recorded meanwhile/);
+  find('scan-replacement="DZ-B"');
+  // It begins again, and the supplies are still there.
+  assert.equal(seen("scan-replace-reason"), null);
+  assert.ok(seen("scan-remove-component"));
+  await click("scan-replace");
+  await click("scan-leftover-again");
+  await scan("scan-serial-input", "DZ-1");
+  find("scan-replace-reason").value = "leaked";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  assert.equal(sent[1]!.body.replaces, "DZ-B");
+});
+
+test("kits from the copy on this tablet are read again before anything is sent", async () => {
+  const sent: unknown[] = [];
+  let answer: () => Promise<unknown> = async () => ({
+    kits: [kit("rev-1", "3")],
+    copied: true,
+  });
+  const { find, seen, scan, click, choose } = setup({
+    readKits: () => answer(),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  answer = async () => ({ kits: [kit("rev-2", "1")] });
+  await click("scan-submit");
+  assert.equal(sent.length, 0);
+  assert.ok(seen("scan-leftover"));
+  choose("scan-recipe-select", "rev-2");
+  await click("scan-leftover-again");
+  await click("scan-submit");
+  assert.equal(sent.length, 1);
+
+  // Without a connection the copy is all there is, and the entry is kept here.
+  const offline = setup({
+    readKits: async () => ({ kits: [kit("rev-1", "3")], copied: true }),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await offline.record();
+  assert.equal(sent.length, 2);
+  assert.equal(find("scan-submit").disabled, false);
+});
