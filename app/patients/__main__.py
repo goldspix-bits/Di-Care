@@ -24,6 +24,7 @@ _STALE = text("""
     SELECT batch_id, line, payload ->> 'patient_ref' AS stored
     FROM public.import_row
     WHERE operator_id = :operator
+      AND (batch_id, line) > (:batch, :line)
       AND NOT starts_with(payload ->> 'patient_ref', :current)
     ORDER BY batch_id, line LIMIT :limit FOR UPDATE
 """)
@@ -49,6 +50,7 @@ _STATUS = text("""
 _STALE_FILE = text("""
     SELECT id, fingerprint, body FROM public.evidence_file
     WHERE operator_id = :operator
+      AND id > :after
       AND substring(body FROM 1 FOR length(:current)) <> :current
     ORDER BY id LIMIT 1 FOR UPDATE
 """)
@@ -137,51 +139,70 @@ def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> Resealed:
             )
 
     references = files = 0
+    # Each batch goes on after the last one. What was stored meanwhile with the older
+    # key can lie before it, so the last pass is one that finds nothing.
+    place, found = (UUID(int=0), 0), 0
     while True:
         with engine.begin() as conn:
             rows = conn.execute(
-                _STALE, {"operator": operator, "current": current, "limit": _BATCH}
+                _STALE,
+                dict(
+                    operator=operator,
+                    current=current,
+                    limit=_BATCH,
+                    batch=place[0],
+                    line=place[1],
+                ),
             ).all()
             for row in rows:
-                place = (operator, row.batch_id, row.line)
-                sealed = keys.seal(*place, keys.open(*place, row.stored))
+                place = (row.batch_id, row.line)
+                stored = keys.open(operator, *place, row.stored)
                 conn.execute(
                     _RESEAL,
                     dict(
                         operator=operator,
                         batch=row.batch_id,
                         line=row.line,
-                        sealed=sealed,
+                        sealed=keys.seal(operator, *place, stored),
                     ),
                 )
             moved(conn, "reference", len(rows))
         references += len(rows)
+        found += len(rows)
         if not rows:
-            break
+            if not found:
+                break
+            place, found = (UUID(int=0), 0), 0
+    after = UUID(int=0)
     while True:
         with engine.begin() as conn:
             old = conn.execute(
-                _STALE_FILE, {"operator": operator, "current": current.encode()}
+                _STALE_FILE,
+                dict(operator=operator, current=current.encode(), after=after),
             ).one_or_none()
-            if old is None:
-                return Resealed(references, files)
-            content = keys.open_file(operator, old.id, bytes(old.body))
-            plain = hashlib.sha256(content).hexdigest()
-            # Kept before the operator had a lookup key, or since.
-            if old.fingerprint not in (plain, keys.mark(operator, plain)):
-                raise SystemExit(
-                    f"File {old.id} is not what was kept. It was not changed."
+            if old is not None:
+                content = keys.open_file(operator, old.id, bytes(old.body))
+                plain = hashlib.sha256(content).hexdigest()
+                # Kept before the operator had a lookup key, or since.
+                if old.fingerprint not in (plain, keys.mark(operator, plain)):
+                    raise SystemExit(
+                        f"File {old.id} is not what was kept. It was not changed."
+                    )
+                conn.execute(
+                    _RESEAL_FILE,
+                    dict(
+                        operator=operator,
+                        id=old.id,
+                        body=keys.seal_file(operator, old.id, content),
+                    ),
                 )
-            conn.execute(
-                _RESEAL_FILE,
-                dict(
-                    operator=operator,
-                    id=old.id,
-                    body=keys.seal_file(operator, old.id, content),
-                ),
-            )
-            moved(conn, "file", 1)
-        files += 1
+                moved(conn, "file", 1)
+        if old is not None:
+            files, after = files + 1, old.id
+        elif after.int:
+            after = UUID(int=0)
+        else:
+            return Resealed(references, files)
 
 
 def main() -> None:
