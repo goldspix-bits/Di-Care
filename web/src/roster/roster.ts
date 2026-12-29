@@ -1062,8 +1062,17 @@ export function mountRoster(
     state.openedAsk = null;
     state.openedMatches = [];
   }
+  /** After each change of the screen, so that no scanned code is forgotten. */
   function nextOpened(): void {
-    if (state.busyAction || state.openedAsk) return;
+    if (
+      disposed ||
+      state.busyAction ||
+      state.busyCommit ||
+      state.pendingCommand ||
+      state.openedAsk ||
+      selectedSession()?.state !== "draft"
+    )
+      return;
     const next = state.openedNext.shift();
     if (next) void runAddOpened(next);
   }
@@ -1078,9 +1087,15 @@ export function mountRoster(
     };
     const { code } = ask;
     if (state.pendingCommand) return;
-    if (disposed || state.busyCommit || !code) return;
+    if (disposed || !code) return;
     if (state.busyAction && !lookingUp) return;
     if (!queued) state.openedCode = "";
+    // It has its turn when the roster file is saved.
+    if (state.busyCommit) {
+      state.openedNext.push(ask);
+      render();
+      return;
+    }
     const open = state.openedAsk;
     // Another one would take its place, and its waste would never be recorded.
     if (
@@ -1129,7 +1144,6 @@ export function mountRoster(
     state.actionError = error;
     if (correctDay()) return;
     render();
-    nextOpened();
   }
 
   function buildOpenedSection(): HTMLElement {
@@ -1216,7 +1230,6 @@ export function mountRoster(
         () => {
           addOpenedLot(lot, state.openedAsk!);
           render();
-          nextOpened();
         },
         { signal },
       );
@@ -1242,12 +1255,17 @@ export function mountRoster(
           leaveOpened();
           state.actionError = null;
           render();
-          nextOpened();
         },
         { signal },
       );
       left.appendChild(leave);
       box.appendChild(left);
+    } else if (state.openedNext.length) {
+      const next = state.openedNext.map((one) => one.code).join(", ");
+      const wait = el("div", undefined, `Scanned, and looked up next: ${next}`);
+      wait.setAttribute("role", "status");
+      wait.setAttribute("data-roster-opened-next", "true");
+      box.appendChild(wait);
     }
     const list = el("ul");
     for (const entry of state.opened) {
@@ -2172,6 +2190,7 @@ export function mountRoster(
     grid.appendChild(rightCol);
     shell.appendChild(grid);
     focusKept(() => root.replaceChildren(style, shell));
+    nextOpened();
   }
 
   const first = state.selectedSessionId;

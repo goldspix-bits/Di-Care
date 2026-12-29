@@ -1861,3 +1861,54 @@ test("opened supplies that are scanned faster than the answers are all kept", as
     ["lot-A", "lot-B"],
   );
 });
+
+test("saving a roster file forgets no opened supply that still waits", async () => {
+  const lot = (code: string, n: number) => ({
+    lot_id: `lot-${code}-${n}`,
+    lot_code: code,
+    item_id: `i-${n}`,
+    item_code: `I${n}`,
+  });
+  const looked: string[] = [];
+  let saved: () => void = () => {};
+  const screen = setup({
+    openedSupplies: new Map(),
+    preview: async () => preview("2026-12-01", "sum"),
+    commit: () =>
+      new Promise((_, reject) => {
+        saved = () => reject(new Error("Connection lost"));
+      }),
+    findLots: async ({ code }: { code: string }) => {
+      looked.push(code);
+      return {
+        lots: code === "A" ? [lot(code, 1), lot(code, 2)] : [lot(code, 1)],
+      };
+    },
+  });
+  const scan = (code: string): void => {
+    const field = screen.find("data-roster-opened-code");
+    field.value = code;
+    field.dispatchEvent({ type: "input" });
+    field.dispatchEvent({ type: "keydown", key: "Enter" });
+  };
+  await settle();
+  await screen.chooseFile("day.csv");
+  screen.change("data-roster-opened-kind", "lot");
+  scan("A");
+  await settle();
+  scan("B");
+  screen.find("data-roster-commit").click();
+  screen.find("data-roster-opened-choice").click();
+  await settle();
+  // B still waits, and so does what is scanned while the file is saved.
+  scan("C");
+  scan("D");
+  assert.equal(screen.find("data-roster-opened-code").value, "");
+  assert.match(screen.page.textContent, /B, C, D/);
+  assert.deepEqual(looked, ["A"]);
+  saved();
+  await settle();
+  assert.deepEqual(looked, ["A", "B", "C", "D"]);
+  for (const code of ["A", "B", "C", "D"])
+    assert.match(screen.page.textContent, new RegExp(`lot ${code} · qty 1`));
+});
