@@ -468,8 +468,8 @@ warehouse = {{"__name__": "warehouse_check"}}
 exec(compile({warehouse_checks!r}, "warehouse_postgres.py", "exec"), warehouse)
 shipments = {{"__name__": "shipment_check"}}
 exec(compile({shipment_checks!r}, "shipment_postgres.py", "exec"), shipments)
-later = {{"__name__": "later_check"}}
-exec(compile({later_checks!r}, "later_postgres.py", "exec"), later)
+present_state = {{"__name__": "later_check"}}
+exec(compile({later_checks!r}, "later_postgres.py", "exec"), present_state)
 planning = {{"__name__": "planning_check"}}
 exec(compile({planning_checks!r}, "planning_postgres.py", "exec"), planning)
 walk_ins = {{"__name__": "walk_in_check"}}
@@ -1219,7 +1219,7 @@ command.downgrade(cfg, "0054")
 command.upgrade(cfg, "0056")
 command.downgrade(cfg, "0055")
 command.upgrade(cfg, "0056")
-later["verify"](admin, runtime)
+present_state["verify"](admin, runtime)
 outage["verify"](admin, runtime)
 shared["verify"](admin, runtime)
 ledger_check["verify"](admin, runtime)
