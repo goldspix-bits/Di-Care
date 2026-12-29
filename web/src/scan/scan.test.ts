@@ -1055,3 +1055,30 @@ test("codes that are scanned faster than the server answers are all kept", async
     ["lot-A", "lot-B", "lot-B"],
   );
 });
+
+test("a refused dialyzer takes no lot away that is scanned after it", async () => {
+  for (const refused of ["unknown", "held", "none queued"]) {
+    const answers: (() => void)[] = [];
+    const { find, scan, type } = setup({
+      readSerial: () =>
+        new Promise((resolve, reject) =>
+          answers.push(() =>
+            refused === "held"
+              ? resolve({ ...serial, state: "HELD" })
+              : reject({ status: 404, detail: { code: "unknown_serial" } }),
+          ),
+        ),
+      findLots: () => new Promise(() => {}),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    if (refused === "none queued") type("data-scan-lot-input", "LOT-");
+    else await scan("data-scan-lot-input", "A");
+    answers[0]!();
+    await settle();
+    // A is looked up now, or half a code is on its way.
+    const field = find("data-scan-lot-input");
+    assert.deepEqual([field.disabled, field.focused], [false, true], refused);
+    assert.equal(find("data-scan-serial-input").focused, false);
+  }
+});

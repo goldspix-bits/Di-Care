@@ -435,8 +435,6 @@ export function mountScan(
     state.notice = null;
     clearPending();
     render();
-    // The next scan is the first lot, and it can come before the answer.
-    focusSelector('[data-scan-lot-input="true"]');
     try {
       const view = await operations.readSerial({ serial: trimmed });
       if (disposed || mySeq !== seq) return;
@@ -448,7 +446,7 @@ export function mountScan(
       state.byoNotExpired = false;
       render();
       focusSelector(
-        serialHardStopReason(view)
+        serialHardStopReason(view) && !state.lotQuery
           ? '[data-scan-serial-input="true"]'
           : '[data-scan-lot-input="true"]',
       );
@@ -462,7 +460,7 @@ export function mountScan(
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
       render();
-      focusSelector('[data-scan-serial-input="true"]');
+      if (!state.lotQuery) focusSelector('[data-scan-serial-input="true"]');
       nextLot();
     }
   }
@@ -1539,6 +1537,8 @@ export function mountScan(
             node.disabled = true;
     }
     focusKept(() => root.replaceChildren(style, shell));
+    // Nothing else takes what a scanner types until the answer is here.
+    if (lookingUp()) focusSelector('[data-scan-lot-input="true"]');
   }
 
   render();
