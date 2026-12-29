@@ -782,15 +782,8 @@ export function mountScan(
       if (sessionEnded(err) || (retry && !judged(err)))
         state.lastErrorRetry = "same_key";
       if (state.lastErrorRetry !== "same_key") clearPending();
-      if (
-        [
-          "use_already_recorded",
-          "use_not_recorded",
-          "same_dialyzer",
-          "stale_version",
-        ].includes(formatted.code ?? "")
-      ) {
-        // Somebody else may have recorded one since. The message stays, whatever the
+      if (judged(err)) {
+        // Somebody else may have recorded another one since. The message stays, whatever the
         // read says.
         state.recordedUse = null;
         state.useRead = "asking";

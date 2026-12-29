@@ -588,3 +588,31 @@ test("a start waits for a newer look, because it can know more", async () => {
   await assert.rejects(start, { detail: { code: "readings_unsent" } });
   offline.watchReadings(undefined);
 });
+
+test("a start looks once more after it sent what waited", async () => {
+  const offline = await import("./offline.ts");
+  const { tablet, store } = await setup();
+  const { load } = tablet;
+  let sent = false;
+  useTablet({
+    ...tablet,
+    send: async () => {
+      await tablet.send(true);
+      sent = true;
+    },
+    load: async () => {
+      // Another page saves one while the first is sent.
+      if (sent) {
+        sent = false;
+        const there = await setup(undefined, { store });
+        await there.tablet.save("b", reading());
+      }
+      await load();
+    },
+  });
+  await tablet.save("a", reading());
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  useTablet(undefined);
+});

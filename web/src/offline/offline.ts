@@ -150,7 +150,10 @@ export async function sendReadingsFirst(): Promise<void> {
   // Another page of this browser can have saved one since.
   await lookIntoStore();
   // What stays unsent is seen below, whatever the reason.
-  if (readingsWait()) await tablet?.send(true).catch(() => {});
+  if (readingsWait() && tablet) {
+    await tablet.send(true).catch(() => {});
+    await lookIntoStore();
+  }
   if (readingsWait())
     throw Object.assign(new Error("Unsent readings"), {
       status: 409,
