@@ -78,12 +78,15 @@ export type Correction = {
 };
 export type KeptCopy = WorkingCopy & {
   corrected?: Correction[];
+  // Treatments whose dialyzer is on record since the copy.
+  used?: { session_id: string; at: number }[];
   // There is no list yet, only corrections for the one that comes.
   none?: true;
-  // By the clock of this tablet.
+  // The turn of the last change, and of the list itself. Each change has a higher one.
+  turn?: number;
   kept_at?: number;
 };
-/** A dialyzer as somebody saw it on the screen, and when. */
+/** A dialyzer as somebody saw it on the screen, and the turn from before they asked. */
 export type Looked = { view: WorkingCopy["serials"][number]; at: number };
 // Only for people who scan.
 export type Copies = CopyShelf & {

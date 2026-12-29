@@ -438,7 +438,7 @@ test("what another window learned since the look stops a recording here", async 
     const one = await setup();
     await one.tablet.refresh();
     const two = await setup(undefined, { store: one.store });
-    const seen = { view: view as never, at: START };
+    const seen = { view: view as never, at: two.tablet.mark() };
     two.seen.time = one.seen.time = START + 600_000;
     if (act === "used") await one.tablet.learn("SERIAL-9", null);
     if (act === "exhausted")
@@ -493,7 +493,7 @@ test("a list that cannot be corrected is not used any more", async () => {
   store.copies.keepCopy = async () => {
     throw new Error("QuotaExceededError");
   };
-  const looked = { view: serial("SERIAL-9") as never, at: seen.time };
+  const looked = { view: serial("SERIAL-9") as never, at: tablet.mark() };
   seen.time += 1000;
   await tablet.learn("SERIAL-9", null);
   await tablet.load();
@@ -892,7 +892,150 @@ test("a list that cannot be read for a correction is not used any more", async (
   store.copies.copy = async () => {
     throw new Error("UnknownError");
   };
+  const { mark } = tablet;
+  const seen = { view: serial("SERIAL-10") as never, at: mark() };
   await tablet.learn("SERIAL-9", null);
   assert.equal(tablet.copy(), null);
-  assert.equal(store.held.copy, null);
+  // What other windows wrote there is not known, so each look has to be repeated.
+  assert.equal(tablet.changedHere(seen), true);
+  assert.equal(tablet.changedHere({ ...seen, at: mark() }), false);
+});
+
+const exhausted = { ...serial("SERIAL-9"), version: 2, state: "EXHAUSTED" };
+const available = { ...serial("SERIAL-9"), version: 1, state: "AVAILABLE" };
+const listed = (tablet: Awaited<ReturnType<typeof setup>>["tablet"]) =>
+  tablet.copy()!.serials.filter((one) => one.serial === "SERIAL-9");
+
+test("a slow answer never undoes what another window learned meanwhile", async () => {
+  for (const act of ["used", "exhausted", "refreshed"]) {
+    const one = await setup();
+    await one.tablet.refresh();
+    const two = await setup(undefined, { store: one.store });
+    // Asked now, and answered last.
+    const at = one.tablet.mark();
+    if (act === "used") await two.tablet.learn("SERIAL-9", null);
+    if (act === "exhausted")
+      await two.tablet.learn("SERIAL-9", exhausted as never);
+    if (act === "refreshed") {
+      two.seen.copy = () => ({ ...COPY, serials: [] });
+      await two.tablet.refresh(true);
+    }
+    // The clock of a tablet can be set back.
+    one.seen.time = START + (act === "used" ? 600_000 : -600_000);
+    await one.tablet.learn("SERIAL-9", available as never, at);
+    assert.deepEqual(listed(one.tablet), [], act);
+    const seen = { view: available as never, at };
+    await assert.rejects(one.tablet.save("a", use(), seen), { status: 409 });
+    // Another look settles it.
+    const again = one.tablet.mark();
+    await one.tablet.learn("SERIAL-9", available as never, again);
+    assert.equal(listed(one.tablet).length, 1);
+    const now = { view: available as never, at: again };
+    assert.equal(await one.tablet.save("a", use(), now), true);
+  }
+});
+
+test("of two lists that were asked for at the same time, the newer one stays", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  let answer: (copy: unknown) => void = () => {};
+  one.seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = one.tablet.refresh(true);
+  await tick();
+  two.seen.copy = () => ({
+    ...COPY,
+    taken_at: "2026-12-24T08:01:00Z",
+    serials: [],
+  });
+  await two.tablet.refresh(true);
+  answer(COPY);
+  await asked;
+  assert.deepEqual(one.tablet.copy()!.serials, []);
+  // A list that was asked for later counts, whatever the clock of the server says.
+  one.seen.copy = () => COPY;
+  await one.tablet.refresh(true);
+  assert.equal(one.tablet.copy()!.serials.length, 2);
+});
+
+test("a look into an old copy is as old as that copy", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  one.seen.time = two.seen.time = START + 600_000;
+  await one.tablet.learn("SERIAL-9", null);
+  // The second window did not hear of it yet.
+  const [view] = listed(two.tablet);
+  const seen = { view: view!, at: two.tablet.mark() };
+  await assert.rejects(two.tablet.save("a", use(), seen), {
+    detail: { code: "serial_changed", fields: ["serial"] },
+  });
+});
+
+test("a full storage does not hide from another window that a dialyzer changed", async () => {
+  for (const act of ["list", "nothing"]) {
+    const one = await setup();
+    await one.tablet.refresh();
+    const two = await setup(undefined, { store: one.store });
+    const seen = { view: available as never, at: two.tablet.mark() };
+    const { keepCopy } = one.store.copies;
+    const most = one.store.held.copy!.data.byteLength - 100;
+    one.store.copies.keepCopy = async (copy) => {
+      if (copy && (act === "nothing" || copy.data.byteLength > most))
+        throw new Error("QuotaExceededError");
+      await keepCopy(copy);
+    };
+    await one.tablet.learn("SERIAL-9", null);
+    one.store.copies.keepCopy = keepCopy;
+    assert.equal(one.tablet.copy(), null);
+    await assert.rejects(two.tablet.save("a", use(), seen), { status: 409 });
+    if (act === "nothing") continue;
+    // The next list does not bring it back either, if it was asked for before.
+    const next = await setup(undefined, { store: one.store });
+    assert.ok(next.tablet.mark() > 0);
+  }
+});
+
+test("a treatment gets one dialyzer on this tablet", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  const taken = {
+    status: 409,
+    detail: { code: "use_already_recorded", fields: ["serial"] },
+  };
+  await one.tablet.save("a", use());
+  await assert.rejects(two.tablet.save("b", use("SERIAL-10")), taken);
+  // The same entry once more is no second one.
+  assert.equal(await two.tablet.save("a", use()), true);
+  await one.tablet.send(true);
+  assert.deepEqual(one.store.held.rows, []);
+  await assert.rejects(two.tablet.save("b", use("SERIAL-10")), taken);
+  assert.deepEqual(
+    two.tablet.view().running.map(({ session_id }) => session_id),
+    ["session-2"],
+  );
+  // The next list says so by itself.
+  one.seen.copy = () => ({
+    ...COPY,
+    sessions: COPY.sessions.slice(1),
+    scanned: COPY.sessions.slice(0, 1),
+  });
+  await one.tablet.refresh(true);
+  await assert.rejects(two.tablet.save("b", use("SERIAL-10")), taken);
+});
+
+test("what the server has on record for a treatment is known here", async () => {
+  const one = await setup();
+  let answer: (copy: unknown) => void = () => {};
+  one.seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = one.tablet.refresh();
+  await tick();
+  await one.tablet.recorded("session-1");
+  answer(COPY);
+  await asked;
+  const refused = one.tablet.save("a", use());
+  await assert.rejects(refused, { status: 409 });
+  // Its end can still be entered.
+  assert.equal(one.tablet.view().open!.length, 2);
 });

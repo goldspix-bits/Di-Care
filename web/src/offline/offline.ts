@@ -60,10 +60,17 @@ export const changedHere = (seen: Looked): boolean =>
 export async function learn(
   serial: string,
   view: WorkingCopy["serials"][number] | null,
+  asked?: number,
 ): Promise<void> {
   // A full storage must not stop the work that the server has accepted.
-  await tablet?.learn(serial, view).catch(() => {});
+  await tablet?.learn(serial, view, asked).catch(() => {});
 }
+/** The server has a dialyzer on record for this treatment. */
+export async function recorded(session_id: string): Promise<void> {
+  await tablet?.recorded(session_id).catch(() => {});
+}
+/** How much this window knows now, to compare a later answer with. */
+export const markHere = (): number => tablet?.mark() ?? 0;
 export const endedHere = (session_id: string): boolean =>
   tablet?.endedHere(session_id) ?? false;
 

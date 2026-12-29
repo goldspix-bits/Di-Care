@@ -389,6 +389,23 @@ export function mountScan(
     return false;
   }
 
+  /** Without a connection, nobody else says so before the recording counts. */
+  function expired(day: string): boolean {
+    const old = (expiry: string | null | undefined) => !!expiry && expiry < day;
+    const found = [
+      // Staff read the label of what a patient brings.
+      ...(state.serial?.owner !== "BYO" && old(state.serial?.expiry)
+        ? [serialKey()]
+        : []),
+      ...state.components
+        .filter(({ lot }) => old(lot.expiry))
+        .map(({ lot }) => `lot/${lot.lot_id}`),
+    ];
+    for (const what of found)
+      state.refused.push({ what, code: "lot_expired", usedAt: state.usedAt });
+    return found.length > 0 && stillRefused();
+  }
+
   function setReplacing(on: boolean): void {
     clearPending();
     photo = false;
@@ -970,9 +987,11 @@ export function mountScan(
       }
     }
 
+    const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
+    if (!retry && expired(localDate(new Date(occurredAt)))) return render();
+
     copyAsked = false;
     const key = state.pendingKey ?? nextKey();
-    const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
     state.pendingKey = key;
     state.pendingOccurredAt = occurredAt;
     state.serialFrom = "before";
@@ -1048,6 +1067,9 @@ export function mountScan(
         usedAt: "",
         halfTime: false,
         whichTime: "",
+        // It can be from a look at the receipt meanwhile.
+        lastError: null,
+        lastErrorRetry: null,
       } satisfies Partial<ScanState>);
       if (savedHere(res)) {
         // It can be on the server too, if only its answer was lost.
@@ -1125,12 +1147,41 @@ export function mountScan(
     }
   }
 
+  /** Whether what was sent from here is the use on record. Null if nobody knows. */
+  async function isOnRecord(): Promise<boolean | null> {
+    const lines = new Set(state.components.map(({ line_id }) => line_id));
+    try {
+      const use = await operations.readUse({ session_id: state.sessionId });
+      return use.components.some(({ line_id }) => lines.has(line_id));
+    } catch (err) {
+      return formatStockError(err).code === "use_not_recorded" ? false : null;
+    }
+  }
+
   async function checkReceipt(): Promise<void> {
     const key = state.pendingKey;
     if (disposed || state.busy || !key) return;
     try {
       const receipt = await operations.readReceipt({ key });
       if (disposed || state.pendingKey !== key) return;
+      // The server keeps a receipt for an entry of this tablet that did not count, too.
+      const counted = state.replacing || (await isOnRecord());
+      if (disposed || state.pendingKey !== key) return;
+      if (counted === null) {
+        state.lastError =
+          "The server has an answer to this recording, but it is not known yet whether it counted. Check it again, or send it again. The same recording never counts twice.";
+        return render();
+      }
+      if (!counted) {
+        seq += 1;
+        state.busy = false;
+        clearPending();
+        state.lastError =
+          "The server looked at this recording and did not count it, so its supplies are not deducted. Compare what is on record below. The list of entries on this tablet can say why.";
+        state.lastErrorRetry = "never";
+        lookForUse();
+        return;
+      }
       // It settles a repeat too, whose own answer can be older than what is read now.
       seq += 1;
       state.busy = false;

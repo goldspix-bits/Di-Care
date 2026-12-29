@@ -116,7 +116,7 @@ function describe(err: unknown): StockError {
   if ((err as NotKept | null)?.notKept)
     return {
       message:
-        "Nobody answered, and it was not saved on this tablet: another window used this dialyzer, or it changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
+        "Nobody answered, and it was not saved on this tablet: another window recorded a dialyzer for this treatment, or this dialyzer was used or changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
       retryable: "same_key",
       code: null,
       hardStop: false,

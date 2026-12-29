@@ -580,15 +580,13 @@ test("a repeat that is accepted after its receipt leaves nothing locked", async 
   find("data-scan-submit").click();
   known({ event_id: "event-1" });
   await settle();
+  // The receipt alone does not say whether it counted.
+  assert.match(page.textContent, /not known yet whether it counted/);
   accept({
     use: recorded,
     session: { version: 3 },
     receipt: { event_id: "event-1" },
   });
-  await settle();
-  // It can be older than what is on record by now, so that is read.
-  assert.match(page.textContent, /is saved, but cannot be shown now/);
-  find("data-scan-read-use").click();
   await settle();
   find("data-recorded-use-id");
   assert.doesNotMatch(page.textContent, /not known/);
@@ -1289,12 +1287,19 @@ test("a dialyzer that was refused for good stays refused", async () => {
     "lot_expiry_unknown",
   ]) {
     const sent: unknown[] = [];
+    // This one is refused before it is sent.
+    const tries = code === "lot_expired" ? 0 : 1;
     const changes = {
       unanswered: new Map(),
       readSerial: async ({ serial: found }: { serial: string }) => ({
         ...serial,
         serial: found,
-        expiry: code === "lot_expiry_unknown" ? undefined : "2026-11-29",
+        expiry:
+          code === "lot_expiry_unknown"
+            ? undefined
+            : code === "lot_expired"
+              ? "2026-11-29"
+              : "2026-12-01",
       }),
       recordUse: async (input: Sent) => {
         sent.push(input);
@@ -1309,7 +1314,7 @@ test("a dialyzer that was refused for good stays refused", async () => {
     await settle();
     first.find("data-scan-submit").click();
     await settle();
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, tries);
     const refused = async ({ find, scan, page }: typeof first) => {
       await scan("data-scan-serial-input", "dz-1");
       assert.match(page.textContent, /HARD STOP/);
@@ -1317,7 +1322,7 @@ test("a dialyzer that was refused for good stays refused", async () => {
       assert.equal(find("data-scan-submit").disabled, true);
       find("data-scan-submit").click();
       await settle();
-      assert.equal(sent.length, 1);
+      assert.equal(sent.length, tries);
     };
     await refused(first);
     // Another time changes nothing, unless the dialyzer was still good then.
@@ -1361,7 +1366,7 @@ test("a dialyzer that was too old for one day can fit an earlier one", async () 
   await scan("data-scan-serial-input", "DZ-1");
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 1);
 });
 
 test("a refusal is not undone by the day of another time zone", async () => {
@@ -1386,7 +1391,7 @@ test("a refusal is not undone by the day of another time zone", async () => {
   type("data-scan-used-at", "2026-11-30T23:59");
   await scan("data-scan-serial-input", "DZ-1");
   assert.equal(find("data-scan-submit").disabled, true);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 0);
 });
 
 test("the copy on this tablet does not undo what the server refused", async () => {
@@ -1438,7 +1443,7 @@ test("a refused lot stops the recording as long as it is listed", async () => {
   await add("old");
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 0);
   await add("new");
   await scan("data-scan-serial-input", "DZ-1");
   assert.match(page.textContent, /HARD STOP: lot_expired/);
@@ -1539,4 +1544,92 @@ test("a dialyzer that changed since the look is looked up again", async () => {
   }
   // The supplies are still there.
   find("data-scan-remove-component");
+});
+
+test("what expired is refused before it is sent, also without a connection", async () => {
+  for (const [what, field] of [
+    ["serial", "serial"],
+    ["lot", "kit.components.0"],
+  ] as const) {
+    const old = { expiry: "2026-11-30", copied: true };
+    const { find, scan, page, sent } = setup({
+      readSerial: async () => ({ ...serial, ...(what === "serial" && old) }),
+      findLots: async ({ code }: { code: string }) => ({
+        lots: [
+          { ...lot("BL", "BL"), lot_code: code, ...(what === "lot" && old) },
+        ],
+      }),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "old");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0);
+    assert.ok(page.textContent.includes(`HARD STOP: lot_expired (${field})`));
+    assert.equal(find("data-scan-submit").disabled, true);
+  }
+});
+
+test("a receipt alone does not say that a recording counted", async () => {
+  let ours = "";
+  let answer: () => unknown = () => {
+    throw { status: 404, detail: { code: "use_not_recorded" } };
+  };
+  const other = { ...recorded, serial: "DZ-OTHER", components: [] };
+  const run = async (use: () => unknown) => {
+    answer = () => {
+      throw { status: 404, detail: { code: "use_not_recorded" } };
+    };
+    const made = setup({
+      readUse: async () => answer(),
+      readReceipt: async () => ({ event_id: "event-1" }),
+      recordUse: async (input: Sent) => {
+        ours = input.body.kit.components[0]!.line_id;
+        throw new Error("Connection lost");
+      },
+    });
+    await settle();
+    await made.scan("data-scan-serial-input", "DZ-1");
+    await made.scan("data-scan-lot-input", "planned");
+    made.find("data-scan-add-component").click();
+    made.find("data-scan-submit").click();
+    await settle();
+    answer = use;
+    made.find("data-scan-check-receipt").click();
+    await settle();
+    return made;
+  };
+  // It was looked at and did not count.
+  let made = await run(answer);
+  assert.match(made.page.textContent, /did not count it/);
+  assert.doesNotMatch(made.page.textContent, /already saved|is saved/);
+  assert.equal(made.find("data-scan-remove-component").disabled, false);
+  // Another one counted.
+  made = await run(() => other);
+  assert.match(made.page.textContent, /did not count it/);
+  assert.match(made.page.textContent, /DZ-OTHER/);
+  assert.doesNotMatch(made.page.textContent, /already saved|is saved/);
+  // Nobody knows yet, so it stays as it was sent.
+  made = await run(() => {
+    throw new Error("Connection lost");
+  });
+  assert.match(made.page.textContent, /not known yet whether it counted/);
+  assert.equal(made.find("data-scan-remove-component").disabled, true);
+  assert.equal(made.find("data-scan-submit").disabled, false);
+  // It is this one.
+  made = await run(() => ({
+    ...recorded,
+    components: [
+      {
+        line_id: ours,
+        lot_id: "lot-planned",
+        item_code: "BL",
+        lot_code: "L",
+        quantity: "1",
+      },
+    ],
+  }));
+  assert.match(made.page.textContent, /already saved/);
 });

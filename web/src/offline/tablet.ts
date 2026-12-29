@@ -76,6 +76,12 @@ const NO_LIST: KeptCopy = {
   serials: [],
   lots: [],
 };
+type Dialyzer = WorkingCopy["serials"][number];
+const alike = (one: Dialyzer | null, other: Dialyzer): boolean =>
+  one !== null &&
+  one.version === other.version &&
+  one.state === other.state &&
+  one.in_use === other.in_use;
 const refusal = (code: string): Error =>
   Object.assign(new Error(code), {
     status: 409,
@@ -114,8 +120,8 @@ export function createTablet(options: TabletOptions) {
   let sending: Promise<void> | null = null;
   let closed = false;
   let copy: KeptCopy | null = null;
-  // What was learned while there was no list.
-  let early: Correction[] = [];
+  // The same, or what was learned while there is no list.
+  let kept: KeptCopy | null = null;
   // It could not be corrected, so it counts no more until there is a new one.
   let spoiled = false;
   let copyDue = 0;
@@ -141,14 +147,14 @@ export function createTablet(options: TabletOptions) {
   }
   const copyTurn = <T>(work: () => Promise<T>): Promise<T> =>
     inTurn(`di-care-copy-${device?.device_id}`, work);
+  function hold(found: KeptCopy | null): void {
+    kept = found;
+    copy = found?.none ? null : found;
+  }
   async function loadCopy(): Promise<void> {
-    if (spoiled) {
-      copy = null;
-      return;
-    }
-    early = [];
+    if (spoiled) return;
     const sealed = device && copies ? await copies.copy() : null;
-    let kept: KeptCopy | null = null;
+    let read: KeptCopy | null = null;
     try {
       if (!sealed) return;
       const plain = await subtle.decrypt(
@@ -157,18 +163,22 @@ export function createTablet(options: TabletOptions) {
         sealed.data,
       );
       const found = JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
-      if (now() - Date.parse(found.taken_at) < COPY_LIVES) {
-        kept = found;
-        if (found.none) early = found.corrected ?? [];
-      }
+      if (now() - Date.parse(found.taken_at) < COPY_LIVES) read = found;
     } catch {
       // Unreadable is as good as none.
     } finally {
       // Until here, somebody may still use the one from before.
-      copy = kept?.none ? null : kept;
+      hold(read);
     }
-    if (!kept) await copies!.keepCopy(null);
+    if (!read) await copies!.keepCopy(null);
   }
+  /**
+   * How much this window knows. Each change of the copy gets a higher number, in all
+   * windows, so whatever was asked for before a change can be told from what came after.
+   */
+  const mark = (): number => kept?.turn ?? 0;
+  // As a rule it is the time. But the clock of a tablet can be set back.
+  const nextTurn = (): number => Math.max(now(), mark() + 1);
 
   function correct(found: KeptCopy, changes: Correction[]): KeptCopy {
     if (!changes.length) return found;
@@ -185,39 +195,91 @@ export function createTablet(options: TabletOptions) {
       corrected: [...others(found.corrected ?? []), ...changes],
     };
   }
-  /** The server said how a dialyzer is, or that it is no longer as in the copy. */
-  async function learn(
-    serial: string,
-    view: Correction["view"],
+  /** The last change of a dialyzer, and how it is since. */
+  function lastOf(serial: string) {
+    const its = (one: { serial: string }) => same(one.serial, serial);
+    const news = kept?.corrected?.filter(its).at(-1);
+    return {
+      at: news?.at ?? kept?.kept_at ?? 0,
+      // A whole list names every dialyzer that can be used. Without its list, all that
+      // was known before is gone.
+      sure: news !== undefined || copy?.complete !== false,
+      view: (news ? news.view : copy?.serials.find(its)) ?? null,
+    };
+  }
+  /** Changes the copy, or what there is until the first one. */
+  async function amend(
+    change: (from: KeptCopy, turn: number) => KeptCopy | null,
   ): Promise<void> {
     if (!copies || !device) return;
+    const write = async (found: KeptCopy): Promise<void> =>
+      copies.keepCopy(await seal("copy", found));
+    const bare = (): KeptCopy => ({
+      ...NO_LIST,
+      taken_at: new Date(now()).toISOString(),
+      corrected: kept?.corrected ?? [],
+      used: kept?.used ?? [],
+      ...(kept?.kept_at && { kept_at: kept.kept_at }),
+    });
     await copyTurn(async () => {
-      const news = [{ serial, view, at: now() }];
-      try {
-        // Another page of this browser can have changed it.
-        await loadCopy();
-        // A list that was asked for before this can still come.
-        const next = copy
-          ? correct(copy, news)
-          : correct({ ...NO_LIST, taken_at: new Date(now()).toISOString() }, [
-              ...early.filter((one) => !same(one.serial, serial)),
-              ...news,
-            ]);
-        await copies.keepCopy(await seal("copy", next));
-        if (copy) copy = next;
-        else early = next.corrected!;
-      } catch {
-        // No list is better than one that calls a used dialyzer available.
-        early = [...(copy?.corrected ?? early), ...news];
-        copy = null;
-        spoiled = true;
-        await copies.keepCopy(null).then(
+      if (!spoiled)
+        try {
+          // Another page of this browser can have changed it.
+          await loadCopy();
+          const turn = nextTurn();
+          const found = change(copy ?? bare(), turn);
+          if (!found) return;
+          await write({ ...found, turn });
+          return hold({ ...found, turn });
+        } catch {
+          // No list is better than one that calls a used dialyzer available.
+        }
+      // What was learned takes less room than the list, and the other windows need it.
+      // Whatever they looked up before has to be looked up again.
+      const turn = nextTurn();
+      const from = bare();
+      const found = { ...(change(from, turn) ?? from), kept_at: turn, turn };
+      hold(found);
+      spoiled = true;
+      await write(found)
+        .catch(async () => {
+          await copies.keepCopy(null);
+          await write(found);
+        })
+        .then(
           () => (spoiled = false),
           () => {},
         );
-      }
     });
   }
+  /**
+   * The server said how a dialyzer is, or that it is no longer as in the copy.
+   * `asked` is the mark from when somebody asked.
+   */
+  const learn = (
+    serial: string,
+    view: Correction["view"],
+    asked = mark(),
+  ): Promise<void> =>
+    amend((from, turn) => {
+      const last = lastOf(serial);
+      // Which of the two the server said later is not known.
+      const late = view !== null && last.at > asked;
+      if (late && alike(last.view, view)) return null;
+      return correct(from, [{ serial, view: late ? null : view, at: turn }]);
+    });
+  /** The server has a dialyzer on record for this treatment. */
+  async function recorded(session_id: string): Promise<void> {
+    if (hasUse(session_id)) return;
+    await amend((from, turn) => ({
+      ...from,
+      used: [...(from.used ?? []), { session_id, at: turn }],
+    }));
+  }
+  const hasUse = (session_id: string): boolean =>
+    [...(kept?.used ?? []), ...(copy?.scanned ?? [])].some(
+      (one) => one.session_id === session_id,
+    );
 
   /** `reason` says since when the server has it. No copy from before lives longer. */
   function forgotten({ body, reason }: Seen): boolean {
@@ -295,6 +357,8 @@ export function createTablet(options: TabletOptions) {
       // Another page can have used or changed the dialyzer since this one looked.
       await load();
       if (entries.every((entry) => entry.event_id !== event_id)) {
+        if (waitsFor(body.session_id) || hasUse(body.session_id))
+          throw refusal("use_already_recorded");
         if (takenHere(body.request.serial, body.session_id))
           throw refusal("serial_in_use");
         if (seen && changedHere(seen)) throw refusal("serial_changed");
@@ -333,7 +397,11 @@ export function createTablet(options: TabletOptions) {
     reason: string | null,
   ): Promise<void> {
     // Whatever was decided, the copy does not know it.
-    if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
+    if (entry.body.kind === "use") {
+      await learn(entry.body.request.serial, null);
+      if (result === "accepted" || reason === "use_already_recorded")
+        await recorded(entry.body.session_id);
+    }
     if (
       result === "accepted" ||
       (reason === "command_conflict" && (await arrived(entry)))
@@ -468,15 +536,27 @@ export function createTablet(options: TabletOptions) {
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
-        const since = now();
+        const since = mark();
         const found = await copies.fetch(device.device_id);
         await copyTurn(async () => {
           await loadCopy();
+          // Another window asked at the same time, and got a newer one.
+          if (
+            copy &&
+            (copy.kept_at ?? 0) > since &&
+            Date.parse(copy.taken_at) > Date.parse(found.taken_at)
+          )
+            return;
           // What was learned meanwhile can be newer than this answer.
-          const known = copy ? (copy.corrected ?? []) : early;
-          const newer = known.filter(({ at }) => at >= since);
-          const kept = { ...correct(found, newer), kept_at: now() };
-          await copies.keepCopy(await seal("copy", kept));
+          const late = ({ at }: { at: number }) => at > since;
+          const turn = nextTurn();
+          const next = {
+            ...correct(found, (kept?.corrected ?? []).filter(late)),
+            used: (kept?.used ?? []).filter(late),
+            kept_at: turn,
+            turn,
+          };
+          await copies.keepCopy(await seal("copy", next));
           spoiled = false;
         });
         reached = true;
@@ -511,17 +591,11 @@ export function createTablet(options: TabletOptions) {
     );
   /** Since somebody looked at it, the server said something else, to any page. */
   function changedHere({ view, at }: Looked): boolean {
-    const its = (one: { serial: string }) => same(one.serial, view.serial);
-    const news = (copy?.corrected ?? early).filter(its).at(-1);
-    if ((news?.at ?? copy?.kept_at ?? 0) <= at) return false;
-    const known = news ? news.view : copy!.serials.find(its);
-    // A whole list names every dialyzer that can be used.
-    if (!known) return news !== undefined || copy!.complete;
-    return (
-      known.version !== view.version ||
-      known.state !== view.state ||
-      known.in_use !== view.in_use
-    );
+    // What was known then is gone, and with it what was learned since.
+    if (mark() < at) return true;
+    const last = lastOf(view.serial);
+    if (last.at <= at) return false;
+    return last.view ? !alike(last.view, view) : last.sure;
   }
   const waitsFor = (session_id: string): boolean =>
     entries.some(
@@ -588,7 +662,9 @@ export function createTablet(options: TabletOptions) {
       await load();
     },
     refresh,
+    mark,
     learn,
+    recorded,
     waitsFor,
     takenHere,
     changedHere,
@@ -625,7 +701,9 @@ export function createTablet(options: TabletOptions) {
         device_id: device?.device_id ?? null,
         copied: copy?.taken_at ?? null,
         complete: copy?.complete ?? true,
-        running: running().filter(({ session_id }) => !waitsFor(session_id)),
+        running: running().filter(
+          ({ session_id }) => !waitsFor(session_id) && !hasUse(session_id),
+        ),
         booked: (copy?.booked ?? []).filter(
           ({ session_id }) => !over.has(session_id),
         ),
