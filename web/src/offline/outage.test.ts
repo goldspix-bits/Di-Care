@@ -46,7 +46,10 @@ const COPY = {
   ],
 };
 
-async function open(own: (body: OwnBody) => Promise<unknown>) {
+async function open(
+  own: (body: OwnBody) => Promise<unknown>,
+  found: { copy: unknown; time: number } = { copy: COPY, time: NOW },
+) {
   let device: Device | null = null;
   let rows: Row[] = [];
   let last = 0;
@@ -72,42 +75,55 @@ async function open(own: (body: OwnBody) => Promise<unknown>) {
     },
     close: () => undefined,
   };
-  const tablet = createTablet({
-    shelf,
-    me: "avery",
-    changed: () => undefined,
-    now: () => NOW,
-    alone: (_name, work) => work(),
-    copies: {
-      copy: async () => copy as never,
-      keepCopy: async (value) => {
-        copy = value;
+  const start = () =>
+    createTablet({
+      shelf,
+      me: "avery",
+      changed: () => undefined,
+      now: () => found.time,
+      alone: (_name, work) => work(),
+      copies: {
+        copy: async () => copy as never,
+        keepCopy: async (value) => {
+          copy = value;
+        },
+        fetch: async () => found.copy as never,
       },
-      fetch: async () => COPY as never,
-    },
-    server: {
-      sync: async (_device, events) => {
-        sent.push(...events.map(({ body }) => body.kind));
-        return {
-          results: events.map(({ sequence, event_id }) => ({
-            sequence,
-            event_id,
-            status: "accepted" as const,
-            reason: null,
-          })),
-        } as never;
+      server: {
+        sync: async (_device, events) => {
+          sent.push(...events.map(({ body }) => body.kind));
+          return {
+            results: events.map(({ sequence, event_id }) => ({
+              sequence,
+              event_id,
+              status: "accepted" as const,
+              reason: null,
+            })),
+          } as never;
+        },
+        own: async (_key, body) => {
+          sent.push(body.kind);
+          return own(body);
+        },
+        known: async () => false,
+        enrol: async () => undefined,
       },
-      own: async (_key, body) => {
-        sent.push(body.kind);
-        return own(body);
-      },
-      known: async () => false,
-      enrol: async () => undefined,
-    },
-  });
+    });
+  const tablet = start();
   await tablet.setUp();
   await tablet.refresh();
-  return { tablet, sent, rows: () => rows };
+  return {
+    tablet,
+    sent,
+    rows: () => rows,
+    // Somebody else unlocks it, or it was switched off.
+    reopen: async () => {
+      const next = start();
+      await next.load();
+      return next;
+    },
+    lose: () => (device = null),
+  };
 }
 const sheet = {
   kind: "paper" as const,
@@ -148,7 +164,13 @@ test("entries leave in the order in which they were saved", async () => {
   assert.deepEqual(tablet.view().running, []);
   await tablet.send(true);
   assert.deepEqual(sent, ["reading", "paper", "use"]);
-  assert.equal(rows().length, 0);
+  assert.deepEqual(tablet.view().waiting, []);
+  assert.deepEqual(tablet.view().attention, []);
+  // The copy still offers the treatment, so its end is remembered.
+  assert.deepEqual(
+    rows().map((row) => row.status),
+    ["accepted"],
+  );
 });
 
 test("a refused entry stays for its author, and the next one goes out", async () => {
@@ -320,4 +342,57 @@ test("a treatment that ended here is over for a scan, unless the server refuses 
       assert.equal(tablet.endedHere(id), !refused);
     }
   }
+});
+
+test("an end that the server has is remembered until the copy knows it", async () => {
+  for (const [body, id] of [
+    [sheet, "booked-1"],
+    [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
+  ] as const) {
+    const found = { copy: COPY as unknown, time: NOW };
+    const { tablet, rows, reopen } = await open(async () => ({}), found);
+    await tablet.save("1", body as never);
+    await tablet.send(true);
+    const next = await reopen();
+    assert.equal(next.endedHere(id), true);
+    assert.deepEqual([next.view().waiting, next.view().attention], [[], []]);
+    // It is not offered to be ended or entered once more.
+    assert.ok(!next.view().open!.some((one) => one.session_id === id));
+    assert.ok(!next.view().booked!.some((one) => one.session_id === id));
+    found.copy = { ...COPY, booked: [], sessions: [], scanned: [] };
+    await next.refresh(true);
+    assert.equal(rows().length, 0);
+    assert.equal(next.endedHere(id), false);
+  }
+});
+
+test("without a list for a scan, an end is forgotten once no list can hold it", async () => {
+  const found = { copy: COPY as unknown, time: NOW };
+  const { tablet, rows, reopen } = await open(async () => ({}), found);
+  await tablet.save("1", sheet);
+  // It waited long, and a list from just before it was sent still offers it.
+  found.time += 100 * 3_600_000;
+  await tablet.send(true);
+  await reopen();
+  assert.equal(rows().length, 1);
+  found.time += 73 * 3_600_000;
+  await reopen();
+  assert.equal(rows().length, 0);
+});
+
+test("entries whose key is gone still stop a start and a release", async () => {
+  const { tablet, lose, reopen, rows } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("1", reading);
+  lose();
+  const next = await reopen();
+  assert.equal(next.view().unreadable, 1);
+  const { page, root } = createPage();
+  mountStrip(root, { tablet: next, me: "avery", canSetUp: true });
+  assert.match(page.textContent, /cannot be read/);
+  page.querySelector("[data-forget-unreadable]")!.click();
+  await settle();
+  assert.equal(rows().length, 0);
+  assert.equal(next.view().unreadable, 0);
 });

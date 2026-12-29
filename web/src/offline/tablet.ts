@@ -19,6 +19,8 @@ const COPY_EVERY = 300_000;
 const COPY_AGAIN = 15_000;
 // As long as an outage is planned for. After that, only paper is safe.
 export const COPY_LIVES = 72 * 3_600_000;
+// The end of a treatment that the server has, while the copy still calls it running.
+const TAKEN = "accepted";
 
 export type TabletOptions = {
   shelf: Shelf;
@@ -82,7 +84,7 @@ export function createTablet(options: TabletOptions) {
   let copying: Promise<void> | null = null;
   let free: number | null = null;
   // Treatments whose end was entered here. The copy can still call them running.
-  const over = new Set<string>();
+  let over = new Set<string>();
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
@@ -118,6 +120,24 @@ export function createTablet(options: TabletOptions) {
     if (!copy) await copies!.keepCopy(null);
   }
 
+  /** The end of a treatment counts here until the copy knows it, or is too old. */
+  function remembered({ body, reason }: Seen): boolean {
+    if (body.kind === "use" || body.kind === "reading") return false;
+    // Since when the server has it. No copy from before that lives longer.
+    if (now() - Date.parse(reason ?? "") >= COPY_LIVES) return false;
+    return (
+      !copy ||
+      [copy.sessions, copy.scanned ?? [], copy.booked ?? []].some((some) =>
+        some.some((one) => one.session_id === body.session_id),
+      )
+    );
+  }
+  /** The server has it. */
+  const taken = (entry: Seen): Promise<void> =>
+    synced(entry)
+      ? shelf.remove(entry.event_id)
+      : shelf.settle(entry.event_id, TAKEN, new Date(now()).toISOString());
+
   async function load(): Promise<void> {
     const look = ++looks;
     device = await shelf.device();
@@ -125,8 +145,11 @@ export function createTablet(options: TabletOptions) {
     free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
     const lost: typeof unreadable = [];
-    for (const row of device ? await shelf.rows() : []) {
+    const ended = new Set<string>();
+    // Without its key, what is still here cannot be read, but it is here.
+    for (const row of await shelf.rows()) {
       try {
+        if (!device) throw new Error("The key of this tablet is gone");
         const plain = await subtle.decrypt(
           {
             name: "AES-GCM",
@@ -137,18 +160,22 @@ export function createTablet(options: TabletOptions) {
           row.data,
         );
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
-        read.push({ ...entry, ...row });
+        if (row.status !== TAKEN) read.push({ ...entry, ...row });
+        else if (remembered({ ...entry, ...row }))
+          ended.add((entry.body as OwnBody).session_id);
+        else await shelf.remove(row.event_id);
       } catch {
-        lost.push(row.event_id);
+        if (row.status !== TAKEN) lost.push(row.event_id);
       }
     }
     // A slower look from before knows less than what is shown.
     if (look < shown) return;
     shown = look;
     entries = read;
+    over = ended;
     for (const { body, status: settled } of read)
-      if (body.kind === "paper" || body.kind === "finish")
-        over[settled === null ? "add" : "delete"](body.session_id);
+      if (settled === null && !(body.kind === "use" || body.kind === "reading"))
+        over.add(body.session_id);
     unreadable = lost;
     if (!closed) changed();
   }
@@ -188,7 +215,7 @@ export function createTablet(options: TabletOptions) {
       result === "accepted" ||
       (reason === "command_conflict" && (await arrived(entry)))
     )
-      await shelf.remove(entry.event_id);
+      await taken(entry);
     else await shelf.settle(entry.event_id, result, reason ?? "");
   }
   // A refusal is final here. Its author has to look at it.
@@ -208,7 +235,7 @@ export function createTablet(options: TabletOptions) {
       );
       return;
     }
-    await shelf.remove(entry.event_id);
+    await taken(entry);
   }
   async function deliver(batch: (Seen & { body: SyncBody })[]): Promise<void> {
     const sequences = new Map(
@@ -257,7 +284,7 @@ export function createTablet(options: TabletOptions) {
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
-        if (await arrived(entry)) await shelf.remove(entry.event_id);
+        if (await arrived(entry)) await taken(entry);
         else left.push(entry);
       }
       // In the order in which they were saved: a use may need the treatment before it.
@@ -326,7 +353,7 @@ export function createTablet(options: TabletOptions) {
     return copying;
   }
   // A dialyzer that waits here is taken, whatever the copy says.
-  const taken = (serial: string): boolean =>
+  const inUse = (serial: string): boolean =>
     entries.some(
       ({ body, status: settled }) =>
         settled === null &&
@@ -403,7 +430,7 @@ export function createTablet(options: TabletOptions) {
       copy && {
         ...copy,
         serials: copy.serials.map((serial) =>
-          taken(serial.serial) ? { ...serial, in_use: true } : serial,
+          inUse(serial.serial) ? { ...serial, in_use: true } : serial,
         ),
       },
     view: (): TabletView => {
@@ -430,14 +457,10 @@ export function createTablet(options: TabletOptions) {
         complete: copy?.complete ?? true,
         running: running().filter(({ session_id }) => !waitsFor(session_id)),
         booked: (copy?.booked ?? []).filter(
-          ({ session_id }) =>
-            !unsent("paper").some(({ body }) => body.session_id === session_id),
+          ({ session_id }) => !over.has(session_id),
         ),
         open: [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].filter(
-          ({ session_id }) =>
-            !unsent("finish").some(
-              ({ body }) => body.session_id === session_id,
-            ),
+          ({ session_id }) => !over.has(session_id),
         ),
         stations: copy?.stations ?? [],
         meters: copy?.meters ?? [],

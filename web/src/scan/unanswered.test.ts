@@ -1230,3 +1230,32 @@ test("a lot that could not be looked up is named, also with others waiting", asy
   assert.match(find("scan-leave-out").textContent, /LOT-A/);
   assert.doesNotMatch(find("scan-leave-out").textContent, /LOT-B/);
 });
+
+test("a new command after a refused repeat has the version of now", async () => {
+  const versions: number[] = [];
+  const unanswered = new Map();
+  let answer: () => Promise<never> = lost;
+  const operations = {
+    unanswered,
+    recordUse: (input: { version: number }) => {
+      versions.push(input.version);
+      return answer();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-serial-input", "DZ-1");
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  await first.click("scan-submit");
+  first.dispose();
+  const second = setup({ ...operations, sessionVersion: 3 });
+  await settle();
+  answer = () =>
+    Promise.reject({ status: 409, detail: { code: "stale_version" } });
+  await second.click("scan-submit");
+  await second.scan("scan-serial-input", "DZ-1");
+  await second.click("scan-submit");
+  // The repeat is the same command, and the next one is new.
+  assert.deepEqual(versions, [2, 2, 3]);
+});

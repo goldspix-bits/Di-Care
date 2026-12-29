@@ -1277,3 +1277,44 @@ test("a dialyzer looks available only while the server has just said so", async 
   await scan("data-scan-serial-input", "DZ-1");
   assert.match(shown().textContent, /AVAILABLE/);
 });
+
+test("a dialyzer that was refused for this patient stays refused", async () => {
+  const { find, scan, page, sent } = setup({
+    readSerial: async ({ serial: code }: { serial: string }) => ({
+      ...serial,
+      serial: code,
+    }),
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      throw { status: 409, detail: { code: "wrong_patient" } };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 1);
+  await scan("data-scan-serial-input", "dz-1");
+  assert.match(page.textContent, /another patient/i);
+  assert.doesNotMatch(find("data-scan-serial-view").className, /banner-ok/);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 1);
+  // Another one is judged for itself.
+  await scan("data-scan-serial-input", "DZ-2");
+  assert.match(find("data-scan-serial-view").className, /banner-ok/);
+});
+
+test("a dialyzer of a patient is not called available for everybody", async () => {
+  const { find, scan } = setup({
+    readSerial: async () => ({ ...serial, uses: 1, patient_id: "p-1" }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  const shown = find("data-scan-serial-view");
+  assert.match(shown.textContent, /belongs to one patient/);
+  assert.doesNotMatch(shown.className, /banner-ok/);
+});

@@ -147,6 +147,8 @@ export type ScanState = {
   serial: SerialView | null;
   // How it is now is known only from the server, and until something is sent.
   serialFrom: "server" | "copy" | "before";
+  // Dialyzers that the server refused for this patient.
+  notFor: string[];
   capture: "barcode" | "manual";
   captureReason: string;
   // The code on screen was typed or pasted.
@@ -226,6 +228,7 @@ export function mountScan(
     serialQuery: operations.serial ?? "",
     serial: null,
     serialFrom: "server",
+    notFor: [],
     capture: operations.serial ? "manual" : "barcode",
     captureReason: operations.serial ? "Photo of the label" : "",
     typed: operations.serial !== undefined,
@@ -271,6 +274,7 @@ export function mountScan(
     // Nothing was sent, so only what was scanned is left. The rest is asked again. A
     // replacement begins again too, since another dialyzer can be on record by now.
     Object.assign(state, {
+      notFor: kept.notFor,
       selectedRecipeId: kept.selectedRecipeId,
       lotQuery: kept.lotQuery,
       lotCode: kept.lotCode,
@@ -312,6 +316,11 @@ export function mountScan(
   function clearPending(): void {
     state.pendingKey = null;
     state.pendingOccurredAt = null;
+    // Only a repeat has to name the version of its first try.
+    state.sessionVersion = Math.max(
+      state.sessionVersion,
+      operations.sessionVersion,
+    );
   }
 
   // The server may have what was sent, so it stays as it is until that is known.
@@ -555,6 +564,15 @@ export function mountScan(
       state.busy = false;
       state.serial = view;
       state.serialFrom = view.copied ? "copy" : "server";
+      if (state.notFor.includes(view.serial.toUpperCase())) {
+        // The look says how it is in stock, not whose it is.
+        state.serialFrom = "before";
+        state.lastError = formatStockError({
+          status: 409,
+          detail: { code: "wrong_patient" },
+        }).message;
+        state.lastErrorHardStop = true;
+      }
       state.serialQuery = "";
       state.byoSerialMatches = false;
       state.byoModelMatches = false;
@@ -991,6 +1009,8 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       const formatted = formatStockError(err);
+      if (formatted.code === "wrong_patient" && state.serial)
+        state.notFor.push(state.serial.serial.toUpperCase());
       state.lastError = formatted.message;
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
@@ -1190,7 +1210,7 @@ export function mountScan(
         "div",
         stop
           ? "dc-scan-banner dc-scan-banner-err"
-          : state.serialFrom !== "server"
+          : state.serialFrom !== "server" || s.patient_id
             ? "dc-scan-banner"
             : "dc-scan-banner dc-scan-banner-ok",
       );
@@ -1207,6 +1227,14 @@ export function mountScan(
         ),
       );
       if (stop) info.appendChild(el("strong", undefined, stop));
+      else if (s.patient_id)
+        info.appendChild(
+          el(
+            "strong",
+            undefined,
+            "It belongs to one patient. Compare the name on its label. The server checks it when you record.",
+          ),
+        );
       card.appendChild(info);
 
       if (s.owner === "BYO") {
