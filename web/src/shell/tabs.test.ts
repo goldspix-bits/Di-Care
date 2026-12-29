@@ -119,7 +119,7 @@ test("a page that nobody can tell takes itself down once somebody leaves it", (t
     throw new Error("SecurityError");
   };
   const tab = watchTabs(
-    (alone) => heard.push(alone ? "left" : "told"),
+    () => heard.push("left"),
     missing,
     () => ({
       localStorage: { getItem: refuse, setItem: refuse, removeItem: refuse },

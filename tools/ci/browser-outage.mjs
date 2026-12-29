@@ -151,6 +151,38 @@ await run(async () => {
   );
   await page.getByText("This browser was used in another tab.").waitFor();
   await other.close();
+  // Where no page can tell another one, leaving the window drops the check as well.
+  const alone = await context.newPage();
+  await alone.addInitScript(() => {
+    delete globalThis.BroadcastChannel;
+    Storage.prototype.setItem = () => {
+      throw new Error("No room");
+    };
+    Storage.prototype.getItem = () => null;
+    const act = crypto.subtle.deriveBits.bind(crypto.subtle);
+    crypto.subtle.deriveBits = async (...given) => {
+      globalThis.checking = true;
+      await new Promise((resolve) => (globalThis.checked = resolve));
+      return act(...given);
+    };
+  });
+  await alone.goto(page.url());
+  await alone.getByText("No connection. You can go on with your code").waitFor();
+  await enter(CODE, alone);
+  await alone.waitForFunction(() => globalThis.checking);
+  await alone.evaluate(() => {
+    document.hasFocus = () => false;
+    globalThis.dispatchEvent(new Event("blur"));
+    document.hasFocus = () => true;
+    globalThis.checked();
+  });
+  await alone.waitForTimeout(1500);
+  await alone.getByText("This browser was used in another tab.").waitFor();
+  assert.equal(
+    await alone.getByRole("heading", { name: "Working without a connection" }).count(),
+    0,
+  );
+  await alone.close();
   await page.getByText("No connection. You can go on with your code").waitFor();
   await enter(CODE);
   await page.getByRole("heading", { name: "Working without a connection" }).waitFor();
@@ -177,5 +209,15 @@ await run(async () => {
   await at("sheet-confirm", "SHEET-1").click();
   await at("verdict", "confirmed").waitFor();
   await page.screenshot({ path: "/browser/paper.png", fullPage: true });
+  // A new sign-in ends the session of this browser, also if nobody finishes it.
+  const later = await context.newPage();
+  await later.goto(page.url());
+  const [popup] = await Promise.all([
+    later.waitForEvent("popup"),
+    later.getByRole("button", { name: "Sign in", exact: true }).click(),
+  ]);
+  await page.getByText("This browser was used in another tab.").waitFor();
+  await popup.close();
+  await later.getByText("Sign in did not finish.").waitFor();
   console.log("Worked through an outage on a locked tablet, and compared its paper sheet.");
 });

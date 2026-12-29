@@ -24,12 +24,12 @@ let outage = false;
 /** From now on, this page shows that session, or none. */
 function hold(session: string): void {
   csrf = session;
-  showing(session, () => elsewhere());
+  showing(session, elsewhere);
 }
 // Another tab changed the person or the place, so nothing here is theirs to see.
 // A code that is still checked would open the work of whoever was here before.
-function elsewhere(alone = false): void {
-  if (!csrf && !outage && (alone || checking !== generation)) return;
+function elsewhere(): void {
+  if (!csrf && !outage && checking !== generation) return;
   forgetLink();
   signedOut("This browser was used in another tab. Sign in again here.");
 }
@@ -474,6 +474,8 @@ function login(): void {
   document.body.append(form);
   form.submit();
   form.remove();
+  // It ends the session that this browser had, also if nobody finishes signing in.
+  tabs.changed();
   const deadline = Date.now() + 120000;
   const timer = window.setInterval(() => {
     if (token !== generation || popup.closed || Date.now() > deadline) {

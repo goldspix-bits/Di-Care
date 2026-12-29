@@ -643,6 +643,48 @@ test("supplies that are scanned while a recording waits here are kept", async ()
   assert.ok(second.seen("scan-remove-component"));
 });
 
+test("a lot that is added again stays the one that was opened", async () => {
+  const other = kit("tubes", "1");
+  other.components[0]!.item_id = "item-AVF";
+  other.components[0]!.item_code = "AVF";
+  const one = (id: string, item: string) => ({
+    lot_id: `lot-${item}`,
+    lot_code: id,
+    item_id: `item-${item}`,
+    item_code: item,
+    base_unit: "each",
+  });
+  let copy = false;
+  const { page, find, seen, scan, click, choose } = setup({
+    readKits: async () => ({ kits: [kit("three", "3"), other] }),
+    // Two items have the same printed code. The copy on the tablet knows one of them.
+    findLots: async ({ code }: { code: string }) => ({
+      lots: copy ? [one(code, "AVF")] : [one(code, "BL"), one(code, "AVF")],
+    }),
+  });
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  choose("scan-lot-match", "lot-BL");
+  await click("scan-add-component");
+  choose("scan-recipe-select", "tubes");
+  copy = true;
+  // Another lot that is not decided yet comes first, and nothing is lost.
+  await scan("scan-lot-input", "L-8");
+  await click("scan-leftover-again");
+  assert.match(find("scan-leftover").textContent, /BL · lot L-7/);
+  assert.match(page.textContent, /L-8 was not added/);
+  await click("scan-leave-out");
+  await click("scan-leftover-again");
+  assert.equal(seen("scan-leftover"), null);
+  assert.equal(find("scan-component-qty").value, "");
+  find("scan-component-qty").value = "1";
+  find("scan-component-qty").dispatchEvent({ type: "input" });
+  await click("scan-add-component");
+  // It is not in this kit, so it needs its place there.
+  assert.equal(seen("scan-remove-component"), null);
+  assert.match(page.textContent, /not in the kit/);
+});
+
 test("a lot of another kit that needs a reason is looked up again", async () => {
   const other = kit("tubes", "1");
   other.components[0]!.item_id = "item-AVF";

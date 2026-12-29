@@ -133,6 +133,8 @@ const KITS_FOR = 60_000;
 type AddedComponent = KitComponent & {
   lot_code: string;
   item_code: string;
+  // As it was found. Another item can have the same code.
+  lot: LotView;
 };
 
 /** Everything on the screen. Kept as it is while a recording has no answer. */
@@ -646,6 +648,7 @@ export function mountScan(
       lot_id: lot.lot_id,
       lot_code: lot.lot_code,
       item_code: lot.item_code,
+      lot,
       quantity: qty,
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
@@ -664,16 +667,26 @@ export function mountScan(
   /** As it was, if the kit still plans it. Otherwise it needs its place in this kit. */
   function addAgain(one: AddedComponent): void {
     const planned = selectedRecipe()?.components ?? [];
+    const fits = planned.some((c) => c.item_code === one.item_code);
+    const replaces = planned.some((c) => c.item_id === one.substituted_for);
+    if (!fits && !replaces && state.lotCode) {
+      state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used.`;
+      render();
+      return;
+    }
     state.leftover = state.leftover.filter((other) => other !== one);
-    if (planned.some((c) => c.item_code === one.item_code))
+    if (fits)
       state.components.push({
         ...one,
         substituted_for: null,
         substitution_reason: null,
       });
-    else if (planned.some((c) => c.item_id === one.substituted_for))
-      state.components.push(one);
-    else state.lotsNext.push(one.lot_code);
+    else if (replaces) state.components.push(one);
+    else {
+      state.lotCode = one.lot_code;
+      state.lotMatches = [one.lot];
+      chooseLot(one.lot_id);
+    }
     kitChanged();
     render();
     nextLot();
@@ -924,9 +937,12 @@ export function mountScan(
         );
       if (mySeq !== seq) return;
       state.busy = false;
-      clearPending();
-      // They belong to what was saved now.
+      // They belong to what was saved now. How the dialyzer was before is over.
+      dropSerial();
       Object.assign(state, {
+        capture: "barcode",
+        captureReason: "",
+        typed: false,
         components: [],
         usedAt: "",
         halfTime: false,

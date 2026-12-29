@@ -1,6 +1,4 @@
 export type Tabs = { changed: () => void; close: () => void };
-/** `alone` says that nobody told it, and that somebody may be in another window. */
-type Left = (alone: boolean) => void;
 type Here = {
   localStorage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   document: Pick<
@@ -17,7 +15,7 @@ const NAME = "di-care-session";
  * Removing needs no room, but the mark has to be there first. While it cannot be kept,
  * nobody can tell this page, so it shows nothing once somebody goes to another one.
  */
-function withoutChannel(left: Left, here: Here): Tabs {
+function withoutChannel(left: () => void, here: Here): Tabs {
   const page = here.document;
   const marked = (): boolean => {
     try {
@@ -29,12 +27,12 @@ function withoutChannel(left: Left, here: Here): Tabs {
     }
   };
   const heard = (event: StorageEvent): void => {
-    if (event.key === NAME && event.newValue === null) left(false);
+    if (event.key === NAME && event.newValue === null) left();
   };
   const look = (): void => {
     // Another window can be used while this one is still in sight.
     const used = page.visibilityState === "visible" && page.hasFocus();
-    if (!marked() && !used) left(true);
+    if (!marked() && !used) left();
   };
   marked();
   here.addEventListener("storage", heard);
@@ -65,7 +63,7 @@ function withoutChannel(left: Left, here: Here): Tabs {
  * the place, `left` runs in every other one, so that it can take down what it shows.
  */
 export function watchTabs(
-  left: Left,
+  left: () => void,
   open = () => new BroadcastChannel(NAME),
   here: () => Here = () => window,
 ): Tabs {
@@ -75,7 +73,7 @@ export function watchTabs(
   } catch {
     return withoutChannel(left, here());
   }
-  channel.onmessage = () => left(false);
+  channel.onmessage = left;
   let closed = false;
   return {
     changed: () => closed || channel.postMessage("changed"),

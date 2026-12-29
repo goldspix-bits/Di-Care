@@ -1154,3 +1154,22 @@ test("a photographed code that is typed again was not scanned", async () => {
   await scan("data-scan-serial-input", "DZ");
   find("data-scan-typed");
 });
+
+test("a dialyzer that was recorded is no longer shown as it was before", async () => {
+  for (const here of [false, true]) {
+    const { find, scan, page, sent } = setup(
+      here ? { recordUse: async () => ({ saved_here: true }) } : {},
+    );
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    find("data-scan-serial-view");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    await settle();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, here ? 0 : 1);
+    assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+    assert.equal(page.querySelector("[data-scan-serial-view]"), null);
+  }
+});
