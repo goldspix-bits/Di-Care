@@ -1133,6 +1133,7 @@ export function mountScan(
     sInput.addEventListener(
       "keydown",
       (ev) => {
+        if (ev.timeStamp) typing.pressed(ev.timeStamp);
         if ((ev as KeyboardEvent).key === "Enter") {
           ev.preventDefault();
           void lookupSerial(sInput.value);

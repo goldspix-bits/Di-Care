@@ -1121,6 +1121,25 @@ test("the start of a queued lookup never empties the field under a scanner", asy
   assert.deepEqual([...new Set(drawn)], ["12"]);
 });
 
+test("a serial is judged by when its keys were pressed", async () => {
+  for (const gap of [180, 8]) {
+    const { find, scan, page } = setup();
+    await settle();
+    const input = find("data-scan-serial-input");
+    for (let n = 1; n <= 4; n++) {
+      input.dispatchEvent({
+        type: "keydown",
+        key: "x",
+        timeStamp: n * gap,
+      } as never);
+      input.value = "DZ-1".slice(0, n);
+      input.dispatchEvent({ type: "input", inputType: "insertText" } as never);
+    }
+    await scan("data-scan-serial-input", "DZ-1");
+    assert.equal(!!page.querySelector("[data-scan-typed]"), gap === 180);
+  }
+});
+
 test("a photographed code that is typed again was not scanned", async () => {
   const { find, scan } = setup({ serial: "DZ" });
   await settle();

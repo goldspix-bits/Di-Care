@@ -29,26 +29,34 @@ function windows(names: string[]) {
   const heard: string[] = [];
   const all = names.map((name) => ({ name, target: new EventTarget() }));
   // A browser tells every window but the own one.
-  const tell = (own: EventTarget, key: string): void => {
+  const tell = (
+    own: EventTarget,
+    key: string,
+    newValue: string | null = null,
+  ): void => {
     for (const { target } of all)
       if (target !== own)
-        target.dispatchEvent(Object.assign(new Event("storage"), { key }));
+        target.dispatchEvent(
+          Object.assign(new Event("storage"), { key, newValue }),
+        );
   };
   const open = all.map(({ name, target }) => {
     const page = Object.assign(new EventTarget(), {
       visibilityState: "visible" as DocumentVisibilityState,
-      hasFocus: () => true,
+      focused: true,
+      hasFocus: () => page.focused,
     });
     const tab = watchTabs(
       () => heard.push(name),
       missing,
       () => ({
         localStorage: {
+          getItem: (key: string) => kept.get(key) ?? null,
           setItem: (key: string, value: string) => {
             if (store.full) throw new Error("QuotaExceededError");
             if (kept.get(key) === value) return;
             kept.set(key, value);
-            tell(target, key);
+            tell(target, key, value);
           },
           removeItem: (key: string) => {
             if (kept.delete(key)) tell(target, key);
@@ -64,7 +72,8 @@ function windows(names: string[]) {
   return { open, store, heard, tell };
 }
 
-test("without a channel, the other tabs hear it through the browser's storage", () => {
+test("without a channel, the other tabs hear it through the browser's storage", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const { open, store, heard, tell } = windows(["one", "two"]);
   const [one, two] = open;
   // Opening a page changes nothing for the others.
@@ -78,8 +87,21 @@ test("without a channel, the other tabs hear it through the browser's storage", 
   store.full = true;
   one!.tab.changed();
   assert.deepEqual([...new Set(heard)], ["two"]);
+  // Then the mark is gone and cannot come back, so nobody would hear the next change.
   heard.length = 0;
-  two!.tab.close();
+  one!.page.focused = false;
+  t.mock.timers.tick(1000);
+  assert.deepEqual(heard, ["one"]);
+  // With room again, everybody hears of each change once more.
+  store.full = false;
+  t.mock.timers.tick(1000);
+  heard.length = 0;
+  t.mock.timers.tick(1000);
+  assert.deepEqual(heard, []);
+  two!.tab.changed();
+  assert.deepEqual(heard, ["one"]);
+  heard.length = 0;
+  for (const { tab } of open) tab.close();
   one!.tab.changed();
   assert.deepEqual(heard, []);
 });
@@ -97,10 +119,10 @@ test("a page that nobody can tell takes itself down once somebody leaves it", (t
     throw new Error("SecurityError");
   };
   const tab = watchTabs(
-    () => heard.push("left"),
+    (alone) => heard.push(alone ? "left" : "told"),
     missing,
     () => ({
-      localStorage: { setItem: refuse, removeItem: refuse },
+      localStorage: { getItem: refuse, setItem: refuse, removeItem: refuse },
       document: shown,
       addEventListener: own.addEventListener.bind(own),
       removeEventListener: own.removeEventListener.bind(own),
@@ -109,8 +131,8 @@ test("a page that nobody can tell takes itself down once somebody leaves it", (t
   tab.changed();
   shown.dispatchEvent(new Event("visibilitychange"));
   t.mock.timers.tick(5000);
-  assert.deepEqual(heard, []);
-  const wasLeft = (): boolean => heard.splice(0).length > 0;
+  assert.equal(heard.length, 0);
+  const wasLeft = (): boolean => heard.splice(0).includes("left");
   shown.visibilityState = "hidden";
   shown.dispatchEvent(new Event("visibilitychange"));
   assert.equal(wasLeft(), true);

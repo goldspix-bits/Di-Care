@@ -121,6 +121,35 @@ await run(async () => {
   await other.getByRole("heading", { name: "Working without a connection" }).waitFor();
   await page.getByText("This browser was used in another tab.").waitFor();
   assert.equal(await at("field-outage-session").count(), 0);
+  // A code that is still checked here opens nothing after somebody else came in there.
+  await page.getByText("No connection. You can go on with your code").waitFor();
+  await page.evaluate(() => {
+    const { subtle } = crypto;
+    const wait = new Promise((resolve) => (globalThis.checked = resolve));
+    for (const name of ["deriveBits", "deriveKey", "digest"]) {
+      const act = subtle[name].bind(subtle);
+      subtle[name] = async (...given) => {
+        globalThis.checking = true;
+        await wait;
+        return act(...given);
+      };
+    }
+  });
+  await enter(CODE);
+  await page.waitForFunction(() => globalThis.checking);
+  await other.getByRole("button", { name: "Lock", exact: true }).click();
+  await other.getByText("No connection. You can go on with your code").waitFor();
+  await enter(CODE, other);
+  const there = other.getByRole("heading", { name: "Working without a connection" });
+  await there.waitFor();
+  await page.evaluate(() => globalThis.checked());
+  await page.waitForTimeout(1500);
+  assert.equal(await there.count(), 1);
+  assert.equal(
+    await page.getByRole("heading", { name: "Working without a connection" }).count(),
+    0,
+  );
+  await page.getByText("This browser was used in another tab.").waitFor();
   await other.close();
   await page.getByText("No connection. You can go on with your code").waitFor();
   await enter(CODE);

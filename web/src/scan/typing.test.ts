@@ -96,3 +96,17 @@ test("only plain text at once can come from a scanner", () => {
     assert.equal(typing.byHand(), true, how);
   }
 });
+
+test("keys that waited for a busy tablet keep the time at which they were pressed", () => {
+  const queued = (gap: number): boolean => {
+    let at = 5000;
+    const typing = watchTyping(() => ++at);
+    [..."DZ-00017"].forEach((_, n) => {
+      typing.pressed(1000 + n * gap);
+      typing.changed("DZ-00017".slice(0, n + 1), "insertText");
+    });
+    return typing.byHand();
+  };
+  assert.equal(queued(180), true);
+  assert.equal(queued(8), false);
+});

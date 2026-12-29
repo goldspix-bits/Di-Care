@@ -9,11 +9,17 @@ const HAND_GAP = 50;
  */
 export function watchTyping(now: () => number = () => performance.now()) {
   let last: number | null = null;
+  let key: number | null = null;
   let before = "";
   let byHand = false;
   return {
+    /** A key went down. A busy tablet tells it later, with the time it happened. */
+    pressed(at: number): void {
+      key = at;
+    },
     changed(value: string, inputType = ""): void {
-      const at = now();
+      const at = key ?? now();
+      key = null;
       const less = inputType.startsWith("delete");
       // A new code replaces the last one. What is left of one is still the old one.
       if (!value || !before || (value.length === 1 && !less)) {

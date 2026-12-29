@@ -24,16 +24,19 @@ let outage = false;
 /** From now on, this page shows that session, or none. */
 function hold(session: string): void {
   csrf = session;
-  showing(session, elsewhere);
+  showing(session, () => elsewhere());
 }
 // Another tab changed the person or the place, so nothing here is theirs to see.
-function elsewhere(): void {
-  if (!csrf && !outage) return;
+// A code that is still checked would open the work of whoever was here before.
+function elsewhere(alone = false): void {
+  if (!csrf && !outage && (alone || checking !== generation)) return;
   forgetLink();
   signedOut("This browser was used in another tab. Sign in again here.");
 }
 const tabs = watchTabs(elsewhere);
 let generation = 0;
+// The generation in which somebody sent a code that has no answer yet.
+let checking = -1;
 let pending: AbortController | undefined;
 let contexts: Context[] = [];
 type NamedPlace = Context & {
@@ -265,12 +268,18 @@ function signedOut(
       disposeCode = mountUnlock(quick, {
         people,
         unlock: async (person, code) => {
+          checking = token;
           const opened = await apiPost<{ csrf: string; context: Context }>(
             "/api/v1/auth/unlock",
             "",
             JSON.stringify({ person, code }),
           );
-          if (token !== generation) return;
+          if (token !== generation) {
+            // Nobody waits for this session any more.
+            unclosed = opened.csrf;
+            await closeEarlier();
+            return;
+          }
           hold(opened.csrf);
           tabs.changed();
           void resume(opened.context);
@@ -340,6 +349,7 @@ async function offerOutage(root: HTMLElement): Promise<void> {
       name: `${person.name}${place(person)}`,
     })),
     unlock: async (id, code) => {
+      checking = token;
       const person = await withPeople((people) => people.open(id, code));
       if (token !== generation) return;
       if (!person)
