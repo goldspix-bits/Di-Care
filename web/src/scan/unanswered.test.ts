@@ -423,3 +423,81 @@ test("a session that ended meanwhile does not say that nothing was saved", async
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
 });
+
+test("supplies of another kit wait for a decision, whatever else is wrong", async () => {
+  const sent: { body: { kit: { components: unknown[] } | null } }[] = [];
+  const { find, seen, scan, click, choose, page } = setup({
+    readUse: async () => recorded,
+    replaceDialyzer: (input: (typeof sent)[number]) => {
+      sent.push(input);
+      return Promise.reject(
+        sent.length === 1
+          ? { status: 409, detail: { code: "wrong_patient", retry: "never" } }
+          : new Error("Connection lost"),
+      );
+    },
+  });
+  await settle();
+  await click("scan-replace");
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  // The same lot can stand on two lines. Adding it once settles one of them.
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  find("scan-replace-reason").value = "clotted";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  assert.equal(sent.length, 1);
+  choose("scan-recipe-select", "one");
+  assert.match(find("scan-leftover").textContent, /BL · lot L-7/);
+  await scan("scan-serial-input", "DZ-2");
+  await click("scan-submit");
+  // Without a decision, the stock of that lot would never be deducted.
+  assert.equal(sent.length, 1);
+  assert.match(page.textContent, /added for the other kit/);
+  // Added again, it is settled.
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  assert.ok(seen("scan-leftover"));
+  await click("scan-leftover-out");
+  assert.equal(seen("scan-leftover"), null);
+  choose("scan-recipe-select", "three");
+  await click("scan-leftover-out");
+  assert.equal(seen("scan-leftover"), null);
+  await click("scan-submit");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]!.body.kit, null);
+});
+
+test("a second pack of a lot never takes the place of one that failed", async () => {
+  let online = false;
+  const { find, seen, scan, click, page } = setup({
+    findLots: async () => {
+      if (!online) throw new Error("Connection lost");
+      return {
+        lots: [
+          {
+            lot_id: "lot-1",
+            lot_code: "L-7",
+            item_id: "item-BL",
+            item_code: "BL",
+            base_unit: "each",
+          },
+        ],
+      };
+    },
+  });
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  online = true;
+  await scan("scan-lot-input", "L-7");
+  assert.equal(seen("scan-add-component"), null);
+  await click("scan-lot-again");
+  await click("scan-add-component");
+  // The second one has its turn now.
+  assert.equal(find("scan-component-qty").value, "3");
+  await click("scan-add-component");
+  assert.equal(page.querySelectorAll("[data-scan-remove-component]").length, 2);
+  assert.equal(seen("scan-lot-again"), null);
+});
