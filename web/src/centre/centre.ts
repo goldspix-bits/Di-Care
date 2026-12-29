@@ -921,7 +921,10 @@ export function mountCentre(
     const saved = shift !== null && (mine.revision ?? 0) > shift.revision;
     const kitId = mine.recipe || shift?.recipe_id || "";
     const listed = kits.some((one) => one.recipe_id === kitId);
-    const kitOpen = picksKit && kitId !== "" && !(listed && kitsKnown());
+    const newerKit = shift?.newer_recipe_id ?? null;
+    const kitOpen =
+      kitId !== "" &&
+      (newerKit !== null || (picksKit && !(listed && kitsKnown())));
     const shows = [
       [shown, seen?.savedKit, late, gaps, [...mine.again], kits],
       [shiftName(), stale, guessed, saved, kitOpen, kitsKnown()],
@@ -1030,19 +1033,37 @@ export function mountCentre(
           el(
             "p",
             "dc-work-small",
-            "The kit of the last handover stays. Somebody who records sessions can choose another one.",
+            "The kit of the last handover stays, in its newest revision. Somebody who records sessions can choose another one.",
           ),
         );
       if (editable && kitOpen) {
         const node = el(
           "p",
           "dc-work-note dc-work-bad",
-          kitsKnown()
-            ? "The kit of the last handover is an older revision. Choose the kit before you hand over."
+          newerKit || kitsKnown()
+            ? "This kit has a newer revision, or is not offered any more. Change it before you hand over."
             : "The kits could not be read, so nobody knows whether this one still counts. This page tries again.",
         );
         node.setAttribute("role", "alert");
         card.appendChild(node);
+        if (newerKit)
+          card.appendChild(
+            button(
+              "Use the newer revision of this kit",
+              "newer-kit",
+              newerKit,
+              () => {
+                mine.recipe = newerKit;
+                // The list was read before it existed.
+                if (!kits.some((one) => one.recipe_id === newerKit)) {
+                  kitsRead = false;
+                  void readKits();
+                }
+                lookAgain();
+              },
+              busy,
+            ),
+          );
       }
       if (editable) {
         const count = el("div", "dc-work-row");

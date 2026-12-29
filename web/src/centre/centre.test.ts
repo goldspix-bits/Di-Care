@@ -1758,3 +1758,37 @@ test("a hold that another look has read is not ended by an earlier one", async (
   assert.equal(at("hold", "loop-1"), null);
   assert.ok(at("start", "allowed"));
 });
+
+test("a superseded kit is replaced before a handover, also by somebody who sees no kits", async () => {
+  const saved: { body: { recipe_id: string } }[] = [];
+  const { at, page, type, click } = setup(
+    {
+      readShift: async ({ recipe_id }: { recipe_id: string | null }) =>
+        recipe_id === "REV-2"
+          ? shift({ gaps: ["kits_short"], recipe_id })
+          : shift({
+              gaps: [],
+              recipe_id: "REV-1",
+              newer_recipe_id: "REV-2",
+            }),
+      recordShiftCheck: async (input: (typeof saved)[number]) => {
+        saved.push(input);
+        return { shift: shift() };
+      },
+    },
+    ["session.record_use"],
+  );
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  assert.equal(at("save-shift")!.disabled, true);
+  assert.match(page.textContent, /newer revision/);
+  await click("newer-kit");
+  // Its own amounts count now.
+  assert.ok(at("gap", "kits_short/unowned"));
+  assert.equal(at("save-shift")!.disabled, false);
+  type("owner-kits_short", "person-me");
+  type("due-kits_short", DUE);
+  await click("save-shift");
+  assert.equal(saved[0]!.body.recipe_id, "REV-2");
+});

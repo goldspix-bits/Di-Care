@@ -1044,3 +1044,59 @@ test("kits that were read a while ago are read again before anything is sent", a
     }
   }
 });
+
+test("a dialyzer that another answer contradicts is not shown as the present one", async () => {
+  const answers: { yes: (use: unknown) => void; no: (why: unknown) => void }[] =
+    [];
+  let waits = true;
+  let changed: () => void = () => {};
+  const { seen, page } = setup({
+    replaceDialyzer: lost,
+    waitsHere: () => waits,
+    watchHere: (act: () => void) => {
+      changed = act;
+      return () => {};
+    },
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  await settle();
+  waits = false;
+  changed();
+  answers[1]!.yes(recorded);
+  await settle();
+  assert.ok(seen("scan-replace"));
+  answers[0]!.yes({ ...recorded, serial: "DZ-B" });
+  await settle();
+  assert.doesNotMatch(page.textContent, /DZ-OLD/);
+  answers[2]!.no(new Error("Connection lost"));
+  await settle();
+  assert.doesNotMatch(page.textContent, /DZ-OLD/);
+  assert.equal(seen("scan-replace"), null);
+});
+
+test("half a time is still known after somebody leaves the screen", async () => {
+  const sent: unknown[] = [];
+  const operations = {
+    unanswered: new Map(),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  // The browser says nothing about it, and nothing is drawn again before leaving.
+  Object.assign(first.find("scan-used-at"), { validity: { badInput: true } });
+  first.dispose();
+  const second = setup(operations);
+  await settle();
+  await second.scan("scan-serial-input", "DZ-1");
+  await second.click("scan-submit");
+  assert.equal(sent.length, 0);
+  assert.match(second.page.textContent, /time was not complete/);
+});

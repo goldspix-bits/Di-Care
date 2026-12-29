@@ -2093,6 +2093,7 @@ export type ShiftReadiness = {
     | "readings_missing"
   >;
   tasks: Array<Task>;
+  newer_recipe_id?: string | null;
 };
 export type Shipment = {
   transfer_id: string;

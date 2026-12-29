@@ -43,6 +43,8 @@ export const REFUSALS: Record<string, string> = {
   owner_required:
     "Something new is missing and needs an owner. Look at the list again.",
   stale_check: "Somebody else saved this shift first. Look at it again.",
+  recipe_superseded:
+    "The kit has a newer revision. Change to it, look at the numbers again, and hand over then.",
   gap_open: "This closes by itself when it is no longer missing.",
   clinical_only: "Only the care team can close this.",
 };

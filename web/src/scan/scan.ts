@@ -461,6 +461,8 @@ export function mountScan(
   }
 
   function lookForUse(): void {
+    // What was read before is not shown as the present one while nobody knows.
+    state.recordedUse = null;
     state.useRead = "asking";
     render();
     void loadRecordedUse();
@@ -1823,6 +1825,7 @@ export function mountScan(
 
   return () => {
     if (disposed) return;
+    noteHalfTime();
     unwatch?.();
     // If it is kept on this tablet as well, a repeat with its key counts once.
     if (state.pendingKey && (state.busy || unsettled()))

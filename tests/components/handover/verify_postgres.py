@@ -375,6 +375,26 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert errors.count(None) == 1
     assert [e.code for e in errors if isinstance(e, Refused)] == ["stale_check"]
 
+    # A kit with a newer revision is shown as such, and no new check uses it.
+    given = CheckRequest(
+        checked_at=now(), previous_revision=6, recipe_id=RECIPE,
+        staff=StaffCount(present=6, needed=6),
+    )  # fmt: skip
+    again = uuid4()
+    record_check(*access(manager), again, DAY, SHIFT, given)
+    assert look().newer_recipe_id is None
+    newer = uuid4()
+    Catalogue(runtime).add_recipe(
+        HERE, newer, "SHIFT-KIT", 2, [(uuid4(), TUBING, "2"), (uuid4(), SALINE, "0.5")]
+    )
+    assert look().newer_recipe_id == look(recipe=None).newer_recipe_id == newer
+    assert refused("recipe_superseded", lambda: check(7)).fields == ("recipe_id",)
+    # A repeat of what was saved before still gets its answer.
+    record_check(*access(manager), again, DAY, SHIFT, given)
+    assert look(recipe=newer).newer_recipe_id is None
+    assert (look().kits.have, look(recipe=newer).kits.have) == (18, 9)
+    assert check(7, gap("kits_short"), recipe=newer).recipe_id == newer
+
     # Another shift, scope and operator are separate.
     other = read_shift(*access(manager), DAY, "PM", RECIPE)
     assert (other.bookings, other.revision, other.tasks) == (1, 0, ())

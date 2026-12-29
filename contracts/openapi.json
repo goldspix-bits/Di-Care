@@ -14519,6 +14519,19 @@
             "title": "Missing Readings",
             "type": "array"
           },
+          "newer_recipe_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest revision of the kit, if `recipe_id` is an older one",
+            "title": "Newer Recipe Id"
+          },
           "recipe_id": {
             "anyOf": [
               {
@@ -28703,7 +28716,7 @@
     "exercises": "1.0.0",
     "expenses": "1.0.0",
     "followup": "1.0.0",
-    "handover": "1.0.0",
+    "handover": "1.1.0",
     "hardware": "1.0.0",
     "loops": "1.1.0",
     "metrics": "1.0.0",

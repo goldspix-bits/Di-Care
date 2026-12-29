@@ -67,6 +67,11 @@ _RECIPE = text("""
     SELECT item_id, sum(qty) AS qty FROM public.recipe_component
     WHERE recipe_id = :recipe GROUP BY item_id
 """)
+_NEWER = text("""
+    SELECT n.id FROM public.kit_recipe k
+    JOIN public.kit_recipe n ON n.code = k.code AND n.revision > k.revision
+    WHERE k.id = :recipe ORDER BY n.revision DESC LIMIT 1
+""")
 # What was set aside for a session of this shift is there for this shift.
 _STOCK = text(f"""
     SELECT a.item_id, a.status, a.late,
@@ -182,11 +187,13 @@ def _look(
         )
     missing = missing_readings(conn, loop_ids)
     recipe: dict[UUID, Decimal] = {}
+    newer: UUID | None = None
     if recipe_id is not None:
         rows = conn.execute(_RECIPE, {"recipe": recipe_id}).all()
         recipe = {row.item_id: row.qty for row in rows}
         if not recipe:
             raise Refused(422, "unknown_recipe", ("recipe_id",))
+        newer = conn.scalar(_NEWER, {"recipe": recipe_id})
     stock: dict[UUID, rules.Stock] = {}
     for lot in conn.execute(_STOCK, {**given, "items": list(recipe)}):
         before = stock.get(lot.item_id, rules.Stock(Decimal(0), True))
@@ -219,6 +226,7 @@ def _look(
         missing_readings=missing,
         gaps=rules.gaps(bookings, stations, kit, people, loops, missing),
         tasks=tuple(Task(**row) for row in conn.execute(_TASKS, given).mappings()),
+        newer_recipe_id=newer,
     )
 
 
@@ -296,6 +304,11 @@ def record_check(
         revision = 0 if last is None else last.revision
         if not looked.revision == revision == request.previous_revision:
             raise Refused(409, "stale_check", retry="after_refresh")
+        # The figures of an older revision can hide that kits are missing.
+        if looked.newer_recipe_id is not None:
+            raise Refused(
+                409, "recipe_superseded", ("recipe_id",), retry="after_refresh"
+            )
         tasks = tuple(Task(**row) for row in conn.execute(_TASKS, given).mappings())
         seen = looked.model_copy(update={"tasks": tasks})
         _require_valid(conn, seen, request.tasks)
