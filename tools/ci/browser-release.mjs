@@ -165,8 +165,12 @@ await run(async () => {
   assert.equal(await shown(), "draft");
   await control("/drill/high_reading");
   await page.context().setOffline(false);
+  // Each start uses up its look at the chair, so the repeat needs another one.
+  const again = page.getByRole("button", { name: "Retry start (same key)" });
+  assert.equal(await again.isDisabled(), true);
+  await at("roster-confirm").check();
   const refused = page.waitForResponse((r) => r.url().endsWith("/start"));
-  await page.getByRole("button", { name: "Retry start (same key)" }).click();
+  await again.click();
   const answer = await refused;
   assert.deepEqual([answer.status(), (await answer.json()).code], [409, "release_held"]);
   // It was the same command, not a new one that happened to be refused as well.
