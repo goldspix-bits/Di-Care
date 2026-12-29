@@ -1009,3 +1009,46 @@ test("a dialyzer that another tablet recorded meanwhile is shown as the one on r
       assert.match(page.textContent, /on record already.*supplies/);
   }
 });
+
+test("codes that are scanned faster than the server answers are all kept", async () => {
+  const answers: (() => void)[] = [];
+  const slow = <T>(value: T) =>
+    new Promise<T>((resolve) => answers.push(() => resolve(value)));
+  const { find, scan, type, sent, page } = setup({
+    readSerial: () => slow(serial),
+    findLots: ({ code }: { code: string }) =>
+      slow({ lots: [{ ...lot(code, "BL"), lot_code: code }] }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  // One while the dialyzer is looked up, and two while the first lot is.
+  assert.equal(find("data-scan-lot-input").disabled, false);
+  await scan("data-scan-lot-input", "A");
+  answers.shift()!();
+  await settle();
+  assert.equal(find("data-scan-lot-input").disabled, false);
+  await scan("data-scan-lot-input", "B");
+  await scan("data-scan-lot-input", "B");
+  assert.match(find("data-scan-lots-next").textContent, /B, B/);
+  type("data-scan-lot-input", "C-ha");
+  answers.shift()!();
+  await settle();
+  // Half a code in the field survives the answer.
+  assert.equal(find("data-scan-lot-input").value, "C-ha");
+  type("data-scan-lot-input", "");
+  for (let n = 0; n < 3; n++) {
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0);
+    find("data-scan-add-component").click();
+    answers.shift()?.();
+    await settle();
+  }
+  assert.equal(page.querySelector("[data-scan-lots-next]"), null);
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-A", "lot-B", "lot-B"],
+  );
+});

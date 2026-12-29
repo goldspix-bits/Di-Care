@@ -450,6 +450,7 @@ export function mountScan(
           ? '[data-scan-serial-input="true"]'
           : '[data-scan-lot-input="true"]',
       );
+      nextLot();
     } catch (err) {
       if (disposed || mySeq !== seq) return;
       state.busy = false;
@@ -460,13 +461,22 @@ export function mountScan(
       state.lastErrorHardStop = formatted.hardStop;
       render();
       focusSelector('[data-scan-serial-input="true"]');
+      nextLot();
     }
   }
 
+  // A scanner does not wait for the server, so its next code has to find the field.
+  const lookingUp = (): boolean => state.busy && state.pendingKey === null;
+
   async function lookupLot(code: string): Promise<void> {
     const trimmed = code.trim();
-    if (!trimmed || disposed || state.busy) return;
+    if (!trimmed || disposed || (state.busy && !lookingUp())) return;
     state.lotQuery = "";
+    if (state.busy) {
+      state.lotsNext.push(trimmed);
+      render();
+      return;
+    }
     // Looking up another one would forget it, and its stock would never be deducted.
     // Two items can have the same code, so only one that found nothing is tried again.
     if (
@@ -565,7 +575,7 @@ export function mountScan(
   }
 
   function nextLot(): void {
-    if (state.busy) return;
+    if (state.busy || state.lotCode) return;
     const code = state.lotsNext.shift();
     if (!code) return;
     const typed = state.lotQuery;
@@ -1129,6 +1139,16 @@ export function mountScan(
     });
     lotRow.appendChild(lBtn);
     lotSec.appendChild(lotRow);
+    if (state.lotsNext.length > 0) {
+      const next = el(
+        "div",
+        undefined,
+        `Scanned already, and next: ${state.lotsNext.join(", ")}`,
+      );
+      next.setAttribute("role", "status");
+      next.setAttribute("data-scan-lots-next", "true");
+      lotSec.appendChild(next);
+    }
 
     if (state.lotMatches.length > 0) {
       const matchRow = el("div", "dc-scan-row");
@@ -1504,16 +1524,17 @@ export function mountScan(
     grid.appendChild(buildReceiptCard());
     shell.appendChild(grid);
     // What is being recorded must stay as sent until the answer is known.
-    if (state.busy || unsettled())
+    if (state.busy || unsettled()) {
+      const usable = lookingUp()
+        ? ["data-scan-lot-input"]
+        : state.busy
+          ? []
+          : ["data-scan-submit", "data-scan-check-receipt"];
       for (const tag of ["input", "select", "button"] as const)
         for (const node of Array.from(shell.querySelectorAll(tag)))
-          if (
-            state.busy ||
-            !["data-scan-submit", "data-scan-check-receipt"].some(
-              (name) => node.getAttribute(name) !== null,
-            )
-          )
+          if (!usable.some((name) => node.getAttribute(name) !== null))
             node.disabled = true;
+    }
     focusKept(() => root.replaceChildren(style, shell));
   }
 
