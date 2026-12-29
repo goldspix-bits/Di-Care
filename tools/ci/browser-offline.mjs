@@ -107,18 +107,44 @@ try {
   await one.signIn("blair");
   await one.says("ready");
 
-  // The same person has a second page open in this browser.
+  // Another page of this browser hears of each change to the store.
   const beside = await one.context.newPage();
   await beside.goto(HOME, { waitUntil: "networkidle" });
-  await beside.getByRole("button", { name: new RegExp(`Entity ${drill.entity}`) }).click();
-  await beside.locator('[data-tablet="ready"]').waitFor();
+  await beside.evaluate(async () => {
+    const [{ name }] = (await indexedDB.databases()).filter((d) => d.name.startsWith("di-care/"));
+    globalThis.pages = new BroadcastChannel(name);
+    globalThis.heard = new Promise((resolve) => (globalThis.pages.onmessage = resolve));
+  });
 
   // A reading above the limit, without a connection.
   await one.context.setOffline(true);
   await one.read("60");
   await one.says("waiting");
   await one.at("tablet", "waiting").getByText("No connection.").waitFor();
-  await beside.locator('[data-tablet="waiting"]').waitFor({ timeout: 5000 });
+  // And this page hears of what another one changes.
+  const change = (back) =>
+    beside.evaluate(async (back) => {
+      await globalThis.heard;
+      const { pages } = globalThis;
+      const answer = (request) =>
+        new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const db = await answer(indexedDB.open(pages.name));
+      const store = db.transaction("entries", "readwrite").objectStore("entries");
+      if (back) await answer(store.add(globalThis.row));
+      else {
+        [globalThis.row] = await answer(store.getAll());
+        await answer(store.delete(globalThis.row.sequence));
+      }
+      db.close();
+      pages.postMessage(null);
+    }, back);
+  await change(false);
+  await one.at("tablet", "ready").waitFor({ timeout: 4000 });
+  await change(true);
+  await one.at("tablet", "waiting").waitFor({ timeout: 4000 });
   await beside.close();
   await one.page.screenshot({ path: "/browser/shift-offline.png", fullPage: true });
   const kept = await stored(one.page);

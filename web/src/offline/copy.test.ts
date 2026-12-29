@@ -330,7 +330,8 @@ test("a reading of anybody on this tablet has to be sent before a start", async 
     [{ waiting: [{ body: { kind: "reading" } }], otherReadings: 0 }, true],
     [{ waiting: [{ body: { kind: "use" } }], otherReadings: 0 }, false],
     // Nobody can say what it was, so it can be a reading above the limit.
-    [{ waiting: [], otherReadings: 0, lost: 1 }, true],
+    [{ waiting: [], otherReadings: 0, unreadable: 1 }, true],
+    [{ waiting: [], otherReadings: 0, uncounted: 1 }, true],
   ] as const) {
     let sent = 0;
     useTablet({
@@ -441,22 +442,18 @@ test("an entry that cannot be read stops the water until a manager removes it", 
   for (const key of ["a", "b"]) await tablet.save(key, reading());
   const spoil = () =>
     store.held.rows.forEach((row) => (row.data = new ArrayBuffer(20)));
-  // The server has settled this one, so nothing can be missing there.
-  await store.shelf.settle("b", "quarantined", "clock_ahead");
   spoil();
   await tablet.load();
   assert.equal(tablet.view().unreadable, 2);
-  assert.equal(tablet.view().lost, 1);
   await tablet.save("c", reading());
   await tablet.forgetUnreadable();
   assert.equal(tablet.view().unreadable, 0);
-  assert.equal(tablet.view().lost, 0);
   assert.equal(tablet.view().waiting.length, 1);
 });
 
 test("only a manager may remove what cannot be read", () => {
   for (const canSetUp of [false, true]) {
-    const { at, calls } = shown({ unreadable: 1, lost: 1 }, canSetUp);
+    const { at, calls } = shown({ unreadable: 1 }, canSetUp);
     assert.equal(at("[data-forget-unreadable]") !== null, canSetUp);
     at("[data-forget-unreadable]")?.click();
     assert.deepEqual(calls, canSetUp ? ["forget/"] : []);
@@ -483,4 +480,62 @@ test("a browser that hides its storage can hide a reading", async () => {
     assert.equal(readingsWait(), true);
     storeUnread(false);
   }
+});
+
+test("a reading that the server did not count stops the water until its author has dealt with it", async () => {
+  const { store, tablet } = await setup(verdict("quarantined", "clock_ahead"));
+  await tablet.save("a", reading());
+  await tablet.save("u", use());
+  await tablet.send(true);
+  const other = await setup(undefined, { store, me: "blair" });
+  for (const one of [tablet, other.tablet]) {
+    assert.equal(one.view().uncounted, 1);
+    useTablet(one);
+    const { readingsWait } = await import("./offline.ts");
+    assert.equal(readingsWait(), true);
+  }
+  await tablet.dismiss("a");
+  assert.equal(tablet.view().uncounted, 0);
+  // Received, and only its contradiction is still open.
+  await tablet.save("c", reading());
+  await store.shelf.settle("c", "contested", "");
+  await tablet.load();
+  assert.equal(tablet.view().uncounted, 0);
+  useTablet(undefined);
+  const { text } = shown({
+    attention: [
+      {
+        event_id: "a",
+        status: "quarantined",
+        reason: "clock_ahead",
+        recorded_by: "avery",
+        saved_at: "",
+        body: reading(),
+      },
+    ],
+  } as never);
+  assert.match(text(), /Read the meter again/);
+});
+
+test("a store that did not open is not trusted because another page used it", async () => {
+  const offline = await import("./offline.ts");
+  const { tablet, store } = await setup();
+  offline.storeUnread(true);
+  await offline.lookIntoStore();
+  assert.equal(offline.readingsWait(), true);
+  // As soon as a start can ask it, a look that succeeds is enough.
+  offline.watchReadings(tablet);
+  await offline.lookIntoStore();
+  assert.equal(offline.readingsWait(), false);
+  const { rows } = store.shelf;
+  store.shelf.rows = async () => Promise.reject(new Error("closed"));
+  let heard = 0;
+  const stop = offline.watchTablet(() => heard++);
+  await offline.lookIntoStore();
+  stop();
+  assert.deepEqual([offline.readingsWait(), heard], [true, 1]);
+  store.shelf.rows = rows;
+  await offline.lookIntoStore();
+  assert.equal(offline.readingsWait(), false);
+  offline.watchReadings(undefined);
 });

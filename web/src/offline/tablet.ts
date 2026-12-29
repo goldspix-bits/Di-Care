@@ -5,7 +5,6 @@ import type {
   Entry,
   EntryBody,
   OwnBody,
-  Row,
   Seen,
   Server,
   Shelf,
@@ -69,7 +68,7 @@ export function createTablet(options: TabletOptions) {
   const { subtle } = globalThis.crypto;
   let device: Device | null = null;
   let entries: Seen[] = [];
-  let unreadable: Pick<Row, "event_id" | "status">[] = [];
+  let unreadable: string[] = [];
   let looks = 0;
   let shown = 0;
   let reached = !options.outage;
@@ -138,7 +137,7 @@ export function createTablet(options: TabletOptions) {
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
         read.push({ ...entry, ...row });
       } catch {
-        lost.push(row);
+        lost.push(row.event_id);
       }
     }
     // A slower look from before knows less than what is shown.
@@ -388,7 +387,7 @@ export function createTablet(options: TabletOptions) {
     },
     /** After the meters were read again. Nobody can ever send these. */
     forgetUnreadable: async (): Promise<void> => {
-      for (const row of unreadable) await shelf.remove(row.event_id);
+      for (const event_id of unreadable) await shelf.remove(event_id);
       await load();
     },
     refresh,
@@ -413,7 +412,12 @@ export function createTablet(options: TabletOptions) {
         others: others.length,
         otherReadings: others.filter((e) => e.body.kind === "reading").length,
         unreadable: unreadable.length,
-        lost: unreadable.filter((row) => row.status === null).length,
+        uncounted: entries.filter(
+          ({ body, status: settled }) =>
+            body.kind === "reading" &&
+            settled !== null &&
+            settled !== "contested",
+        ).length,
         refused,
         device_id: device?.device_id ?? null,
         copied: copy?.taken_at ?? null,

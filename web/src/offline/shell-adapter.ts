@@ -11,6 +11,7 @@ import {
 } from "../generated/client.js";
 import {
   canStore,
+  lookIntoStore,
   storeUnread,
   tabletChanged,
   useTablet,
@@ -145,31 +146,22 @@ export function mountTabletFromShell(
       },
     });
     tablet = store;
-    const look = async (): Promise<void> => {
-      const read = await store.load().then(
-        () => true,
-        () => false,
-      );
-      if (signal.aborted) return;
-      storeUnread(!read);
-      if (!read) tabletChanged();
-    };
-    shelf.watch(() => void look());
+    shelf.watch(() => void lookIntoStore());
     await store.load();
     if (signal.aborted) {
       store.close();
       return;
     }
+    if (saves) useTablet(store);
+    else watchReadings(store);
     storeUnread(false);
     if (!saves) {
-      watchReadings(store);
       tabletChanged();
       // Its author can be signed in on another page of this browser.
-      const timer = window.setInterval(() => void look(), EVERY);
+      const timer = window.setInterval(() => void lookIntoStore(), EVERY);
       signal.addEventListener("abort", () => window.clearInterval(timer));
       return;
     }
-    useTablet(store);
     const stripRoot = document.createElement("div");
     const outageRoot = document.createElement("div");
     root.replaceChildren(stripRoot, outageRoot);

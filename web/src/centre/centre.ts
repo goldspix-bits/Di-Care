@@ -218,7 +218,7 @@ export function mountCentre(
   function blocked(station: StationView): string | null {
     if (!fresh() || !seen) return "Unknown";
     if (operations.readingsWait?.())
-      return "A water reading may wait on this tablet. Whoever took it has to send it first";
+      return "A water reading may wait on this tablet. Whoever took it has to sign in here, send it and settle any problem with it first";
     // Until the answer is here, the server can have less than this page sent.
     if (waiting("reading")) return "A water reading is on its way";
     if (waiting("faults") && fault.station === station.station_id)

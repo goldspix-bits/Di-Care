@@ -108,6 +108,20 @@ export async function readOrCopy<T>(
   }
 }
 
+/** After another page of this browser may have changed the store. */
+export async function lookIntoStore(): Promise<void> {
+  const store = tablet ?? watched;
+  // While no store is known here, a start could not ask it.
+  if (!store) return;
+  const read = await store.load().then(
+    () => true,
+    () => false,
+  );
+  if (store !== (tablet ?? watched)) return;
+  unread = !read;
+  if (!read) tabletChanged();
+}
+
 /** True while this tablet may have a reading that the server lacks, whoever took it. */
 export function readingsWait(): boolean {
   if (unread) return true;
@@ -115,7 +129,8 @@ export function readingsWait(): boolean {
   if (!view) return false;
   return (
     view.otherReadings > 0 ||
-    (view.lost ?? 0) > 0 ||
+    view.unreadable > 0 ||
+    (view.uncounted ?? 0) > 0 ||
     view.waiting.some((entry) => entry.body.kind === "reading")
   );
 }

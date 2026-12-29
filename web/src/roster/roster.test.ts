@@ -1618,3 +1618,73 @@ test("a late answer to a start never undoes what was read since", async () => {
   find('data-count-completed="1"');
   assert.equal(page.querySelector("[data-roster-end-session]"), null);
 });
+
+test("an older look never brings a release back after a newer one failed", async () => {
+  let tick: () => void = () => {};
+  const asked: { yes: (value: unknown) => void; no: () => void }[] = [];
+  const { find } = setup({
+    readStations: () =>
+      asked.length === 0 && asked.push({ yes: () => {}, no: () => {} })
+        ? Promise.resolve({ stations: [station] })
+        : new Promise((yes, fail) =>
+            asked.push({ yes, no: () => fail(new Error("Connection lost")) }),
+          ),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => {};
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  tick();
+  find("data-roster-refresh").click();
+  asked[2]!.no();
+  await settle();
+  asked[1]!.yes({ stations: [station] });
+  await settle();
+  find('data-loop-readiness="unknown"');
+  assert.equal(find("data-roster-start").disabled, true);
+});
+
+test("a late answer to an end never hides a dialyzer that was scanned since", async () => {
+  let answer: (value: unknown) => void = () => {};
+  let receipt: (value: unknown) => void = () => {};
+  const ended = (revision: number, reasons: string[]) => ({
+    ...session("A", "2026-12-01"),
+    state: "completed",
+    version: 3,
+    disposition: { revision, status: "review", review_reasons: reasons },
+  });
+  let listed: unknown = {
+    ...session("A", "2026-12-01"),
+    state: "started",
+    version: 2,
+  };
+  const { find, page, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    commit: async () => lost(),
+    readReceipt: () => new Promise((resolve) => (receipt = resolve)),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [listed],
+      next_cursor: null,
+    }),
+    finish: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await settle();
+  await chooseFile("register.csv");
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-check-commit").click();
+  find("data-roster-end-session").click();
+  listed = ended(2, []);
+  receipt({ event_id: "event-9" });
+  await settle();
+  answer({
+    session: ended(1, ["missing_scan"]),
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  assert.match(page.textContent, /event-1/);
+  assert.doesNotMatch(page.textContent, /no dialyzer/i);
+});

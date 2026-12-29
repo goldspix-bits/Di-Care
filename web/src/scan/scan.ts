@@ -149,6 +149,8 @@ export type ScanState = {
   lotQuery: string;
   // The code that was looked up last, until its lot is added or left out.
   lotCode: string;
+  // Codes that were scanned meanwhile. Each one has its turn.
+  lotsNext: string[];
   lotMatches: LotView[];
   selectedLotId: string | null;
   componentQty: string;
@@ -218,6 +220,7 @@ export function mountScan(
     byoNotExpired: false,
     lotQuery: "",
     lotCode: "",
+    lotsNext: [],
     lotMatches: [],
     selectedLotId: null,
     componentQty: "",
@@ -300,6 +303,7 @@ export function mountScan(
       components: [],
       lotQuery: "",
       lotCode: "",
+      lotsNext: [],
       lotMatches: [],
       selectedLotId: null,
       usedAt: "",
@@ -465,7 +469,8 @@ export function mountScan(
     state.lotQuery = "";
     // Looking up another one would forget it, and its stock would never be deducted.
     if (state.lotCode && state.lotCode !== trimmed) {
-      state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. Then scan ${trimmed} again.`;
+      if (!state.lotsNext.includes(trimmed)) state.lotsNext.push(trimmed);
+      state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. After that comes ${state.lotsNext.join(", ")}.`;
       render();
       return;
     }
@@ -534,22 +539,35 @@ export function mountScan(
     kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
+    nextLot();
   }
 
   /** A lot that somebody looked up or typed, and that is not in the list yet. */
   function halfAdded(): boolean {
     return (
       state.kitProblem !== null ||
+      state.lotsNext.length > 0 ||
       state.lotMatches.length > 0 ||
       state.lotQuery.trim() !== ""
     );
   }
   function leaveOut(): void {
-    state.lotQuery = "";
+    // What is typed next to a lot that was found is another one.
+    if (!state.lotCode) state.lotQuery = "";
     state.lotCode = "";
     state.lotMatches = [];
     state.kitProblem = null;
     chooseLot(null);
+  }
+
+  function nextLot(): void {
+    if (state.busy) return;
+    const code = state.lotsNext.shift();
+    if (!code) return;
+    const typed = state.lotQuery;
+    void lookupLot(code);
+    state.lotQuery = typed;
+    render();
   }
 
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
@@ -1323,7 +1341,7 @@ export function mountScan(
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
     }
-    if (state.kitProblem || state.lotCode) {
+    if (state.kitProblem || state.lotCode || state.lotsNext.length > 0) {
       const leave = el("button", "dc-scan-btn", "Leave this lot out");
       leave.type = "button";
       leave.disabled = state.busy;
@@ -1333,6 +1351,7 @@ export function mountScan(
         () => {
           leaveOut();
           render();
+          nextLot();
         },
         { signal },
       );

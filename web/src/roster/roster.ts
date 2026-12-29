@@ -450,7 +450,7 @@ export function mountRoster(
 
   function stationText(station: StationView): string {
     if (operations.readingsWait?.())
-      return "A water reading may wait on this tablet. Whoever took it has to send it first";
+      return "A water reading may wait on this tablet. Whoever took it has to sign in here, send it and settle any problem with it first";
     return station.out_of_service
       ? "Station out of service"
       : READINESS_LABELS[readinessOf(station)];
@@ -496,8 +496,16 @@ export function mountRoster(
       return;
     }
     // A refresh that ended first can show what happened after this answer.
-    if (updated.version < state.sessions[idx]!.version) return;
-    const before = state.sessions[idx]!.state;
+    // A scan changes only the disposition.
+    const shown = state.sessions[idx]!;
+    if (
+      updated.version < shown.version ||
+      (updated.version === shown.version &&
+        (updated.disposition?.revision ?? 0) <
+          (shown.disposition?.revision ?? 0))
+    )
+      return;
+    const before = shown.state;
     state.sessions[idx] = updated;
     if (before === updated.state || !(before in state.counts)) return;
     state.counts[before]! -= 1;
@@ -657,6 +665,8 @@ export function mountRoster(
     } catch {
       if (disposed || seq !== stationSeq) return;
       looking = false;
+      // An older answer that is still on its way knows no better.
+      stationsKnown = seq;
       forgetStations();
     }
     if (quiet) return;

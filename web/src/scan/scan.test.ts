@@ -894,11 +894,49 @@ test("the next lot waits until the last one is added or left out", async () => {
     // The same code again is another try, not another lot.
     await scan("data-scan-lot-input", code);
     assert.deepEqual(asked, [code, code]);
+    // The other one was scanned already, so it comes next by itself.
     find("data-scan-leave-out").click();
-    await scan("data-scan-lot-input", "planned");
+    await settle();
+    assert.deepEqual(asked, [code, code, "planned"]);
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0);
     find("data-scan-add-component").click();
     find("data-scan-submit").click();
     await settle();
     assert.equal(sent[0]!.body.kit!.components.length, 1, code);
   }
+});
+
+test("a lot scanned too early is not forgotten when the one before it is added", async () => {
+  const { find, scan, type, sent, page } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [{ ...lot(code, "BL"), lot_code: code }],
+    }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  for (const code of ["A", "B", "C", "B"])
+    await scan("data-scan-lot-input", code);
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  find("data-scan-lot-match");
+  // Leaving out the lot that is shown takes nothing else away.
+  type("data-scan-lot-input", "half");
+  find("data-scan-leave-out").click();
+  await settle();
+  assert.equal(find("data-scan-lot-input").value, "half");
+  type("data-scan-lot-input", "");
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-A", "lot-C"],
+  );
+  assert.equal(page.querySelector("[data-scan-leave-out]"), null);
 });
