@@ -67,7 +67,8 @@ _BLOCKS = text("""
     SELECT loop_id, 'held' AS state FROM public.loop_hold WHERE release_event_id IS NULL
     UNION ALL
     SELECT loop_id, 'unknown' FROM public.writer_contact
-    WHERE (lease_until > clock_timestamp()) IS NOT TRUE
+    WHERE (lease_until > coalesce(CAST(:at AS timestamptz), clock_timestamp()))
+        IS NOT TRUE
     UNION ALL
     SELECT loop_id, 'stale' FROM public.centre_loop
     WHERE NOT public.loop_checks_current(operator_id, site_id, entity_key, loop_id)
@@ -86,7 +87,8 @@ _ENDS = text("""
         FROM public.loop_check c WHERE c.revision = (
             SELECT max(p.revision) FROM public.loop_policy p
             WHERE p.loop_id = c.loop_id)
-    ) known WHERE ends_at IS NOT NULL GROUP BY loop_id
+    ) known
+    WHERE ends_at > coalesce(CAST(:after AS timestamptz), '-infinity') GROUP BY loop_id
 """)
 # What a hold says about its readers. It can grow, and it changes no hold.
 _NAMES = {"recorded_by", "also_recorded_by"}
@@ -102,18 +104,20 @@ class Held:
     created: bool
 
 
-def blocks(conn: Connection) -> dict[UUID, Readiness]:
-    """Loops in this scope that cannot start, with the strongest reason."""
+def blocks(conn: Connection, at: datetime | None = None) -> dict[UUID, Readiness]:
+    """Loops in this scope that cannot start, `at` that time or now, and the strongest
+    reason."""
     found: dict[UUID, Readiness] = {}
-    for row in conn.execute(_BLOCKS):
+    for row in conn.execute(_BLOCKS, {"at": at}):
         if _STRENGTH[row.state] > _STRENGTH[found.get(row.loop_id, "released")]:
             found[row.loop_id] = row.state
     return found
 
 
-def ends(conn: Connection) -> dict[UUID, datetime]:
-    """When each loop in this scope needs its device or a reading again."""
-    return {row.loop_id: row.ends_at for row in conn.execute(_ENDS)}
+def ends(conn: Connection, after: datetime | None = None) -> dict[UUID, datetime]:
+    """When each loop in this scope first needs its device or a reading again."""
+    found = conn.execute(_ENDS, {"after": after})
+    return {row.loop_id: row.ends_at for row in found}
 
 
 def _lock(conn: Connection, scope: Scope, loop_id: UUID) -> LoopState:

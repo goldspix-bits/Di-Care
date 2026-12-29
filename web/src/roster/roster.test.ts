@@ -1806,8 +1806,15 @@ test("the tablet's store redraws the roster only if something changed", async ()
   assert.equal(find("data-roster-station-select"), before);
 });
 
-test("a supply that is half added is still there after a start without an answer", async () => {
-  const { find, change } = setup({ ...opening, start: async () => lost() });
+test("a supply that is half added stops the start and stays with its patient", async () => {
+  let started = 0;
+  const { find, change } = setup({
+    ...opening,
+    start: async () => {
+      started += 1;
+      return lost();
+    },
+  });
   await settle();
   change("data-roster-opened-kind", "lot");
   for (const [field, value] of [
@@ -1820,6 +1827,7 @@ test("a supply that is half added is still there after a start without an answer
   find("data-roster-confirm").click();
   find("data-roster-start").click();
   await settle();
+  assert.equal(started, 0);
   find('data-session-id="C"').click();
   find('data-session-id="A"').click();
   assert.equal(find("data-roster-opened-code").value, "L-T");

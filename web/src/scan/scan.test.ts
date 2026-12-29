@@ -852,22 +852,32 @@ test("removing another lot does not settle one that is unknown", async () => {
   find("data-scan-leave-out");
 });
 
-test("a lot is not added while another code is in the field", async () => {
-  const { find, scan, type, sent, page } = setup();
+test("a code that is still in the field has its turn after the lot that is added", async () => {
+  const { find, scan, type, sent } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [lot(code === "L-9" ? "9" : "1", "BL")],
+    }),
+  });
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
   await scan("data-scan-lot-input", "planned");
   type("data-scan-lot-input", "L-9");
   find("data-scan-add-component").click();
-  assert.equal(page.querySelector("[data-scan-remove-component]"), null);
-  assert.match(page.textContent, /Another code is in the field/);
-  assert.equal(find("data-scan-lot-input").value, "L-9");
-  // The first one was meant after all.
-  type("data-scan-lot-input", "");
+  await settle();
+  find("data-scan-remove-component");
+  assert.equal(find("data-scan-lot-input").value, "");
+  // It was opened too, so nothing is recorded before somebody decides about it.
+  assert.match(find("data-scan-leave-out").textContent, /L-9/);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
   find("data-scan-add-component").click();
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent[0]!.body.kit!.components.length, 1);
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-1", "lot-9"],
+  );
 });
 
 test("the next lot waits until the last one is added or left out", async () => {
@@ -1109,4 +1119,19 @@ test("the start of a queued lookup never empties the field under a scanner", asy
   await settle();
   assert.ok(drawn.length > 1);
   assert.deepEqual([...new Set(drawn)], ["12"]);
+});
+
+test("a photographed code that is typed again was not scanned", async () => {
+  const { find, scan } = setup({ serial: "DZ" });
+  await settle();
+  const input = find("data-scan-serial-input");
+  for (const [value, inputType] of [
+    ["D", "deleteContentBackward"],
+    ["DZ", "insertText"],
+  ] as const) {
+    input.value = value;
+    input.dispatchEvent({ type: "input", inputType });
+  }
+  await scan("data-scan-serial-input", "DZ");
+  find("data-scan-typed");
 });
