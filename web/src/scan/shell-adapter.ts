@@ -12,6 +12,7 @@ import {
 } from "../generated/client.js";
 import {
   changedHere,
+  dayOf,
   endedHere,
   learn,
   markHere,
@@ -57,11 +58,17 @@ async function learning<T extends object>(
     // An entry that waits here says so by itself.
     if (savedHere(found)) return found;
     await learn(serial, null);
-    await recorded(session_id);
+    await recorded(session_id, []);
     return found;
   } catch (error) {
-    // The server may have carried out what nobody answered.
-    if (!judged(error) || refusedDialyzer(formatStockError(error)))
+    const refused = formatStockError(error);
+    // The server may have carried out what nobody answered. And if it belongs to
+    // somebody, although nobody was known here, it was used since.
+    if (
+      !judged(error) ||
+      refusedDialyzer(refused) ||
+      (refused.code === "wrong_patient" && !lookOf(serial)?.view.patient_id)
+    )
       await learn(serial, null);
     throw error;
   }
@@ -149,9 +156,11 @@ export function mountScanFromShell(
       return seen !== undefined && changedHere(seen);
     },
     watchHere: watchTablet,
+    dayOf,
     readUse: async ({ session_id }) => {
       const use = await readUse({ session_id, signal: within(15) });
-      await recorded(session_id);
+      const all = [use, ...(use.replacements ?? [])].map((one) => one.serial);
+      await recorded(session_id, all, operations.ended);
       return use;
     },
     readReceipt: ({ key }) => readReceipt({ key, signal: within(15) }),

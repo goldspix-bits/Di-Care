@@ -17023,6 +17023,18 @@
             "format": "date-time",
             "title": "Taken At",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the day changes for an expiry date",
+            "title": "Timezone"
           }
         },
         "required": [

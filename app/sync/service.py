@@ -563,6 +563,7 @@ def read_copy(
             raise Refused(403, "device_not_proven")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
+        timezone = conn.scalar(text("SELECT timezone FROM public.site"))
         sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()
         serials = load_serials(
             conn,
@@ -585,6 +586,7 @@ def read_copy(
         meters = conn.execute(_COPIED_METERS, limit).mappings().all()
     return WorkingCopy(
         taken_at=taken_at,
+        timezone=timezone,
         sessions=tuple(
             RunningSession(**_opened(row, access)) for row in sessions[:MAX_COPY]
         ),

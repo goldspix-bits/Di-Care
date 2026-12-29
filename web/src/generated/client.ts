@@ -2446,6 +2446,7 @@ export type WorkingCopy = {
   stations?: Array<string>;
   meters?: Array<CopiedMeter>;
   scanned?: Array<RunningSession>;
+  timezone?: string | null;
 };
 export type Workload = { open: number; past_due: number };
 export function endAccess(input: {

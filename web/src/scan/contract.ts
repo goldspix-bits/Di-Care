@@ -11,12 +11,16 @@ function isApiFailureLike(
   );
 }
 
+/** A reason as the server accepts it: a letter first, and 64 characters at most. */
 export function normalizeCode(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/^_+/, "")
+    .replace(/^(?=[0-9])/, "reason_")
+    .slice(0, 64)
+    .replace(/_+$/, "");
 }
 
 export function isByoComplete(check: {
@@ -116,7 +120,7 @@ function describe(err: unknown): StockError {
   if ((err as NotKept | null)?.notKept)
     return {
       message:
-        "Nobody answered, and it was not saved on this tablet: another window recorded a dialyzer for this treatment, or this dialyzer was used or changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
+        "Nobody answered, and it was not saved on this tablet: another window recorded a dialyzer for this treatment, the treatment ended before this time, or this dialyzer was used or changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
       retryable: "same_key",
       code: null,
       hardStop: false,

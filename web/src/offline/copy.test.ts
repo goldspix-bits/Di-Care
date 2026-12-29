@@ -1039,3 +1039,81 @@ test("what the server has on record for a treatment is known here", async () => 
   // Its end can still be entered.
   assert.equal(one.tablet.view().open!.length, 2);
 });
+
+test("a list never gets a dialyzer back from an older look", async () => {
+  const { tablet, seen } = await setup();
+  let answer: (copy: unknown) => void = () => {};
+  seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = tablet.refresh();
+  await tick();
+  // It was free then, and the list was made after its last use.
+  const at = tablet.mark();
+  await tablet.learn("SERIAL-9", available as never, at);
+  answer({ ...COPY, serials: [serial("SERIAL-10")] });
+  await asked;
+  assert.deepEqual(listed(tablet), []);
+  assert.equal(tablet.changedHere({ view: available as never, at }), true);
+});
+
+test("a list that is not whole does not undo a stop", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  const seen = { view: available as never, at: two.tablet.mark() };
+  await one.tablet.learn("SERIAL-9", exhausted as never);
+  one.seen.copy = () => ({
+    ...COPY,
+    complete: false,
+    serials: [serial("SERIAL-10")],
+  });
+  for (let n = 0; n < 2; n++) await one.tablet.refresh(true);
+  await assert.rejects(two.tablet.save("a", use(), seen), { status: 409 });
+  // If the list has it, the list counts.
+  one.seen.copy = () => ({ ...COPY, complete: false, serials: [available] });
+  await one.tablet.refresh(true);
+  assert.equal(await two.tablet.save("a", use(), seen), true);
+});
+
+test("a use after the end that another window entered is not saved", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  const finish = {
+    kind: "finish",
+    session_id: "session-1",
+    version: 2,
+    request: { occurred_at: "2026-12-24T07:30:00Z", outcome: "completed" },
+  } as EntryBody;
+  await one.tablet.save("end", finish);
+  await assert.rejects(two.tablet.save("a", use()), {
+    detail: { code: "after_session_end", fields: ["serial"] },
+  });
+  const earlier = use();
+  (earlier as { request: { occurred_at: string } }).request.occurred_at =
+    "2026-12-24T07:30:00Z";
+  assert.equal(await two.tablet.save("a", earlier), true);
+});
+
+test("the dialyzer that is on record for a treatment is not free here", async () => {
+  const { tablet } = await setup();
+  await tablet.refresh();
+  await tablet.recorded("session-1", ["SERIAL-9"]);
+  assert.deepEqual(listed(tablet), []);
+  // Another one was recorded instead since.
+  await tablet.recorded("session-1", ["SERIAL-9", "SERIAL-10"]);
+  assert.deepEqual(tablet.copy()!.serials, []);
+  // After a treatment it can be free again, as the newer list says.
+  await tablet.refresh(true);
+  await tablet.recorded("session-1", ["SERIAL-9"]);
+  await tablet.refresh(true);
+  assert.equal(tablet.copy()!.serials.length, 2);
+});
+
+test("the day of the centre comes from the copy", async () => {
+  const { tablet, seen } = await setup();
+  assert.equal(tablet.dayOf("2026-11-30T19:00:00Z"), null);
+  seen.copy = () => ({ ...COPY, timezone: "Asia/Kolkata" });
+  await tablet.refresh();
+  assert.equal(tablet.dayOf("2026-11-30T19:00:00Z"), "2026-12-01");
+  assert.equal(tablet.dayOf("2026-11-30T18:00:00Z"), "2026-11-30");
+});

@@ -66,9 +66,15 @@ export async function learn(
   await tablet?.learn(serial, view, asked).catch(() => {});
 }
 /** The server has a dialyzer on record for this treatment. */
-export async function recorded(session_id: string): Promise<void> {
-  await tablet?.recorded(session_id).catch(() => {});
+export async function recorded(
+  session_id: string,
+  serials: string[],
+  over = false,
+): Promise<void> {
+  await tablet?.recorded(session_id, serials, over).catch(() => {});
 }
+export const dayOf = (moment: string): string | null =>
+  tablet?.dayOf(moment) ?? null;
 /** How much this window knows now, to compare a later answer with. */
 export const markHere = (): number => tablet?.mark() ?? 0;
 export const endedHere = (session_id: string): boolean =>

@@ -1153,7 +1153,7 @@ test("the time of a replacement that was not sent is not lost", async () => {
     const first = setup(operations);
     await settle();
     await first.click("scan-replace");
-    first.find("scan-used-at").value = "2026-12-01T06:30";
+    first.find("scan-used-at").value = "2026-11-30T06:30";
     first.find("scan-used-at").dispatchEvent({ type: "input" });
     if (lots) {
       await first.scan("scan-lot-input", "L-7");
@@ -1163,7 +1163,7 @@ test("the time of a replacement that was not sent is not lost", async () => {
     const second = setup(operations);
     await settle();
     await second.click("scan-replace");
-    assert.equal(second.find("scan-used-at").value, "2026-12-01T06:30");
+    assert.equal(second.find("scan-used-at").value, "2026-11-30T06:30");
     await second.click("scan-keep");
     if (lots) await second.click("scan-leftover-out");
     if (lots) await second.click("scan-keep");
@@ -1185,7 +1185,7 @@ test("the time of a saved use is not taken over by the next dialyzer", async () 
   await scan("scan-serial-input", "DZ-1");
   await scan("scan-lot-input", "L-7");
   await click("scan-add-component");
-  find("scan-used-at").value = "2026-12-01T06:30";
+  find("scan-used-at").value = "2026-11-30T06:30";
   find("scan-used-at").dispatchEvent({ type: "input" });
   await click("scan-submit");
   await click("scan-replace");

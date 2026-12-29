@@ -82,6 +82,8 @@ const alike = (one: Dialyzer | null, other: Dialyzer): boolean =>
   one.version === other.version &&
   one.state === other.state &&
   one.in_use === other.in_use;
+const usable = ({ state, in_use }: Dialyzer): boolean =>
+  state === "AVAILABLE" && !in_use;
 const refusal = (code: string): Error =>
   Object.assign(new Error(code), {
     status: 409,
@@ -129,6 +131,8 @@ export function createTablet(options: TabletOptions) {
   let free: number | null = null;
   // Treatments whose end was entered here. The copy can still call them running.
   let over = new Set<string>();
+  // When they ended.
+  let ends = new Map<string, string>();
   // The same, or the server refused that end.
   let perhapsOver = new Set<string>();
 
@@ -201,9 +205,6 @@ export function createTablet(options: TabletOptions) {
     const news = kept?.corrected?.filter(its).at(-1);
     return {
       at: news?.at ?? kept?.kept_at ?? 0,
-      // A whole list names every dialyzer that can be used. Without its list, all that
-      // was known before is gone.
-      sure: news !== undefined || copy?.complete !== false,
       view: (news ? news.view : copy?.serials.find(its)) ?? null,
     };
   }
@@ -268,13 +269,31 @@ export function createTablet(options: TabletOptions) {
       if (late && alike(last.view, view)) return null;
       return correct(from, [{ serial, view: late ? null : view, at: turn }]);
     });
-  /** The server has a dialyzer on record for this treatment. */
-  async function recorded(session_id: string): Promise<void> {
-    if (hasUse(session_id)) return;
-    await amend((from, turn) => ({
-      ...from,
-      used: [...(from.used ?? []), { session_id, at: turn }],
-    }));
+  /**
+   * The server has a dialyzer on record for this treatment, or several. Once it is
+   * `over`, a list that knows of the treatment knows better whether they are free.
+   */
+  async function recorded(
+    session_id: string,
+    serials: string[] = [],
+    over = false,
+  ): Promise<void> {
+    const taken = () =>
+      hasUse(session_id)
+        ? serials.filter((one) => {
+            const { view } = lastOf(one);
+            return !over && view !== null && !view.in_use;
+          })
+        : serials;
+    if (hasUse(session_id) && !taken().length) return;
+    await amend((from, turn) => {
+      const gone = taken().map((serial) => ({ serial, view: null, at: turn }));
+      const used = [...(from.used ?? []), { session_id, at: turn }];
+      return {
+        ...correct(from, gone),
+        ...(!hasUse(session_id) && { used }),
+      };
+    });
   }
   const hasUse = (session_id: string): boolean =>
     [...(kept?.used ?? []), ...(copy?.scanned ?? [])].some(
@@ -306,6 +325,14 @@ export function createTablet(options: TabletOptions) {
     const lost: typeof unreadable = [];
     const ended = new Set<string>();
     const refusedEnds = new Set<string>();
+    const times = new Map<string, string>();
+    const endOf = ({ session_id, ...body }: OwnBody): unknown =>
+      times.set(
+        session_id,
+        body.kind === "paper"
+          ? body.request.ended_at
+          : body.request.occurred_at,
+      );
     // Without its key, what is still here cannot be read, but it is here.
     for (const row of await shelf.rows()) {
       try {
@@ -324,10 +351,11 @@ export function createTablet(options: TabletOptions) {
           read.push({ ...entry, ...row });
         else if (forgotten({ ...entry, ...row }))
           await shelf.remove(row.event_id);
-        else
-          (row.status === TAKEN ? ended : refusedEnds).add(
-            (entry.body as OwnBody).session_id,
-          );
+        else {
+          const body = entry.body as OwnBody;
+          (row.status === TAKEN ? ended : refusedEnds).add(body.session_id);
+          if (row.status === TAKEN) endOf(body);
+        }
       } catch {
         lost.push(row.event_id);
       }
@@ -338,8 +366,11 @@ export function createTablet(options: TabletOptions) {
     entries = read;
     over = ended;
     for (const { body, status: settled } of read)
-      if (!(body.kind === "use" || body.kind === "reading"))
+      if (!(body.kind === "use" || body.kind === "reading")) {
         (settled === null ? ended : refusedEnds).add(body.session_id);
+        if (settled === null) endOf(body);
+      }
+    ends = times;
     perhapsOver = new Set([...ended, ...refusedEnds]);
     unreadable = lost;
     if (!closed) changed();
@@ -359,6 +390,9 @@ export function createTablet(options: TabletOptions) {
       if (entries.every((entry) => entry.event_id !== event_id)) {
         if (waitsFor(body.session_id) || hasUse(body.session_id))
           throw refusal("use_already_recorded");
+        const end = ends.get(body.session_id);
+        if (end && Date.parse(body.request.occurred_at) > Date.parse(end))
+          throw refusal("after_session_end");
         if (takenHere(body.request.serial, body.session_id))
           throw refusal("serial_in_use");
         if (seen && changedHere(seen)) throw refusal("serial_changed");
@@ -547,11 +581,18 @@ export function createTablet(options: TabletOptions) {
             Date.parse(copy.taken_at) > Date.parse(found.taken_at)
           )
             return;
-          // What was learned meanwhile can be newer than this answer.
+          // What was learned meanwhile can be newer than this answer, or older. So a
+          // stop stays, and a dialyzer is free only if both say so.
           const late = ({ at }: { at: number }) => at > since;
+          const stops = (kept?.corrected ?? []).filter(late).map((one) => {
+            const { serial, view } = one;
+            if (!view || !usable(view)) return one;
+            const there = found.serials.find((s) => same(s.serial, serial));
+            return alike(there ?? null, view) ? one : { ...one, view: null };
+          });
           const turn = nextTurn();
           const next = {
-            ...correct(found, (kept?.corrected ?? []).filter(late)),
+            ...correct(found, stops),
             used: (kept?.used ?? []).filter(late),
             kept_at: turn,
             turn,
@@ -594,8 +635,9 @@ export function createTablet(options: TabletOptions) {
     // What was known then is gone, and with it what was learned since.
     if (mark() < at) return true;
     const last = lastOf(view.serial);
-    if (last.at <= at) return false;
-    return last.view ? !alike(last.view, view) : last.sure;
+    // A newer list that does not have it can be one that leaves something out. Then
+    // somebody has to look again, too.
+    return last.at > at && !alike(last.view, view);
   }
   const waitsFor = (session_id: string): boolean =>
     entries.some(
@@ -665,6 +707,17 @@ export function createTablet(options: TabletOptions) {
     mark,
     learn,
     recorded,
+    /** The day at the centre, or null if this tablet does not know its zone. */
+    dayOf: (moment: string): string | null =>
+      copy?.timezone
+        ? // This language writes a day as the server does.
+          new Intl.DateTimeFormat("en-CA", {
+            timeZone: copy.timezone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(new Date(moment))
+        : null,
     waitsFor,
     takenHere,
     changedHere,

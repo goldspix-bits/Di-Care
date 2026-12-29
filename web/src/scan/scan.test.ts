@@ -465,12 +465,12 @@ test("a use found after the session ended needs the time it happened", async () 
   await settle();
   assert.equal(sent.length, 0);
   assert.match(page.textContent, /when this dialyzer was used/i);
-  type("data-scan-used-at", "2026-12-01T09:30");
+  type("data-scan-used-at", "2026-11-30T09:30");
   find("data-scan-submit").click();
   await settle();
   assert.equal(
     sent[0].body.occurred_at,
-    new Date("2026-12-01T09:30").toISOString(),
+    new Date("2026-11-30T09:30").toISOString(),
   );
 });
 
@@ -1366,7 +1366,7 @@ test("a dialyzer that was too old for one day can fit an earlier one", async () 
   await scan("data-scan-serial-input", "DZ-1");
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
 });
 
 test("a refusal is not undone by the day of another time zone", async () => {
@@ -1391,7 +1391,7 @@ test("a refusal is not undone by the day of another time zone", async () => {
   type("data-scan-used-at", "2026-11-30T23:59");
   await scan("data-scan-serial-input", "DZ-1");
   assert.equal(find("data-scan-submit").disabled, true);
-  assert.equal(sent.length, 0);
+  assert.equal(sent.length, 1);
 });
 
 test("the copy on this tablet does not undo what the server refused", async () => {
@@ -1443,7 +1443,7 @@ test("a refused lot stops the recording as long as it is listed", async () => {
   await add("old");
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent.length, 0);
+  assert.equal(sent.length, 1);
   await add("new");
   await scan("data-scan-serial-input", "DZ-1");
   assert.match(page.textContent, /HARD STOP: lot_expired/);
@@ -1553,6 +1553,8 @@ test("what expired is refused before it is sent, also without a connection", asy
   ] as const) {
     const old = { expiry: "2026-11-30", copied: true };
     const { find, scan, page, sent } = setup({
+      // The day at the centre, whatever the zone of this tablet is.
+      dayOf: () => "2026-12-01",
       readSerial: async () => ({ ...serial, ...(what === "serial" && old) }),
       findLots: async ({ code }: { code: string }) => ({
         lots: [
@@ -1632,4 +1634,58 @@ test("a receipt alone does not say that a recording counted", async () => {
     ],
   }));
   assert.match(made.page.textContent, /already saved/);
+});
+
+test("a tablet that does not know the day of its centre leaves it to the server", async () => {
+  for (const [expiry, tries] of [
+    ["2026-11-30", 1],
+    ["2026-11-29", 0],
+  ] as const) {
+    const { find, scan, sent } = setup({
+      readSerial: async () => ({ ...serial, expiry }),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, tries, expiry);
+  }
+});
+
+test("a component that the server would refuse is not added", async () => {
+  const { find, scan, type, page } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [{ ...lot("BL", "BL"), labelled: code === "labelled" }],
+    }),
+  });
+  await settle();
+  await scan("data-scan-lot-input", "planned");
+  for (const wrong of ["0", "0.000", "-1", "1,5", "1.1234567", "one"]) {
+    type("data-scan-component-qty", wrong);
+    find("data-scan-add-component").click();
+    assert.match(page.textContent, /as a number above zero/, wrong);
+    assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+  }
+  type("data-scan-component-qty", "1.5");
+  find("data-scan-add-component").click();
+  assert.equal(page.querySelectorAll("[data-scan-remove-component]").length, 1);
+  await scan("data-scan-lot-input", "labelled");
+  find("data-scan-add-component").click();
+  assert.match(page.textContent, /Each of these has its own label/);
+  assert.equal(page.querySelectorAll("[data-scan-remove-component]").length, 1);
+});
+
+test("a time that has not come yet is not sent", async () => {
+  const { find, scan, type, page, sent } = setup();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  type("data-scan-used-at", "2026-12-03T10:00");
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.match(page.textContent, /has not come yet/);
 });

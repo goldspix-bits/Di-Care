@@ -356,6 +356,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert RECIPE in {kit.recipe_id for kit in copy.kits} and copy.complete
     assert sessions["Y2"] in {s.session_id for s in copy.scanned}
     assert STATION in copy.stations
+    with admin.connect() as conn:
+        zone: str = conn.exec_driver_sql(
+            "SELECT timezone FROM site WHERE id=%s", (PRIMARY.site_id,)
+        ).scalar_one()
+    assert copy.timezone == zone
     assert METER in {meter.meter_id for meter in copy.meters}
     assert not {b.session_id for b in copy.booked} & {
         s.session_id for s in copy.sessions

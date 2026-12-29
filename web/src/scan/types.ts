@@ -66,6 +66,8 @@ export type ScanOperations = {
   takenHere?: (serial: string, session_id: string) => boolean;
   // True if the server said something else about it since this screen looked it up.
   changedHere?: (serial: string) => boolean;
+  // The day at the centre, or null if nobody here knows its zone.
+  dayOf?: (moment: string) => string | null;
   watchHere?: (act: () => void) => () => void;
   readUse: (input: { session_id: string }) => Promise<UseView>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;

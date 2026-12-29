@@ -1,4 +1,5 @@
 import { localDate } from "../roster/roster.js";
+import { QUANTITY } from "../receiving/lines.js";
 import { savedHere } from "../offline/offline.js";
 import { elapsed } from "../shell/elapsed.js";
 import { keepFocus } from "../shell/focus.js";
@@ -724,6 +725,19 @@ export function mountScan(
       render();
       return;
     }
+    // Without a connection, nobody else says so before the whole recording is refused.
+    if (!QUANTITY.test(qty) || !/[1-9]/.test(qty)) {
+      state.kitProblem =
+        "Enter the quantity as a number above zero, such as 1 or 0.5.";
+      render();
+      return;
+    }
+    if (lot.labelled) {
+      state.kitProblem =
+        "Each of these has its own label, so it is no part of the kit. Scan that label as the dialyzer, and leave this lot out here.";
+      render();
+      return;
+    }
     const subFor = needsSubstitution(lot) ? state.substitutedFor : "";
     const subReason = normalizeCode(state.substitutionReason);
     if (needsSubstitution(lot) && (!subFor || !subReason)) {
@@ -987,8 +1001,20 @@ export function mountScan(
       }
     }
 
+    if (typed && Date.parse(typed) > Date.parse(nowIso())) {
+      state.lastError =
+        "This time has not come yet. Enter when the dialyzer was used, or leave it empty for now.";
+      render();
+      return;
+    }
     const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
-    if (!retry && expired(localDate(new Date(occurredAt)))) return render();
+    // Without the zone of the centre, only the earliest day of any zone is sure.
+    const day =
+      operations.dayOf?.(occurredAt) ??
+      new Date(Date.parse(occurredAt) - 12 * 3_600_000)
+        .toISOString()
+        .slice(0, 10);
+    if (!retry && expired(day)) return render();
 
     copyAsked = false;
     const key = state.pendingKey ?? nextKey();

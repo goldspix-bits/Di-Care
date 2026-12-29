@@ -171,6 +171,13 @@ class WorkingCopy(Model):
     meters: tuple[CopiedMeter, ...] = ()
     # Running, with a dialyzer on record. Only their end is missing.
     scanned: tuple[RunningSession, ...] = ()
+    timezone: Annotated[
+        str | None,
+        Field(
+            description="Where the day changes for an expiry date",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class DeviceView(Model):
