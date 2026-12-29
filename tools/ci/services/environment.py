@@ -271,6 +271,9 @@ def main() -> None:
         shipment_checks = (
             ROOT / "tests/components/shipments/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        later_checks = (ROOT / "tests/components/shipments/verify_later.py").read_text(
+            encoding="utf-8"
+        )
         planning_checks = (
             ROOT / "tests/components/planning/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -465,6 +468,8 @@ warehouse = {{"__name__": "warehouse_check"}}
 exec(compile({warehouse_checks!r}, "warehouse_postgres.py", "exec"), warehouse)
 shipments = {{"__name__": "shipment_check"}}
 exec(compile({shipment_checks!r}, "shipment_postgres.py", "exec"), shipments)
+later = {{"__name__": "later_check"}}
+exec(compile({later_checks!r}, "later_postgres.py", "exec"), later)
 planning = {{"__name__": "planning_check"}}
 exec(compile({planning_checks!r}, "planning_postgres.py", "exec"), planning)
 walk_ins = {{"__name__": "walk_in_check"}}
@@ -1211,7 +1216,10 @@ command.upgrade(cfg, "0054")
 command.downgrade(cfg, "0053")
 command.upgrade(cfg, "0055")
 command.downgrade(cfg, "0054")
-command.upgrade(cfg, "0055")
+command.upgrade(cfg, "0056")
+command.downgrade(cfg, "0055")
+command.upgrade(cfg, "0056")
+later["verify"](admin, runtime)
 outage["verify"](admin, runtime)
 shared["verify"](admin, runtime)
 ledger_check["verify"](admin, runtime)

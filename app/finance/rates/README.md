@@ -13,7 +13,7 @@ One person asks for a rate, another price or an end, and a second person approve
 ## Rules
 
 - A request changes no price. An approval ends the old rate and starts the new one in the same step.
-- A rate can end or change from today on, never earlier. A past day keeps the price that was in effect.
+- A rate can end or change from today on, never earlier. Today is the date in the time zone of the centre. A past day keeps the price that was in effect.
 - Two rates never cover the same day for the same payer, contract, package, service and care setting (`rate_overlap`).
 - Nobody approves their own request, also not while they stand in for somebody (`not_independent`).
 - `source_ref` names the contract page or letter. `inclusions` and `extras` are shown and are not compared with invoices.

@@ -15,6 +15,7 @@ Every device has an asset tag, a place and a state. When one fails, a case runs 
 ## Rules
 
 - `late` says that a case missed a target: acknowledged within 30 minutes, and a tested replacement within 24 hours. Both count from the report, also on Sundays.
+- The faulty device can be settled before or after its replacement is sent.
 - A tablet needs a scan and a sync test, a scanner a scan test, and a printer a print test.
 - A warehouse sees the open cases of every place of its operator, with the name of the place and nothing else of it.
 - The runtime login has no right to the two hardware tables. It can only call the functions, and each one checks the role again.
@@ -30,4 +31,4 @@ GRANT EXECUTE ON FUNCTION change_hardware(uuid, text, uuid, jsonb), list_hardwar
     list_hardware_cases() TO service;
 ```
 
-**Known gaps:** a device that was repaired at the centre has no step of its own. Printer supplies are ordinary stock. The asset tag of a tablet is not linked to its code for offline entries, so write both on its back.
+**Known gaps:** a device that was repaired at the centre has no step of its own. A replacement that fails its test has none either, so the case stays open: call the depot. Printer supplies are ordinary stock. The asset tag of a tablet is not linked to its code for offline entries, so write both on its back.
