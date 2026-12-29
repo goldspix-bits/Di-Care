@@ -39,7 +39,9 @@ export type ScanOperations = {
   serial?: string;
   // `copied` says that they come from the copy on this tablet, so they can be old.
   readKits: () => Promise<KitList & { copied?: boolean }>;
-  readSerial: (input: { serial: string }) => Promise<SerialView>;
+  readSerial: (input: {
+    serial: string;
+  }) => Promise<SerialView & { copied?: boolean }>;
   findLots: (input: {
     code: string;
   }) => Promise<LotList & { copied?: boolean }>;
@@ -58,6 +60,8 @@ export type ScanOperations = {
   }) => Promise<UseResult>;
   // True while a use of this session waits on this tablet.
   waitsHere?: (session_id: string) => boolean;
+  // True once the end of this session was entered on this tablet.
+  endedHere?: (session_id: string) => boolean;
   watchHere?: (act: () => void) => () => void;
   readUse: (input: { session_id: string }) => Promise<UseView>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;

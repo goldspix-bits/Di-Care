@@ -81,6 +81,8 @@ export function createTablet(options: TabletOptions) {
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
+  // Treatments whose end was entered here. The copy can still call them running.
+  const over = new Set<string>();
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
@@ -144,6 +146,9 @@ export function createTablet(options: TabletOptions) {
     if (look < shown) return;
     shown = look;
     entries = read;
+    for (const { body, status: settled } of read)
+      if (body.kind === "paper" || body.kind === "finish")
+        over[settled === null ? "add" : "delete"](body.session_id);
     unreadable = lost;
     if (!closed) changed();
   }
@@ -392,6 +397,7 @@ export function createTablet(options: TabletOptions) {
     },
     refresh,
     waitsFor,
+    endedHere: (session_id: string): boolean => over.has(session_id),
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {

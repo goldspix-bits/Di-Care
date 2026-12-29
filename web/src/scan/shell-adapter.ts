@@ -8,8 +8,10 @@ import {
   replaceDialyzer,
   type KitList,
   type LotList,
+  type SerialView,
 } from "../generated/client.js";
 import {
+  endedHere,
   readOrCopy,
   sendOrSave,
   waitsFor,
@@ -56,9 +58,12 @@ export function mountScanFromShell(
         controller.signal,
       ),
     readSerial: ({ serial }) =>
-      readOrCopy(
+      readOrCopy<SerialView & { copied?: boolean }>(
         (signal) => readSerial({ serial, signal }),
-        ({ serials }) => serials.find((one) => same(one.serial, serial)),
+        ({ serials }) => {
+          const found = serials.find((one) => same(one.serial, serial));
+          return found && { ...found, copied: true };
+        },
         controller.signal,
       ),
     findLots: ({ code }) =>
@@ -86,6 +91,7 @@ export function mountScanFromShell(
         signal: within(30),
       }),
     waitsHere: waitsFor,
+    endedHere,
     watchHere: watchTablet,
     readUse: ({ session_id }) => readUse({ session_id, signal: within(15) }),
     readReceipt: ({ key }) => readReceipt({ key, signal: within(15) }),

@@ -93,18 +93,20 @@ test("a tab with a channel and one without hear each other", async () => {
   for (const { tab } of open) tab.close();
 });
 
-test("a tab with a channel stays when it is left", (t) => {
+test("a page that some tab cannot tell takes itself down once it is left", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const { open, store, heard } = windows(
-    ["one", "two"],
-    () => new BroadcastChannel("test"),
+  const { open, store, heard } = windows(["one", "two"], (name) =>
+    name === "one" ? new BroadcastChannel("test") : missing(),
   );
+  open[0]!.page.focused = false;
+  t.mock.timers.tick(5000);
+  assert.equal(heard.length, 0);
+  // Without room the second tab reaches nobody, whatever the first one could hear.
   store.full = true;
   open[0]!.tab.changed();
   heard.length = 0;
-  for (const { page } of open) page.focused = false;
-  t.mock.timers.tick(5000);
-  assert.equal(heard.length, 0);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(heard, ["one"]);
   for (const { tab } of open) tab.close();
 });
 

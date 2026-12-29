@@ -48,6 +48,8 @@ export function watchTablet(act: () => void): () => void {
 }
 export const waitsFor = (session_id: string): boolean =>
   tablet?.waitsFor(session_id) ?? false;
+export const endedHere = (session_id: string): boolean =>
+  tablet?.endedHere(session_id) ?? false;
 
 /**
  * Sends one entry, or saves it on this tablet if nobody answers in time.

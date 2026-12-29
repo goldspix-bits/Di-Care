@@ -1216,3 +1216,64 @@ test("a dialyzer that was sent without an answer is not shown as it was before",
     assert.doesNotMatch(text, /AVAILABLE|Uses/);
   }
 });
+
+test("a treatment that ends on this tablet needs the time of the use", async () => {
+  let over = false;
+  let changed = () => {};
+  const { find, scan, sent, page } = setup({
+    endedHere: () => over,
+    watchHere: (act: () => void) => ((changed = act), () => {}),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.match(page.textContent, /When it was used, if not now/);
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  over = true;
+  changed();
+  assert.match(page.textContent, /When this dialyzer was used/);
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.match(page.textContent, /Enter when this dialyzer was used/);
+});
+
+test("a dialyzer looks available only while the server has just said so", async () => {
+  let answer = (): void => {};
+  const { find, scan } = setup({
+    recordUse: () =>
+      new Promise((_, refuse) => {
+        answer = () =>
+          refuse({ status: 409, detail: { code: "uses_exhausted" } });
+      }),
+  });
+  await settle();
+  const shown = () => find("data-scan-serial-view");
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.match(shown().textContent, /AVAILABLE/);
+  assert.match(shown().className, /banner-ok/);
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  const seen = [[shown().textContent, shown().className]];
+  answer();
+  await settle();
+  seen.push([shown().textContent, shown().className]);
+  const copy = setup({ readSerial: async () => ({ ...serial, copied: true }) });
+  await settle();
+  await copy.scan("data-scan-serial-input", "DZ-1");
+  const old = copy.find("data-scan-serial-view");
+  assert.match(old.textContent, /copy on this tablet/);
+  seen.push([old.textContent, old.className]);
+  for (const [text, look] of seen) {
+    assert.match(text!, /DZ-1/);
+    assert.doesNotMatch(text!, /AVAILABLE|Uses/);
+    assert.doesNotMatch(look!, /banner-ok/);
+  }
+  // Another look says how it is now.
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.match(shown().textContent, /AVAILABLE/);
+});

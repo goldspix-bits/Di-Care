@@ -145,6 +145,8 @@ export type ScanState = {
   selectedRecipeId: string | null;
   serialQuery: string;
   serial: SerialView | null;
+  // How it is now is known only from the server, and until something is sent.
+  serialFrom: "server" | "copy" | "before";
   capture: "barcode" | "manual";
   captureReason: string;
   // The code on screen was typed or pasted.
@@ -223,6 +225,7 @@ export function mountScan(
     selectedRecipeId: null,
     serialQuery: operations.serial ?? "",
     serial: null,
+    serialFrom: "server",
     capture: operations.serial ? "manual" : "barcode",
     captureReason: operations.serial ? "Photo of the label" : "",
     typed: operations.serial !== undefined,
@@ -551,6 +554,7 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       state.serial = view;
+      state.serialFrom = view.copied ? "copy" : "server";
       state.serialQuery = "";
       state.byoSerialMatches = false;
       state.byoModelMatches = false;
@@ -738,9 +742,17 @@ export function mountScan(
 
   // Once the tablet has an answer, show what the server recorded.
   let waited = waitsHere();
+  const hasEnded = (): boolean =>
+    operations.ended === true ||
+    operations.endedHere?.(state.sessionId) === true;
+  let ended = hasEnded();
   const unwatch = operations.watchHere?.(() => {
     const before = waited;
     waited = waitsHere();
+    if (ended !== hasEnded()) {
+      ended = !ended;
+      render();
+    }
     if (before === waited) return;
     // Another window can have put it here.
     if (waited) return render();
@@ -844,7 +856,7 @@ export function mountScan(
     }
 
     // What was sent before the end already has its time.
-    if (operations.ended && !state.usedAt && !state.pendingOccurredAt) {
+    if (hasEnded() && !state.usedAt && !state.pendingOccurredAt) {
       state.lastError =
         "This session has ended. Enter when this dialyzer was used.";
       render();
@@ -878,6 +890,7 @@ export function mountScan(
     const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
     state.pendingKey = key;
     state.pendingOccurredAt = occurredAt;
+    state.serialFrom = "before";
     state.busy = true;
     state.lastError = null;
     state.lastErrorHardStop = false;
@@ -1175,10 +1188,10 @@ export function mountScan(
       const stop = serialHardStopReason(s);
       const info = el(
         "div",
-        unsettled()
-          ? "dc-scan-banner"
-          : stop
-            ? "dc-scan-banner dc-scan-banner-err"
+        stop
+          ? "dc-scan-banner dc-scan-banner-err"
+          : state.serialFrom !== "server"
+            ? "dc-scan-banner"
             : "dc-scan-banner dc-scan-banner-ok",
       );
       info.setAttribute("data-scan-serial-view", s.serial);
@@ -1186,9 +1199,11 @@ export function mountScan(
         el(
           "div",
           undefined,
-          unsettled()
-            ? `${s.serial} · Owner: ${s.owner} · Sent without an answer, so its present state is not known.`
-            : `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
+          state.serialFrom === "copy"
+            ? `${s.serial} · Owner: ${s.owner} · From the copy on this tablet. It can have been used since, so check its label.`
+            : state.serialFrom === "before"
+              ? `${s.serial} · Owner: ${s.owner} · Looked up before it was sent. Look it up again to see its present state.`
+              : `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
         ),
       );
       if (stop) info.appendChild(el("strong", undefined, stop));
@@ -1594,7 +1609,7 @@ export function mountScan(
     const atLabel = el(
       "label",
       undefined,
-      operations.ended
+      hasEnded()
         ? "When this dialyzer was used: "
         : "When it was used, if not now: ",
     );

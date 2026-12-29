@@ -300,3 +300,24 @@ test("the strip warns after a day, before three days and when storage is short",
   );
   assert.match(show(1, 900 * 1024 * 1024), /900 MB free/);
 });
+
+test("a treatment that ended here is over for a scan, unless the server refuses it", async () => {
+  for (const [body, id] of [
+    [sheet, "booked-1"],
+    [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
+  ] as const) {
+    for (const refused of [false, true]) {
+      const { tablet } = await open(async () => {
+        if (refused) throw { status: 409, detail: { code: "stale_version" } };
+        return {};
+      });
+      assert.equal(tablet.endedHere(id), false);
+      await tablet.save("1", body as never);
+      assert.equal(tablet.endedHere(id), true);
+      assert.equal(tablet.endedHere("another"), false);
+      // The copy can still call it running after the server has it.
+      await tablet.send(true);
+      assert.equal(tablet.endedHere(id), !refused);
+    }
+  }
+});

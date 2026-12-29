@@ -16,8 +16,8 @@ const NAME = "di-care-session";
  *
  * A change is told in two ways, because an older browser or a full storage can take one
  * of them away. Removing a mark from the storage needs no room, but the mark has to be
- * there first. While neither works, nobody can tell this page, so it shows nothing once
- * somebody goes to another one.
+ * there first. While it cannot be kept, a tab without a channel cannot tell this page, so
+ * it shows nothing once somebody goes to another one.
  */
 export function watchTabs(
   left: () => void,
@@ -48,7 +48,7 @@ export function watchTabs(
   const look = (): void => {
     // Another window can be used while this one is still in sight.
     const used = page.visibilityState === "visible" && page.hasFocus();
-    if (!marked() && !channel && !used) left();
+    if (!marked() && !used) left();
   };
   marked();
   here.addEventListener("storage", heard);
