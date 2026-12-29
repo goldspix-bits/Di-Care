@@ -1,10 +1,12 @@
 """The translator to ERPNext, against a stand-in that knows only what it is told."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
 import pytest
 
+from app.finance.expenses import erpnext
 from app.finance.expenses.erpnext import ErpNext, Settings
 from tests.doubles.erpnext import Erp
 
@@ -16,6 +18,7 @@ SETTINGS = Settings(
     expense_accounts={"maintenance": "Repairs - ED"},
     credit_account="Creditors - ED",
     cost_center="Main - ED",
+    timezone="Asia/Kolkata",
 )
 LINE = {
     "kind": "expense",
@@ -113,6 +116,21 @@ def test_a_refusal_or_another_amount_is_never_called_accepted() -> None:
     send(erp, key)
     erp.entries[0]["docstatus"] = 1
     assert send(erp, key, amount_minor=1).status_code == 409
+
+
+def test_the_day_is_the_one_at_the_company(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+            return datetime(2026, 3, 31, 19, 0, tzinfo=UTC).astimezone(tz)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(erpnext, "datetime", Clock)
+    erp = Erp()
+    send(erp, str(uuid4()))
+    # Half past midnight there, and already the next year of the books.
+    assert erp.entries[0]["posting_date"] == "2026-04-01"
+    with pytest.raises(ValueError, match="timezone"):
+        Settings.model_validate({**SETTINGS.model_dump(), "timezone": "India"})
 
 
 def test_the_connection_has_to_be_encrypted() -> None:

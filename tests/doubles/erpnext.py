@@ -5,6 +5,9 @@ from typing import Any
 
 import httpx
 
+# What a Journal Entry cannot be saved without. None of them has a value of its own.
+REQUIRED = {"voucher_type", "company", "posting_date", "accounts"}
+
 
 class Erp:
     """Keeps journal entries. `lose` loses the answer after keeping the entry."""
@@ -32,8 +35,10 @@ class Erp:
                 },
             )
         entry = json.loads(request.content)
-        if self.refuse or any(
-            one["di_care_key"] == entry["di_care_key"] for one in self.entries
+        if (
+            self.refuse
+            or not REQUIRED <= entry.keys()
+            or any(one["di_care_key"] == entry["di_care_key"] for one in self.entries)
         ):
             return httpx.Response(417, json={"exc_type": "ValidationError"})
         entry |= {

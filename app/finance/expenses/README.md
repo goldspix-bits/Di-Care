@@ -60,6 +60,8 @@ A worker calls `export_pending` in `exporter.py` with an HTTP client for the led
 
 - An accountant submits or cancels the draft in ERPNext. Until then the line is `delayed`. Submitted means `accepted`, and cancelled means `rejected`. That is the end: if somebody cancels an entry after it was accepted, the line does not notice.
 - ERPNext needs a custom field `di_care_key` on Journal Entry: type Data, unique, and not copied to other documents. The translator looks for the key there before it writes.
+- The posting date of the draft is the day on which it is made, in the time zone of the company. The accountant corrects it before submitting, if the bill belongs to another month.
+- `credit_account` cannot be an account of type Payable, because ERPNext then demands a supplier, and a line names none.
 - Use an own user in ERPNext that can only read and create journal entries, and cannot submit them.
 - Only the currency of the company is sent. A bill in another currency, or of a category without an account, stays `pending`.
 - If somebody changes the amount of the draft, the line stays as it was, `pending` or `delayed`, because the draft is no longer the approved bill.

@@ -41,6 +41,7 @@ BOOKS = Settings(
     expense_accounts={"maintenance": "Repairs - ED"},
     credit_account="Creditors - ED",
     cost_center="Main - ED",
+    timezone="Asia/Kolkata",
 )
 POLICY = ExpensePolicy(limit_minor=500_000, currency="INR")
 TABLES = (
