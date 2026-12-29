@@ -46,3 +46,20 @@ test("a code that somebody brings back or drops in was not scanned", () => {
     assert.equal(typing.byHand(), true, how);
   }
 });
+
+test("a code that was there already is corrected by hand, however short it is", () => {
+  const typing = watchTyping(() => 0);
+  typing.changed("DZ");
+  typing.changed("D", "deleteContentBackward");
+  typing.changed("DZ", "insertText");
+  assert.equal(typing.byHand(), true);
+  // A scanner types over everything that was selected.
+  typing.changed("D", "insertText");
+  typing.changed("DZ", "insertText");
+  assert.equal(typing.byHand(), false);
+});
+
+test("a short code that is typed slowly was not scanned", () => {
+  assert.equal(enter("DZ", 180).byHand(), true);
+  assert.equal(enter("DZ", 8).byHand(), false);
+});

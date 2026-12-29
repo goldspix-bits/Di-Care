@@ -25,7 +25,7 @@ from app.centre.handover.contracts import (
     TaskRequest,
 )
 from app.centre.outages.service import faulty
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
@@ -72,6 +72,12 @@ _NEWER = text("""
     SELECT n.id FROM public.kit_recipe k
     JOIN public.kit_recipe n ON n.code = k.code AND n.revision > k.revision
     WHERE k.id = :recipe ORDER BY n.revision DESC LIMIT 1
+""")
+_LATER = text("""
+    SELECT now, EXISTS (
+        SELECT FROM public.site s WHERE timezone(s.timezone, now)::date
+            <> timezone(s.timezone, CAST(:now AS timestamptz))::date) AS midnight
+    FROM (SELECT clock_timestamp() AS now OFFSET 0) clock
 """)
 # What was set aside for a session of this shift is there for this shift. Only the
 # others are counted, once, because a reservation can end between two looks at it.
@@ -165,10 +171,13 @@ def _look(
     recipe_id: UUID | None,
     staff: StaffCount | None,
     fresh: bool,
-) -> ShiftReadiness:
-    """Without `fresh`, the last check supplies the staff and a missing recipe."""
-    # What ends by itself is judged at one moment, the one of the snapshot.
-    now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+) -> ShiftReadiness | None:
+    """Without `fresh`, the last check supplies the staff and a missing recipe.
+
+    None if something ended by itself during the look, so that it has to begin again.
+    """
+    # Before anything was read. So nothing had ended by then that is not seen.
+    now: datetime = conn.execute(text("SELECT transaction_timestamp()")).scalar_one()
     given = {"on": day, "day": day.isoformat(), "shift": shift, "now": now}
     last = conn.execute(_LAST, given).one_or_none()
     if last is not None and not fresh:
@@ -221,6 +230,10 @@ def _look(
         else rules.compare(staff.needed, staff.present)
     )
     bookings = counted.open if known else None
+    # The database judges the age of a reading and of a lot by its own clock.
+    later = conn.execute(_LATER, {"now": now}).one()
+    if later.midnight or any(now < end <= later.now for end in ends(conn).values()):
+        return None
     return ShiftReadiness(
         service_date=day,
         shift_code=shift,
@@ -239,6 +252,23 @@ def _look(
     )
 
 
+def _see(
+    access: Access,
+    binding: Binding,
+    day: date,
+    shift: str,
+    recipe_id: UUID | None = None,
+    staff: StaffCount | None = None,
+    fresh: bool = False,
+) -> ShiftReadiness:
+    """Every figure belongs to one moment."""
+    while True:
+        with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
+            seen = _look(conn, day, shift, recipe_id, staff, fresh)
+        if seen is not None:
+            return seen
+
+
 def read_shift(
     access: Access,
     subject: str,
@@ -248,8 +278,7 @@ def read_shift(
     recipe_id: UUID | None,
 ) -> ShiftReadiness:
     access.read(subject, binding, "handover.read")
-    with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
-        return _look(conn, day, shift, recipe_id, None, fresh=False)
+    return _see(access, binding, day, shift, recipe_id)
 
 
 def _require_valid(
@@ -293,10 +322,10 @@ def record_check(
 ) -> Checked:
     access.read(subject, binding, "handover.record")
     scope = binding.scope
-    # Every figure belongs to one moment. The lock below shows whether another check
-    # came in between.
-    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
-        looked = _look(conn, day, shift, request.recipe_id, request.staff, fresh=True)
+    # The lock below shows whether another check came in between.
+    looked = _see(
+        access, binding, day, shift, request.recipe_id, request.staff, fresh=True
+    )
 
     def write(conn: Connection) -> None:
         base: dict[str, Any] = dict(
@@ -377,8 +406,7 @@ def record_check(
         },
         write,
     )
-    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
-        view = _look(conn, day, shift, None, None, fresh=False)
+    view = _see(access, binding, day, shift)
     return Checked(CheckResult(receipt=to_receipt(receipt), shift=view), created)
 
 

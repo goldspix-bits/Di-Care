@@ -512,6 +512,8 @@ export function mountScan(
   }
 
   const typing = watchTyping();
+  // What is changed in it is no scan.
+  typing.changed(state.serialQuery);
   // The last code that was looked up. A reason belongs to one serial only.
   let lookedUp = (
     state.serial?.serial ??
@@ -1115,11 +1117,13 @@ export function mountScan(
       (event) => {
         state.serialQuery = sInput.value;
         // As long as something of the photo's code is left, somebody corrects it.
-        if (photo && sInput.value.length <= 1) {
+        const { inputType } = event as InputEvent;
+        const left = inputType?.startsWith("delete") ? 0 : 1;
+        if (photo && sInput.value.length <= left) {
           photo = false;
           state.captureReason = "";
         }
-        typing.changed(sInput.value, (event as InputEvent).inputType);
+        typing.changed(sInput.value, inputType);
         // Another code is on its way, so the last dialyzer is no longer meant.
         if (state.serial && sInput.value.trim()) {
           dropSerial();

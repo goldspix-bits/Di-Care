@@ -1110,3 +1110,18 @@ test("the start of a queued lookup never empties the field under a scanner", asy
   assert.ok(drawn.length > 1);
   assert.deepEqual([...new Set(drawn)], ["12"]);
 });
+
+test("a photographed code that is typed again was not scanned", async () => {
+  const { find, scan } = setup({ serial: "DZ" });
+  await settle();
+  const input = find("data-scan-serial-input");
+  for (const [value, inputType] of [
+    ["D", "deleteContentBackward"],
+    ["DZ", "insertText"],
+  ] as const) {
+    input.value = value;
+    input.dispatchEvent({ type: "input", inputType });
+  }
+  await scan("data-scan-serial-input", "DZ");
+  find("data-scan-typed");
+});

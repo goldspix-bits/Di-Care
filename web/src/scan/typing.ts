@@ -15,10 +15,13 @@ export function watchTyping(now: () => number = () => performance.now()) {
   return {
     changed(value: string, inputType = ""): void {
       const at = now();
-      // A new code replaces the last one.
-      if (value.length <= 1 || length === 0) {
+      const less = inputType.startsWith("delete");
+      // A new code replaces the last one. What is left of one is still the old one.
+      if (!value || length === 0 || (value.length === 1 && !less)) {
         gaps = [];
         byHand = false;
+        length = 0;
+        last = null;
       }
       // A scanner only inserts text. Undo, paste and drop come from somebody.
       if (/^(history|insertFrom|insertReplacement)/.test(inputType))
@@ -31,8 +34,9 @@ export function watchTyping(now: () => number = () => performance.now()) {
     },
     byHand(): boolean {
       const slow = gaps.filter((gap) => gap > HAND_GAP).length;
-      // One slow key can also be a busy tablet.
-      return byHand || (slow > 1 && slow * 2 >= gaps.length);
+      // One slow key can also be a busy tablet, unless the code is very short.
+      const few = gaps.length > 3 ? 1 : 0;
+      return byHand || (slow > few && slow * 2 >= gaps.length);
     },
   };
 }

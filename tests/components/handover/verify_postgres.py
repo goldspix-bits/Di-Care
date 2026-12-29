@@ -324,6 +324,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
     ):
         seen = look()
     assert (seen.kits.have, asked) == (have - 1, [seen.as_of])
+    # What the database judges by its own clock is looked at again if it changed.
+    asked.clear()
+
+    def over(conn: Connection) -> dict[UUID, datetime]:
+        first = asked[0]
+        assert first is not None
+        return {LOOP: first + timedelta(microseconds=1)}
+
+    with patch.object(service, "blocks", note), patch.object(service, "ends", over):
+        assert look().as_of == asked[-1]
+    assert len(asked) == 2
+    # The moment is never later than what the look could see.
+    with scoped_transaction(runtime, HERE, one_moment=True) as conn:
+        begun = conn.scalar(text("SELECT transaction_timestamp()"))
+        sleep(0.1)
+        once = service._look(conn, DAY, SHIFT, RECIPE, None, fresh=False)
+        assert once is not None and once.as_of == begun
     assert look().kits.have == have
     set_aside(session)
     assert look().kits.have == 18
