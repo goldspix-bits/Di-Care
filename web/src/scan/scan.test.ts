@@ -107,7 +107,7 @@ function setup(changes: Partial<Record<keyof ScanOperations, unknown>> = {}) {
     node.value = value;
     node.dispatchEvent({ type: "input" });
   };
-  return { page, find, scan, choose, type, sent };
+  return { root, page, find, scan, choose, type, sent };
 }
 
 test("a lot code shared by two items waits for a choice", async () => {
@@ -1081,4 +1081,29 @@ test("a refused dialyzer takes no lot away that is scanned after it", async () =
     assert.deepEqual([field.disabled, field.focused], [false, true], refused);
     assert.equal(find("data-scan-serial-input").focused, false);
   }
+});
+
+test("the start of a queued lookup never empties the field under a scanner", async () => {
+  let answer: () => void = () => {};
+  const { root, find, scan, type } = setup({
+    readSerial: () =>
+      new Promise((resolve) => (answer = () => resolve(serial))),
+    findLots: () => new Promise(() => {}),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "A");
+  type("data-scan-lot-input", "12");
+  // A browser moves the caret to the start as soon as the text is gone.
+  const drawn: string[] = [];
+  const target = root as unknown as FakeElement;
+  const draw = target.replaceChildren.bind(target);
+  target.replaceChildren = (...nodes) => {
+    draw(...nodes);
+    drawn.push(find("data-scan-lot-input").value);
+  };
+  answer();
+  await settle();
+  assert.ok(drawn.length > 1);
+  assert.deepEqual([...new Set(drawn)], ["12"]);
 });

@@ -468,10 +468,11 @@ export function mountScan(
   // A scanner does not wait for the server, so its next code has to find the field.
   const lookingUp = (): boolean => state.busy && state.pendingKey === null;
 
-  async function lookupLot(code: string): Promise<void> {
+  /** `queued` codes come from the list, so what is in the field is another one. */
+  async function lookupLot(code: string, queued = false): Promise<void> {
     const trimmed = code.trim();
     if (!trimmed || disposed || (state.busy && !lookingUp())) return;
-    state.lotQuery = "";
+    if (!queued) state.lotQuery = "";
     if (state.busy) {
       state.lotsNext.push(trimmed);
       render();
@@ -578,10 +579,7 @@ export function mountScan(
     if (state.busy || state.lotCode) return;
     const code = state.lotsNext.shift();
     if (!code) return;
-    const typed = state.lotQuery;
-    void lookupLot(code);
-    state.lotQuery = typed;
-    render();
+    void lookupLot(code, true);
   }
 
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
