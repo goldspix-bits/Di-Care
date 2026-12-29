@@ -17,7 +17,9 @@ A tablet keeps readings and dialyzer uses when the server does not answer, and s
 
 - The screen says that an entry was saved on this tablet after the browser has confirmed the write. If only the answer was lost, the server can have the entry too, so the screen never says that it does not. If the storage is full or fails, it says that nobody knows whether the entry was saved.
 - A saved reading stops no water loop until the server has it. The screen tells the person to stop the loop if the value is above the limit.
-- No session starts from this tablet while it has an unsent reading, whoever took it, and no loop is released from it. This also holds for a person who saves nothing on the tablet, and while its store cannot be opened. They see that a reading waits, and nothing else about it.
+- No session starts from this tablet while it has an unsent reading, whoever took it, and no loop is released from it. This also holds for a person who saves nothing on the tablet, and while its store cannot be opened. They see that a reading waits, and nothing else about it. Every page of the same browser looks into the store again before it sends a start or a release.
+- A reading that reached the server and does not count stops both as well, until its author has read the meter again and closed it on the tablet.
+- An entry that cannot be read any more counts as a reading, because nobody can say what it was. Read all meters again and enter the paper notes. Then a manager removes it on the tablet.
 - Every entry keeps the key of its first request. So an entry whose answer was lost does not count twice.
 - Entries are encrypted with a key that the page cannot export. Another person sees how many wait, and nothing else. Only the author sends them, after signing in again.
 - Nothing is removed before a final answer. An entry that does not count stays visible until its author has dealt with it.

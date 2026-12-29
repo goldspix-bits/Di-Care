@@ -12,7 +12,7 @@ import {
 } from "./contract.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
-import { judged } from "../shell/unanswered.js";
+import { judged, sessionEnded } from "../shell/unanswered.js";
 import type {
   BookingHistory,
   LotView,
@@ -273,6 +273,12 @@ export type UnansweredFile = Pick<
   | "importError"
 >;
 
+/** What is entered as opened for one booking, before it is recorded. */
+export type OpenedDraft = Pick<
+  RosterState,
+  "opened" | "openedKind" | "openedCode" | "openedQty"
+>;
+
 const LOOK_EVERY = 20_000;
 // Longer than this, no answer about the water holds.
 const STATIONS_LAST = 60_000;
@@ -335,6 +341,8 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
   let stationSeq = 0;
+  // Looks up to this one say nothing new, because a later one or a command did.
+  let stationsKnown = 0;
   // How old the last answer about the stations is.
   let stationsAge = (): number => Infinity;
   // A look is on its way, and its answer still counts.
@@ -349,6 +357,8 @@ export function mountRoster(
   let typedDialyzer = "";
   let checking = 0;
   const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
+  const openedSupplies =
+    operations.openedSupplies ?? new Map<string, OpenedDraft>();
   const unansweredFile =
     operations.unansweredFile ?? new Map<string, UnansweredFile>();
 
@@ -448,7 +458,7 @@ export function mountRoster(
 
   function stationText(station: StationView): string {
     if (operations.readingsWait?.())
-      return "A water reading may wait on this tablet. Whoever took it has to send it first";
+      return "A water reading may wait on this tablet. Whoever took it has to sign in here, send it and settle any problem with it first";
     return station.out_of_service
       ? "Station out of service"
       : READINESS_LABELS[readinessOf(station)];
@@ -493,7 +503,17 @@ export function mountRoster(
       state.sessions.push(updated);
       return;
     }
-    const before = state.sessions[idx]!.state;
+    // A refresh that ended first can show what happened after this answer.
+    // A scan changes only the disposition.
+    const shown = state.sessions[idx]!;
+    if (
+      updated.version < shown.version ||
+      (updated.version === shown.version &&
+        (updated.disposition?.revision ?? 0) <
+          (shown.disposition?.revision ?? 0))
+    )
+      return;
+    const before = shown.state;
     state.sessions[idx] = updated;
     if (before === updated.state || !(before in state.counts)) return;
     state.counts[before]! -= 1;
@@ -504,11 +524,18 @@ export function mountRoster(
   function keepUnanswered(): void {
     const id = state.selectedSessionId;
     if (!id) return;
+    const session = selectedSession();
+    const { opened, openedKind, openedCode, openedQty } = state;
+    if (
+      (opened.length > 0 || openedCode.trim()) &&
+      (!session || session.state === "draft")
+    )
+      openedSupplies.set(id, { opened, openedKind, openedCode, openedQty });
+    else openedSupplies.delete(id);
     if (!state.pendingCommand) {
       unanswered.delete(id);
       return;
     }
-    const session = selectedSession();
     unanswered.set(id, {
       confirmedAt: state.confirmedAt,
       finishOutcome: state.finishOutcome,
@@ -540,6 +567,7 @@ export function mountRoster(
     const kept = sessionId ? unanswered.get(sessionId) : undefined;
     const { label: _, ...card } = kept ?? { label: "", ...emptyCard() };
     Object.assign(state, card);
+    if (sessionId) Object.assign(state, openedSupplies.get(sessionId));
   }
 
   // If the next load fails, no patient of the old date may stay on screen.
@@ -555,7 +583,7 @@ export function mountRoster(
 
   function selectSession(sessionId: string, restoreFocus = false): void {
     if (disposed || state.busyAction || state.busyCommit) return;
-    changeSelection(sessionId);
+    if (sessionId !== state.selectedSessionId) changeSelection(sessionId);
     render();
     if (restoreFocus) {
       const candidates = (
@@ -633,8 +661,10 @@ export function mountRoster(
     const age = elapsed();
     try {
       const found = await operations.readStations();
-      if (disposed || seq !== stationSeq) return;
-      looking = false;
+      // A slow answer still counts until a later one is here. It can be a hold.
+      if (disposed || seq <= stationsKnown) return;
+      stationsKnown = seq;
+      if (seq === stationSeq) looking = false;
       state.stationsUnread = false;
       // It says how the water was when somebody asked.
       stationsAge = age;
@@ -651,10 +681,12 @@ export function mountRoster(
     } catch {
       if (disposed || seq !== stationSeq) return;
       looking = false;
+      // An older answer that is still on its way knows no better.
+      stationsKnown = seq;
       forgetStations();
     }
     if (quiet) return;
-    state.stationsAsking = false;
+    if (seq === stationSeq) state.stationsAsking = false;
     render();
   }
 
@@ -834,7 +866,9 @@ export function mountRoster(
 
   /** A first refusal is an answer. A repeat may be refused before its turn. */
   function settled(err: unknown, retryable: string, retry: boolean): boolean {
-    return retryable !== "same_key" && (!retry || judged(err));
+    return (
+      retryable !== "same_key" && !sessionEnded(err) && (!retry || judged(err))
+    );
   }
 
   function transmit(command: PendingCommand): Promise<SessionResult> {
@@ -900,13 +934,19 @@ export function mountRoster(
       state.actionError = formatted.message;
     }
     keepUnanswered();
+    stationsKnown = stationSeq;
     // An answer that is still on its way was asked for before this command. It could
     // bring back a draft that has started, or a station that was just refused.
     if (correctDay()) return;
     if (state.busyLoad) void refreshAll();
     else if (state.stationsAsking) void askStations();
-    // A quiet look too. What it saw may be a hold, so do not wait for the next one.
-    else if (looking) void lookAgain();
+    else if (looking) {
+      // What it saw may be a hold, so nothing is released until the next answer.
+      state.stations = state.stations.map((one) =>
+        one.readiness === "released" ? { ...one, readiness: "unknown" } : one,
+      );
+      void lookAgain();
+    }
     render();
   }
 
@@ -2053,7 +2093,7 @@ export function mountRoster(
   }
 
   const first = state.selectedSessionId;
-  if (first && unanswered.has(first)) {
+  if (first && (unanswered.has(first) || openedSupplies.has(first))) {
     state.selectedSessionId = null;
     changeSelection(first);
   }
@@ -2063,11 +2103,13 @@ export function mountRoster(
   let waited = operations.readingsWait?.() ?? false;
   const unwatch = operations.watchHere?.(() => {
     const waits = operations.readingsWait?.() ?? false;
+    if (waits === waited) return;
     const arrived = waited && !waits;
     waited = waits;
     if (arrived) {
       // The reading can have put the water on hold since the last look.
       forgetStations();
+      stationsKnown = stationSeq;
       void askStations();
     }
     render();

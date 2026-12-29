@@ -133,7 +133,7 @@ function describe(err: unknown): StockError {
     if (code === "same_dialyzer") {
       return {
         message:
-          "This is the dialyzer that is being replaced. Scan the new one.",
+          "This dialyzer is on record already. If it is the new one, compare the supplies that were recorded with it, and tell your manager if one that you opened is missing. If not, scan the new one.",
         retryable: "never",
         code,
         hardStop: false,

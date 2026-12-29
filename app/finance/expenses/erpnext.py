@@ -6,11 +6,13 @@ cancels it there, and the next try of the line reads that decision.
 """
 
 import json
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.finance.expenses.contracts import Reference
 
@@ -31,6 +33,17 @@ class Settings(BaseModel):
     expense_accounts: dict[str, str]
     credit_account: str
     cost_center: str
+    # Its clock says on which day a draft is made.
+    timezone: str
+
+    @field_validator("timezone")
+    @classmethod
+    def known(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError, OSError):
+            raise ValueError("No such timezone") from None
+        return value
 
 
 class _Line(BaseModel):
@@ -142,6 +155,10 @@ class ErpNext(httpx.BaseTransport):
         return {
             "voucher_type": "Journal Entry",
             "company": self.settings.company,
+            # ERPNext demands a day, and a line has none. The accountant can correct it.
+            "posting_date": datetime.now(ZoneInfo(self.settings.timezone))
+            .date()
+            .isoformat(),
             "user_remark": f"{line.kind} {line.source_ref}, evidence {line.evidence_ref}",
             "accounts": [
                 {
