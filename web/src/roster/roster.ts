@@ -273,10 +273,17 @@ export type UnansweredFile = Pick<
   | "importError"
 >;
 
+type OpenedAsk = { kind: "serial" | "lot"; code: string; qty: string };
 /** What is entered as opened for one booking, before it is recorded. */
 export type OpenedDraft = Pick<
   RosterState,
-  "opened" | "openedKind" | "openedCode" | "openedQty"
+  | "opened"
+  | "openedKind"
+  | "openedCode"
+  | "openedQty"
+  | "openedAsk"
+  | "openedNext"
+  | "openedMatches"
 >;
 
 const LOOK_EVERY = 20_000;
@@ -310,6 +317,10 @@ type RosterState = Card & {
   openedKind: "serial" | "lot";
   openedCode: string;
   openedQty: string;
+  // The code that was looked up last, until it is added or left out.
+  openedAsk: OpenedAsk | null;
+  // Codes that were scanned meanwhile. Each one has its turn.
+  openedNext: OpenedAsk[];
   openedMatches: LotView[];
   // A file has its own key and its own messages, apart from any patient.
   pendingCommit: PendingCommit | null;
@@ -382,6 +393,8 @@ export function mountRoster(
     openedKind: "serial",
     openedCode: "",
     openedQty: "1",
+    openedAsk: null,
+    openedNext: [],
     openedMatches: [],
     pendingCommit: null,
     importError: null,
@@ -525,12 +538,19 @@ export function mountRoster(
     const id = state.selectedSessionId;
     if (!id) return;
     const session = selectedSession();
-    const { opened, openedKind, openedCode, openedQty } = state;
     if (
-      (opened.length > 0 || openedCode.trim()) &&
+      (state.opened.length > 0 || openedLeft()) &&
       (!session || session.state === "draft")
     )
-      openedSupplies.set(id, { opened, openedKind, openedCode, openedQty });
+      openedSupplies.set(id, {
+        opened: state.opened,
+        openedKind: state.openedKind,
+        openedCode: state.openedCode,
+        openedQty: state.openedQty,
+        openedAsk: state.openedAsk,
+        openedNext: state.openedNext,
+        openedMatches: state.openedMatches,
+      });
     else openedSupplies.delete(id);
     if (!state.pendingCommand) {
       unanswered.delete(id);
@@ -562,6 +582,8 @@ export function mountRoster(
     state.openedKind = "serial";
     state.openedCode = "";
     state.openedQty = "1";
+    state.openedAsk = null;
+    state.openedNext = [];
     state.openedMatches = [];
     state.actionNotice = null;
     const kept = sessionId ? unanswered.get(sessionId) : undefined;
@@ -1013,12 +1035,8 @@ export function mountRoster(
     });
   }
 
-  function addOpenedLot(
-    lot: LotView,
-    serial?: string,
-    amount = state.openedQty,
-  ): void {
-    const quantity = serial ? "1" : amount.trim();
+  function addOpenedLot(lot: LotView, ask: OpenedAsk, serial?: string): void {
+    const quantity = serial ? "1" : ask.qty.trim();
     state.opened.push({
       supply: {
         line_id: nextKey(),
@@ -1029,22 +1047,60 @@ export function mountRoster(
       },
       label: `${lot.item_code} · ${serial ?? `lot ${lot.lot_code}`} · qty ${quantity}`,
     });
-    state.openedCode = "";
-    state.openedMatches = [];
+    leaveOpened();
   }
 
-  async function runAddOpened(): Promise<void> {
-    const code = state.openedCode.trim();
-    if (state.pendingCommand) return;
-    if (disposed || state.busyAction || state.busyCommit || !code) return;
-    const amount = state.openedQty;
-    // The choice from an earlier code says nothing about this one.
+  /** A supply that somebody typed or looked up, and that is not in the list yet. */
+  function openedLeft(): boolean {
+    return (
+      state.openedCode.trim() !== "" ||
+      state.openedAsk !== null ||
+      state.openedNext.length > 0
+    );
+  }
+  function leaveOpened(): void {
+    state.openedAsk = null;
     state.openedMatches = [];
-    const byLabel = state.openedKind === "serial";
+  }
+  function nextOpened(): void {
+    if (state.busyAction || state.openedAsk) return;
+    const next = state.openedNext.shift();
+    if (next) void runAddOpened(next);
+  }
+
+  // A scanner does not wait for the server, so its next code has to find the field.
+  let lookingUp = false;
+  async function runAddOpened(queued?: OpenedAsk): Promise<void> {
+    const ask = queued ?? {
+      kind: state.openedKind,
+      code: state.openedCode.trim(),
+      qty: state.openedQty,
+    };
+    const { code } = ask;
+    if (state.pendingCommand) return;
+    if (disposed || state.busyCommit || !code) return;
+    if (state.busyAction && !lookingUp) return;
+    if (!queued) state.openedCode = "";
+    const open = state.openedAsk;
+    // Another one would take its place, and its waste would never be recorded.
+    if (
+      open &&
+      (open.code !== code || lookingUp || state.openedMatches.length)
+    ) {
+      state.openedNext.push(ask);
+      render();
+      return;
+    }
+    leaveOpened();
+    state.openedAsk = ask;
+    const byLabel = ask.kind === "serial";
     const seq = ++actionSeq;
-    state.busyAction = true;
+    state.busyAction = lookingUp = true;
     state.actionError = null;
     render();
+    root
+      .querySelector<HTMLInputElement>('[data-roster-opened-code="true"]')
+      ?.focus();
     let error: string | null = null;
     try {
       if (byLabel) {
@@ -1054,14 +1110,14 @@ export function mountRoster(
           : [];
         if (disposed || seq !== actionSeq) return;
         const lot = lots.find((item) => item.item_code === unit.item_code);
-        if (lot) addOpenedLot(lot, unit.serial);
+        if (lot) addOpenedLot(lot, ask, unit.serial);
         else
           error =
             "Only the centre's own dialyzers can be recorded as opened here.";
       } else {
         const { lots } = await operations.findLots({ code });
         if (disposed || seq !== actionSeq) return;
-        if (lots.length === 1) addOpenedLot(lots[0], undefined, amount);
+        if (lots.length === 1) addOpenedLot(lots[0], ask);
         else if (lots.length > 1) state.openedMatches = lots;
         else error = `No lot has the code ${code}.`;
       }
@@ -1069,9 +1125,11 @@ export function mountRoster(
       if (disposed || seq !== actionSeq) return;
       error = formatApiFailure(err).message;
     }
-    state.busyAction = false;
+    state.busyAction = lookingUp = false;
     state.actionError = error;
-    if (!correctDay()) render();
+    if (correctDay()) return;
+    render();
+    nextOpened();
   }
 
   function buildOpenedSection(): HTMLElement {
@@ -1095,7 +1153,6 @@ export function mountRoster(
       "change",
       () => {
         state.openedKind = kind.value as "serial" | "lot";
-        state.openedMatches = [];
         render();
       },
       { signal },
@@ -1103,7 +1160,7 @@ export function mountRoster(
     row.appendChild(kind);
     const code = el("input");
     code.type = "text";
-    code.disabled = state.busyAction;
+    code.disabled = state.busyAction && !lookingUp;
     code.value = state.openedCode;
     code.placeholder =
       state.openedKind === "serial" ? "Scan the label" : "Scan the lot code";
@@ -1113,9 +1170,6 @@ export function mountRoster(
       "input",
       () => {
         state.openedCode = code.value;
-        if (state.openedMatches.length === 0) return;
-        state.openedMatches = [];
-        render();
       },
       { signal },
     );
@@ -1160,12 +1214,40 @@ export function mountRoster(
       choose.addEventListener(
         "click",
         () => {
-          addOpenedLot(lot);
+          addOpenedLot(lot, state.openedAsk!);
           render();
+          nextOpened();
         },
         { signal },
       );
       box.appendChild(choose);
+    }
+    const ask = state.openedAsk;
+    if (ask) {
+      const next = state.openedNext.map((one) => one.code).join(", ");
+      const left = el(
+        "div",
+        undefined,
+        `${ask.code} ${lookingUp ? "is looked up" : "was not added"}.${next ? ` After that comes ${next}.` : ""} `,
+      );
+      left.setAttribute("role", "status");
+      left.setAttribute("data-roster-opened-left", ask.code);
+      const leave = el("button", "dc-btn", `${ask.code} was not opened`);
+      leave.type = "button";
+      leave.disabled = state.busyAction;
+      leave.setAttribute("data-roster-opened-leave", "true");
+      leave.addEventListener(
+        "click",
+        () => {
+          leaveOpened();
+          state.actionError = null;
+          render();
+          nextOpened();
+        },
+        { signal },
+      );
+      left.appendChild(leave);
+      box.appendChild(left);
     }
     const list = el("ul");
     for (const entry of state.opened) {
@@ -1201,9 +1283,9 @@ export function mountRoster(
       render();
       return;
     }
-    if (state.openedCode.trim() || state.openedMatches.length > 0) {
+    if (openedLeft()) {
       state.actionError =
-        "The last opened supply was not added. Add it, or empty its field if it was not opened.";
+        "An opened supply was not added. Add it, or say that it was not opened.";
       render();
       return;
     }
