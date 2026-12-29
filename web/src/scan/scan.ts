@@ -1,7 +1,7 @@
 import { savedHere } from "../offline/offline.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
-import { judged } from "../shell/unanswered.js";
+import { judged, sessionEnded } from "../shell/unanswered.js";
 import { momentsOf, tabletZone, typedZone } from "../shell/zone.js";
 import {
   formatStockError,
@@ -147,6 +147,10 @@ export type ScanState = {
   byoModelMatches: boolean;
   byoNotExpired: boolean;
   lotQuery: string;
+  // The code that was looked up last, until its lot is added or left out.
+  lotCode: string;
+  // Codes that were scanned meanwhile. Each one has its turn.
+  lotsNext: string[];
   lotMatches: LotView[];
   selectedLotId: string | null;
   componentQty: string;
@@ -215,6 +219,8 @@ export function mountScan(
     byoModelMatches: false,
     byoNotExpired: false,
     lotQuery: "",
+    lotCode: "",
+    lotsNext: [],
     lotMatches: [],
     selectedLotId: null,
     componentQty: "",
@@ -295,6 +301,9 @@ export function mountScan(
       byoModelMatches: false,
       byoNotExpired: false,
       components: [],
+      lotQuery: "",
+      lotCode: "",
+      lotsNext: [],
       lotMatches: [],
       selectedLotId: null,
       usedAt: "",
@@ -437,10 +446,11 @@ export function mountScan(
       state.byoNotExpired = false;
       render();
       focusSelector(
-        serialHardStopReason(view)
+        serialHardStopReason(view) && !state.lotQuery
           ? '[data-scan-serial-input="true"]'
           : '[data-scan-lot-input="true"]',
       );
+      nextLot();
     } catch (err) {
       if (disposed || mySeq !== seq) return;
       state.busy = false;
@@ -450,16 +460,38 @@ export function mountScan(
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
       render();
-      focusSelector('[data-scan-serial-input="true"]');
+      if (!state.lotQuery) focusSelector('[data-scan-serial-input="true"]');
+      nextLot();
     }
   }
 
-  async function lookupLot(code: string): Promise<void> {
+  // A scanner does not wait for the server, so its next code has to find the field.
+  const lookingUp = (): boolean => state.busy && state.pendingKey === null;
+
+  /** `queued` codes come from the list, so what is in the field is another one. */
+  async function lookupLot(code: string, queued = false): Promise<void> {
     const trimmed = code.trim();
-    if (!trimmed || disposed || state.busy) return;
+    if (!trimmed || disposed || (state.busy && !lookingUp())) return;
+    if (!queued) state.lotQuery = "";
+    if (state.busy) {
+      state.lotsNext.push(trimmed);
+      render();
+      return;
+    }
+    // Looking up another one would forget it, and its stock would never be deducted.
+    // Two items can have the same code, so only one that found nothing is tried again.
+    if (
+      state.lotCode &&
+      (state.lotCode !== trimmed || state.lotMatches.length > 0)
+    ) {
+      state.lotsNext.push(trimmed);
+      state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. After that comes ${state.lotsNext.join(", ")}.`;
+      render();
+      return;
+    }
     const mySeq = ++seq;
     state.busy = true;
-    state.lotQuery = "";
+    state.lotCode = trimmed;
     // The choice from an earlier code says nothing about this one.
     state.lotMatches = [];
     chooseLot(null);
@@ -489,6 +521,12 @@ export function mountScan(
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
+    if (state.lotQuery.trim()) {
+      state.kitProblem =
+        "Another code is in the field. Clear the field to add the lot that is shown.";
+      render();
+      return;
+    }
     const qty = state.componentQty.trim();
     if (!qty) {
       state.kitProblem = "Enter the quantity that was used.";
@@ -516,21 +554,32 @@ export function mountScan(
     kitChanged();
     render();
     focusSelector('[data-scan-lot-input="true"]');
+    nextLot();
   }
 
   /** A lot that somebody looked up or typed, and that is not in the list yet. */
   function halfAdded(): boolean {
     return (
       state.kitProblem !== null ||
+      state.lotsNext.length > 0 ||
       state.lotMatches.length > 0 ||
       state.lotQuery.trim() !== ""
     );
   }
   function leaveOut(): void {
-    state.lotQuery = "";
+    // What is typed next to a lot that was found is another one.
+    if (!state.lotCode) state.lotQuery = "";
+    state.lotCode = "";
     state.lotMatches = [];
     state.kitProblem = null;
     chooseLot(null);
+  }
+
+  function nextLot(): void {
+    if (state.busy || state.lotCode) return;
+    const code = state.lotsNext.shift();
+    if (!code) return;
+    void lookupLot(code, true);
   }
 
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
@@ -608,6 +657,9 @@ export function mountScan(
     if (state.halfTime && !state.pendingOccurredAt) {
       state.halfTime = false;
       state.usedAt = "";
+      // Drawing again looks at the old field once more.
+      const at = root.querySelector<HTMLInputElement>("[data-scan-used-at]");
+      if (at) at.value = "";
       state.lastError =
         "The time was not complete and was removed. Enter it again. If the dialyzer is used now, record it once more.";
       render();
@@ -735,10 +787,15 @@ export function mountScan(
         (formatted.code?.startsWith("lot_") ?? false) &&
         !formatted.fields.includes("serial");
       // A repeat may be refused before its turn. That says nothing about the first.
-      if (retry && !judged(err)) state.lastErrorRetry = "same_key";
+      if (sessionEnded(err) || (retry && !judged(err)))
+        state.lastErrorRetry = "same_key";
       if (state.lastErrorRetry !== "same_key") clearPending();
-      if (formatted.code === "use_already_recorded") {
-        // The message stays, whatever the read says.
+      if (judged(err)) {
+        // Somebody else may have recorded another one since. The message stays, whatever the
+        // read says.
+        state.recordedUse = null;
+        state.useRead = "asking";
+        render();
         await loadRecordedUse();
         return;
       }
@@ -1080,6 +1137,16 @@ export function mountScan(
     });
     lotRow.appendChild(lBtn);
     lotSec.appendChild(lotRow);
+    if (state.lotsNext.length > 0) {
+      const next = el(
+        "div",
+        undefined,
+        `Scanned already, and next: ${state.lotsNext.join(", ")}`,
+      );
+      next.setAttribute("role", "status");
+      next.setAttribute("data-scan-lots-next", "true");
+      lotSec.appendChild(next);
+    }
 
     if (state.lotMatches.length > 0) {
       const matchRow = el("div", "dc-scan-row");
@@ -1304,7 +1371,7 @@ export function mountScan(
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
     }
-    if (state.kitProblem) {
+    if (state.kitProblem || state.lotCode || state.lotsNext.length > 0) {
       const leave = el("button", "dc-scan-btn", "Leave this lot out");
       leave.type = "button";
       leave.disabled = state.busy;
@@ -1314,6 +1381,8 @@ export function mountScan(
         () => {
           leaveOut();
           render();
+          focusSelector('[data-scan-lot-input="true"]');
+          nextLot();
         },
         { signal },
       );
@@ -1454,17 +1523,20 @@ export function mountScan(
     grid.appendChild(buildReceiptCard());
     shell.appendChild(grid);
     // What is being recorded must stay as sent until the answer is known.
-    if (state.busy || unsettled())
+    if (state.busy || unsettled()) {
+      const usable = lookingUp()
+        ? ["data-scan-lot-input"]
+        : state.busy
+          ? []
+          : ["data-scan-submit", "data-scan-check-receipt"];
       for (const tag of ["input", "select", "button"] as const)
         for (const node of Array.from(shell.querySelectorAll(tag)))
-          if (
-            state.busy ||
-            !["data-scan-submit", "data-scan-check-receipt"].some(
-              (name) => node.getAttribute(name) !== null,
-            )
-          )
+          if (!usable.some((name) => node.getAttribute(name) !== null))
             node.disabled = true;
+    }
     focusKept(() => root.replaceChildren(style, shell));
+    // Nothing else takes what a scanner types until the answer is here.
+    if (lookingUp()) focusSelector('[data-scan-lot-input="true"]');
   }
 
   render();

@@ -122,8 +122,17 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
       if (view.unreadable)
         say(
           "unreadable",
-          `${view.unreadable} saved on this tablet cannot be read. Tell your manager. Check your paper notes.`,
+          `${view.unreadable} saved on this tablet cannot be read. Tell your manager. Check your paper notes. A water reading can be among them, so no session starts and no loop is released from this tablet.`,
           true,
+        );
+      if (view.unreadable && options.canSetUp)
+        card.appendChild(
+          button(
+            "All meters were read again and the paper notes entered. Remove what cannot be read",
+            "forget-unreadable",
+            "true",
+            () => void tablet.forgetUnreadable(),
+          ),
         );
       if (view.refused)
         say(
@@ -181,6 +190,14 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
         mark(item, "attention", entry.event_id);
         item.appendChild(el("strong", undefined, describe(entry.body)));
         item.appendChild(el("p", undefined, outcome(entry)));
+        if (entry.body.kind === "reading" && entry.status !== "contested")
+          item.appendChild(
+            el(
+              "p",
+              undefined,
+              "Read the meter again first. Until you have dealt with this, no session starts and no loop is released from this tablet.",
+            ),
+          );
         item.appendChild(
           button(
             "I have dealt with this",
