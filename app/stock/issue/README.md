@@ -66,6 +66,6 @@ The upgrade posts one receipt movement for every lot receipt, and one waste move
 
 ## Replacing a dialyzer
 
-A dialyzer that clots or leaks during a session is replaced with `POST /sessions/{id}/replacements`. It needs a scan of the new unit, a reason, and only the supplies that were opened in addition. Every unit passes the same checks as the first one, counts one use and leaves stock once. The session keeps all of them in order.
+A dialyzer that clots or leaks during a session is replaced with `POST /sessions/{id}/replacements`. It needs a scan of the new unit, a reason, and only the supplies that were opened in addition. Every unit passes the same checks as the first one, counts one use and leaves stock once. The session keeps all of them in order. `replaces` names the last dialyzer on record when somebody chose to replace it. If another one was recorded since, the answer is 409 `dialyzer_changed`, because the reason was given for the other one.
 
 Billing compares the first dialyzer and shows a note that it was replaced. Weekly coverage counts the session only if every unit was scanned. The tablet records a replacement with a connection only.
