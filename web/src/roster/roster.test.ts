@@ -1912,3 +1912,47 @@ test("saving a roster file forgets no opened supply that still waits", async () 
   for (const code of ["A", "B", "C", "D"])
     assert.match(screen.page.textContent, new RegExp(`lot ${code} · qty 1`));
 });
+
+test("a second pack of a lot never takes the place of one that failed", async () => {
+  let online = false;
+  const { find, page, change } = setup({
+    findLots: async ({ code }: { code: string }) => {
+      if (!online) throw new Error("Connection lost");
+      return {
+        lots: [
+          { lot_id: "lot-1", lot_code: code, item_id: "i-1", item_code: "BL" },
+        ],
+      };
+    },
+    readSerial: async ({ serial }: { serial: string }) => {
+      if (!online) throw new Error("Connection lost");
+      return { serial, lot_code: "X", item_code: "BL" };
+    },
+  });
+  const scan = async (code: string): Promise<void> => {
+    const field = find("data-roster-opened-code");
+    field.value = code;
+    field.dispatchEvent({ type: "input" });
+    field.dispatchEvent({ type: "keydown", key: "Enter" });
+    await settle();
+  };
+  const packs = () => page.textContent.match(/lot X · qty 1/g)?.length ?? 0;
+  await settle();
+  change("data-roster-opened-kind", "lot");
+  await scan("X");
+  online = true;
+  await scan("X");
+  assert.equal(packs(), 0);
+  find("data-roster-opened-again").click();
+  await settle();
+  assert.equal(packs(), 2);
+  // A label names one unit, so reading it again never counts it twice.
+  change("data-roster-opened-kind", "serial");
+  online = false;
+  await scan("DZ-7");
+  online = true;
+  await scan("dz-7");
+  await scan("DZ-7");
+  assert.equal(page.textContent.match(/BL · dz-7|BL · DZ-7/g)?.length, 1);
+  assert.equal(page.querySelector("[data-roster-opened-left]"), null);
+});

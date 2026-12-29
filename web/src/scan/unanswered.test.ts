@@ -469,3 +469,35 @@ test("supplies of another kit wait for a decision, whatever else is wrong", asyn
   assert.equal(sent.length, 2);
   assert.equal(sent[1]!.body.kit, null);
 });
+
+test("a second pack of a lot never takes the place of one that failed", async () => {
+  let online = false;
+  const { find, seen, scan, click, page } = setup({
+    findLots: async () => {
+      if (!online) throw new Error("Connection lost");
+      return {
+        lots: [
+          {
+            lot_id: "lot-1",
+            lot_code: "L-7",
+            item_id: "item-BL",
+            item_code: "BL",
+            base_unit: "each",
+          },
+        ],
+      };
+    },
+  });
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  online = true;
+  await scan("scan-lot-input", "L-7");
+  assert.equal(seen("scan-add-component"), null);
+  await click("scan-lot-again");
+  await click("scan-add-component");
+  // The second one has its turn now.
+  assert.equal(find("scan-component-qty").value, "3");
+  await click("scan-add-component");
+  assert.equal(page.querySelectorAll("[data-scan-remove-component]").length, 2);
+  assert.equal(seen("scan-lot-again"), null);
+});

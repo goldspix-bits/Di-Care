@@ -472,7 +472,7 @@ export function mountScan(
   // A scanner does not wait for the server, so its next code has to find the field.
   const lookingUp = (): boolean => state.busy && state.pendingKey === null;
 
-  /** `queued` codes come from the list, so what is in the field is another one. */
+  /** `queued` codes come from the list or are tried again, so the field has another one. */
   async function lookupLot(code: string, queued = false): Promise<void> {
     const trimmed = code.trim();
     if (!trimmed || disposed || (state.busy && !lookingUp())) return;
@@ -483,11 +483,8 @@ export function mountScan(
       return;
     }
     // Looking up another one would forget it, and its stock would never be deducted.
-    // Two items can have the same code, so only one that found nothing is tried again.
-    if (
-      state.lotCode &&
-      (state.lotCode !== trimmed || state.lotMatches.length > 0)
-    ) {
+    // Two packs have the same code, so each scan counts.
+    if (state.lotCode && !queued) {
       state.lotsNext.push(trimmed);
       state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. After that comes ${state.lotsNext.join(", ")}.`;
       render();
@@ -1423,6 +1420,18 @@ export function mountScan(
       checkBtn.setAttribute("data-scan-check-receipt", "true");
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
+    }
+    if (state.lotCode && state.lotMatches.length === 0) {
+      const again = el("button", "dc-scan-btn", "Look this lot up again");
+      again.type = "button";
+      again.disabled = state.busy;
+      again.setAttribute("data-scan-lot-again", "true");
+      again.addEventListener(
+        "click",
+        () => void lookupLot(state.lotCode, true),
+        { signal },
+      );
+      submitRow.appendChild(again);
     }
     if (state.kitProblem || state.lotCode || state.lotsNext.length > 0) {
       const leave = el("button", "dc-scan-btn", "Leave this lot out");
