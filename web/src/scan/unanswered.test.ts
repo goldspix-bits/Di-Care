@@ -871,3 +871,82 @@ test("a replacement that was not sent begins again with the present dialyzer", a
   assert.equal(second.find("scan-replace-reason").value, "");
   assert.ok(second.seen("scan-leftover"));
 });
+
+test("a reason for one dialyzer never counts for the next one", async () => {
+  const sent: { body: { replaces?: string } }[] = [];
+  const next = { ...recorded, serial: "DZ-B", reason: "leaked" };
+  let changed = false;
+  const { find, seen, scan, click, page } = setup({
+    readUse: async () =>
+      changed ? { ...recorded, replacements: [next] } : recorded,
+    replaceDialyzer: (input: (typeof sent)[number]) => {
+      sent.push(input);
+      changed = true;
+      return Promise.reject({
+        status: 409,
+        detail: { code: "dialyzer_changed", retry: "after_refresh" },
+      });
+    },
+  });
+  await settle();
+  await click("scan-replace");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  await scan("scan-serial-input", "DZ-1");
+  find("scan-replace-reason").value = "clotted";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  assert.equal(sent[0]!.body.replaces, "DZ-OLD");
+  assert.match(page.textContent, /Another dialyzer was recorded meanwhile/);
+  find('scan-replacement="DZ-B"');
+  // It begins again, and the supplies are still there.
+  assert.equal(seen("scan-replace-reason"), null);
+  assert.ok(seen("scan-remove-component"));
+  await click("scan-replace");
+  await click("scan-leftover-again");
+  await scan("scan-serial-input", "DZ-1");
+  find("scan-replace-reason").value = "leaked";
+  find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  assert.equal(sent[1]!.body.replaces, "DZ-B");
+});
+
+test("kits from the copy on this tablet are read again before anything is sent", async () => {
+  const sent: unknown[] = [];
+  let answer: () => Promise<unknown> = async () => ({
+    kits: [kit("rev-1", "3")],
+    copied: true,
+  });
+  const { find, seen, scan, click, choose } = setup({
+    readKits: () => answer(),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  answer = async () => ({ kits: [kit("rev-2", "1")] });
+  await click("scan-submit");
+  assert.equal(sent.length, 0);
+  assert.ok(seen("scan-leftover"));
+  choose("scan-recipe-select", "rev-2");
+  await click("scan-leftover-again");
+  await click("scan-submit");
+  assert.equal(sent.length, 1);
+
+  // Without a connection the copy is all there is, and the entry is kept here.
+  const offline = setup({
+    readKits: async () => ({ kits: [kit("rev-1", "3")], copied: true }),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  });
+  await settle();
+  await offline.record();
+  assert.equal(sent.length, 2);
+  assert.equal(find("scan-submit").disabled, false);
+});

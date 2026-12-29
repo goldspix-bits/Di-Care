@@ -184,6 +184,8 @@ export type ScanState = {
   // The next dialyzer of this session is being recorded.
   replacing: boolean;
   replaceReason: string;
+  // The one that was on record when somebody chose to replace it.
+  replaces: string | null;
   busy: boolean;
 };
 
@@ -248,6 +250,7 @@ export function mountScan(
     savedUnseen: false,
     replacing: false,
     replaceReason: "",
+    replaces: null,
     busy: false,
   };
 
@@ -333,6 +336,11 @@ export function mountScan(
     Object.assign(state, {
       replacing: on,
       replaceReason: "",
+      replaces: on
+        ? (state.recordedUse?.replacements?.at(-1)?.serial ??
+          state.recordedUse?.serial ??
+          null)
+        : null,
       serialQuery: "",
       serial: null,
       capture: "barcode",
@@ -380,6 +388,7 @@ export function mountScan(
   }
 
   let kitsRead = false;
+  let kitsCopied = false;
   /** What was planned with a kit that is no longer offered is decided again. */
   function kitGone(): void {
     if (!kitsRead || state.busy || state.pendingKey) return;
@@ -397,6 +406,7 @@ export function mountScan(
       if (disposed) return;
       state.kits = res.kits;
       kitsRead = true;
+      kitsCopied = res.copied === true;
       state.kitsUnread = null;
       if (!state.selectedRecipeId && res.kits.length > 0) {
         state.selectedRecipeId = res.kits[0].recipe_id;
@@ -696,7 +706,21 @@ export function mountScan(
     if (at?.validity?.badInput) state.halfTime = true;
   }
 
-  async function submitUse(): Promise<void> {
+  /** A kit from the copy can have a newer revision. True if it still counts. */
+  async function checkKits(): Promise<boolean> {
+    const mine = ++seq;
+    state.busy = true;
+    render();
+    await loadInitialKits();
+    if (disposed || mine !== seq) return false;
+    state.busy = false;
+    render();
+    if (state.kitsUnread === null && selectedRecipe()) return true;
+    nextLot();
+    return false;
+  }
+
+  async function submitUse(kitsChecked = false): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
     const retry = unsettled();
     const readBefore = usesRead;
@@ -776,6 +800,11 @@ export function mountScan(
       return;
     }
 
+    if (!retry && kitsCopied && !kitsChecked) {
+      if (await checkKits()) return submitUse(true);
+      return;
+    }
+
     let typed = "";
     if (state.usedAt && !state.pendingOccurredAt) {
       const moments = momentsOf(state.usedAt).map((one) => one.toISOString());
@@ -841,6 +870,7 @@ export function mountScan(
               body: {
                 ...body,
                 reason,
+                ...(state.replaces ? { replaces: state.replaces } : {}),
                 // Only what was opened in addition.
                 kit: body.kit.components.length ? body.kit : null,
               },
@@ -894,6 +924,13 @@ export function mountScan(
       if (sessionEnded(err) || (retry && !judged(err)))
         state.lastErrorRetry = "same_key";
       if (state.lastErrorRetry !== "same_key") clearPending();
+      if (formatted.code === "dialyzer_changed") {
+        // The reason was given for the other one. The lots stay.
+        dropSerial();
+        state.replacing = false;
+        state.replaceReason = "";
+        state.replaces = null;
+      }
       if (judged(err)) {
         // Somebody else may have recorded another one since. The message stays, whatever the
         // read says.

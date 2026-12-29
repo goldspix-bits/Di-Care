@@ -86,7 +86,9 @@ _ADD_REPLACEMENT = text("""
     RETURNING id
 """)
 _LAST_USE = text("""
-    SELECT u.id, u.serial_id, o.occurred_at FROM public.serial_use u
+    SELECT u.id, u.serial_id, s.serial, o.occurred_at FROM public.serial_use u
+    JOIN public.serial_unit s ON (s.operator_id, s.site_id, s.entity_key, s.id)
+        = (u.operator_id, u.site_id, u.entity_key, u.serial_id)
     JOIN public.observation o ON (o.operator_id, o.event_id) = (u.operator_id, u.event_id)
     WHERE u.session_id = :session ORDER BY u.created_at DESC LIMIT 1
 """)
@@ -164,6 +166,9 @@ def apply_use(
         last = conn.execute(_LAST_USE, {"session": session_id}).one_or_none()
         if last is None:
             raise Refused(409, "use_not_recorded", retry="after_refresh")
+        if request.replaces is not None and request.replaces != last.serial:
+            # The reason was given for another dialyzer.
+            raise Refused(409, "dialyzer_changed", retry="after_refresh")
         if request.occurred_at < last.occurred_at:
             raise Refused(422, "before_recorded_use", ("occurred_at",))
     elif facts.recorded:

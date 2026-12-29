@@ -1706,6 +1706,7 @@ export type ReplacementRequest = {
   byo_check?: ByoCheck | null;
   reason: string;
   kit?: Kit | null;
+  replaces?: string | null;
 };
 export type ReplacementSent = {
   recorded_at: string;

@@ -710,7 +710,7 @@ export function mountRoster(
         // If it comes back, somebody has to choose it and look at the chair again.
         state.selectedStationId = GONE;
       }
-      if (gone.some((one) => one.station_id === state.confirmedAt))
+      if (state.confirmedAt && !there.has(state.confirmedAt))
         state.confirmedAt = null;
       if (late) {
         const lost = gone.filter((one) => !stop(one));
@@ -808,7 +808,13 @@ export function mountRoster(
 
       state.busyLoad = false;
       outdated.clear();
-      state.counts = counts;
+      // The pages were read one after the other, so only the list itself is counted.
+      state.counts = Object.fromEntries(
+        Object.keys(counts).map((name) => [
+          name,
+          sessions.filter((one) => one.state === name).length,
+        ]),
+      );
       state.sessions = sessions;
       if (!sessions.some((s) => s.session_id === state.selectedSessionId)) {
         changeSelection(sessions[0]?.session_id ?? null);
@@ -1845,8 +1851,9 @@ export function mountRoster(
       card.appendChild(err);
     }
     if (state.pendingCommand && !state.busyAction) {
-      if (!selectedSession()) {
-        const { kind, input } = state.pendingCommand;
+      const { kind, input } = state.pendingCommand;
+      const running = selectedSession();
+      if (!running || (kind === "start" && running.state !== "draft")) {
         const label = unanswered.get(state.selectedSessionId ?? "")?.label;
         const what =
           kind === "start" ? "started" : fromCode(input.body.outcome);
@@ -1858,8 +1865,11 @@ export function mountRoster(
         sent.setAttribute("data-roster-sent-command", "true");
         card.appendChild(sent);
       }
-      if (state.pendingCommand.kind === "start")
-        drawConfirm(card, state.pendingCommand.input.body.station_id);
+      if (state.pendingCommand.kind === "start") {
+        const { station_id } = state.pendingCommand.input.body;
+        const there = state.stations.some((s) => s.station_id === station_id);
+        drawConfirm(card, there ? station_id : null);
+      }
       const pRow = el("div", "dc-row");
       const again = el("button", "dc-btn", "Send it again");
       again.type = "button";

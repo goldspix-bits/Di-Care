@@ -1525,3 +1525,91 @@ test("a hold in the handover answer is not lost behind another problem", async (
   assert.equal(looks, 2);
   assert.ok(stale.at("loop", "loop-1/held"));
 });
+
+test("a hold and its patients are shown before the rest of the look ends", async () => {
+  const never = new Promise<never>(() => {});
+  const running = [
+    {
+      session_id: "s",
+      source_booking_id: "B-1",
+      patient_ref: "PAT-1",
+      station_id: "station-1",
+    },
+  ];
+  // Also when the last look only knew that the water is out of date.
+  for (const first of [loop(), loop({ readiness: "stale" }), null]) {
+    let looks = first ? 0 : 1;
+    const { at, pass } = setup({
+      readLoop: async () => (looks++ ? { ...HELD, running } : first!),
+      readShift: () => (looks > 1 ? never : Promise.resolve(shift())),
+      ...(first ? {} : { readShift: () => never }),
+    });
+    await settle();
+    if (first) await pass(10);
+    assert.ok(at("hold", "loop-1"));
+    assert.ok(at("on-loop", "B-1"));
+  }
+});
+
+test("a hold that only the stations know is told apart from old water", async () => {
+  const never = new Promise<never>(() => {});
+  let held = false;
+  const { at, page, pass } = setup({
+    readStations: async () => ({
+      stations: [{ ...STATION, readiness: held ? "held" : "stale" }],
+    }),
+    readLoop: () =>
+      held ? never : Promise.resolve(loop({ readiness: "stale" })),
+  });
+  await settle();
+  held = true;
+  await pass(10);
+  assert.ok(at("centre-unknown"));
+  assert.match(page.textContent, /Something changed that can stop a start/);
+});
+
+test("a kit that is not offered any more is decided before the handover", async () => {
+  const saved: { body: { recipe_id: string } }[] = [];
+  const { page, click, type } = setup({
+    readKits: async () => ({
+      kits: [{ recipe_id: "REV-2", code: "HD", revision: 2 }],
+    }),
+    readShift: async () => shift({ gaps: [], recipe_id: "REV-1" }),
+    recordShiftCheck: async (input: (typeof saved)[number]) => {
+      saved.push(input);
+      return { shift: shift({ gaps: [], revision: 3, recipe_id: "REV-2" }) };
+    },
+  });
+  await settle();
+  assert.match(page.textContent, /older revision/);
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  assert.equal(saved.length, 0);
+  type("recipe", "REV-2");
+  await settle();
+  await click("save-shift");
+  assert.equal(saved[0]!.body.recipe_id, "REV-2");
+});
+
+test("an own handover is not called the work of somebody else", async () => {
+  let looks = 0;
+  const { at, click, type, page } = setup({
+    readKits: async () => ({
+      kits: [{ recipe_id: "KIT-A", code: "KIT-A", revision: 1 }],
+    }),
+    readShift: async ({ recipe_id }: { recipe_id: string | null }) => {
+      if (++looks > 2) return new Promise<never>(() => {});
+      return shift({ gaps: [], recipe_id });
+    },
+  });
+  await settle();
+  type("recipe", "KIT-A");
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  assert.match(page.textContent, /Handed over/);
+  assert.equal(at("shift-changed"), null);
+  assert.equal(at("save-shift")!.disabled, true);
+});

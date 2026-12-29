@@ -607,9 +607,45 @@ test("a start without an answer is confirmed again after its station was gone", 
   assert.equal(find("roster-send-again").disabled, false);
   stations = [];
   await click("roster-refresh");
+  // Nobody can say who sits at a station that is not there.
+  assert.equal(find("roster-confirm").disabled, true);
   stations = [station];
   await click("roster-refresh");
   assert.equal(find("roster-send-again").disabled, true);
   await click("roster-confirm");
   assert.equal(find("roster-send-again").disabled, false);
+});
+
+test("a start without an answer names its station while the session runs", async () => {
+  let state = "draft";
+  const { find, click } = setup({
+    readRoster: async () => ({
+      counts: {},
+      sessions: [{ ...session("A"), state }],
+      next_cursor: null,
+    }),
+    start: lost,
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  state = "started";
+  await click("roster-refresh");
+  assert.match(find("roster-sent-command").textContent, /station-1/);
+});
+
+test("the totals belong to the sessions that are listed", async () => {
+  const pages = [
+    {
+      counts: { draft: 1, started: 0 },
+      sessions: [session("A")],
+      next_cursor: "2",
+    },
+    // Another tablet started it before the second page was read.
+    { counts: { draft: 0, started: 1 }, sessions: [], next_cursor: null },
+  ];
+  const { find } = setup({ readRoster: async () => pages.shift() });
+  await settle();
+  assert.ok(find('count-draft="1"'));
+  assert.ok(find('count-started="0"'));
 });
