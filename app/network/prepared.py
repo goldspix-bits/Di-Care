@@ -129,7 +129,7 @@ class Shared:
             if kept is None or kept[0] < monotonic():
                 clock, rows = _places(access, subject, binding, page, bodies=True)
                 rows = [row for row in rows if (row.site_id, row.entity_id) in places]
-                answer = _combined(page, clock, rows).model_dump_json().encode()
+                answer: bytes = _combined(page, clock, rows).model_dump_json().encode()
                 if len(rows) < len(places):
                     # The right to a centre ended just now. Others may still have it.
                     return answer
