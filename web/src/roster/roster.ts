@@ -969,6 +969,8 @@ export function mountRoster(
     if (retry && !mayRepeat()) return;
     if (!retry && state.pendingCommand) return;
     state.pendingCommand = command;
+    // Each start needs its own look at the chair, also the same one again.
+    if (command.kind === "start") state.confirmedAt = null;
     state.busyAction = true;
     state.actionError = null;
     state.actionNotice = null;
