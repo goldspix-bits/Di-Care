@@ -1,20 +1,46 @@
 export type Tabs = { changed: () => void; close: () => void };
-type Here = Pick<Window, "addEventListener" | "removeEventListener"> & {
-  localStorage: Pick<Storage, "setItem">;
+type Here = {
+  localStorage: Pick<Storage, "setItem" | "removeItem">;
+  document: Pick<
+    Document,
+    "visibilityState" | "addEventListener" | "removeEventListener"
+  >;
+  addEventListener: Window["addEventListener"];
+  removeEventListener: Window["removeEventListener"];
 };
 const NAME = "di-care-session";
 
-/** An older browser tells its other tabs when something is stored. */
+/** An older browser tells its other tabs when something is stored or removed. */
 function throughStorage(left: () => void, here: Here): Tabs {
+  const { localStorage: store } = here;
+  // It is there before it is needed. Removing it needs no room, and is told as well.
+  store.setItem(NAME, "open");
   const heard = (event: StorageEvent): void => {
     if (event.key === NAME) left();
   };
   here.addEventListener("storage", heard);
   return {
-    // Only a new value is told to the others.
-    changed: () =>
-      here.localStorage.setItem(NAME, `${Date.now()}/${Math.random()}`),
+    changed: () => {
+      store.removeItem(NAME);
+      try {
+        store.setItem(NAME, "open");
+      } catch {
+        // The others were told already.
+      }
+    },
     close: () => here.removeEventListener("storage", heard),
+  };
+}
+
+/** Nobody can tell this page, so it shows nothing once somebody goes to another one. */
+function whenHidden(left: () => void, { document: page }: Here): Tabs {
+  const look = (): void => {
+    if (page.visibilityState === "hidden") left();
+  };
+  page.addEventListener("visibilitychange", look);
+  return {
+    changed: () => {},
+    close: () => page.removeEventListener("visibilitychange", look),
   };
 }
 
@@ -27,22 +53,23 @@ export function watchTabs(
   open = () => new BroadcastChannel(NAME),
   here: () => Here = () => window,
 ): Tabs {
-  let channel: BroadcastChannel | null = null;
+  let channel: BroadcastChannel;
   try {
     channel = open();
-    channel.onmessage = left;
   } catch {
     try {
       return throughStorage(left, here());
     } catch {
-      // The server still refuses what a page of an earlier session asks for.
+      return whenHidden(left, here());
     }
   }
+  channel.onmessage = left;
+  let closed = false;
   return {
-    changed: () => channel?.postMessage("changed"),
+    changed: () => closed || channel.postMessage("changed"),
     close: () => {
-      channel?.close();
-      channel = null;
+      closed = true;
+      channel.close();
     },
   };
 }

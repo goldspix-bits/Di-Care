@@ -250,7 +250,7 @@ def _look(
         or later.freed
         or any(
             end is not None and now < end <= later.now
-            for end in (*ending, *ends(conn).values())
+            for end in (*ending, *ends(conn, now).values())
         )
     ):
         return None

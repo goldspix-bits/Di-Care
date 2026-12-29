@@ -25,9 +25,10 @@ export function watchTyping(now: () => number = () => performance.now()) {
         before = "";
         last = null;
       }
-      // A scanner only adds text at the end. Undo, paste and drop come from somebody.
+      // A scanner only adds plain text at the end. Paste, undo and what an on-screen
+      // keyboard composes come from somebody.
       if (
-        /^(history|insertFrom|insertReplacement)/.test(inputType) ||
+        !(less || ["", "insertText"].includes(inputType)) ||
         !value.startsWith(before)
       )
         byHand = true;

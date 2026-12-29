@@ -25,6 +25,7 @@ from app.centre.outages.contracts import FaultRequest, ReturnRequest
 from app.centre.outages.service import faulty, open_fault, return_asset
 from app.centre.readings.contracts import ReadingRequest
 from app.centre.readings.service import record_reading
+from app.centre.writer.service import ends
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
@@ -329,7 +330,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # What the database judges by its own clock is looked at again if it changed.
     asked.clear()
 
-    def over(conn: Connection) -> dict[UUID, datetime]:
+    def over(conn: Connection, after: datetime) -> dict[UUID, datetime]:
         first = asked[0]
         assert first is not None
         return {LOOP: first + timedelta(microseconds=1)}
@@ -337,6 +338,26 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with patch.object(service, "blocks", note), patch.object(service, "ends", over):
         assert look().as_of == asked[-1]
     assert len(asked) == 2
+    # A contact that ended before hides no reading that ends now.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO writer_contact (operator_id,site_id,loop_id,device_id)
+               VALUES (%s,%s,%s,%s)""",
+            (*OWNER, LOOP, uuid4()),
+        )
+        # With something still to send, a contact ends at once.
+        conn.exec_driver_sql(
+            "UPDATE writer_contact SET sequence=1, pending=1 WHERE loop_id=%s", (LOOP,)
+        )
+        reading: datetime = conn.exec_driver_sql(
+            """SELECT max(captured_at) + interval '30 minutes' FROM asset_reading
+               WHERE meter_id = %s""",
+            (METER,),
+        ).scalar_one()
+    with scoped_transaction(runtime, HERE) as conn:
+        assert ends(conn)[LOOP] < now() and ends(conn, now()) == {LOOP: reading}
+    with admin.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM writer_contact WHERE loop_id = %s", (LOOP,))
     # The same for a release of the water that ends.
     asked.clear()
     until = """UPDATE centre_loop SET release_until = %s, version = version + 1,

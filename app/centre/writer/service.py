@@ -87,7 +87,8 @@ _ENDS = text("""
         FROM public.loop_check c WHERE c.revision = (
             SELECT max(p.revision) FROM public.loop_policy p
             WHERE p.loop_id = c.loop_id)
-    ) known WHERE ends_at IS NOT NULL GROUP BY loop_id
+    ) known
+    WHERE ends_at > coalesce(CAST(:after AS timestamptz), '-infinity') GROUP BY loop_id
 """)
 # What a hold says about its readers. It can grow, and it changes no hold.
 _NAMES = {"recorded_by", "also_recorded_by"}
@@ -113,9 +114,10 @@ def blocks(conn: Connection, at: datetime | None = None) -> dict[UUID, Readiness
     return found
 
 
-def ends(conn: Connection) -> dict[UUID, datetime]:
-    """When each loop in this scope needs its device or a reading again."""
-    return {row.loop_id: row.ends_at for row in conn.execute(_ENDS)}
+def ends(conn: Connection, after: datetime | None = None) -> dict[UUID, datetime]:
+    """When each loop in this scope first needs its device or a reading again."""
+    found = conn.execute(_ENDS, {"after": after})
+    return {row.loop_id: row.ends_at for row in found}
 
 
 def _lock(conn: Connection, scope: Scope, loop_id: UUID) -> LoopState:

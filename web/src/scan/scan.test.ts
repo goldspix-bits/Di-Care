@@ -853,7 +853,11 @@ test("removing another lot does not settle one that is unknown", async () => {
 });
 
 test("a code that is still in the field has its turn after the lot that is added", async () => {
-  const { find, scan, type, sent } = setup();
+  const { find, scan, type, sent } = setup({
+    findLots: async ({ code }: { code: string }) => ({
+      lots: [lot(code === "L-9" ? "9" : "1", "BL")],
+    }),
+  });
   await settle();
   await scan("data-scan-serial-input", "DZ-1");
   await scan("data-scan-lot-input", "planned");
@@ -870,7 +874,10 @@ test("a code that is still in the field has its turn after the lot that is added
   find("data-scan-add-component").click();
   find("data-scan-submit").click();
   await settle();
-  assert.equal(sent[0]!.body.kit!.components.length, 2);
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-1", "lot-9"],
+  );
 });
 
 test("the next lot waits until the last one is added or left out", async () => {

@@ -86,3 +86,11 @@ test("one character cannot tell a scanner from a hand", () => {
   typing.changed("8", "insertText");
   assert.equal(typing.byHand(), true);
 });
+
+test("only plain text at once can come from a scanner", () => {
+  for (const how of ["insertCompositionText", "insertReplacementText"]) {
+    const typing = watchTyping(() => 0);
+    typing.changed("DZ-00017", how);
+    assert.equal(typing.byHand(), true, how);
+  }
+});
