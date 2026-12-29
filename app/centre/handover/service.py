@@ -189,11 +189,12 @@ def _look(
     recipe: dict[UUID, Decimal] = {}
     newer: UUID | None = None
     if recipe_id is not None:
-        rows = conn.execute(_RECIPE, {"recipe": recipe_id}).all()
+        newer = conn.scalar(_NEWER, {"recipe": recipe_id})
+        # An older revision says nothing about what a kit needs now.
+        rows = conn.execute(_RECIPE, {"recipe": newer or recipe_id}).all()
         recipe = {row.item_id: row.qty for row in rows}
         if not recipe:
             raise Refused(422, "unknown_recipe", ("recipe_id",))
-        newer = conn.scalar(_NEWER, {"recipe": recipe_id})
     stock: dict[UUID, rules.Stock] = {}
     for lot in conn.execute(_STOCK, {**given, "items": list(recipe)}):
         before = stock.get(lot.item_id, rules.Stock(Decimal(0), True))
@@ -304,8 +305,8 @@ def record_check(
         revision = 0 if last is None else last.revision
         if not looked.revision == revision == request.previous_revision:
             raise Refused(409, "stale_check", retry="after_refresh")
-        # The figures of an older revision can hide that kits are missing.
-        if looked.newer_recipe_id is not None:
+        # Also one that was published since the figures were read.
+        if conn.scalar(_NEWER, {"recipe": looked.recipe_id}) is not None:
             raise Refused(
                 409, "recipe_superseded", ("recipe_id",), retry="after_refresh"
             )

@@ -325,6 +325,7 @@ export function mountScan(
   function setReplacing(on: boolean): void {
     clearPending();
     photo = false;
+    lookedUp = "";
     // What was scanned before somebody chose to replace it still needs a decision.
     const kept = on
       ? {
@@ -335,6 +336,9 @@ export function mountScan(
           lotMatches: state.lotMatches,
           selectedLotId: state.selectedLotId,
           kitProblem: state.kitProblem,
+          usedAt: state.usedAt,
+          halfTime: state.halfTime,
+          whichTime: state.whichTime,
         }
       : {};
     Object.assign(state, {
@@ -508,6 +512,8 @@ export function mountScan(
   }
 
   const typing = watchTyping();
+  // The last code that was looked up. A reason belongs to one serial only.
+  let lookedUp = "";
 
   async function lookupSerial(code: string): Promise<void> {
     const trimmed = code.trim();
@@ -522,6 +528,9 @@ export function mountScan(
       state.captureReason = "";
     }
     state.typed = typed;
+    const same = trimmed.toUpperCase();
+    if (lookedUp && lookedUp !== same) state.captureReason = "";
+    lookedUp = same;
     state.busy = true;
     state.serialQuery = "";
     state.lastError = null;
@@ -913,7 +922,12 @@ export function mountScan(
       state.busy = false;
       clearPending();
       // They belong to what was saved now.
-      state.components = [];
+      Object.assign(state, {
+        components: [],
+        usedAt: "",
+        halfTime: false,
+        whichTime: "",
+      } satisfies Partial<ScanState>);
       if (savedHere(res)) {
         // It can be on the server too, if only its answer was lost.
         useSeq += 1;
@@ -1835,7 +1849,10 @@ export function mountScan(
         lastError: state.lastError ?? "No answer came. Send it again.",
         lastErrorRetry: "same_key",
       });
-    else if (lotsOpen() && !state.pendingKey)
+    else if (
+      (lotsOpen() || state.usedAt || state.halfTime) &&
+      !state.pendingKey
+    )
       unanswered?.set(state.sessionId, {
         ...state,
         busy: false,

@@ -59,6 +59,8 @@ export function mountCentre(
   // What the person enters for one shift, and which handover they had seen.
   type Entries = {
     recipe: string;
+    // The saved kit that `recipe` is a newer revision of, if nobody chose from the list.
+    replaces: string | null;
     present: string;
     needed: string;
     owners: Map<string, { owner: string; due: string }>;
@@ -125,6 +127,7 @@ export function mountCentre(
     if (!mine) {
       mine = {
         recipe: "",
+        replaces: null,
         present: "",
         needed: "",
         owners: new Map(),
@@ -300,6 +303,11 @@ export function mountCentre(
         // Another one was saved in between. The next look compares again.
         again = saved.revision !== shift.revision;
         savedKit = saved.recipe_id;
+        // It was only the newer revision of a kit that is not the saved one any more.
+        if (mine.replaces !== null && mine.replaces !== savedKit) {
+          Object.assign(mine, { recipe: "", replaces: null });
+          again = true;
+        }
       }
       next = {
         at,
@@ -978,6 +986,7 @@ export function mountCentre(
             ],
             (value) => {
               mine.recipe = value;
+              mine.replaces = null;
               lookAgain();
             },
             busy,
@@ -1054,6 +1063,7 @@ export function mountCentre(
               newerKit,
               () => {
                 mine.recipe = newerKit;
+                mine.replaces = kitId;
                 // The list was read before it existed.
                 if (!kits.some((one) => one.recipe_id === newerKit)) {
                   kitsRead = false;

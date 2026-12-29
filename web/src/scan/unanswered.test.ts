@@ -1100,3 +1100,66 @@ test("half a time is still known after somebody leaves the screen", async () => 
   assert.equal(sent.length, 0);
   assert.match(second.page.textContent, /time was not complete/);
 });
+
+test("the time of a replacement that was not sent is not lost", async () => {
+  const operations = {
+    unanswered: new Map(),
+    readUse: async () => recorded,
+    replaceDialyzer: lost,
+  };
+  for (const lots of [true, false]) {
+    const first = setup(operations);
+    await settle();
+    await first.click("scan-replace");
+    first.find("scan-used-at").value = "2026-12-01T06:30";
+    first.find("scan-used-at").dispatchEvent({ type: "input" });
+    if (lots) {
+      await first.scan("scan-lot-input", "L-7");
+      await first.click("scan-add-component");
+    }
+    first.dispose();
+    const second = setup(operations);
+    await settle();
+    await second.click("scan-replace");
+    assert.equal(second.find("scan-used-at").value, "2026-12-01T06:30");
+    await second.click("scan-keep");
+    if (lots) await second.click("scan-leftover-out");
+    if (lots) await second.click("scan-keep");
+    second.dispose();
+    assert.equal(operations.unanswered.size, 0);
+  }
+});
+
+test("the time of a saved use is not taken over by the next dialyzer", async () => {
+  const { find, scan, click } = setup({
+    replaceDialyzer: lost,
+    recordUse: async () => ({
+      use: recorded,
+      session: { version: 3 },
+      receipt: { event_id: "event-1" },
+    }),
+  });
+  await settle();
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  find("scan-used-at").value = "2026-12-01T06:30";
+  find("scan-used-at").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  await click("scan-replace");
+  assert.equal(find("scan-used-at").value, "");
+});
+
+test("the reason for one serial is not kept for another one", async () => {
+  const { find, scan } = setup({ serial: "DZ-PHOTO" });
+  await settle();
+  await scan("scan-serial-input", "DZ-PHOTO");
+  assert.equal(find("scan-capture-reason").value, "Photo of the label");
+  // Typed by hand, with a mistake that is taken out again.
+  for (const value of ["DZ-12", "DZ-1"]) {
+    find("scan-serial-input").value = value;
+    find("scan-serial-input").dispatchEvent({ type: "input" });
+  }
+  await scan("scan-serial-input", "DZ-1");
+  assert.equal(find("scan-capture-reason").value, "");
+});

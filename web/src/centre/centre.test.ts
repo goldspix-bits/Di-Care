@@ -1792,3 +1792,34 @@ test("a superseded kit is replaced before a handover, also by somebody who sees 
   await click("save-shift");
   assert.equal(saved[0]!.body.recipe_id, "REV-2");
 });
+
+test("a kit that a colleague saved since is not replaced by a manager's older choice", async () => {
+  const saved: { body: { recipe_id: string } }[] = [];
+  let theirs = { revision: 2, recipe_id: "A-1", newer_recipe_id: "A-2" } as {
+    revision: number;
+    recipe_id: string;
+    newer_recipe_id?: string;
+  };
+  const { type, click, pass } = setup(
+    {
+      readShift: async ({ recipe_id }: { recipe_id: string | null }) =>
+        recipe_id
+          ? shift({ gaps: [], revision: theirs.revision, recipe_id })
+          : shift({ gaps: [], ...theirs }),
+      recordShiftCheck: async (input: (typeof saved)[number]) => {
+        saved.push(input);
+        return { shift: shift() };
+      },
+    },
+    ["session.record_use"],
+  );
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("newer-kit");
+  theirs = { revision: 3, recipe_id: "B-1" };
+  await pass(10);
+  await click("shift-keep");
+  await click("save-shift");
+  assert.equal(saved[0]!.body.recipe_id, "B-1");
+});

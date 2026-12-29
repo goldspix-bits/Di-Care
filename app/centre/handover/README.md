@@ -18,7 +18,7 @@ Stations, kits and staff each have a status: `ready`, `short` or `unknown`. **Un
 | --- | --- |
 | Bookings | Sessions of the shift that are not finished, cancelled or missed. Null without an imported roster |
 | Stations | Stations without an open fault |
-| Kits | Whole kits that the usable stock allows on that day, for the recipe in `recipe_id`. Stock reserved for a session of this shift counts |
+| Kits | Whole kits that the usable stock allows on that day, for the newest revision of the kit in `recipe_id`. Stock reserved for a session of this shift counts |
 | Staff | The numbers that a person entered in the last check. The product has no staff roster |
 | Loops | The state now of each loop that serves a working station |
 | Readings | Checks of the loop policy without a recent, usable reading |

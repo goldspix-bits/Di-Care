@@ -384,15 +384,30 @@ def verify(admin: Engine, runtime: Engine) -> None:
     record_check(*access(manager), again, DAY, SHIFT, given)
     assert look().newer_recipe_id is None
     newer = uuid4()
-    Catalogue(runtime).add_recipe(
-        HERE, newer, "SHIFT-KIT", 2, [(uuid4(), TUBING, "2"), (uuid4(), SALINE, "0.5")]
-    )
+
+    def publish(conn: Connection) -> Any:
+        """The newer revision arrives after the figures of a check were read."""
+        out = faulty(conn)
+        if look_first.pop(0):
+            with ThreadPoolExecutor(1) as other:
+                lines = [(uuid4(), TUBING, "2"), (uuid4(), SALINE, "0.5")]
+                other.submit(
+                    Catalogue(runtime).add_recipe, HERE, newer, "SHIFT-KIT", 2, lines
+                ).result(20)
+        return out
+
+    look_first = [True, False]
+    with patch("app.centre.handover.service.faulty", publish):
+        refused("recipe_superseded", lambda: check(7))
+    assert look().revision == 7
     assert look().newer_recipe_id == look(recipe=None).newer_recipe_id == newer
     assert refused("recipe_superseded", lambda: check(7)).fields == ("recipe_id",)
     # A repeat of what was saved before still gets its answer.
     record_check(*access(manager), again, DAY, SHIFT, given)
     assert look(recipe=newer).newer_recipe_id is None
-    assert (look().kits.have, look(recipe=newer).kits.have) == (18, 9)
+    # Whoever reads the shift sees what the newer kit needs, also before the change.
+    assert look().kits == look(recipe=newer).kits and look().kits.have == 9
+    assert "kits_short" in look(recipe=None).gaps
     assert check(7, gap("kits_short"), recipe=newer).recipe_id == newer
 
     # Another shift, scope and operator are separate.
