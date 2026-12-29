@@ -1248,7 +1248,7 @@ test("a dialyzer looks available only while the server has just said so", async 
     recordUse: () =>
       new Promise((_, refuse) => {
         answer = () =>
-          refuse({ status: 409, detail: { code: "uses_exhausted" } });
+          refuse({ status: 409, detail: { code: "serial_unavailable" } });
       }),
   });
   await settle();
@@ -1281,7 +1281,13 @@ test("a dialyzer looks available only while the server has just said so", async 
 });
 
 test("a dialyzer that was refused for good stays refused", async () => {
-  for (const code of ["wrong_patient", "lot_expired", "lot_expiry_unknown"]) {
+  for (const code of [
+    "wrong_patient",
+    "uses_exhausted",
+    "reuse_not_approved",
+    "lot_expired",
+    "lot_expiry_unknown",
+  ]) {
     const sent: unknown[] = [];
     const changes = {
       unanswered: new Map(),
@@ -1351,11 +1357,62 @@ test("a dialyzer that was too old for one day can fit an earlier one", async () 
   await settle();
   find("data-scan-submit").click();
   await settle();
-  type("data-scan-used-at", "2026-11-30T10:00");
+  type("data-scan-used-at", "2026-11-29T10:00");
   await scan("data-scan-serial-input", "DZ-1");
   find("data-scan-submit").click();
   await settle();
   assert.equal(sent.length, 2);
+});
+
+test("a refusal is not undone by the day of another time zone", async () => {
+  const { find, scan, type, sent } = setup({
+    readSerial: async () => ({ ...serial, expiry: "2026-11-30" }),
+    recordUse: async (input: Sent) => {
+      sent.push(input);
+      throw {
+        status: 409,
+        detail: { code: "lot_expired", fields: ["serial"] },
+      };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  // Somewhere it is the next day already.
+  type("data-scan-used-at", "2026-11-30T23:59");
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, true);
+  assert.equal(sent.length, 1);
+});
+
+test("the copy on this tablet does not undo what the server refused", async () => {
+  let copied = true;
+  const { find, scan } = setup({
+    readSerial: async () => ({ ...serial, copied }),
+    recordUse: async () => {
+      throw {
+        status: 409,
+        detail: { code: "serial_unavailable", fields: ["serial"] },
+      };
+    },
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, true);
+  // The server can say that it is free again.
+  copied = false;
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, false);
 });
 
 test("a refused lot stops the recording as long as it is listed", async () => {

@@ -75,20 +75,23 @@ async function open(
     },
     close: () => undefined,
   };
-  const start = () =>
+  const start = (scans = true) =>
     createTablet({
       shelf,
       me: "avery",
       changed: () => undefined,
       now: () => found.time,
       alone: (_name, work) => work(),
-      copies: {
-        copy: async () => copy as never,
-        keepCopy: async (value) => {
-          copy = value;
-        },
-        fetch: async () => found.copy as never,
-      },
+      dropCopy: async () => void (copy = null),
+      copies: scans
+        ? {
+            copy: async () => copy as never,
+            keepCopy: async (value) => {
+              copy = value;
+            },
+            fetch: async () => found.copy as never,
+          }
+        : undefined,
       server: {
         sync: async (_device, events) => {
           sent.push(...events.map(({ body }) => body.kind));
@@ -117,8 +120,8 @@ async function open(
     sent,
     rows: () => rows,
     // Somebody else unlocks it, or it was switched off.
-    reopen: async () => {
-      const next = start();
+    reopen: async (scans = true) => {
+      const next = start(scans);
       await next.load();
       return next;
     },
@@ -323,13 +326,13 @@ test("the strip warns after a day, before three days and when storage is short",
   assert.match(show(1, 900 * 1024 * 1024), /900 MB free/);
 });
 
-test("a treatment that ended here is over for a scan, unless the server refuses it", async () => {
+test("a treatment that ended here is over for a scan, also if somebody else ended it", async () => {
   for (const [body, id] of [
     [sheet, "booked-1"],
     [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
   ] as const) {
     for (const refused of [false, true]) {
-      const { tablet } = await open(async () => {
+      const { tablet, reopen } = await open(async () => {
         if (refused) throw { status: 409, detail: { code: "stale_version" } };
         return {};
       });
@@ -339,7 +342,18 @@ test("a treatment that ended here is over for a scan, unless the server refuses 
       assert.equal(tablet.endedHere("another"), false);
       // The copy can still call it running after the server has it.
       await tablet.send(true);
-      assert.equal(tablet.endedHere(id), !refused);
+      assert.equal(tablet.endedHere(id), true);
+      if (!refused) continue;
+      // The author has seen it, and the copy still calls it running.
+      await tablet.dismiss("1");
+      const next = await reopen();
+      assert.equal(next.endedHere(id), true);
+      assert.deepEqual([next.view().attention, next.view().waiting], [[], []]);
+      // It can be entered again, if the refusal had another reason.
+      const { booked, open: running } = next.view();
+      assert.ok(
+        [...booked!, ...running!].some(({ session_id }) => session_id === id),
+      );
     }
   }
 });
@@ -380,6 +394,8 @@ test("an end that the server has is remembered as long as an older list can live
     found.time += 96 * 3_600_000;
     found.copy = { ...COPY, taken_at: new Date(found.time).toISOString() };
     await next.refresh(true);
+    // Somebody who does not scan does not see that list, and forgets nothing either.
+    await reopen(false);
     const right = await reopen();
     assert.equal(right.endedHere(id), true);
     found.time += 73 * 3_600_000;
@@ -418,4 +434,23 @@ test("entries whose key is gone still stop a start and a release", async () => {
   await settle();
   assert.equal(rows().length, 0);
   assert.equal(next.view().unreadable, 0);
+});
+
+test("an end that nobody can read takes the old list with it once it is removed", async () => {
+  const { tablet, rows, reopen } = await open(async () => ({}));
+  await tablet.save("1", {
+    ...sheet,
+    kind: "finish",
+    session_id: "run-1",
+  } as never);
+  await tablet.send(true);
+  rows()[0]!.data = new ArrayBuffer(4);
+  // The manager who removes it does not scan.
+  const manager = await reopen(false);
+  assert.equal(manager.view().unreadable, 1);
+  await manager.forgetUnreadable();
+  const next = await reopen();
+  assert.equal(next.view().unreadable, 0);
+  assert.equal(next.view().copied, null);
+  assert.deepEqual(next.view().running, []);
 });

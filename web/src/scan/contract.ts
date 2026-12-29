@@ -62,8 +62,16 @@ export function labelNote(serial: SerialView, today: string): string {
 /** Another look at the stock changes nothing about these. */
 export const REFUSED_FOR_GOOD: ReadonlySet<string | null> = new Set([
   "wrong_patient",
+  "uses_exhausted",
+  "reuse_not_approved",
   "lot_expired",
   "lot_expiry_unknown",
+]);
+/** These can end, but a copy from before says nothing about that. */
+export const REFUSED_FOR_NOW: ReadonlySet<string | null> = new Set([
+  "serial_unavailable",
+  "serial_in_use",
+  "release_missing",
 ]);
 
 const HARD_STOP_CODES = new Set([

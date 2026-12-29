@@ -21,11 +21,15 @@ const COPY_AGAIN = 15_000;
 export const COPY_LIVES = 72 * 3_600_000;
 // The end of a treatment that the server has, while the copy still calls it running.
 const TAKEN = "accepted";
+// The server refused it, and its author has seen that. Somebody else can have ended it.
+const SEEN = "seen";
 
 export type TabletOptions = {
   shelf: Shelf;
   server: Server;
   copies?: Copies;
+  // Removes the copy for whoever may not read it.
+  dropCopy?: () => Promise<void>;
   // The person who is signed in. Only this person's entries are shown and sent.
   me: string;
   changed: () => void;
@@ -85,6 +89,8 @@ export function createTablet(options: TabletOptions) {
   let free: number | null = null;
   // Treatments whose end was entered here. The copy can still call them running.
   let over = new Set<string>();
+  // The same, or the server refused that end.
+  let perhapsOver = new Set<string>();
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
@@ -122,7 +128,8 @@ export function createTablet(options: TabletOptions) {
 
   /** `reason` says since when the server has it. No copy from before lives longer. */
   function forgotten({ body, reason }: Seen): boolean {
-    if (now() - Date.parse(reason ?? "") < COPY_LIVES) return false;
+    // Whoever does not scan cannot see what the copy lists.
+    if (!copies || now() - Date.parse(reason ?? "") < COPY_LIVES) return false;
     // The copy has the time of the server, and the clock of a tablet can be corrected.
     const lists = [copy?.sessions, copy?.scanned, copy?.booked];
     return !lists.some((list) =>
@@ -130,10 +137,10 @@ export function createTablet(options: TabletOptions) {
     );
   }
   /** The server has it. */
-  const taken = (entry: Seen): Promise<void> =>
+  const taken = (entry: Seen, how = TAKEN): Promise<void> =>
     synced(entry)
       ? shelf.remove(entry.event_id)
-      : shelf.settle(entry.event_id, TAKEN, new Date(now()).toISOString());
+      : shelf.settle(entry.event_id, how, new Date(now()).toISOString());
 
   async function load(): Promise<void> {
     const look = ++looks;
@@ -143,6 +150,7 @@ export function createTablet(options: TabletOptions) {
     const read: Seen[] = [];
     const lost: typeof unreadable = [];
     const ended = new Set<string>();
+    const refusedEnds = new Set<string>();
     // Without its key, what is still here cannot be read, but it is here.
     for (const row of await shelf.rows()) {
       try {
@@ -157,10 +165,14 @@ export function createTablet(options: TabletOptions) {
           row.data,
         );
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
-        if (row.status !== TAKEN) read.push({ ...entry, ...row });
+        if (row.status !== TAKEN && row.status !== SEEN)
+          read.push({ ...entry, ...row });
         else if (forgotten({ ...entry, ...row }))
           await shelf.remove(row.event_id);
-        else ended.add((entry.body as OwnBody).session_id);
+        else
+          (row.status === TAKEN ? ended : refusedEnds).add(
+            (entry.body as OwnBody).session_id,
+          );
       } catch {
         lost.push(row.event_id);
       }
@@ -171,8 +183,9 @@ export function createTablet(options: TabletOptions) {
     entries = read;
     over = ended;
     for (const { body, status: settled } of read)
-      if (settled === null && !(body.kind === "use" || body.kind === "reading"))
-        over.add(body.session_id);
+      if (!(body.kind === "use" || body.kind === "reading"))
+        (settled === null ? ended : refusedEnds).add(body.session_id);
+    perhapsOver = new Set([...ended, ...refusedEnds]);
     unreadable = lost;
     if (!closed) changed();
   }
@@ -409,13 +422,15 @@ export function createTablet(options: TabletOptions) {
     setUp,
     /** After its author has dealt with it. Unsent entries cannot be removed. */
     dismiss: async (event_id: string): Promise<void> => {
-      if (!mine().some((e) => e.event_id === event_id && e.status !== null))
-        return;
-      await shelf.remove(event_id);
+      const found = mine().find((e) => e.event_id === event_id);
+      if (!found || found.status === null) return;
+      await taken(found, SEEN);
       await load();
     },
     /** After the meters were read again. Nobody can ever send these. */
     forgetUnreadable: async (): Promise<void> => {
+      // One of them can be the end of a treatment that the copy still calls running.
+      await options.dropCopy?.();
       for (const event_id of unreadable) await shelf.remove(event_id);
       await load();
     },
@@ -423,7 +438,7 @@ export function createTablet(options: TabletOptions) {
     waitsFor,
     endedHere: (session_id: string): boolean =>
       // What cannot be read can be the end of any treatment.
-      unreadable.length > 0 || over.has(session_id),
+      unreadable.length > 0 || perhapsOver.has(session_id),
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {

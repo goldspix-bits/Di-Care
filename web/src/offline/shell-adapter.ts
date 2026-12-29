@@ -75,6 +75,7 @@ export function mountTabletFromShell(
         const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
         return quota === undefined ? null : Math.max(0, quota - (usage ?? 0));
       },
+      dropCopy: () => shelf.keepCopy(null),
       copies: options.openScan && {
         copy: shelf.copy,
         keepCopy: shelf.keepCopy,

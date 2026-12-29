@@ -11,6 +11,7 @@ import {
   labelNote,
   normalizeCode,
   REFUSED_FOR_GOOD,
+  REFUSED_FOR_NOW,
   serialHardStopReason,
 } from "./contract.js";
 import { watchTyping } from "./typing.js";
@@ -147,10 +148,10 @@ export type ScanState = {
   kits: KitRecipe[];
   selectedRecipeId: string | null;
   serialQuery: string;
-  serial: SerialView | null;
+  serial: (SerialView & { copied?: boolean }) | null;
   // How it is now is known only from the server, and until something is sent.
   serialFrom: "server" | "copy" | "before";
-  // What the server refused for good: a dialyzer or a lot, and for which time of use.
+  // What the server refused: a dialyzer or a lot, and for which time of use.
   refused: { what: string; code: string; usedAt: string }[];
   capture: "barcode" | "manual";
   captureReason: string;
@@ -341,6 +342,15 @@ export function mountScan(
 
   const serialKey = (): string =>
     `serial/${state.serial?.serial.toUpperCase()}`;
+  /** The latest day that it can have been anywhere at that time. */
+  const latestDay = (typed: string): string | null => {
+    const moments = momentsOf(typed).map((one) => one.getTime());
+    return moments.length
+      ? new Date(Math.max(...moments) + 14 * 3_600_000)
+          .toISOString()
+          .slice(0, 10)
+      : null;
+  };
   /** Another look, or another lot, changes nothing about what was refused for good. */
   function stillRefused(): boolean {
     const here = [
@@ -352,15 +362,17 @@ export function mountScan(
       })),
     ];
     // One that is too old for one day can fit an earlier one.
+    const day = state.usedAt ? latestDay(state.usedAt) : null;
     const fits = (expiry: string | null | undefined, refusedAt: string) =>
-      state.usedAt !== "" &&
+      day !== null &&
       (refusedAt === "" || state.usedAt < refusedAt) &&
       !!expiry &&
-      state.usedAt.slice(0, 10) <= expiry;
+      day <= expiry;
     for (const { what, expiry, field } of here) {
       const found = state.refused.find(
         (one) =>
           one.what === what &&
+          (REFUSED_FOR_GOOD.has(one.code) || state.serial?.copied === true) &&
           !(one.code === "lot_expired" && fits(expiry, one.usedAt)),
       );
       if (!found) continue;
@@ -1044,7 +1056,10 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       const formatted = formatStockError(err);
-      if (REFUSED_FOR_GOOD.has(formatted.code)) {
+      if (
+        REFUSED_FOR_GOOD.has(formatted.code) ||
+        REFUSED_FOR_NOW.has(formatted.code)
+      ) {
         const n = formatted.fields
           .map((field) => /^kit\.components\.(\d+)$/.exec(field)?.[1])
           .find(Boolean);
