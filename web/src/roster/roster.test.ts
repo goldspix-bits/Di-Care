@@ -1956,3 +1956,46 @@ test("a second pack of a lot never takes the place of one that failed", async ()
   assert.equal(page.textContent.match(/BL · dz-7|BL · DZ-7/g)?.length, 1);
   assert.equal(page.querySelector("[data-roster-opened-left]"), null);
 });
+
+test("the answer about an opened supply never lands on another patient", async () => {
+  let reads = 0;
+  let list: (value: unknown) => void = () => {};
+  let found: (value: unknown) => void = () => {};
+  const supplies = new Map<string, { openedAsk: { code: string } | null }>();
+  const { find, page } = setup({
+    openedSupplies: supplies,
+    readRoster: async () => {
+      if (++reads === 2) return new Promise((resolve) => (list = resolve));
+      return {
+        counts: {},
+        sessions: [session("A", "2026-12-01"), session("C", "2026-12-01")],
+        next_cursor: null,
+      };
+    },
+    findLots: () => new Promise((resolve) => (found = resolve)),
+  });
+  await settle();
+  find("data-roster-refresh").click();
+  const kind = find("data-roster-opened-kind");
+  kind.value = "lot";
+  kind.dispatchEvent({ type: "change" });
+  const field = find("data-roster-opened-code");
+  field.value = "X";
+  field.dispatchEvent({ type: "input" });
+  field.dispatchEvent({ type: "keydown", key: "Enter" });
+  // The booking of A is gone from this day, so the card of C is shown.
+  list({
+    counts: {},
+    sessions: [session("C", "2026-12-01")],
+    next_cursor: null,
+  });
+  await settle();
+  found({
+    lots: [{ lot_id: "l", lot_code: "X", item_id: "i", item_code: "BL" }],
+  });
+  await settle();
+  assert.doesNotMatch(page.textContent, /lot X · qty 1/);
+  assert.equal(find("data-roster-opened-add").disabled, false);
+  assert.equal(page.querySelector("[data-roster-opened-left]"), null);
+  assert.equal(supplies.get("A")?.openedAsk?.code, "X");
+});
