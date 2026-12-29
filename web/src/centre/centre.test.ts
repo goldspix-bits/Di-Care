@@ -1687,3 +1687,74 @@ test("a kit that gets a newer revision while the page is open is noticed", async
   assert.equal(at("save-shift")!.disabled, true);
   assert.match(page.textContent, /older revision/);
 });
+
+test("a kit is not trusted any more once the kits could not be read again", async () => {
+  let answer = async (): Promise<unknown> => ({
+    kits: [{ recipe_id: "REV-1", code: "HD", revision: 1 }],
+  });
+  for (const fails of [true, false]) {
+    const good = answer;
+    const { at, page, pass, type } = setup({
+      readKits: () => answer(),
+      readShift: async () => shift({ gaps: [], recipe_id: "REV-1" }),
+    });
+    await settle();
+    type("present", "3");
+    type("needed", "3");
+    assert.equal(at("save-shift")!.disabled, false);
+    answer = () =>
+      fails ? Promise.reject(new Error("lost")) : new Promise(() => {});
+    for (let n = 0; n < 9; n++) await pass(10);
+    await pass(1, 1000);
+    assert.equal(at("save-shift")!.disabled, true, String(fails));
+    assert.match(page.textContent, /kits could not be read/);
+    answer = good;
+    await pass(10);
+    assert.equal(at("save-shift")!.disabled, false, String(fails));
+  }
+});
+
+test("a hold that another look has read is not ended by an earlier one", async () => {
+  const slow = later<{ faults: never[] }>();
+  const handover = later<ShiftReadiness>();
+  const next = later<LoopView>();
+  const held = {
+    ...HELD,
+    running: [
+      {
+        session_id: "S",
+        source_booking_id: "B-1",
+        patient_ref: "P-1",
+        station_id: "station-1",
+      },
+    ],
+  };
+  let looks = 0;
+  let water = loop();
+  const { at, pass } = setup({
+    readLoop: () => (looks === 4 ? next.promise : Promise.resolve(water)),
+    readOutages: () =>
+      ++looks === 3 ? slow.promise : Promise.resolve({ faults: [] }),
+    readShift: () => (looks === 2 ? handover.promise : shift()),
+  });
+  await settle();
+  await pass(10);
+  water = held;
+  await pass(10);
+  assert.ok(at("on-loop", "B-1"));
+  // The second look read the water before the hold, and its handover after it.
+  handover.resolve(
+    shift({ loops: [{ loop_id: "loop-1", version: 3, readiness: "held" }] }),
+  );
+  await settle();
+  assert.ok(at("on-loop", "B-1"));
+  assert.ok(at("hold", "loop-1"));
+  assert.equal(at("start", "allowed"), null);
+  // Only a look that began later can say that it was released.
+  water = loop();
+  await pass(10);
+  next.resolve(water);
+  await settle();
+  assert.equal(at("hold", "loop-1"), null);
+  assert.ok(at("start", "allowed"));
+});

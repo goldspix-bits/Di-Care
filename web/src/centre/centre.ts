@@ -76,20 +76,32 @@ export function mountCentre(
   let kits: KitRecipe[] = [];
   // Whoever cannot read them hands over with the saved one, and is told so.
   const picksKit = can("handover.record") && can("session.record_use");
-  let kitsKnown = false;
+  let kitsRead = false;
   let kitsAge = (): number => Infinity;
+  let kitsAsked = 0;
+  let kitsApplied = 0;
+  // Without a newer answer, the ones that were read can have been replaced.
+  const kitsKnown = (): boolean =>
+    kitsRead && kitsAge() <= KITS_EVERY + TRUSTED_FOR;
   async function readKits(): Promise<void> {
     // A newer revision can come while this page is open.
-    if (!picksKit || kitsAge() < KITS_EVERY) return;
+    if (!picksKit || (kitsRead && kitsAge() < KITS_EVERY)) return;
     const age = elapsed(now);
+    const mine = ++kitsAsked;
+    let read: KitRecipe[] | null = null;
     try {
-      kits = (await operations.readKits()).kits;
-      kitsKnown = true;
-      kitsAge = age;
-      if (!work.closed()) render();
+      read = (await operations.readKits()).kits;
     } catch {
       // The next look tries again.
     }
+    if (mine < kitsApplied || work.closed()) return;
+    kitsApplied = mine;
+    kitsRead = read !== null;
+    if (read) {
+      kits = read;
+      kitsAge = age;
+    }
+    render();
   }
   const day = {
     date: operations.initialServiceDate ?? localDate(new Date(now())),
@@ -189,8 +201,9 @@ export function mountCentre(
     Date.parse(other.checked_at) > Date.parse(loop.checked_at)
       ? other
       : loop;
-  // Holds that were read since the last look that is shown, with their patients.
-  const early = new Map<string, LoopView>();
+  // Holds with their patients, and the last look that had begun when each was read. They
+  // stay until a look that began later has its answers.
+  const early = new Map<string, { loop: LoopView; turn: number }>();
   // The last look whose handover knew of a stop that its other answers did not have.
   let askedTwice = -1;
   async function look(): Promise<void> {
@@ -232,9 +245,13 @@ export function mountCentre(
             [...new Set(found.stations.map((station) => station.loop_id))].map(
               async (loop_id) => {
                 const loop = await operations.readLoop({ loop_id });
-                const shown = early.get(loop_id) ?? seen?.loops.get(loop_id);
+                const shown =
+                  early.get(loop_id)?.loop ?? seen?.loops.get(loop_id);
                 if (waterHeld(loop) && !work.closed()) {
-                  early.set(loop_id, newest(loop, shown));
+                  early.set(loop_id, {
+                    loop: newest(loop, shown),
+                    turn: turns,
+                  });
                   drawBanner();
                 }
                 saw(loopStops(loop));
@@ -321,10 +338,17 @@ export function mountCentre(
     if (isLate) return;
     applied = turn;
     if (next) {
-      for (const [id, loop] of next.loops)
-        next.loops.set(id, newest(loop, early.get(id) ?? seen?.loops.get(id)));
+      for (const [id, loop] of next.loops) {
+        const held = early.get(id);
+        next.loops.set(
+          id,
+          held && held.turn >= turn && !waterHeld(loop)
+            ? held.loop
+            : newest(loop, held?.loop ?? seen?.loops.get(id)),
+        );
+      }
       seen = next;
-      early.clear();
+      for (const [id, held] of early) if (held.turn < turn) early.delete(id);
     }
     // The handover was read last, so a stop that only it knows is newer than the rest.
     const own = new Set(
@@ -394,7 +418,10 @@ export function mountCentre(
 
   function drawBanner(): void {
     const held = [
-      ...new Map([...(seen?.loops ?? []), ...early]).values(),
+      ...new Map([
+        ...(seen?.loops ?? []),
+        ...[...early].map(([id, { loop }]) => [id, loop] as const),
+      ]).values(),
     ].filter(waterHeld);
     const known = fresh();
     part("banner", [known, problem, seen === null, held], (card) => {
@@ -893,11 +920,11 @@ export function mountCentre(
     // The own handover is saved, and the page still shows the one before.
     const saved = shift !== null && (mine.revision ?? 0) > shift.revision;
     const kitId = mine.recipe || shift?.recipe_id || "";
-    const kitGone =
-      picksKit && kitId !== "" && !kits.some((one) => one.recipe_id === kitId);
+    const listed = kits.some((one) => one.recipe_id === kitId);
+    const kitOpen = picksKit && kitId !== "" && !(listed && kitsKnown());
     const shows = [
       [shown, seen?.savedKit, late, gaps, [...mine.again], kits],
-      [shiftName(), stale, guessed, saved, kitGone, kitsKnown],
+      [shiftName(), stale, guessed, saved, kitOpen, kitsKnown()],
     ];
     part("shift", shows, (card) => {
       card.appendChild(el("h2", undefined, "Shift and handover"));
@@ -936,7 +963,7 @@ export function mountCentre(
               ...(!mine.recipe && kitId
                 ? []
                 : [["", "Not chosen"] as [string, string]]),
-              ...(kitGone
+              ...(kitId && !listed
                 ? [
                     [kitId, "An older revision that is not offered any more"],
                   ].map(([id, text]): [string, string] => [id!, text!])
@@ -1006,13 +1033,13 @@ export function mountCentre(
             "The kit of the last handover stays. Somebody who records sessions can choose another one.",
           ),
         );
-      if (editable && kitGone) {
+      if (editable && kitOpen) {
         const node = el(
           "p",
           "dc-work-note dc-work-bad",
-          kitsKnown
+          kitsKnown()
             ? "The kit of the last handover is an older revision. Choose the kit before you hand over."
-            : "The kits could not be read, so nobody knows whether the saved one still counts. This page tries again.",
+            : "The kits could not be read, so nobody knows whether this one still counts. This page tries again.",
         );
         node.setAttribute("role", "alert");
         card.appendChild(node);
@@ -1110,7 +1137,7 @@ export function mountCentre(
             "save-shift",
             "true",
             () => saveShift(shift),
-            busy || stale || saved || guessed || kitGone,
+            busy || stale || saved || guessed || kitOpen,
           ),
         );
 
@@ -1189,6 +1216,10 @@ export function mountCentre(
     }
     const lacking = unowned(shift, missing(shift));
     const mine = entered();
+    if (picksKit && (mine.recipe || shift.recipe_id) && !kitsKnown()) {
+      invalid("shift", "The kits are read again first. Wait for them.");
+      return;
+    }
     const tasks = [];
     for (const gap of lacking) {
       const held = mine.owners.get(gap);

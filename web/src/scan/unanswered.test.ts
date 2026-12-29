@@ -947,6 +947,10 @@ test("kits from the copy on this tablet are read again before anything is sent",
   });
   await settle();
   await offline.record();
+  // An old kit can plan another amount, so somebody says what was opened.
+  assert.equal(sent.length, 1);
+  assert.match(offline.find("scan-copied-kit").textContent, /BL, lot L-7: 3/);
+  await offline.click("scan-copied-right");
   assert.equal(sent.length, 2);
   assert.equal(find("scan-submit").disabled, false);
 });
@@ -976,4 +980,67 @@ test("a lot that is scanned while the kits are read again is looked up", async (
   await settle();
   assert.equal(sent.length, 0);
   assert.ok(seen("scan-add-component"));
+});
+
+test("a use that an earlier question found late is still shown", async () => {
+  const answers: { yes: (use: unknown) => void; no: (why: unknown) => void }[] =
+    [];
+  let waits = true;
+  let changed: () => void = () => {};
+  const { seen, page } = setup({
+    waitsHere: () => waits,
+    watchHere: (act: () => void) => {
+      changed = act;
+      return () => {};
+    },
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  await settle();
+  waits = false;
+  changed();
+  answers[1]!.no({ status: 404, detail: { code: "use_not_recorded" } });
+  await settle();
+  // The first question reached the server after another tablet had recorded it.
+  answers[0]!.yes(recorded);
+  await settle();
+  assert.equal(answers.length, 3);
+  answers[2]!.yes(recorded);
+  await settle();
+  assert.match(page.textContent, /DZ-OLD/);
+  assert.ok(seen("scan-replace") ?? /use-1|DZ-OLD/.test(page.textContent));
+  assert.equal(answers.length, 3);
+});
+
+test("kits that were read a while ago are read again before anything is sent", async () => {
+  const sent: unknown[] = [];
+  let time = Date.parse("2026-12-01T08:00:00Z");
+  for (const reads of ["newer", "nothing"]) {
+    let answer = async (): Promise<unknown> => ({ kits: [kit("rev-1", "3")] });
+    const { find, seen, scan, click } = setup({
+      now: () => new Date(time).toISOString(),
+      readKits: () => answer(),
+      recordUse: (input: unknown) => {
+        sent.push(input);
+        return lost();
+      },
+    });
+    await settle();
+    await scan("scan-serial-input", "DZ-1");
+    await scan("scan-lot-input", "L-7");
+    await click("scan-add-component");
+    time += 61_000;
+    answer = async () =>
+      reads === "newer" ? { kits: [kit("rev-2", "1")] } : lost();
+    await click("scan-submit");
+    assert.equal(sent.length, 0, reads);
+    if (reads === "newer") assert.ok(seen("scan-leftover"));
+    else {
+      find("scan-copied-kit");
+      await click("scan-copied-right");
+      assert.equal(sent.length, 1);
+    }
+  }
 });

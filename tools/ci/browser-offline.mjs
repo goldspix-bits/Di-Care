@@ -193,6 +193,8 @@ try {
   for (const { context, page, at, tab } of [one, two]) {
     await context.setOffline(true);
     await at("scan-submit").click();
+    // Its kits come from the copy, so somebody says what was opened.
+    if (page === one.page) await at("scan-copied-right").click();
     await at("scan-saved-here").waitFor();
     assert.equal(await at("scan-submit").isDisabled(), true);
     await tab("Centre");
