@@ -619,6 +619,7 @@ export function mountScan(
       state.serial = view;
       state.serialFrom = view.copied ? "copy" : "server";
       stillRefused();
+      takenMeanwhile();
       state.serialQuery = "";
       state.byoSerialMatches = false;
       state.byoModelMatches = false;
@@ -802,6 +803,15 @@ export function mountScan(
     void lookupLot(code, true);
   }
 
+  /** Another window of this tablet can have used it since the look. */
+  function takenMeanwhile(): boolean {
+    const { serial } = state;
+    // What was sent already is only repeated as it was.
+    if (!serial || serial.in_use || state.pendingKey) return false;
+    if (!operations.takenHere?.(serial.serial, state.sessionId)) return false;
+    state.serial = { ...serial, in_use: true };
+    return true;
+  }
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
 
   // Once the tablet has an answer, show what the server recorded.
@@ -817,7 +827,10 @@ export function mountScan(
       ended = !ended;
       render();
     }
-    if (before === waited) return;
+    if (before === waited) {
+      if (takenMeanwhile()) render();
+      return;
+    }
     // Another window can have put it here.
     if (waited) return render();
     // If it did not count, the tablet's own list says why.
@@ -880,6 +893,7 @@ export function mountScan(
       render();
       return;
     }
+    takenMeanwhile();
     const hardStop = serialHardStopReason(state.serial);
     if (hardStop) {
       state.lastError = `HARD STOP: ${hardStop}`;

@@ -48,6 +48,16 @@ export function watchTablet(act: () => void): () => void {
 }
 export const waitsFor = (session_id: string): boolean =>
   tablet?.waitsFor(session_id) ?? false;
+export const takenHere = (serial: string, session_id: string): boolean =>
+  tablet?.takenHere(serial, session_id) ?? false;
+/** Keeps what the server just said about a dialyzer, for a time without it. */
+export async function learn(
+  serial: string,
+  view: WorkingCopy["serials"][number] | null,
+): Promise<void> {
+  // A full storage must not stop the work that the server has accepted.
+  await tablet?.learn(serial, view).catch(() => {});
+}
 export const endedHere = (session_id: string): boolean =>
   tablet?.endedHere(session_id) ?? false;
 

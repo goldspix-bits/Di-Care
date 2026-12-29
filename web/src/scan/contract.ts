@@ -74,6 +74,15 @@ export const REFUSED_FOR_NOW: ReadonlySet<string | null> = new Set([
   "release_missing",
 ]);
 
+/** True if the stock itself is not as this tablet knew it. */
+export const refusedDialyzer = ({
+  code,
+  fields,
+}: ReturnType<typeof formatStockError>): boolean =>
+  code !== "wrong_patient" &&
+  fields.includes("serial") &&
+  (REFUSED_FOR_GOOD.has(code) || REFUSED_FOR_NOW.has(code));
+
 const HARD_STOP_CODES = new Set([
   "wrong_patient",
   "uses_exhausted",

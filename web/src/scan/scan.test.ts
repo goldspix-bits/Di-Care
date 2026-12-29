@@ -1482,3 +1482,33 @@ test("a dialyzer of a patient is not called available for everybody", async () =
   assert.match(shown.textContent, /belongs to one patient/);
   assert.doesNotMatch(shown.className, /banner-ok/);
 });
+
+test("a dialyzer that another window just used is not used again", async () => {
+  let taken = false;
+  let changed = () => {};
+  const { find, scan, page, sent } = setup({
+    takenHere: (code: string, session: string) =>
+      taken && code === "DZ-1" && session === "session-1",
+    watchHere: (act: () => void) => ((changed = act), () => {}),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  taken = true;
+  // Before this window hears of it.
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.match(page.textContent, /in use/);
+  taken = false;
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, false);
+  taken = true;
+  changed();
+  assert.equal(find("data-scan-submit").disabled, true);
+  // The server cannot know yet what waits on this tablet.
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, true);
+});

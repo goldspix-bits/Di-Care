@@ -53,7 +53,12 @@ export type Shelf = {
   // Gives the next sequence and saves the entry, both or neither.
   add: (row: Omit<Row, "sequence" | "status" | "reason">) => Promise<void>;
   rows: () => Promise<Row[]>;
-  settle: (event_id: string, status: string, reason: string) => Promise<void>;
+  // Without a status it still waits.
+  settle: (
+    event_id: string,
+    status: string | null,
+    reason: string,
+  ) => Promise<void>;
   remove: (event_id: string) => Promise<void>;
   close: () => void;
 };
@@ -63,6 +68,13 @@ export type CopyShelf = {
   copy: () => Promise<Sealed | null>;
   keepCopy: (copy: Sealed | null) => Promise<void>;
 };
+/** What the server said about one dialyzer since the copy. Null: ask it again. */
+export type Correction = {
+  serial: string;
+  view: WorkingCopy["serials"][number] | null;
+  at: number;
+};
+export type KeptCopy = WorkingCopy & { corrected?: Correction[] };
 // Only for people who scan.
 export type Copies = CopyShelf & {
   fetch: (device_id: string) => Promise<WorkingCopy>;

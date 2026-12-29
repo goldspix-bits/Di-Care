@@ -1,9 +1,11 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type {
   Copies,
+  Correction,
   Device,
   Entry,
   EntryBody,
+  KeptCopy,
   OwnBody,
   Seen,
   Server,
@@ -23,6 +25,8 @@ export const COPY_LIVES = 72 * 3_600_000;
 const TAKEN = "accepted";
 // The server refused it, and its author has seen that. Somebody else can have ended it.
 const SEEN = "seen";
+// It went out once, so the server can have decided about it.
+const SENT = "sent";
 
 export type TabletOptions = {
   shelf: Shelf;
@@ -83,7 +87,7 @@ export function createTablet(options: TabletOptions) {
   let next = 0;
   let sending: Promise<void> | null = null;
   let closed = false;
-  let copy: WorkingCopy | null = null;
+  let copy: KeptCopy | null = null;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
@@ -107,7 +111,7 @@ export function createTablet(options: TabletOptions) {
   }
   async function loadCopy(): Promise<void> {
     const sealed = device && copies ? await copies.copy() : null;
-    let kept: WorkingCopy | null = null;
+    let kept: KeptCopy | null = null;
     try {
       if (!sealed) return;
       const plain = await subtle.decrypt(
@@ -115,7 +119,7 @@ export function createTablet(options: TabletOptions) {
         device!.key,
         sealed.data,
       );
-      const found = JSON.parse(new TextDecoder().decode(plain)) as WorkingCopy;
+      const found = JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
       if (now() - Date.parse(found.taken_at) < COPY_LIVES) kept = found;
     } catch {
       // Unreadable is as good as none.
@@ -124,6 +128,34 @@ export function createTablet(options: TabletOptions) {
       copy = kept;
     }
     if (!copy) await copies!.keepCopy(null);
+  }
+
+  function correct(found: KeptCopy, changes: Correction[]): KeptCopy {
+    if (!changes.length) return found;
+    const others = <T extends { serial: string }>(some: T[]): T[] =>
+      some.filter(
+        (one) => !changes.some(({ serial }) => same(serial, one.serial)),
+      );
+    return {
+      ...found,
+      serials: [
+        ...others(found.serials),
+        ...changes.flatMap(({ view }) => view ?? []),
+      ],
+      corrected: [...others(found.corrected ?? []), ...changes],
+    };
+  }
+  /** The server said how a dialyzer is, or that it is no longer as in the copy. */
+  async function learn(
+    serial: string,
+    view: Correction["view"],
+  ): Promise<void> {
+    if (!copies || !device) return;
+    // Another page of this browser can have changed it.
+    await loadCopy();
+    if (!copy) return;
+    copy = correct(copy, [{ serial, view, at: now() }]);
+    await copies.keepCopy(await seal("copy", copy));
   }
 
   /** `reason` says since when the server has it. No copy from before lives longer. */
@@ -221,6 +253,8 @@ export function createTablet(options: TabletOptions) {
     result: string,
     reason: string | null,
   ): Promise<void> {
+    // Whatever was decided, the copy does not know it.
+    if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
     if (
       result === "accepted" ||
       (reason === "command_conflict" && (await arrived(entry)))
@@ -251,6 +285,9 @@ export function createTablet(options: TabletOptions) {
     const sequences = new Map(
       (await shelf.rows()).map((row) => [row.event_id, row.sequence]),
     );
+    for (const { event_id, body, reason } of batch)
+      if (body.kind === "use" && reason !== SENT)
+        await shelf.settle(event_id, null, SENT);
     const { results } = await server.sync(
       device!.device_id,
       batch.map((entry) => ({
@@ -294,7 +331,9 @@ export function createTablet(options: TabletOptions) {
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
-        if (await arrived(entry)) await taken(entry);
+        // A receipt does not say whether the use counted. Only a repeat does.
+        if (entry.reason !== SENT && (await arrived(entry)))
+          await settle(entry, "accepted", null);
         else left.push(entry);
       }
       // In the order in which they were saved: a use may need the treatment before it.
@@ -347,8 +386,12 @@ export function createTablet(options: TabletOptions) {
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
+        const since = now();
         const found = await copies.fetch(device.device_id);
-        await copies.keepCopy(await seal("copy", found));
+        await loadCopy();
+        // What was learned meanwhile can be newer than this answer.
+        const newer = copy?.corrected?.filter(({ at }) => at >= since) ?? [];
+        await copies.keepCopy(await seal("copy", correct(found, newer)));
         reached = true;
         copyDue = now() + COPY_EVERY;
       } catch (error) {
@@ -435,7 +478,17 @@ export function createTablet(options: TabletOptions) {
       await load();
     },
     refresh,
+    learn,
     waitsFor,
+    /** Another session has it, in an entry that still waits here. */
+    takenHere: (serial: string, session_id: string): boolean =>
+      entries.some(
+        ({ body, status: settled }) =>
+          settled === null &&
+          body.kind === "use" &&
+          body.session_id !== session_id &&
+          same(body.request.serial, serial),
+      ),
     endedHere: (session_id: string): boolean =>
       // What cannot be read can be the end of any treatment.
       unreadable.length > 0 || perhapsOver.has(session_id),

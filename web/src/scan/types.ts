@@ -62,6 +62,8 @@ export type ScanOperations = {
   waitsHere?: (session_id: string) => boolean;
   // True once the end of this session was entered on this tablet.
   endedHere?: (session_id: string) => boolean;
+  // True while a use of another session with this dialyzer waits on this tablet.
+  takenHere?: (serial: string, session_id: string) => boolean;
   watchHere?: (act: () => void) => () => void;
   readUse: (input: { session_id: string }) => Promise<UseView>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;

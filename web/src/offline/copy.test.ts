@@ -116,7 +116,7 @@ async function setup(
       ...store.copies,
       fetch: async () => {
         seen.copies++;
-        return seen.copy() as never;
+        return (await seen.copy()) as never;
       },
     },
     me: options.me ?? "avery",
@@ -139,6 +139,7 @@ async function setup(
   await tablet.load();
   return { tablet, store, seen, known };
 }
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 const verdict = (status: string, reason: string | null) => (events: Sent) => ({
   results: events.map(({ sequence, event_id }) => ({
     sequence,
@@ -312,13 +313,90 @@ test("scanning without a connection is offered to those who scan", () => {
     assert.ok(!page.text().includes("PAT-7"));
 });
 
-test("a dialyzer is free again once its entry did not count", async () => {
-  const { tablet } = await setup(verdict("contested", "serial_in_use"));
+test("a dialyzer whose use was settled needs a new list before another one", async () => {
+  for (const [status, reason] of [
+    ["contested", "serial_in_use"],
+    ["accepted", null],
+  ] as const) {
+    const { tablet, seen, store } = await setup(verdict(status, reason));
+    await tablet.refresh();
+    await tablet.save("a", use());
+    assert.equal(tablet.copy()!.serials[0]!.in_use, true);
+    await tablet.send(true);
+    const has = (some: typeof tablet) =>
+      some.copy()!.serials.some((one) => one.serial === "SERIAL-9");
+    assert.equal(has(tablet), false);
+    // Also for whoever opens the tablet next.
+    const next = await setup(undefined, { store });
+    assert.equal(has(next.tablet), false);
+    seen.time += 600_000;
+    await tablet.refresh(true);
+    assert.equal(has(tablet), true);
+  }
+});
+
+test("what the server says about a dialyzer corrects the list", async () => {
+  const { tablet, seen, store } = await setup();
   await tablet.refresh();
+  const found = (some: typeof tablet, code: string) =>
+    some.copy()!.serials.find((one) => one.serial === code);
+  await tablet.learn("serial-9", {
+    ...serial("SERIAL-9"),
+    state: "EXHAUSTED",
+  } as never);
+  await tablet.learn("SERIAL-10", null);
+  const next = await setup(undefined, { store });
+  for (const some of [tablet, next.tablet]) {
+    assert.equal(found(some, "SERIAL-9")!.state, "EXHAUSTED");
+    assert.equal(found(some, "SERIAL-10"), undefined);
+  }
+  // A list that was asked for before that is older than what is known.
+  let answer: (copy: unknown) => void = () => {};
+  seen.copy = () => new Promise((resolve) => (answer = resolve));
+  seen.time += 600_000;
+  next.seen.copy = seen.copy;
+  next.seen.time = seen.time;
+  const asked = next.tablet.refresh(true);
+  await tablet.learn("SERIAL-10", {
+    ...serial("SERIAL-10"),
+    in_use: true,
+  } as never);
+  await tick();
+  assert.equal(next.seen.copies, 1);
+  answer(COPY);
+  await asked;
+  assert.equal(found(next.tablet, "SERIAL-10")!.in_use, true);
+  assert.equal(found(next.tablet, "SERIAL-9")!.state, undefined);
+});
+
+test("a use that did not count is not lost with the answer to it", async () => {
+  let calls = 0;
+  const found = await setup((events) => {
+    // The server has decided, and keeps a receipt for that too.
+    found.known.add("a");
+    if (++calls === 1) throw new TypeError("network");
+    return verdict("contested", "serial_in_use")(events);
+  });
+  await found.tablet.save("a", use());
+  await found.tablet.send(true);
+  const next = await setup(verdict("contested", "serial_in_use"), {
+    store: found.store,
+  });
+  next.known.add("a");
+  await next.tablet.send(true);
+  const [kept] = next.tablet.view().attention;
+  assert.deepEqual(
+    [kept?.status, kept?.reason],
+    ["contested", "serial_in_use"],
+  );
+});
+
+test("another session on this tablet can have the dialyzer", async () => {
+  const { tablet } = await setup();
   await tablet.save("a", use());
-  assert.equal(tablet.copy()!.serials[0]!.in_use, true);
-  await tablet.send(true);
-  assert.equal(tablet.copy()!.serials[0]!.in_use, false);
+  assert.equal(tablet.takenHere("serial-9", "session-2"), true);
+  assert.equal(tablet.takenHere("serial-9", "session-1"), false);
+  assert.equal(tablet.takenHere("SERIAL-10", "session-2"), false);
 });
 
 test("a reading of anybody on this tablet has to be sent before a start", async () => {
