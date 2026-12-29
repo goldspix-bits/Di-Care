@@ -124,23 +124,27 @@ export function mountCentre(
   };
 
   // Looking.
-  /** The stations that this answer stops, whatever the time says. */
-  function stopsOf(one: Seen): Set<string> {
-    return new Set(
-      one.stations
-        .filter((station) => {
-          const loop = one.loops.get(station.loop_id);
-          return (
-            station.out_of_service ||
-            station.readiness !== "released" ||
-            one.faults.some((f) => f.station_id === station.station_id) ||
-            (loop && (loop.readiness !== "released" || loop.holds.length > 0))
-          );
-        })
-        .map((station) => station.station_id),
+  // Each thing that can stop a start has a name of its own, so that none hides another.
+  const loopStops = (loop: LoopView): string[] =>
+    loop.readiness !== "released" || loop.holds.length > 0
+      ? [`loop/${loop.loop_id}`]
+      : [];
+  const faultStops = (faults: Fault[]): string[] =>
+    faults.flatMap((one) =>
+      one.station_id ? [`fault/${one.station_id}`] : [],
     );
-  }
-  // The last look that had already begun when a stop was seen, for each station.
+  const stationStops = (stations: StationView[]): string[] =>
+    stations.flatMap((one) => [
+      ...(one.readiness === "released" ? [] : [`water/${one.station_id}`]),
+      ...(one.out_of_service ? [`fault/${one.station_id}`] : []),
+    ]);
+  const stopsOf = (one: Seen): Set<string> =>
+    new Set([
+      ...stationStops(one.stations),
+      ...faultStops(one.faults),
+      ...[...one.loops.values()].flatMap(loopStops),
+    ]);
+  // The last look that had already begun when a stop was seen.
   const stoppedAt = new Map<string, number>();
   async function look(): Promise<void> {
     const turn = ++turns;
@@ -152,15 +156,50 @@ export function mountCentre(
     let failed: string | null = null;
     let today: string | null = null;
     let again = false;
+    const stops = new Set<string>();
+    let news = false;
+    // A stop counts as soon as it is read, whatever else is still asked.
+    const saw = (found: string[]): void => {
+      for (const one of found) {
+        stops.add(one);
+        stoppedAt.set(one, turns);
+      }
+      if (!seen || work.closed()) return;
+      const known = stopsOf(seen);
+      if (found.every((one) => known.has(one))) return;
+      news = true;
+      doubted = Math.max(doubted, seen.turn);
+      render();
+    };
     try {
+      const loops = new Map<string, LoopView>();
+      const readWater = async () => {
+        if (!can("station.read"))
+          return { stations: [] as StationView[], service_date: undefined };
+        const found = await operations.readStations();
+        saw(stationStops(found.stations));
+        if (can("loop.read"))
+          await Promise.all(
+            [...new Set(found.stations.map((station) => station.loop_id))].map(
+              async (loop_id) => {
+                const loop = await operations.readLoop({ loop_id });
+                saw(loopStops(loop));
+                loops.set(loop_id, loop);
+              },
+            ),
+          );
+        return found;
+      };
+      const readFaults = async () => {
+        if (!can("fault.read")) return { faults: [] as Fault[] };
+        const found = await operations.readOutages();
+        saw(faultStops(found.faults));
+        return found;
+      };
       const [{ stations, service_date }, { faults }, shift] = await Promise.all(
         [
-          can("station.read")
-            ? operations.readStations()
-            : { stations: [] as StationView[], service_date: undefined },
-          can("fault.read")
-            ? operations.readOutages()
-            : { faults: [] as Fault[] },
+          readWater(),
+          readFaults(),
           can("handover.read") && day.date && day.shift
             ? operations.readShift({
                 service_date: day.date,
@@ -171,15 +210,6 @@ export function mountCentre(
         ],
       );
       today = service_date ?? null;
-      const loops = new Map<string, LoopView>();
-      if (can("loop.read"))
-        await Promise.all(
-          [...new Set(stations.map((station) => station.loop_id))].map(
-            async (loop_id) => {
-              loops.set(loop_id, await operations.readLoop({ loop_id }));
-            },
-          ),
-        );
       // With a kit chosen here, the answer does not say which one a colleague saved.
       let savedKit = shift?.recipe_id ?? null;
       if (shift && mine.recipe && mine.revision !== shift.revision) {
@@ -209,25 +239,23 @@ export function mountCentre(
     if (work.closed()) return;
     // Looks can be read in another order than they began. Only one that began after a
     // stop was seen can end it.
-    if (next) {
-      const stops = stopsOf(next);
-      const known = seen ? stopsOf(seen) : new Set<string>();
-      const unsure = next.stations.some(
-        ({ station_id }) =>
-          !stops.has(station_id) && turn <= (stoppedAt.get(station_id) ?? 0),
+    const isLate = turn < applied;
+    if (next && isLate && news) return void look();
+    if (next && !isLate) {
+      const asked = [
+        ...next.stations.flatMap(({ station_id }) => [
+          `water/${station_id}`,
+          `fault/${station_id}`,
+        ]),
+        ...[...next.loops.keys()].map((id) => `loop/${id}`),
+      ];
+      const unsure = asked.some(
+        (one) => !stops.has(one) && turn <= (stoppedAt.get(one) ?? 0),
       );
-      const late = turn < applied;
-      const news = [...stops].some((id) => !known.has(id));
-      for (const id of stops) stoppedAt.set(id, turns);
-      // It is not shown, so what is shown allows nothing any more.
-      if (news && (late || unsure || again)) doubt();
-      if (late ? news : unsure || again) {
-        render();
-        return void look();
-      }
+      if (unsure || again) return void look();
     }
     // A slow answer never replaces a later one.
-    if (turn < applied) return;
+    if (isLate) return;
     applied = turn;
     if (next) seen = next;
     problem = failed;
@@ -1123,6 +1151,8 @@ export function mountCentre(
     if (!action) view.appendChild(ageLine);
   }
   const stopLooking = every(LOOK_EVERY, () => void look());
+  // Another window can send a reading between two seconds.
+  const unwatch = operations.watchHere?.(render);
   const stopTicking = every(1000, render);
   render();
   void look();
@@ -1139,6 +1169,7 @@ export function mountCentre(
   return () => {
     if (work.closed()) return;
     stopLooking();
+    unwatch?.();
     stopTicking();
     work.close();
   };

@@ -2083,7 +2083,8 @@ test("opened supplies are settled before a start, and never vanish with one", as
   find("data-roster-opened-remove");
   find('data-session-id="C"').click();
   find('data-session-id="A"').click();
-  assert.match(page.textContent, /no recording has them/);
+  // Another screen or tablet can have recorded them by now.
+  assert.match(page.textContent, /Look first at what is recorded/);
   find("data-roster-opened-remove").click();
   assert.equal(page.querySelector("[data-roster-opened-kept]"), null);
   find('data-session-id="C"').click();

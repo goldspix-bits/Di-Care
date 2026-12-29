@@ -375,11 +375,24 @@ export function mountScan(
     if (node && typeof node.focus === "function") node.focus();
   }
 
+  let kitsRead = false;
+  /** What was planned with a kit that is no longer offered is decided again. */
+  function kitGone(): void {
+    if (!kitsRead || state.busy || state.pendingKey) return;
+    if (!state.selectedRecipeId || selectedRecipe()) return;
+    state.selectedRecipeId = null;
+    state.leftover.push(...state.components);
+    state.components = [];
+    chooseLot(state.selectedLotId);
+    state.lastError ??= "This kit has changed. Choose the kit again.";
+  }
+
   async function loadInitialKits(): Promise<void> {
     try {
       const res = await operations.readKits();
       if (disposed) return;
       state.kits = res.kits;
+      kitsRead = true;
       state.kitsUnread = null;
       if (!state.selectedRecipeId && res.kits.length > 0) {
         state.selectedRecipeId = res.kits[0].recipe_id;
@@ -1162,6 +1175,13 @@ export function mountScan(
     recipeField.appendChild(el("label", undefined, "Kit recipe"));
     const rSelect = el("select");
     rSelect.setAttribute("data-scan-recipe-select", "true");
+    if (state.kits.length > 0 && !selectedRecipe()) {
+      const none = el("option", undefined, "Choose the kit");
+      none.value = "";
+      none.selected = true;
+      rSelect.appendChild(none);
+      rSelect.value = "";
+    }
     for (const kit of state.kits) {
       const opt = el("option", undefined, `${kit.code} (rev ${kit.revision})`);
       opt.value = kit.recipe_id;
@@ -1171,7 +1191,7 @@ export function mountScan(
     rSelect.addEventListener(
       "change",
       () => {
-        state.selectedRecipeId = rSelect.value;
+        state.selectedRecipeId = rSelect.value || null;
         // Quantities and substitutions were meant for the other kit.
         chooseLot(state.selectedLotId);
         state.substitutedFor = "";
@@ -1667,6 +1687,7 @@ export function mountScan(
   function render(): void {
     if (disposed) return;
     noteHalfTime();
+    kitGone();
     const style = el("style", undefined, SCAN_STYLES);
     const shell = el("div", "dc-scan");
     const grid = el("div", "dc-scan-grid");
@@ -1697,7 +1718,8 @@ export function mountScan(
   return () => {
     if (disposed) return;
     unwatch?.();
-    if (state.pendingKey && !waitsHere() && (state.busy || unsettled()))
+    // If it is kept on this tablet as well, a repeat with its key counts once.
+    if (state.pendingKey && (state.busy || unsettled()))
       unanswered?.set(state.sessionId, {
         ...state,
         busy: false,

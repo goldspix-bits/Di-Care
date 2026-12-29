@@ -336,6 +336,9 @@ type RosterState = Card & {
   busyAction: boolean;
 };
 
+// No station has this ID. The chosen one is gone, so nothing is chosen.
+const GONE = "gone";
+
 export function mountRoster(
   root: HTMLElement,
   operations: RosterOperations,
@@ -726,6 +729,11 @@ export function mountRoster(
       );
       if (stationsOld()) forgetStations();
       watchEnds();
+      // If it comes back, somebody has to choose it and look at the chair again.
+      if (state.selectedStationId && !selectedStation()) {
+        state.selectedStationId = GONE;
+        state.confirmedAt = null;
+      }
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";
@@ -1296,7 +1304,7 @@ export function mountRoster(
         el(
           "p",
           "dc-banner dc-banner-warn",
-          "These were listed here, and no recording has them. Scan each one with the dialyzer and kit, then remove it here. If that is not possible, tell whoever counts the stock.",
+          "These are still listed on this tablet. Look first at what is recorded for this session. Record only what is missing there, then remove each one here. If it cannot be recorded, tell whoever counts the stock.",
         ),
       );
     for (const lot of state.openedMatches) {

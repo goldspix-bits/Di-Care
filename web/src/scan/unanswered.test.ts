@@ -721,3 +721,64 @@ test("a use that was read is never replaced by an older look that found none", a
   await settle();
   assert.match(page.textContent, /DZ-OLD/);
 });
+
+test("another recording that waits here takes no unanswered replacement away", async () => {
+  const sent: unknown[] = [];
+  let waits = false;
+  const operations = {
+    unanswered: new Map(),
+    waitsHere: () => waits,
+    readUse: async () => recorded,
+    replaceDialyzer: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.click("scan-replace");
+  await first.scan("scan-serial-input", "DZ-NEW");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.click("scan-submit");
+  waits = true;
+  first.dispose();
+  waits = false;
+  const second = setup(operations);
+  await settle();
+  await second.click("scan-submit");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test("a kit that was replaced meanwhile is chosen again", async () => {
+  const sent: unknown[] = [];
+  let kits = [kit("rev-1", "3")];
+  const operations = {
+    unanswered: new Map(),
+    readKits: async () => ({ kits }),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  kits = [kit("rev-2", "1"), kit("three", "3")];
+  const second = setup(operations);
+  await settle();
+  assert.ok(second.seen("scan-leftover"));
+  assert.equal(second.find("scan-recipe-select").value, "");
+  await second.scan("scan-serial-input", "DZ-1");
+  assert.equal(second.find("scan-submit").disabled, true);
+  second.choose("scan-recipe-select", "rev-2");
+  await second.click("scan-leftover-again");
+  await second.click("scan-submit");
+  assert.equal(
+    (sent[0] as { body: { kit: { recipe_id: string } } }).body.kit.recipe_id,
+    "rev-2",
+  );
+});

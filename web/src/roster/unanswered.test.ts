@@ -506,3 +506,25 @@ test("coming back to a patient needs a new look at who is in the chair", async (
   await click("roster-confirm");
   assert.equal(find("roster-start").disabled, false);
 });
+
+test("a station that was gone for a moment is chosen and confirmed again", async () => {
+  const other = { ...station, station_id: "station-2" };
+  let stations = [station, other];
+  const { find, click, page } = setup({
+    readStations: async () => ({ stations }),
+  });
+  await settle();
+  const choice = find("roster-station-select");
+  choice.value = "station-2";
+  choice.dispatchEvent({ type: "change" });
+  await click("roster-confirm");
+  assert.equal(find("roster-start").disabled, false);
+  stations = [station];
+  await click("roster-refresh");
+  assert.equal(find("roster-start").disabled, true);
+  stations = [station, other];
+  await click("roster-refresh");
+  assert.equal(find("roster-start").disabled, true);
+  assert.equal(find("roster-confirm").disabled, true);
+  assert.match(page.textContent, /Choose/);
+});
