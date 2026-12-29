@@ -3,7 +3,9 @@ import type { Tablet } from "./tablet.ts";
 import type { EntryBody, Looked } from "./types.ts";
 
 /** Nobody answered, and this tablet knows something newer about the dialyzer. */
-export class NotKept extends Error {}
+export class NotKept extends Error {
+  readonly notKept = true;
+}
 export type SavedHere = { saved_here: true };
 export const savedHere = (value: object): value is SavedHere =>
   "saved_here" in value;
