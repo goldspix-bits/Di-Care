@@ -13,14 +13,29 @@ export function useTablet(value: Tablet | undefined): void {
 }
 // The same store for somebody who saves nothing in it. It only says whether a reading
 // of another person waits.
-let watched: Pick<Tablet, "view"> | undefined;
-export function watchReadings(value: Pick<Tablet, "view"> | undefined): void {
+type Watched = Pick<Tablet, "load" | "view">;
+let watched: Watched | undefined;
+export function watchReadings(value: Watched | undefined): void {
   watched = value;
 }
 // True while a store opens, or when it did not open. A reading can be in it.
 let unread = false;
 export function storeUnread(value: boolean): void {
   unread = value;
+}
+/**
+ * False if this address can never keep an entry. It throws if this browser hides
+ * its storage, because an entry from before can be in it.
+ */
+export function canStore(
+  page: { isSecureContext: boolean; indexedDB?: unknown } = globalThis,
+): boolean {
+  // Browsers give a key store only to pages with a secure address. Another address
+  // has a store of its own.
+  if (!page.isSecureContext) return false;
+  unread = true;
+  if (!page.indexedDB) throw new Error("This browser hides its storage");
+  return true;
 }
 const watchers = new Set<() => void>();
 export function tabletChanged(): void {
@@ -100,15 +115,22 @@ export function readingsWait(): boolean {
   if (!view) return false;
   return (
     view.otherReadings > 0 ||
+    (view.lost ?? 0) > 0 ||
     view.waiting.some((entry) => entry.body.kind === "reading")
   );
 }
 
 /** A start or a release may depend on a reading that only this tablet knows. */
 export async function sendReadingsFirst(): Promise<void> {
-  if (!readingsWait()) return;
-  await tablet?.send(true);
-  if (readingsWait())
+  let known = true;
+  try {
+    // Another page of this browser can have saved one since.
+    await (tablet ?? watched)?.load();
+    if (readingsWait()) await tablet?.send(true);
+  } catch {
+    known = false;
+  }
+  if (!known || readingsWait())
     throw Object.assign(new Error("Unsent readings"), {
       status: 409,
       detail: { code: "readings_unsent" },

@@ -5,6 +5,7 @@ import type {
   Entry,
   EntryBody,
   OwnBody,
+  Row,
   Seen,
   Server,
   Shelf,
@@ -68,7 +69,9 @@ export function createTablet(options: TabletOptions) {
   const { subtle } = globalThis.crypto;
   let device: Device | null = null;
   let entries: Seen[] = [];
-  let unreadable = 0;
+  let unreadable: Pick<Row, "event_id" | "status">[] = [];
+  let looks = 0;
+  let shown = 0;
   let reached = !options.outage;
   let refused: string | null = null;
   let failures = 0;
@@ -95,28 +98,32 @@ export function createTablet(options: TabletOptions) {
   }
   async function loadCopy(): Promise<void> {
     const sealed = device && copies ? await copies.copy() : null;
-    copy = null;
-    if (!sealed) return;
+    let kept: WorkingCopy | null = null;
     try {
+      if (!sealed) return;
       const plain = await subtle.decrypt(
         { name: "AES-GCM", iv: sealed.iv, additionalData: label("copy") },
         device!.key,
         sealed.data,
       );
       const found = JSON.parse(new TextDecoder().decode(plain)) as WorkingCopy;
-      if (now() - Date.parse(found.taken_at) < COPY_LIVES) copy = found;
+      if (now() - Date.parse(found.taken_at) < COPY_LIVES) kept = found;
     } catch {
       // Unreadable is as good as none.
+    } finally {
+      // Until here, somebody may still use the one from before.
+      copy = kept;
     }
     if (!copy) await copies!.keepCopy(null);
   }
 
   async function load(): Promise<void> {
+    const look = ++looks;
     device = await shelf.device();
     await loadCopy();
     free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
-    let lost = 0;
+    const lost: typeof unreadable = [];
     for (const row of device ? await shelf.rows() : []) {
       try {
         const plain = await subtle.decrypt(
@@ -131,9 +138,12 @@ export function createTablet(options: TabletOptions) {
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
         read.push({ ...entry, ...row });
       } catch {
-        lost++;
+        lost.push(row);
       }
     }
+    // A slower look from before knows less than what is shown.
+    if (look < shown) return;
+    shown = look;
     entries = read;
     unreadable = lost;
     if (!closed) changed();
@@ -376,6 +386,11 @@ export function createTablet(options: TabletOptions) {
       await shelf.remove(event_id);
       await load();
     },
+    /** After the meters were read again. Nobody can ever send these. */
+    forgetUnreadable: async (): Promise<void> => {
+      for (const row of unreadable) await shelf.remove(row.event_id);
+      await load();
+    },
     refresh,
     waitsFor,
     /** Null means that this tablet knows nothing at all. */
@@ -397,7 +412,8 @@ export function createTablet(options: TabletOptions) {
         attention: mine().filter((entry) => entry.status !== null),
         others: others.length,
         otherReadings: others.filter((e) => e.body.kind === "reading").length,
-        unreadable,
+        unreadable: unreadable.length,
+        lost: unreadable.filter((row) => row.status === null).length,
         refused,
         device_id: device?.device_id ?? null,
         copied: copy?.taken_at ?? null,

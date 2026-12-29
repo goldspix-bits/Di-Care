@@ -147,6 +147,8 @@ export type ScanState = {
   byoModelMatches: boolean;
   byoNotExpired: boolean;
   lotQuery: string;
+  // The code that was looked up last, until its lot is added or left out.
+  lotCode: string;
   lotMatches: LotView[];
   selectedLotId: string | null;
   componentQty: string;
@@ -215,6 +217,7 @@ export function mountScan(
     byoModelMatches: false,
     byoNotExpired: false,
     lotQuery: "",
+    lotCode: "",
     lotMatches: [],
     selectedLotId: null,
     componentQty: "",
@@ -295,6 +298,8 @@ export function mountScan(
       byoModelMatches: false,
       byoNotExpired: false,
       components: [],
+      lotQuery: "",
+      lotCode: "",
       lotMatches: [],
       selectedLotId: null,
       usedAt: "",
@@ -457,9 +462,16 @@ export function mountScan(
   async function lookupLot(code: string): Promise<void> {
     const trimmed = code.trim();
     if (!trimmed || disposed || state.busy) return;
+    state.lotQuery = "";
+    // Looking up another one would forget it, and its stock would never be deducted.
+    if (state.lotCode && state.lotCode !== trimmed) {
+      state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. Then scan ${trimmed} again.`;
+      render();
+      return;
+    }
     const mySeq = ++seq;
     state.busy = true;
-    state.lotQuery = "";
+    state.lotCode = trimmed;
     // The choice from an earlier code says nothing about this one.
     state.lotMatches = [];
     chooseLot(null);
@@ -489,6 +501,12 @@ export function mountScan(
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
+    if (state.lotQuery.trim()) {
+      state.kitProblem =
+        "Another code is in the field. Clear the field to add the lot that is shown.";
+      render();
+      return;
+    }
     const qty = state.componentQty.trim();
     if (!qty) {
       state.kitProblem = "Enter the quantity that was used.";
@@ -528,6 +546,7 @@ export function mountScan(
   }
   function leaveOut(): void {
     state.lotQuery = "";
+    state.lotCode = "";
     state.lotMatches = [];
     state.kitProblem = null;
     chooseLot(null);
@@ -1304,7 +1323,7 @@ export function mountScan(
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
     }
-    if (state.kitProblem) {
+    if (state.kitProblem || state.lotCode) {
       const leave = el("button", "dc-scan-btn", "Leave this lot out");
       leave.type = "button";
       leave.disabled = state.busy;

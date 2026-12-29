@@ -1512,3 +1512,109 @@ test("a session that somebody else changed has to be read again first", async ()
   await settle();
   assert.equal(find("data-roster-open-scan").disabled, false);
 });
+
+test("a hold that a command overtook leaves no release on screen meanwhile", async () => {
+  let tick: () => void = () => {};
+  const answers: ((value: unknown) => void)[] = [];
+  const running = { ...session("A", "2026-12-01"), state: "started" };
+  const { find } = setup({
+    readStations: () =>
+      answers.length === 0 && answers.push(() => {})
+        ? Promise.resolve({ stations: [station] })
+        : new Promise((resolve) => answers.push(resolve)),
+    readRoster: async () => ({
+      counts: {},
+      sessions: [running, session("C", "2026-12-01")],
+      next_cursor: null,
+    }),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => {};
+    },
+    finish: async () => ({
+      session: { ...running, state: "completed", version: 2 },
+      receipt: { event_id: "event-1" },
+    }),
+  });
+  await settle();
+  tick();
+  find("data-roster-end-session").click();
+  await settle();
+  answers[1]!({ stations: [{ ...station, readiness: "held" }] });
+  await settle();
+  // The second look still hangs.
+  find('data-session-id="C"').click();
+  find("data-roster-confirm").click();
+  assert.equal(find("data-roster-start").disabled, true);
+  answers[2]!({ stations: [station] });
+  await settle();
+  assert.equal(find("data-roster-start").disabled, false);
+});
+
+test("a slow look that finds a hold counts although a newer one is on its way", async () => {
+  let tick: () => void = () => {};
+  const answers: ((value: unknown) => void)[] = [];
+  const { find } = setup({
+    readStations: () =>
+      answers.length === 0 && answers.push(() => {})
+        ? Promise.resolve({ stations: [station] })
+        : new Promise((resolve) => answers.push(resolve)),
+    every: (_: number, action: () => void) => {
+      tick = action;
+      return () => {};
+    },
+  });
+  await settle();
+  find("data-roster-confirm").click();
+  tick();
+  tick();
+  answers[1]!({ stations: [{ ...station, readiness: "held" }] });
+  await settle();
+  find('data-loop-readiness="held"');
+  assert.equal(find("data-roster-start").disabled, true);
+  answers[2]!({ stations: [station] });
+  await settle();
+  find('data-loop-readiness="released"');
+});
+
+test("a late answer to a start never undoes what was read since", async () => {
+  let answer: (value: unknown) => void = () => {};
+  let receipt: (value: unknown) => void = () => {};
+  let version = 1;
+  const states = ["draft", "started", "completed"];
+  const { find, page, chooseFile } = setup({
+    preview: async () => preview("2026-12-01", "sum"),
+    commit: async () => lost(),
+    readReceipt: () => new Promise((resolve) => (receipt = resolve)),
+    readRoster: async () => ({
+      counts: { [states[version - 1]!]: 1 },
+      sessions: [
+        {
+          ...session("A", "2026-12-01"),
+          version,
+          state: states[version - 1],
+        },
+      ],
+      next_cursor: null,
+    }),
+    start: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await settle();
+  await chooseFile("register.csv");
+  find("data-roster-commit").click();
+  await settle();
+  find("data-roster-check-commit").click();
+  find("data-roster-confirm").click();
+  find("data-roster-start").click();
+  // Started, and then finished on another tablet, while this answer is delayed.
+  version = 3;
+  receipt({ event_id: "event-9" });
+  await settle();
+  answer({
+    session: { ...session("A", "2026-12-01"), state: "started", version: 2 },
+    receipt: { event_id: "event-1" },
+  });
+  await settle();
+  find('data-count-completed="1"');
+  assert.equal(page.querySelector("[data-roster-end-session]"), null);
+});

@@ -122,8 +122,17 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
       if (view.unreadable)
         say(
           "unreadable",
-          `${view.unreadable} saved on this tablet cannot be read. Tell your manager. Check your paper notes.`,
+          `${view.unreadable} saved on this tablet cannot be read. Tell your manager. Check your paper notes.${view.lost ? " A water reading can be among them, so no session starts and no loop is released from this tablet." : ""}`,
           true,
+        );
+      if (view.unreadable && options.canSetUp)
+        card.appendChild(
+          button(
+            "All meters were read again and the paper notes entered. Remove what cannot be read",
+            "forget-unreadable",
+            "true",
+            () => void tablet.forgetUnreadable(),
+          ),
         );
       if (view.refused)
         say(

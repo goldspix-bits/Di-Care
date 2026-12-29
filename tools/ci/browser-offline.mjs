@@ -107,11 +107,19 @@ try {
   await one.signIn("blair");
   await one.says("ready");
 
+  // The same person has a second page open in this browser.
+  const beside = await one.context.newPage();
+  await beside.goto(HOME, { waitUntil: "networkidle" });
+  await beside.getByRole("button", { name: new RegExp(`Entity ${drill.entity}`) }).click();
+  await beside.locator('[data-tablet="ready"]').waitFor();
+
   // A reading above the limit, without a connection.
   await one.context.setOffline(true);
   await one.read("60");
   await one.says("waiting");
   await one.at("tablet", "waiting").getByText("No connection.").waitFor();
+  await beside.locator('[data-tablet="waiting"]').waitFor({ timeout: 5000 });
+  await beside.close();
   await one.page.screenshot({ path: "/browser/shift-offline.png", fullPage: true });
   const kept = await stored(one.page);
   assert.equal(kept.extractable, false);

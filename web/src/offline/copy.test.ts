@@ -15,6 +15,8 @@ const { createTablet } = await import("./tablet.ts");
 const { mountStrip } = await import("./strip.ts");
 const { readOrCopy, useTablet } = await import("./offline.ts");
 
+const reading = (): EntryBody =>
+  ({ kind: "reading", request: { value: "0.05" } }) as EntryBody;
 const START = Date.parse("2026-12-24T08:00:00Z");
 const use = (serial = "SERIAL-9"): EntryBody => ({
   kind: "use",
@@ -162,6 +164,7 @@ function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
       setUp: note("setUp"),
       send: note("send"),
       dismiss: note("dismiss"),
+      forgetUnreadable: note("forget"),
       view: () => ({
         enrolled: true,
         reached: true,
@@ -326,9 +329,12 @@ test("a reading of anybody on this tablet has to be sent before a start", async 
     [{ waiting: [], otherReadings: 1 }, true],
     [{ waiting: [{ body: { kind: "reading" } }], otherReadings: 0 }, true],
     [{ waiting: [{ body: { kind: "use" } }], otherReadings: 0 }, false],
+    // Nobody can say what it was, so it can be a reading above the limit.
+    [{ waiting: [], otherReadings: 0, lost: 1 }, true],
   ] as const) {
     let sent = 0;
     useTablet({
+      load: async () => undefined,
       view: () => view,
       send: async () => {
         sent++;
@@ -358,6 +364,7 @@ test("a person who saves nothing here still learns that a reading waits", async 
   let sent = 0;
   const view = { waiting: [], otherReadings: 1 };
   offline.watchReadings({
+    load: async () => undefined,
     view: () => view,
     send: async () => void sent++,
   } as never);
@@ -382,4 +389,98 @@ test("a person who saves nothing here still learns that a reading waits", async 
   assert.equal(offline.readingsWait(), true);
   offline.storeUnread(false);
   assert.equal(offline.readingsWait(), false);
+});
+
+test("a reading that another page of this browser saved is seen before a start", async () => {
+  const offline = await import("./offline.ts");
+  const here = await setup();
+  const there = await setup(undefined, { store: here.store });
+  await there.tablet.save("a", reading());
+  assert.equal(here.tablet.view().waiting.length, 0);
+  offline.watchReadings(here.tablet);
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  // The author has it sent first, wherever it was saved.
+  offline.watchReadings(undefined);
+  useTablet(here.tablet);
+  await offline.sendReadingsFirst();
+  assert.equal(here.seen.sent.length, 1);
+  // A store that no longer opens can hold one too.
+  here.store.shelf.rows = async () => Promise.reject(new Error("closed"));
+  await assert.rejects(offline.sendReadingsFirst(), {
+    detail: { code: "readings_unsent" },
+  });
+  useTablet(undefined);
+});
+
+test("a slow look into the store never hides what was saved since", async () => {
+  const { tablet, store } = await setup();
+  const { rows } = store.shelf;
+  let go: () => void = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  let slow: Promise<void> = Promise.resolve();
+  await new Promise<void>((asked) => {
+    store.shelf.rows = async () => {
+      const found = await rows();
+      asked();
+      await held;
+      return found;
+    };
+    slow = tablet.load();
+  });
+  store.shelf.rows = rows;
+  await tablet.save("a", reading());
+  go();
+  await slow;
+  assert.equal(tablet.view().waiting.length, 1);
+});
+
+test("an entry that cannot be read stops the water until a manager removes it", async () => {
+  const { tablet, store } = await setup();
+  for (const key of ["a", "b"]) await tablet.save(key, reading());
+  const spoil = () =>
+    store.held.rows.forEach((row) => (row.data = new ArrayBuffer(20)));
+  // The server has settled this one, so nothing can be missing there.
+  await store.shelf.settle("b", "quarantined", "clock_ahead");
+  spoil();
+  await tablet.load();
+  assert.equal(tablet.view().unreadable, 2);
+  assert.equal(tablet.view().lost, 1);
+  await tablet.save("c", reading());
+  await tablet.forgetUnreadable();
+  assert.equal(tablet.view().unreadable, 0);
+  assert.equal(tablet.view().lost, 0);
+  assert.equal(tablet.view().waiting.length, 1);
+});
+
+test("only a manager may remove what cannot be read", () => {
+  for (const canSetUp of [false, true]) {
+    const { at, calls } = shown({ unreadable: 1, lost: 1 }, canSetUp);
+    assert.equal(at("[data-forget-unreadable]") !== null, canSetUp);
+    at("[data-forget-unreadable]")?.click();
+    assert.deepEqual(calls, canSetUp ? ["forget/"] : []);
+  }
+});
+
+test("a browser that hides its storage can hide a reading", async () => {
+  const { canStore, readingsWait, storeUnread } = await import("./offline.ts");
+  // Another address is another store, and this one never kept anything.
+  assert.equal(canStore({ isSecureContext: false }), false);
+  assert.equal(readingsWait(), false);
+  assert.equal(canStore({ isSecureContext: true, indexedDB: {} }), true);
+  storeUnread(false);
+  for (const page of [
+    { isSecureContext: true },
+    {
+      isSecureContext: true,
+      get indexedDB(): unknown {
+        throw new Error("SecurityError");
+      },
+    },
+  ]) {
+    assert.throws(() => canStore(page));
+    assert.equal(readingsWait(), true);
+    storeUnread(false);
+  }
 });

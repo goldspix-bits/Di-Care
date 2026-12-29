@@ -10,6 +10,7 @@ import {
   type WorkingCopy,
 } from "../generated/client.js";
 import {
+  canStore,
   storeUnread,
   tabletChanged,
   useTablet,
@@ -47,14 +48,12 @@ export function mountTabletFromShell(
   const patient = () => AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
 
   async function open(): Promise<void> {
-    // Browsers give a key store only to pages with a secure address.
-    if (!globalThis.isSecureContext || !globalThis.indexedDB) {
+    if (!canStore()) {
       if (can("device.enrol"))
         root.textContent =
-          "This browser or address cannot save entries offline. Use paper if the connection is lost.";
+          "This address cannot save entries offline. Use paper if the connection is lost.";
       return;
     }
-    storeUnread(true);
     const shelf = await openShelf(
       `di-care/${context.operator_id}/${context.site_id}/${context.entity_id ?? "site"}`,
     );
@@ -146,6 +145,16 @@ export function mountTabletFromShell(
       },
     });
     tablet = store;
+    const look = async (): Promise<void> => {
+      const read = await store.load().then(
+        () => true,
+        () => false,
+      );
+      if (signal.aborted) return;
+      storeUnread(!read);
+      if (!read) tabletChanged();
+    };
+    shelf.watch(() => void look());
     await store.load();
     if (signal.aborted) {
       store.close();
@@ -156,7 +165,7 @@ export function mountTabletFromShell(
       watchReadings(store);
       tabletChanged();
       // Its author can be signed in on another page of this browser.
-      const timer = window.setInterval(() => void store.load(), EVERY);
+      const timer = window.setInterval(() => void look(), EVERY);
       signal.addEventListener("abort", () => window.clearInterval(timer));
       return;
     }

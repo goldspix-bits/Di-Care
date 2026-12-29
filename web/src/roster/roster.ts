@@ -335,6 +335,8 @@ export function mountRoster(
   let loadSeq = 0;
   let actionSeq = 0;
   let stationSeq = 0;
+  // Looks up to this one say nothing new, because a later one or a command did.
+  let stationsKnown = 0;
   // How old the last answer about the stations is.
   let stationsAge = (): number => Infinity;
   // A look is on its way, and its answer still counts.
@@ -493,6 +495,8 @@ export function mountRoster(
       state.sessions.push(updated);
       return;
     }
+    // A refresh that ended first can show what happened after this answer.
+    if (updated.version < state.sessions[idx]!.version) return;
     const before = state.sessions[idx]!.state;
     state.sessions[idx] = updated;
     if (before === updated.state || !(before in state.counts)) return;
@@ -633,8 +637,10 @@ export function mountRoster(
     const age = elapsed();
     try {
       const found = await operations.readStations();
-      if (disposed || seq !== stationSeq) return;
-      looking = false;
+      // A slow answer still counts until a later one is here. It can be a hold.
+      if (disposed || seq <= stationsKnown) return;
+      stationsKnown = seq;
+      if (seq === stationSeq) looking = false;
       state.stationsUnread = false;
       // It says how the water was when somebody asked.
       stationsAge = age;
@@ -654,7 +660,7 @@ export function mountRoster(
       forgetStations();
     }
     if (quiet) return;
-    state.stationsAsking = false;
+    if (seq === stationSeq) state.stationsAsking = false;
     render();
   }
 
@@ -900,13 +906,19 @@ export function mountRoster(
       state.actionError = formatted.message;
     }
     keepUnanswered();
+    stationsKnown = stationSeq;
     // An answer that is still on its way was asked for before this command. It could
     // bring back a draft that has started, or a station that was just refused.
     if (correctDay()) return;
     if (state.busyLoad) void refreshAll();
     else if (state.stationsAsking) void askStations();
-    // A quiet look too. What it saw may be a hold, so do not wait for the next one.
-    else if (looking) void lookAgain();
+    else if (looking) {
+      // What it saw may be a hold, so nothing is released until the next answer.
+      state.stations = state.stations.map((one) =>
+        one.readiness === "released" ? { ...one, readiness: "unknown" } : one,
+      );
+      void lookAgain();
+    }
     render();
   }
 
@@ -2068,6 +2080,7 @@ export function mountRoster(
     if (arrived) {
       // The reading can have put the water on hold since the last look.
       forgetStations();
+      stationsKnown = stationSeq;
       void askStations();
     }
     render();

@@ -627,11 +627,14 @@ test("a problem with a component never hides why the dialyzer is stopped", async
   type("data-scan-component-qty", "1");
   find("data-scan-add-component").click();
   both(/Choose the planned item/);
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "none");
   both(/Unknown lot code/);
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "broken");
   both(/./);
   assert.ok(find("data-scan-kit-problem"));
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "planned");
   find("data-scan-add-component").click();
   both(/./);
@@ -649,6 +652,7 @@ test("the reason for one substitution never goes on to another lot", async () =>
   await scan("data-scan-lot-input", "AVF");
   choose("data-scan-substituted-for", "item-BL");
   type("data-scan-substitution-reason", "Out of stock");
+  find("data-scan-leave-out").click();
   await scan("data-scan-lot-input", "TUBE");
   type("data-scan-component-qty", "1");
   find("data-scan-add-component").click();
@@ -844,4 +848,57 @@ test("removing another lot does not settle one that is unknown", async () => {
   await scan("data-scan-lot-input", "none");
   find("data-scan-remove-component").click();
   find("data-scan-leave-out");
+});
+
+test("a lot is not added while another code is in the field", async () => {
+  const { find, scan, type, sent, page } = setup();
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  type("data-scan-lot-input", "L-9");
+  find("data-scan-add-component").click();
+  assert.equal(page.querySelector("[data-scan-remove-component]"), null);
+  assert.match(page.textContent, /Another code is in the field/);
+  assert.equal(find("data-scan-lot-input").value, "L-9");
+  // The first one was meant after all.
+  type("data-scan-lot-input", "");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent[0]!.body.kit!.components.length, 1);
+});
+
+test("the next lot waits until the last one is added or left out", async () => {
+  for (const code of ["other", "none", "lost"]) {
+    const asked: string[] = [];
+    const { find, scan, sent, page } = setup({
+      findLots: async ({ code }: { code: string }) => {
+        asked.push(code);
+        if (code === "lost") throw new Error("Connection lost");
+        return {
+          lots:
+            code === "none"
+              ? []
+              : [code === "other" ? lot("2", "AVF") : lot("1", "BL")],
+        };
+      },
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", code);
+    if (code === "other") find("data-scan-add-component").click();
+    await scan("data-scan-lot-input", "planned");
+    assert.deepEqual(asked, [code]);
+    assert.match(page.textContent, new RegExp(`${code}.*was not added`));
+    assert.equal(find("data-scan-lot-input").value, "");
+    // The same code again is another try, not another lot.
+    await scan("data-scan-lot-input", code);
+    assert.deepEqual(asked, [code, code]);
+    find("data-scan-leave-out").click();
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent[0]!.body.kit!.components.length, 1, code);
+  }
 });
