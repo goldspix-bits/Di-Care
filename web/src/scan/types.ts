@@ -40,7 +40,9 @@ export type ScanOperations = {
   // `copied` says that they come from the copy on this tablet, so they can be old.
   readKits: () => Promise<KitList & { copied?: boolean }>;
   readSerial: (input: { serial: string }) => Promise<SerialView>;
-  findLots: (input: { code: string }) => Promise<LotList>;
+  findLots: (input: {
+    code: string;
+  }) => Promise<LotList & { copied?: boolean }>;
   recordUse: (input: {
     session_id: string;
     key: string;

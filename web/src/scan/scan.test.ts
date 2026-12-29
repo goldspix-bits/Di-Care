@@ -85,7 +85,7 @@ function setup(changes: Partial<Record<keyof ScanOperations, unknown>> = {}) {
     ...changes,
   } as unknown as ScanOperations;
   const { root, page } = createPage();
-  mountScan(root, operations);
+  const dispose = mountScan(root, operations);
   const find = (selector: string): FakeElement => {
     const node = page.querySelector(`[${selector}]`);
     assert.ok(node, `${selector} is missing`);
@@ -107,7 +107,7 @@ function setup(changes: Partial<Record<keyof ScanOperations, unknown>> = {}) {
     node.value = value;
     node.dispatchEvent({ type: "input" });
   };
-  return { root, page, find, scan, choose, type, sent };
+  return { root, page, find, scan, choose, type, sent, dispose };
 }
 
 test("a lot code shared by two items waits for a choice", async () => {
@@ -1171,5 +1171,48 @@ test("a dialyzer that was recorded is no longer shown as it was before", async (
     assert.equal(sent.length, here ? 0 : 1);
     assert.equal(page.querySelector("[data-scan-remove-component]"), null);
     assert.equal(page.querySelector("[data-scan-serial-view]"), null);
+  }
+});
+
+test("the only match in the copy on this tablet still needs a choice", async () => {
+  const { find, scan, choose, page } = setup({
+    findLots: async () => ({ lots: [lot("1", "BL")], copied: true }),
+  });
+  await settle();
+  await scan("data-scan-lot-input", "L-7");
+  // Another item with this code can be missing in the copy.
+  assert.equal(find("data-scan-add-component").disabled, true);
+  assert.match(page.textContent, /may not know every lot/);
+  choose("data-scan-lot-match", "lot-1");
+  assert.equal(find("data-scan-component-qty").value, "1");
+  assert.equal(find("data-scan-add-component").disabled, false);
+  assert.doesNotMatch(page.textContent, /may not know every lot/);
+});
+
+test("a dialyzer that was sent without an answer is not shown as it was before", async () => {
+  const unanswered = new Map();
+  const changes = {
+    unanswered,
+    recordUse: async () => {
+      throw new Error("Connection lost");
+    },
+  };
+  const { find, scan, dispose } = setup(changes);
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.match(find("data-scan-serial-view").textContent, /AVAILABLE/);
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  await settle();
+  find("data-scan-submit").click();
+  await settle();
+  const shown = [find("data-scan-serial-view").textContent];
+  dispose();
+  const later = setup({ ...changes, readUse: async () => recorded });
+  await settle();
+  shown.push(later.find("data-scan-serial-view").textContent);
+  for (const text of shown) {
+    assert.match(text, /DZ-1/);
+    assert.doesNotMatch(text, /AVAILABLE|Uses/);
   }
 });

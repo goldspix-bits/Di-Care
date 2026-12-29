@@ -73,6 +73,10 @@ const tablet = async (name) => {
     await at("scan-serial-view", serial.toUpperCase()).waitFor();
     await at("scan-lot-input").fill("LOT-OFF-TUBING");
     await page.keyboard.press("Enter");
+    // Without a connection, somebody says which item it is.
+    await at("scan-lot-match").selectOption(
+      await at("scan-lot-match").locator('option:not([value=""])').first().getAttribute("value"),
+    );
     await at("scan-component-qty").fill("1");
     await at("scan-add-component").click();
     await page.getByRole("button", { name: /lot LOT-OFF-TUBING$/ }).waitFor();

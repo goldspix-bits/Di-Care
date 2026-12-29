@@ -27,16 +27,16 @@ function hold(session: string): void {
   showing(session, elsewhere);
 }
 // Another tab changed the person or the place, so nothing here is theirs to see.
-// A code that is still checked would open the work of whoever was here before.
+// A code that was entered would open the work of whoever was here before.
 function elsewhere(): void {
-  if (!csrf && !outage && checking !== generation) return;
+  if (!csrf && !outage && entering !== generation) return;
   forgetLink();
   signedOut("This browser was used in another tab. Sign in again here.");
 }
 const tabs = watchTabs(elsewhere);
 let generation = 0;
-// The generation in which somebody sent a code that has no answer yet.
-let checking = -1;
+// The generation in which somebody began to enter a code.
+let entering = -1;
 let pending: AbortController | undefined;
 let contexts: Context[] = [];
 type NamedPlace = Context & {
@@ -267,8 +267,8 @@ function signedOut(
       if (token !== generation || !people.length) return;
       disposeCode = mountUnlock(quick, {
         people,
+        begun: () => (entering = token),
         unlock: async (person, code) => {
-          checking = token;
           const opened = await apiPost<{ csrf: string; context: Context }>(
             "/api/v1/auth/unlock",
             "",
@@ -348,8 +348,8 @@ async function offerOutage(root: HTMLElement): Promise<void> {
       id: person.id,
       name: `${person.name}${place(person)}`,
     })),
+    begun: () => (entering = token),
     unlock: async (id, code) => {
-      checking = token;
       const person = await withPeople((people) => people.open(id, code));
       if (token !== generation) return;
       if (!person)

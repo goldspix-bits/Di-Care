@@ -11,11 +11,27 @@ type Here = {
 const NAME = "di-care-session";
 
 /**
- * An older browser tells its other tabs when something is removed from its storage.
- * Removing needs no room, but the mark has to be there first. While it cannot be kept,
- * nobody can tell this page, so it shows nothing once somebody goes to another one.
+ * All tabs of a browser share one session. When one of them changes the person or
+ * the place, `left` runs in every other one, so that it can take down what it shows.
+ *
+ * A change is told in two ways, because an older browser or a full storage can take one
+ * of them away. Removing a mark from the storage needs no room, but the mark has to be
+ * there first. While neither works, nobody can tell this page, so it shows nothing once
+ * somebody goes to another one.
  */
-function withoutChannel(left: () => void, here: Here): Tabs {
+export function watchTabs(
+  left: () => void,
+  open = () => new BroadcastChannel(NAME),
+  find: () => Here = () => window,
+): Tabs {
+  const here = find();
+  let channel: BroadcastChannel | null = null;
+  try {
+    channel = open();
+    channel.onmessage = left;
+  } catch {
+    // The storage is left.
+  }
   const page = here.document;
   const marked = (): boolean => {
     try {
@@ -32,7 +48,7 @@ function withoutChannel(left: () => void, here: Here): Tabs {
   const look = (): void => {
     // Another window can be used while this one is still in sight.
     const used = page.visibilityState === "visible" && page.hasFocus();
-    if (!marked() && !used) left();
+    if (!marked() && !channel && !used) left();
   };
   marked();
   here.addEventListener("storage", heard);
@@ -42,6 +58,7 @@ function withoutChannel(left: () => void, here: Here): Tabs {
   const timer = setInterval(look, 1000);
   return {
     changed: () => {
+      channel?.postMessage("changed");
       try {
         here.localStorage.removeItem(NAME);
       } catch {
@@ -50,36 +67,12 @@ function withoutChannel(left: () => void, here: Here): Tabs {
       marked();
     },
     close: () => {
+      channel?.close();
+      channel = null;
       clearInterval(timer);
       here.removeEventListener("storage", heard);
       here.removeEventListener("blur", look);
       page.removeEventListener("visibilitychange", look);
-    },
-  };
-}
-
-/**
- * All tabs of a browser share one session. When one of them changes the person or
- * the place, `left` runs in every other one, so that it can take down what it shows.
- */
-export function watchTabs(
-  left: () => void,
-  open = () => new BroadcastChannel(NAME),
-  here: () => Here = () => window,
-): Tabs {
-  let channel: BroadcastChannel;
-  try {
-    channel = open();
-  } catch {
-    return withoutChannel(left, here());
-  }
-  channel.onmessage = left;
-  let closed = false;
-  return {
-    changed: () => closed || channel.postMessage("changed"),
-    close: () => {
-      closed = true;
-      channel.close();
     },
   };
 }

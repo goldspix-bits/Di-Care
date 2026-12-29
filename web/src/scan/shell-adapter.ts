@@ -7,6 +7,7 @@ import {
   recordUse,
   replaceDialyzer,
   type KitList,
+  type LotList,
 } from "../generated/client.js";
 import {
   readOrCopy,
@@ -61,11 +62,11 @@ export function mountScanFromShell(
         controller.signal,
       ),
     findLots: ({ code }) =>
-      readOrCopy(
+      readOrCopy<LotList & { copied?: boolean }>(
         (signal) => findLots({ code, signal }),
         (copy) => {
           const lots = copy.lots.filter((lot) => lot.lot_code === code.trim());
-          return lots.length ? { lots } : undefined;
+          return lots.length ? { lots, copied: true } : undefined;
         },
         controller.signal,
       ),

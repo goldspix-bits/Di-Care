@@ -4,26 +4,15 @@ import test from "node:test";
 const { watchTabs } = await import("./tabs.ts");
 const pause = () => new Promise((done) => setTimeout(done, 30));
 
-test("every other tab hears of a change, and the own tab does not", async () => {
-  const heard: string[] = [];
-  const tabs = ["one", "two", "three"].map((name) =>
-    watchTabs(() => heard.push(name)),
-  );
-  tabs[0]!.changed();
-  await pause();
-  assert.deepEqual(heard.sort(), ["three", "two"]);
-  for (const tab of tabs) tab.close();
-  tabs[1]!.changed();
-  await pause();
-  assert.equal(heard.length, 2);
-});
-
 const missing = (): never => {
   throw new Error("not here");
 };
 
 /** Windows that share one store, which can be full. */
-function windows(names: string[]) {
+function windows(
+  names: string[],
+  open: (name: string) => BroadcastChannel = missing,
+) {
   const kept = new Map<string, string>();
   const store = { full: false };
   const heard: string[] = [];
@@ -40,7 +29,7 @@ function windows(names: string[]) {
           Object.assign(new Event("storage"), { key, newValue }),
         );
   };
-  const open = all.map(({ name, target }) => {
+  const tabs = all.map(({ name, target }) => {
     const page = Object.assign(new EventTarget(), {
       visibilityState: "visible" as DocumentVisibilityState,
       focused: true,
@@ -48,7 +37,7 @@ function windows(names: string[]) {
     });
     const tab = watchTabs(
       () => heard.push(name),
-      missing,
+      () => open(name),
       () => ({
         localStorage: {
           getItem: (key: string) => kept.get(key) ?? null,
@@ -69,8 +58,55 @@ function windows(names: string[]) {
     );
     return { tab, page, target };
   });
-  return { open, store, heard, tell };
+  return { open: tabs, store, heard, tell };
 }
+
+test("every other tab hears of a change, and the own tab does not", async () => {
+  const { open, store, heard } = windows(
+    ["one", "two", "three"],
+    () => new BroadcastChannel("test"),
+  );
+  store.full = true;
+  open[0]!.tab.changed();
+  await pause();
+  assert.deepEqual([...new Set(heard)].sort(), ["three", "two"]);
+  heard.length = 0;
+  for (const { tab } of open) tab.close();
+  open[1]!.tab.changed();
+  await pause();
+  assert.equal(heard.length, 0);
+});
+
+test("a tab with a channel and one without hear each other", async () => {
+  const { open, heard } = windows(["one", "two"], (name) =>
+    name === "one" ? new BroadcastChannel("test") : missing(),
+  );
+  for (const [from, to] of [
+    [0, "two"],
+    [1, "one"],
+  ] as const) {
+    heard.length = 0;
+    open[from]!.tab.changed();
+    await pause();
+    assert.deepEqual([...new Set(heard)], [to]);
+  }
+  for (const { tab } of open) tab.close();
+});
+
+test("a tab with a channel stays when it is left", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { open, store, heard } = windows(
+    ["one", "two"],
+    () => new BroadcastChannel("test"),
+  );
+  store.full = true;
+  open[0]!.tab.changed();
+  heard.length = 0;
+  for (const { page } of open) page.focused = false;
+  t.mock.timers.tick(5000);
+  assert.equal(heard.length, 0);
+  for (const { tab } of open) tab.close();
+});
 
 test("without a channel, the other tabs hear it through the browser's storage", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });

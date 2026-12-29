@@ -121,6 +121,32 @@ await run(async () => {
   await other.getByRole("heading", { name: "Working without a connection" }).waitFor();
   await page.getByText("This browser was used in another tab.").waitFor();
   assert.equal(await at("field-outage-session").count(), 0);
+  // A code that waits in the field here is gone after somebody else came in there.
+  const again = async () => {
+    await other.getByRole("button", { name: "Lock", exact: true }).click();
+    await other.getByText("No connection. You can go on with your code").waitFor();
+    await enter(CODE, other);
+  };
+  await page.getByText("No connection. You can go on with your code").waitFor();
+  await page.locator('[data-person="Blair"]').click();
+  await at("field-code").fill(CODE);
+  await again();
+  await at("field-code").waitFor({ state: "detached" });
+  // Once a check has ended, the count of wrong codes is back at zero.
+  const settled = async (tab) => {
+    await tab.waitForFunction(async () => {
+      const answer = (request) =>
+        new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const db = await answer(indexedDB.open("di-care-people"));
+      const people = await answer(db.transaction("people").objectStore("people").getAll());
+      db.close();
+      return globalThis.answered && people.every((one) => one.wrong === 0);
+    });
+    await tab.waitForTimeout(300);
+  };
   // A code that is still checked here opens nothing after somebody else came in there.
   await page.getByText("No connection. You can go on with your code").waitFor();
   await page.evaluate(() => {
@@ -131,19 +157,19 @@ await run(async () => {
       subtle[name] = async (...given) => {
         globalThis.checking = true;
         await wait;
-        return act(...given);
+        const found = await act(...given);
+        globalThis.answered = true;
+        return found;
       };
     }
   });
   await enter(CODE);
   await page.waitForFunction(() => globalThis.checking);
-  await other.getByRole("button", { name: "Lock", exact: true }).click();
-  await other.getByText("No connection. You can go on with your code").waitFor();
-  await enter(CODE, other);
+  await again();
   const there = other.getByRole("heading", { name: "Working without a connection" });
   await there.waitFor();
   await page.evaluate(() => globalThis.checked());
-  await page.waitForTimeout(1500);
+  await settled(page);
   assert.equal(await there.count(), 1);
   assert.equal(
     await page.getByRole("heading", { name: "Working without a connection" }).count(),
@@ -163,7 +189,9 @@ await run(async () => {
     crypto.subtle.deriveBits = async (...given) => {
       globalThis.checking = true;
       await new Promise((resolve) => (globalThis.checked = resolve));
-      return act(...given);
+      const found = await act(...given);
+      globalThis.answered = true;
+      return found;
     };
   });
   await alone.goto(page.url());
@@ -176,7 +204,7 @@ await run(async () => {
     document.hasFocus = () => true;
     globalThis.checked();
   });
-  await alone.waitForTimeout(1500);
+  await settled(alone);
   await alone.getByText("This browser was used in another tab.").waitFor();
   assert.equal(
     await alone.getByRole("heading", { name: "Working without a connection" }).count(),

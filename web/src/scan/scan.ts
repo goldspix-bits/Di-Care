@@ -611,7 +611,10 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       state.lotMatches = res.lots;
-      chooseLot(res.lots.length === 1 ? res.lots[0].lot_id : null);
+      // A copy can miss another item with this code, so somebody reads the pack.
+      chooseLot(
+        res.lots.length === 1 && !res.copied ? res.lots[0].lot_id : null,
+      );
       if (res.lots.length === 0) {
         state.kitProblem = `Unknown lot code "${trimmed}" in this scope.`;
       }
@@ -1172,16 +1175,20 @@ export function mountScan(
       const stop = serialHardStopReason(s);
       const info = el(
         "div",
-        stop
-          ? "dc-scan-banner dc-scan-banner-err"
-          : "dc-scan-banner dc-scan-banner-ok",
+        unsettled()
+          ? "dc-scan-banner"
+          : stop
+            ? "dc-scan-banner dc-scan-banner-err"
+            : "dc-scan-banner dc-scan-banner-ok",
       );
       info.setAttribute("data-scan-serial-view", s.serial);
       info.appendChild(
         el(
           "div",
           undefined,
-          `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
+          unsettled()
+            ? `${s.serial} · Owner: ${s.owner} · Sent without an answer, so its present state is not known.`
+            : `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
         ),
       );
       if (stop) info.appendChild(el("strong", undefined, stop));
@@ -1405,6 +1412,14 @@ export function mountScan(
       const mSelect = el("select");
       mSelect.setAttribute("data-scan-lot-match", "true");
       if (!state.selectedLotId) {
+        if (state.lotMatches.length === 1)
+          lotSec.appendChild(
+            el(
+              "p",
+              undefined,
+              "This comes from the copy on this tablet, which may not know every lot. Compare the item with the pack. If it is another one, leave it out and use paper.",
+            ),
+          );
         const none = el("option", undefined, "Choose the item");
         none.value = "";
         none.selected = true;
