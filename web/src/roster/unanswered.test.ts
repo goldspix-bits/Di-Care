@@ -190,6 +190,7 @@ test("a retry sends what was sent, also after the roster changed", async () => {
   await click("roster-start");
   version = 2;
   await click("roster-refresh");
+  await click("roster-confirm");
   await click("roster-start");
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[1], sent[0]);
@@ -214,11 +215,14 @@ test("a refused sign-in or an unsent reading settles nothing", async () => {
     },
   });
   await settle();
-  await click("roster-confirm");
-  for (let n = 0; n < 4; n++) await click("roster-start");
+  const start = async (): Promise<void> => {
+    await click("roster-confirm");
+    await click("roster-start");
+  };
+  for (let n = 0; n < 4; n++) await start();
   // Somebody else changed the session, so it is read again before a new command.
   await click("roster-refresh");
-  await click("roster-start");
+  await start();
   // Only the fourth answer came from the command itself.
   assert.deepEqual(keys, ["key-1", "key-1", "key-1", "key-1", "key-2"]);
   assert.match(find("roster-start").textContent, /Retry/);
@@ -482,6 +486,7 @@ test("a session that ended meanwhile does not say that nothing was saved", async
   await click("roster-confirm");
   await click("roster-start");
   assert.match(find("roster-start").textContent, /Retry/);
+  await click("roster-confirm");
   await click("roster-start");
   assert.deepEqual(keys, ["key-1", "key-1"]);
 });
@@ -604,6 +609,9 @@ test("a start without an answer is confirmed again after its station was gone", 
   await settle();
   await click("roster-confirm");
   await click("roster-start");
+  // Somebody else can sit there by the time it is sent again.
+  assert.equal(find("roster-send-again").disabled, true);
+  await click("roster-confirm");
   assert.equal(find("roster-send-again").disabled, false);
   stations = [];
   await click("roster-refresh");
