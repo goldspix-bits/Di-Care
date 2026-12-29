@@ -54,7 +54,7 @@ await run(async () => {
   const lead = await enter("avery");
   await lead.at("check", "tds/read").waitFor();
   assert.equal(await lead.page.getByText("SYN-W1").count(), 0);
-  await lead.at("field-release-reason").fill("Lab check");
+  await lead.at(`field-release-reason-${loop}`).fill("Lab check");
   const [popup] = await Promise.all([
     lead.page.waitForEvent("popup"),
     lead.at("release", loop).click(),

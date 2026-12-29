@@ -115,7 +115,11 @@ export class FakeElement {
     );
   }
 
-  dispatchEvent(event: { type: string; key?: string }): void {
+  dispatchEvent(event: {
+    type: string;
+    key?: string;
+    inputType?: string;
+  }): void {
     const set = this.listeners.get(event.type);
     if (!set) return;
     for (const fn of [...set]) {

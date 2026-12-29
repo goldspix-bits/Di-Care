@@ -1,5 +1,7 @@
 // A scanner sends a whole code at once or key by key within a few milliseconds.
 const HAND_GAP = 50;
+// No tablet is that busy.
+const PAUSE = 500;
 
 /**
  * Tells whether a code was typed or pasted instead of scanned.
@@ -10,28 +12,41 @@ const HAND_GAP = 50;
 export function watchTyping(now: () => number = () => performance.now()) {
   let gaps: number[] = [];
   let last: number | null = null;
-  let length = 0;
+  let before = "";
   let byHand = false;
   return {
     changed(value: string, inputType = ""): void {
       const at = now();
-      // A new code replaces the last one.
-      if (value.length <= 1 || length === 0) {
+      const less = inputType.startsWith("delete");
+      // A new code replaces the last one. What is left of one is still the old one.
+      if (!value || !before || (value.length === 1 && !less)) {
         gaps = [];
         byHand = false;
+        before = "";
+        last = null;
       }
-      if (inputType === "insertFromPaste" || inputType === "insertFromDrop")
+      // A scanner only adds plain text at the end. Paste, undo and what an on-screen
+      // keyboard composes come from somebody.
+      if (
+        !(less || ["", "insertText"].includes(inputType)) ||
+        !value.startsWith(before)
+      )
         byHand = true;
-      else if (value.length > 0 && value.length < length) byHand = true;
-      else if (last !== null && value.length === length + 1)
-        gaps.push(at - last);
+      else if (last !== null && value !== before) gaps.push(at - last);
       last = at;
-      length = value.length;
+      before = value;
     },
     byHand(): boolean {
       const slow = gaps.filter((gap) => gap > HAND_GAP).length;
-      // One slow key can also be a busy tablet.
-      return byHand || (slow > 1 && slow * 2 >= gaps.length);
+      // One slow key can also be a busy tablet, unless the code is very short.
+      const few = gaps.length > 3 ? 1 : 0;
+      return (
+        byHand ||
+        // Nothing tells whether one character came from a scanner.
+        before.length === 1 ||
+        gaps.some((gap) => gap > PAUSE) ||
+        (slow > few && slow * 2 >= gaps.length)
+      );
     },
   };
 }

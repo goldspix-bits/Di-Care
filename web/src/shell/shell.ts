@@ -388,6 +388,7 @@ function outageWorkspace(person: Kept): void {
             submit: unavailable,
             receipt: unavailable,
             csrf: () => "",
+            owner: ownerOf(person.account_id, person.context),
             sessionId: session.session_id,
             sessionVersion: session.version,
           });

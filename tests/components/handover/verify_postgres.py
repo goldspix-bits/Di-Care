@@ -4,12 +4,15 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from time import sleep
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.event import listen, remove
 
+from app.centre.handover import rules, service
 from app.centre.handover.contracts import (
     CheckRequest,
     CloseTaskRequest,
@@ -22,6 +25,7 @@ from app.centre.outages.contracts import FaultRequest, ReturnRequest
 from app.centre.outages.service import faulty, open_fault, return_asset
 from app.centre.readings.contracts import ReadingRequest
 from app.centre.readings.service import record_reading
+from app.centre.writer.service import ends
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
 from app.patients.keys import PatientKeys
@@ -304,17 +308,94 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert look().tasks == ()
 
     # Kits set aside for this shift still count for it. Others do not.
-    def set_aside(source: UUID) -> None:
+    def set_aside(source: UUID, until: datetime = DUE, lot: UUID = SPARE_LOT) -> None:
         reserve(
             *access(nurse), uuid4(),
             ReserveRequest(
-                reserved_at=now(), lot_id=SPARE_LOT, quantity="1", source_ref=source,
-                expires_at=DUE,
+                reserved_at=now(), lot_id=lot, quantity="1", source_ref=source,
+                expires_at=until,
             ),
         )  # fmt: skip
 
+    # Everything is judged at one moment, however long the look takes.
+    def linger(conn: Connection) -> set[UUID]:
+        sleep(2)
+        return faulty(conn)
+
+    asked: list[datetime | None] = []
+
+    def note(conn: Connection, at: datetime | None = None) -> dict[UUID, Any]:
+        asked.append(at)
+        return {}
+
+    have = look().kits.have
+    assert have is not None
+    set_aside(uuid4(), now() + timedelta(seconds=1.5))
+    with (
+        patch("app.centre.handover.service.faulty", linger),
+        patch.object(service, "blocks", note),
+    ):
+        seen = look()
+    # Another shift's tube was free again before the end, so the look began again.
+    assert (seen.kits.have, len(asked), seen.as_of) == (have, 2, asked[-1])
+    # What the database judges by its own clock is looked at again if it changed.
+    asked.clear()
+
+    def over(conn: Connection, after: datetime) -> dict[UUID, datetime]:
+        first = asked[0]
+        assert first is not None
+        return {LOOP: first + timedelta(microseconds=1)}
+
+    with patch.object(service, "blocks", note), patch.object(service, "ends", over):
+        assert look().as_of == asked[-1]
+    assert len(asked) == 2
+    # A contact that ended before hides no reading that ends now.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO writer_contact (operator_id,site_id,loop_id,device_id)
+               VALUES (%s,%s,%s,%s)""",
+            (*OWNER, LOOP, uuid4()),
+        )
+        # With something still to send, a contact ends at once.
+        conn.exec_driver_sql(
+            "UPDATE writer_contact SET sequence=1, pending=1 WHERE loop_id=%s", (LOOP,)
+        )
+        reading: datetime = conn.exec_driver_sql(
+            """SELECT max(captured_at) + interval '30 minutes' FROM asset_reading
+               WHERE meter_id = %s""",
+            (METER,),
+        ).scalar_one()
+    with scoped_transaction(runtime, HERE) as conn:
+        assert ends(conn)[LOOP] < now() and ends(conn, now()) == {LOOP: reading}
+    with admin.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM writer_contact WHERE loop_id = %s", (LOOP,))
+    # The same for a release of the water that ends.
+    asked.clear()
+    until = """UPDATE centre_loop SET release_until = %s, version = version + 1,
+        confirmed_version = version + 1 WHERE loop_id = %s"""
+    with admin.begin() as conn:
+        conn.exec_driver_sql(until, (now() + timedelta(seconds=1.5), LOOP))
+    with (
+        patch("app.centre.handover.service.faulty", linger),
+        patch.object(service, "blocks", note),
+    ):
+        assert [one.readiness for one in look().loops] == ["stale"]
+    assert len(asked) == 2
+    with admin.begin() as conn:
+        conn.exec_driver_sql(until, (now() + timedelta(hours=1), LOOP))
+    # The moment is never later than what the look could see.
+    with scoped_transaction(runtime, HERE, one_moment=True) as conn:
+        begun = conn.scalar(text("SELECT transaction_timestamp()"))
+        sleep(0.1)
+        once = service._look(conn, DAY, SHIFT, RECIPE, None, fresh=False)
+        assert once is not None and once.as_of == begun
+    assert look().kits.have == have
     set_aside(session)
     assert look().kits.have == 18
+    # One that ends while the stock is counted was never in the way of its own shift.
+    ended = text(str(service._STOCK).replace(":now", "'infinity'"))
+    with patch.object(service, "_STOCK", ended):
+        assert look().kits.have == 18
     set_aside(uuid4())
     assert (look().kits.have, look().kits.short) == (17, 1)
     # Only people who work here can own a task.
@@ -325,6 +406,26 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 now()-interval '1 hour',now()+interval '1 day')""",
             (OWNER[0], UUID(int=90_990), BLAIR, OWNER[1]),
         )
+    # Its time can also run out while the check waits for another one.
+    slow = rules.kits
+
+    def wait(*given: Any) -> Any:
+        sleep(2)
+        return slow(*given)
+
+    with patch.object(rules, "kits", wait):
+        soon = gap("kits_short", due_at=now() + timedelta(seconds=1.5))
+        refused("due_in_past", lambda: check(2, soon))
+    # Everybody who looks after a gap works here at the same time.
+    questions: list[str] = []
+
+    def count(conn: Any, cursor: Any, sql: str, *rest: Any) -> None:
+        questions.extend([sql] if "works_here" in sql else [])
+
+    listen(runtime, "before_cursor_execute", count)
+    refused("unknown_owner", lambda: check(2, gap("kits_short", uuid4()), chore))
+    remove(runtime, "before_cursor_execute", count)
+    assert len(questions) == 1
     # A gap that stays keeps its task. A new one for the same gap replaces it.
     third = check(2, gap("kits_short"))
     (kept,) = third.tasks
@@ -367,6 +468,14 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     seen = read_shift(*access(manager), far, SHIFT, OLD_RECIPE)
     assert (seen.kits.status, seen.kits.have, seen.kits.short) == ("short", 0, 1)
+    # So nobody has to count it first.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO stock_lot (operator_id,site_id,entity_key,id,item_id,lot_code,
+                   expiry,actor_id) VALUES (%s,%s,'site',%s,%s,'NEVER-COUNTED',%s,%s)""",
+            (*OWNER, uuid4(), OLD_ITEM, far - timedelta(days=1), AVERY),
+        )
+    assert read_shift(*access(manager), far, SHIFT, OLD_RECIPE).kits == seen.kits
 
     # An open hold blocks. It is not the same as unknown.
     record_reading(
@@ -385,6 +494,58 @@ def verify(admin: Engine, runtime: Engine) -> None:
     errors = [t.exception() for t in tries]
     assert errors.count(None) == 1
     assert [e.code for e in errors if isinstance(e, Refused)] == ["stale_check"]
+
+    # A kit with a newer revision is shown as such, and no new check uses it.
+    given = CheckRequest(
+        checked_at=now(), previous_revision=6, recipe_id=RECIPE,
+        staff=StaffCount(present=6, needed=6),
+    )  # fmt: skip
+    again = uuid4()
+    record_check(*access(manager), again, DAY, SHIFT, given)
+    assert look().newer_recipe_id is None
+    newer = uuid4()
+
+    def publish(conn: Connection) -> Any:
+        """The newer revision arrives after the figures of a check were read."""
+        out = faulty(conn)
+        if look_first and look_first.pop():
+            with ThreadPoolExecutor(1) as other:
+                lines = [(uuid4(), TUBING, "2"), (uuid4(), SALINE, "0.5")]
+                other.submit(
+                    Catalogue(runtime).add_recipe, HERE, newer, "SHIFT-KIT", 2, lines
+                ).result(20)
+        return out
+
+    look_first = [True]
+    with patch("app.centre.handover.service.faulty", publish):
+        refused("recipe_superseded", lambda: check(7))
+    assert look().revision == 7
+    assert look().newer_recipe_id == look(recipe=None).newer_recipe_id == newer
+    assert refused("recipe_superseded", lambda: check(7)).fields == ("recipe_id",)
+    # A repeat of what was saved before still gets its answer.
+    record_check(*access(manager), again, DAY, SHIFT, given)
+    assert look(recipe=newer).newer_recipe_id is None
+    # Whoever reads the shift sees what the newer kit needs, also before the change.
+    assert look().kits == look(recipe=newer).kits and look().kits.have == 9
+    assert "kits_short" in look(recipe=None).gaps
+
+    # What changes while a check waits for another one is in the check that is saved.
+    def take(conn: Connection) -> set[UUID]:
+        out = faulty(conn)
+        while waiting:
+            waiting.pop()()
+        return out
+
+    waiting: list[Callable[[], None]] = [
+        lambda: set_aside(uuid4(), lot=LOTS[TUBING])
+    ] * 2
+    with patch("app.centre.handover.service.faulty", take):
+        assert check(7, gap("kits_short"), recipe=newer).recipe_id == newer
+    with admin.connect() as conn:
+        counts = conn.exec_driver_sql(
+            """SELECT kits FROM shift_check WHERE recipe_id = %s""", (newer,)
+        ).all()
+    assert [row.kits for row in counts] == [8]
 
     # Another shift, scope and operator are separate.
     other = read_shift(*access(manager), DAY, "PM", RECIPE)
