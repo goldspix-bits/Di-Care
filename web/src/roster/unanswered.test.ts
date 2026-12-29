@@ -588,7 +588,28 @@ test("a start without an answer is confirmed again when the list cannot be read"
   const second = setup({ ...changes, initialSessionId: "A" });
   await settle();
   assert.equal(second.find("roster-send-again").disabled, true);
+  // The chair to look at is named.
+  assert.match(second.find("roster-sent-command").textContent, /station-1/);
   await second.click("roster-confirm");
   await second.click("roster-send-again");
   assert.equal(sent, 2);
+});
+
+test("a start without an answer is confirmed again after its station was gone", async () => {
+  let stations = [station];
+  const { find, click } = setup({
+    readStations: async () => ({ stations }),
+    start: lost,
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  assert.equal(find("roster-send-again").disabled, false);
+  stations = [];
+  await click("roster-refresh");
+  stations = [station];
+  await click("roster-refresh");
+  assert.equal(find("roster-send-again").disabled, true);
+  await click("roster-confirm");
+  assert.equal(find("roster-send-again").disabled, false);
 });

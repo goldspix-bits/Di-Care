@@ -256,7 +256,8 @@ export function mountScan(
   const unanswered = operations.unanswered;
   const kept = unanswered?.get(state.sessionId);
   if (kept && !kept.pendingKey) {
-    // Nothing was sent, so only what was scanned is left. The rest is asked again.
+    // Nothing was sent, so only what was scanned is left. The rest is asked again. A
+    // replacement begins again too, since another dialyzer can be on record by now.
     Object.assign(state, {
       selectedRecipeId: kept.selectedRecipeId,
       lotQuery: kept.lotQuery,
@@ -270,15 +271,18 @@ export function mountScan(
       kitProblem: kept.kitProblem,
       components: kept.components,
       leftover: kept.leftover,
-      replacing: kept.replacing,
-      replaceReason: kept.replaceReason,
       usedAt: kept.usedAt,
       halfTime: kept.halfTime,
       whichTime: kept.whichTime,
     } satisfies Partial<ScanState>);
   } else if (kept) {
     // Which use is on record can have changed since, so it is asked for again.
-    Object.assign(state, kept, { recordedUse: null, useRead: "asking" });
+    // A kit can have a newer revision, so they are read again too.
+    Object.assign(state, kept, {
+      kits: [],
+      recordedUse: null,
+      useRead: "asking",
+    });
     photo = false;
   }
 

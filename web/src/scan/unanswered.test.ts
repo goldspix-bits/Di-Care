@@ -810,3 +810,64 @@ test("a restored kit is not recorded before the kits are read", async () => {
   await settle();
   assert.equal(second.find("scan-submit").disabled, false);
 });
+
+test("a refused repeat is not corrected with a kit that nobody read again", async () => {
+  let refuse = false;
+  let sent = 0;
+  const operations = {
+    unanswered: new Map(),
+    recordUse: () => {
+      sent += 1;
+      return refuse
+        ? Promise.reject({
+            status: 409,
+            detail: { code: "lot_expired", retry: "never" },
+          })
+        : lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.record();
+  first.dispose();
+  refuse = true;
+  const second = setup({ ...operations, readKits: lost });
+  await settle();
+  await second.click("scan-submit");
+  assert.equal(sent, 2);
+  await second.click("scan-remove-component");
+  await second.scan("scan-serial-input", "DZ-1");
+  await second.scan("scan-lot-input", "L-7");
+  await second.click("scan-add-component");
+  assert.equal(second.find("scan-submit").disabled, true);
+});
+
+test("a replacement that was not sent begins again with the present dialyzer", async () => {
+  let read: (use: unknown) => void = () => {};
+  const operations = {
+    unanswered: new Map(),
+    readUse: async (): Promise<unknown> => recorded,
+    replaceDialyzer: lost,
+  };
+  const first = setup(operations);
+  await settle();
+  await first.click("scan-replace");
+  first.find("scan-replace-reason").value = "clotted";
+  first.find("scan-replace-reason").dispatchEvent({ type: "input" });
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  const second = setup({
+    ...operations,
+    readUse: () => new Promise((resolve) => (read = resolve)),
+  });
+  await settle();
+  assert.equal(second.seen("scan-replace-reason"), null);
+  assert.ok(second.seen("scan-remove-component"));
+  read({ ...recorded, serial: "DZ-B" });
+  await settle();
+  assert.match(second.page.textContent, /DZ-B/);
+  await second.click("scan-replace");
+  assert.equal(second.find("scan-replace-reason").value, "");
+  assert.ok(second.seen("scan-leftover"));
+});

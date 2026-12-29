@@ -709,8 +709,9 @@ export function mountRoster(
       if (gone.some((one) => one.station_id === state.selectedStationId)) {
         // If it comes back, somebody has to choose it and look at the chair again.
         state.selectedStationId = GONE;
-        if (state.pendingCommand?.kind !== "start") state.confirmedAt = null;
       }
+      if (gone.some((one) => one.station_id === state.confirmedAt))
+        state.confirmedAt = null;
       if (late) {
         const lost = gone.filter((one) => !stop(one));
         if (news.length === 0 && lost.length === 0) return;
@@ -1852,7 +1853,7 @@ export function mountRoster(
         const sent = el(
           "p",
           undefined,
-          `Sent without an answer: ${label ?? "a booking"}, ${what}.`,
+          `Sent without an answer: ${label ?? "a booking"}, ${what}${kind === "start" ? ` at station ${named(input.body.station_id)}` : ""}.`,
         );
         sent.setAttribute("data-roster-sent-command", "true");
         card.appendChild(sent);
