@@ -1121,6 +1121,10 @@ export function mountRoster(
     state.openedAsk = ask;
     const byLabel = ask.kind === "serial";
     const seq = ++actionSeq;
+    const session = state.selectedSessionId;
+    // If another card is shown by now, the supply stays with its own booking, undecided.
+    const gone = (): boolean =>
+      disposed || seq !== actionSeq || session !== state.selectedSessionId;
     state.busyAction = lookingUp = true;
     state.actionError = null;
     render();
@@ -1128,13 +1132,18 @@ export function mountRoster(
       .querySelector<HTMLInputElement>('[data-roster-opened-code="true"]')
       ?.focus();
     let error: string | null = null;
+    const leave = (): void => {
+      if (disposed || seq !== actionSeq) return;
+      state.busyAction = lookingUp = false;
+      if (!correctDay()) render();
+    };
     try {
       if (byLabel) {
         const unit = await operations.readSerial({ serial: code });
         const lots = unit.lot_code
           ? (await operations.findLots({ code: unit.lot_code })).lots
           : [];
-        if (disposed || seq !== actionSeq) return;
+        if (gone()) return leave();
         const lot = lots.find((item) => item.item_code === unit.item_code);
         if (lot) addOpenedLot(lot, ask, unit.serial);
         else
@@ -1142,13 +1151,13 @@ export function mountRoster(
             "Only the centre's own dialyzers can be recorded as opened here.";
       } else {
         const { lots } = await operations.findLots({ code });
-        if (disposed || seq !== actionSeq) return;
+        if (gone()) return leave();
         if (lots.length === 1) addOpenedLot(lots[0], ask);
         else if (lots.length > 1) state.openedMatches = lots;
         else error = `No lot has the code ${code}.`;
       }
     } catch (err) {
-      if (disposed || seq !== actionSeq) return;
+      if (gone()) return leave();
       error = formatApiFailure(err).message;
     }
     state.busyAction = lookingUp = false;
