@@ -1613,3 +1613,63 @@ test("an own handover is not called the work of somebody else", async () => {
   assert.equal(at("shift-changed"), null);
   assert.equal(at("save-shift")!.disabled, true);
 });
+
+test("a saved kit is not carried on before the kits were read", async () => {
+  const saved: unknown[] = [];
+  let online = false;
+  const { at, page, click, type, pass } = setup({
+    readKits: async () => {
+      if (!online) throw new Error("Connection lost");
+      return { kits: [{ recipe_id: "REV-1", code: "HD", revision: 1 }] };
+    },
+    readShift: async () => shift({ gaps: [], recipe_id: "REV-1" }),
+    recordShiftCheck: async (input: unknown) => {
+      saved.push(input);
+      return { shift: shift() };
+    },
+  });
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  assert.equal(at("save-shift")!.disabled, true);
+  assert.match(page.textContent, /kits could not be read/);
+  online = true;
+  await pass(10);
+  assert.equal(at("save-shift")!.disabled, false);
+  // A saved kit can be replaced by another one only, so nothing else is offered.
+  assert.doesNotMatch(page.textContent, /Not chosen/);
+  await click("save-shift");
+  assert.equal(saved.length, 1);
+});
+
+test("the newest answer about a hold stays, whichever comes last", async () => {
+  const hold = (at: string, patients: string[]): LoopView => ({
+    ...HELD,
+    checked_at: at,
+    running: patients.map((patient_ref) => ({
+      session_id: patient_ref,
+      source_booking_id: `B-${patient_ref}`,
+      patient_ref,
+      station_id: "station-1",
+    })),
+  });
+  const [older, newer] = [later<LoopView>(), later<LoopView>()];
+  for (const last of ["older", "newer"]) {
+    const [one, two] = last === "older" ? [older, newer] : [newer, older];
+    let reads = 0;
+    const { at, pass } = setup({
+      readLoop: () =>
+        [Promise.resolve(loop()), older.promise, newer.promise][reads++] ??
+        new Promise(() => {}),
+    });
+    await settle();
+    await pass(10);
+    await pass(10);
+    two.resolve(hold("2026-12-01T08:00:30Z", ["NOW"]));
+    await settle();
+    one.resolve(hold("2026-12-01T08:00:10Z", []));
+    await settle();
+    assert.ok(at("on-loop", "B-NOW"), last);
+    [older, newer].forEach((each) => Object.assign(each, later<LoopView>()));
+  }
+});

@@ -73,6 +73,19 @@ export function mountCentre(
   let seen: Seen | null = null;
   let problem: string | null = null;
   let kits: KitRecipe[] = [];
+  // Whoever cannot read them hands over with the saved one, and is told so.
+  const picksKit = can("handover.record") && can("session.record_use");
+  let kitsKnown = false;
+  async function readKits(): Promise<void> {
+    if (!picksKit || kitsKnown) return;
+    try {
+      kits = (await operations.readKits()).kits;
+      kitsKnown = true;
+      if (!work.closed()) render();
+    } catch {
+      // The next look tries again.
+    }
+  }
   const day = {
     date: operations.initialServiceDate ?? localDate(new Date(now())),
     shift: "AM",
@@ -163,6 +176,14 @@ export function mountCentre(
     ]);
   // The last look that had already begun when a stop was seen.
   const stoppedAt = new Map<string, number>();
+  // Of two answers about a hold, the one that the server read later knows who is there.
+  const newest = (loop: LoopView, other: LoopView | undefined): LoopView =>
+    other &&
+    waterHeld(loop) &&
+    waterHeld(other) &&
+    Date.parse(other.checked_at) > Date.parse(loop.checked_at)
+      ? other
+      : loop;
   // Holds that were read since the last look that is shown, with their patients.
   const early = new Map<string, LoopView>();
   // The last look whose handover knew of a stop that its other answers did not have.
@@ -206,8 +227,9 @@ export function mountCentre(
             [...new Set(found.stations.map((station) => station.loop_id))].map(
               async (loop_id) => {
                 const loop = await operations.readLoop({ loop_id });
+                const shown = early.get(loop_id) ?? seen?.loops.get(loop_id);
                 if (waterHeld(loop) && !work.closed()) {
-                  early.set(loop_id, loop);
+                  early.set(loop_id, newest(loop, shown));
                   drawBanner();
                 }
                 saw(loopStops(loop));
@@ -294,6 +316,8 @@ export function mountCentre(
     if (isLate) return;
     applied = turn;
     if (next) {
+      for (const [id, loop] of next.loops)
+        next.loops.set(id, newest(loop, early.get(id) ?? seen?.loops.get(id)));
       seen = next;
       early.clear();
     }
@@ -865,12 +889,10 @@ export function mountCentre(
     const saved = shift !== null && (mine.revision ?? 0) > shift.revision;
     const kitId = mine.recipe || shift?.recipe_id || "";
     const kitGone =
-      kits.length > 0 &&
-      kitId !== "" &&
-      !kits.some((one) => one.recipe_id === kitId);
+      picksKit && kitId !== "" && !kits.some((one) => one.recipe_id === kitId);
     const shows = [
       [shown, seen?.savedKit, late, gaps, [...mine.again], kits.length],
-      [shiftName(), stale, guessed, saved, kitGone],
+      [shiftName(), stale, guessed, saved, kitGone, kitsKnown],
     ];
     part("shift", shows, (card) => {
       card.appendChild(el("h2", undefined, "Shift and handover"));
@@ -905,7 +927,10 @@ export function mountCentre(
             "recipe",
             kitId,
             [
-              ["", "Not chosen"],
+              // The next handover can replace a saved kit, and not remove it.
+              ...(!mine.recipe && kitId
+                ? []
+                : [["", "Not chosen"] as [string, string]]),
               ...(kitGone
                 ? [
                     [kitId, "An older revision that is not offered any more"],
@@ -968,11 +993,21 @@ export function mountCentre(
           }),
         );
       }
+      if (editable && !picksKit && kitId)
+        card.appendChild(
+          el(
+            "p",
+            "dc-work-small",
+            "The kit of the last handover stays. Somebody who records sessions can choose another one.",
+          ),
+        );
       if (editable && kitGone) {
         const node = el(
           "p",
           "dc-work-note dc-work-bad",
-          "The kit of the last handover is an older revision. Choose the kit before you hand over.",
+          kitsKnown
+            ? "The kit of the last handover is an older revision. Choose the kit before you hand over."
+            : "The kits could not be read, so nobody knows whether the saved one still counts. This page tries again.",
         );
         node.setAttribute("role", "alert");
         card.appendChild(node);
@@ -1233,21 +1268,16 @@ export function mountCentre(
     work.add(name, action ? "dc-work-card" : undefined);
     if (!action) view.appendChild(ageLine);
   }
-  const stopLooking = every(LOOK_EVERY, () => void look());
+  const stopLooking = every(LOOK_EVERY, () => {
+    void look();
+    void readKits();
+  });
   // Another window can send a reading between two seconds.
   const unwatch = operations.watchHere?.(render);
   const stopTicking = every(1000, render);
   render();
   void look();
-  if (can("handover.record") && can("session.record_use"))
-    void operations.readKits().then(
-      (found) => {
-        if (work.closed()) return;
-        kits = found.kits;
-        render();
-      },
-      () => {}, // Without the list, the last chosen kit stays.
-    );
+  void readKits();
 
   return () => {
     if (work.closed()) return;
