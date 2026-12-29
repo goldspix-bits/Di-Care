@@ -1,4 +1,5 @@
 import { savedHere } from "../offline/offline.js";
+import { elapsed } from "../shell/elapsed.js";
 import { keepFocus } from "../shell/focus.js";
 import { newKey } from "../shell/keys.js";
 import { judged, sessionEnded } from "../shell/unanswered.js";
@@ -125,6 +126,9 @@ const SCAN_STYLES = `
   word-break: break-word;
 }
 `;
+
+// After this, a kit can have a newer revision that nobody saw.
+const KITS_FOR = 60_000;
 
 type AddedComponent = KitComponent & {
   lot_code: string;
@@ -321,6 +325,7 @@ export function mountScan(
   function setReplacing(on: boolean): void {
     clearPending();
     photo = false;
+    lookedUp = "";
     // What was scanned before somebody chose to replace it still needs a decision.
     const kept = on
       ? {
@@ -331,6 +336,9 @@ export function mountScan(
           lotMatches: state.lotMatches,
           selectedLotId: state.selectedLotId,
           kitProblem: state.kitProblem,
+          usedAt: state.usedAt,
+          halfTime: state.halfTime,
+          whichTime: state.whichTime,
         }
       : {};
     Object.assign(state, {
@@ -389,6 +397,8 @@ export function mountScan(
 
   let kitsRead = false;
   let kitsCopied = false;
+  let kitsAge = (): number => 0;
+  const kitsOld = (): boolean => kitsCopied || kitsAge() > KITS_FOR;
   /** What was planned with a kit that is no longer offered is decided again. */
   function kitGone(): void {
     if (!kitsRead || state.busy || state.pendingKey) return;
@@ -401,12 +411,14 @@ export function mountScan(
   }
 
   async function loadInitialKits(): Promise<void> {
+    const age = elapsed(() => Date.parse(nowIso()));
     try {
       const res = await operations.readKits();
       if (disposed) return;
       state.kits = res.kits;
       kitsRead = true;
       kitsCopied = res.copied === true;
+      kitsAge = age;
       state.kitsUnread = null;
       if (!state.selectedRecipeId && res.kits.length > 0) {
         state.selectedRecipeId = res.kits[0].recipe_id;
@@ -421,14 +433,23 @@ export function mountScan(
 
   // Counts what was read, so that a slower answer to a command does not replace it.
   let usesRead = 0;
-  // The last request that was already made when a use was read.
-  let useKnownAt = 0;
+  // The last use that any request brought, and the last request that was already made then.
+  let known = { at: 0, text: "" };
   async function loadRecordedUse(): Promise<void> {
     const mine = ++useSeq;
     try {
       const use = await operations.readUse({ session_id: state.sessionId });
-      useKnownAt = useSeq;
-      if (disposed || mine !== useSeq) return;
+      if (disposed) return;
+      const text = JSON.stringify(use);
+      const before = known;
+      known = { at: useSeq, text };
+      if (mine !== useSeq) {
+        // Which of two answers the server read later is not known, so it is asked again.
+        const shown = JSON.stringify(state.recordedUse);
+        if (state.useRead === "answered" && shown !== text) lookForUse();
+        return;
+      }
+      if (mine <= before.at && before.text !== text) return loadRecordedUse();
       usesRead += 1;
       state.recordedUse = use;
       state.useRead = "answered";
@@ -437,13 +458,15 @@ export function mountScan(
       if (disposed || mine !== useSeq) return;
       const none = formatStockError(err).code === "use_not_recorded";
       // It was read before the use that an earlier request found.
-      if (none && mine <= useKnownAt) return loadRecordedUse();
+      if (none && mine <= known.at) return loadRecordedUse();
       state.useRead = none && !state.savedUnseen ? "answered" : "unknown";
     }
     render();
   }
 
   function lookForUse(): void {
+    // What was read before is not shown as the present one while nobody knows.
+    state.recordedUse = null;
     state.useRead = "asking";
     render();
     void loadRecordedUse();
@@ -489,6 +512,14 @@ export function mountScan(
   }
 
   const typing = watchTyping();
+  // What is changed in it is no scan.
+  typing.changed(state.serialQuery);
+  // The last code that was looked up. A reason belongs to one serial only.
+  let lookedUp = (
+    state.serial?.serial ??
+    operations.serial ??
+    ""
+  ).toUpperCase();
 
   async function lookupSerial(code: string): Promise<void> {
     const trimmed = code.trim();
@@ -503,6 +534,9 @@ export function mountScan(
       state.captureReason = "";
     }
     state.typed = typed;
+    const same = trimmed.toUpperCase();
+    if (lookedUp && lookedUp !== same) state.captureReason = "";
+    lookedUp = same;
     state.busy = true;
     state.serialQuery = "";
     state.lastError = null;
@@ -585,7 +619,7 @@ export function mountScan(
       state.busy = false;
       state.lotMatches = [];
       chooseLot(null);
-      state.kitProblem = formatStockError(err).message;
+      state.kitProblem = `The lot ${trimmed} could not be looked up. ${formatStockError(err).message}`;
       render();
     }
   }
@@ -593,12 +627,6 @@ export function mountScan(
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
-    if (state.lotQuery.trim()) {
-      state.kitProblem =
-        "Another code is in the field. Clear the field to add the lot that is shown.";
-      render();
-      return;
-    }
     const qty = state.componentQty.trim();
     if (!qty) {
       state.kitProblem = "Enter the quantity that was used.";
@@ -622,6 +650,10 @@ export function mountScan(
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
     });
+    // A code that was scanned into the field meanwhile has its turn now.
+    const next = state.lotQuery.trim();
+    if (next) state.lotsNext.push(next);
+    state.lotQuery = "";
     leaveOut();
     kitChanged();
     render();
@@ -706,7 +738,9 @@ export function mountScan(
     if (at?.validity?.badInput) state.halfTime = true;
   }
 
-  /** A kit from the copy can have a newer revision. True if it still counts. */
+  // Only older kits are here, so somebody has to say what was opened.
+  let copyAsked = false;
+  /** An older kit can have a newer revision. True if it is still offered here. */
   async function checkKits(): Promise<boolean> {
     const mine = ++seq;
     state.busy = true;
@@ -718,7 +752,7 @@ export function mountScan(
     // Something that was scanned meanwhile comes first.
     const more = state.lotsNext.length > 0;
     nextLot();
-    return !more && state.kitsUnread === null && selectedRecipe() !== null;
+    return !more && kitsRead && selectedRecipe() !== null;
   }
 
   async function submitUse(kitsChecked = false): Promise<void> {
@@ -801,8 +835,12 @@ export function mountScan(
       return;
     }
 
-    if (!retry && kitsCopied && !kitsChecked) {
-      if (await checkKits()) return submitUse(true);
+    if (!retry && kitsOld() && !kitsChecked) {
+      if (!(await checkKits())) return;
+      if (!kitsOld() || state.components.length === 0) return submitUse(true);
+      copyAsked = true;
+      render();
+      focusSelector('[data-scan-copied-right="true"]');
       return;
     }
 
@@ -819,6 +857,7 @@ export function mountScan(
       }
     }
 
+    copyAsked = false;
     const key = state.pendingKey ?? nextKey();
     const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
     state.pendingKey = key;
@@ -887,7 +926,12 @@ export function mountScan(
       state.busy = false;
       clearPending();
       // They belong to what was saved now.
-      state.components = [];
+      Object.assign(state, {
+        components: [],
+        usedAt: "",
+        halfTime: false,
+        whichTime: "",
+      } satisfies Partial<ScanState>);
       if (savedHere(res)) {
         // It can be on the server too, if only its answer was lost.
         useSeq += 1;
@@ -1002,6 +1046,44 @@ export function mountScan(
       box.setAttribute(`data-scan-${name}`, "true");
       card.appendChild(box);
     }
+    if (
+      copyAsked &&
+      kitsOld() &&
+      !state.pendingKey &&
+      !waitsHere() &&
+      state.components.length > 0
+    ) {
+      const ask = el("div", "dc-scan-banner dc-scan-banner-warn");
+      ask.setAttribute("role", "alert");
+      ask.setAttribute("data-scan-copied-kit", "true");
+      ask.appendChild(
+        el(
+          "p",
+          undefined,
+          "The kits could not be read from the server just now, and a newer one can plan other amounts. Compare each amount with what was opened. If one is wrong, remove it and add it again.",
+        ),
+      );
+      const list = el("ul");
+      for (const one of state.components)
+        list.appendChild(
+          el(
+            "li",
+            undefined,
+            `${one.item_code}, lot ${one.lot_code}: ${one.quantity}`,
+          ),
+        );
+      ask.appendChild(list);
+      const right = el(
+        "button",
+        "dc-scan-btn",
+        "These amounts were opened. Record it",
+      );
+      right.type = "button";
+      right.setAttribute("data-scan-copied-right", "true");
+      right.addEventListener("click", () => void submitUse(true), { signal });
+      ask.appendChild(right);
+      card.appendChild(ask);
+    }
     if (waitsHere()) {
       const kept = el(
         "div",
@@ -1033,11 +1115,13 @@ export function mountScan(
       (event) => {
         state.serialQuery = sInput.value;
         // As long as something of the photo's code is left, somebody corrects it.
-        if (photo && sInput.value.length <= 1) {
+        const { inputType } = event as InputEvent;
+        const left = inputType?.startsWith("delete") ? 0 : 1;
+        if (photo && sInput.value.length <= left) {
           photo = false;
           state.captureReason = "";
         }
-        typing.changed(sInput.value, (event as InputEvent).inputType);
+        typing.changed(sInput.value, inputType);
         // Another code is on its way, so the last dialyzer is no longer meant.
         if (state.serial && sInput.value.trim()) {
           dropSerial();
@@ -1583,7 +1667,11 @@ export function mountScan(
       submitRow.appendChild(again);
     }
     if (state.kitProblem || state.lotCode || state.lotsNext.length > 0) {
-      const leave = el("button", "dc-scan-btn", "Leave this lot out");
+      const leave = el(
+        "button",
+        "dc-scan-btn",
+        state.lotCode ? `Leave lot ${state.lotCode} out` : "Leave this lot out",
+      );
       leave.type = "button";
       leave.disabled = state.busy;
       leave.setAttribute("data-scan-leave-out", "true");
@@ -1761,6 +1849,7 @@ export function mountScan(
 
   return () => {
     if (disposed) return;
+    noteHalfTime();
     unwatch?.();
     // If it is kept on this tablet as well, a repeat with its key counts once.
     if (state.pendingKey && (state.busy || unsettled()))
@@ -1770,7 +1859,10 @@ export function mountScan(
         lastError: state.lastError ?? "No answer came. Send it again.",
         lastErrorRetry: "same_key",
       });
-    else if (lotsOpen() && !state.pendingKey)
+    else if (
+      (lotsOpen() || state.usedAt || state.halfTime) &&
+      !state.pendingKey
+    )
       unanswered?.set(state.sessionId, {
         ...state,
         busy: false,
