@@ -567,3 +567,24 @@ test("an older look never clears what a newer one could not read", async () => {
   assert.equal(offline.readingsWait(), false);
   offline.watchReadings(undefined);
 });
+
+test("a start waits for a newer look, because it can know more", async () => {
+  const offline = await import("./offline.ts");
+  const looks: (() => void)[] = [];
+  let otherReadings = 0;
+  offline.watchReadings({
+    load: () => new Promise<void>((yes) => looks.push(yes)),
+    view: () => ({ waiting: [], otherReadings }),
+  } as never);
+  let allowed = false;
+  const start = offline.sendReadingsFirst().then(() => (allowed = true));
+  // Another page has just saved a reading.
+  void offline.lookIntoStore();
+  looks[0]!();
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(allowed, false);
+  otherReadings = 1;
+  looks[1]!();
+  await assert.rejects(start, { detail: { code: "readings_unsent" } });
+  offline.watchReadings(undefined);
+});

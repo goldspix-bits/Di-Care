@@ -156,8 +156,7 @@ export function mountTabletFromShell(
     else watchReadings(store);
     // The first look can have missed what another page saved meanwhile. Only a look
     // that begins now, while this page hears of changes, says that nothing waits.
-    await lookIntoStore();
-    if (signal.aborted) return;
+    void lookIntoStore();
     if (!saves) {
       tabletChanged();
       // Its author can be signed in on another page of this browser.

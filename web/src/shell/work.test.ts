@@ -68,3 +68,35 @@ test("a session that ended meanwhile keeps the request, because it may be saved"
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
 });
+
+test("a repeat that is refused before its turn does not settle the first one", async () => {
+  const { root, page } = createPage();
+  const work = createWork(root, {
+    render: () => work.part("card", null, (card) => work.result(card, "card")),
+    look: async () => {},
+    refusals: {},
+    me: "me",
+  });
+  work.add("card");
+  const errors: unknown[] = [
+    new Error("Connection lost"),
+    { status: 429, detail: null },
+    { status: 409, detail: { code: "stale_version" } },
+    { status: 429, detail: null },
+  ];
+  const keys: string[] = [];
+  const run = async (key: string): Promise<string> => {
+    keys.push(key);
+    throw errors.shift();
+  };
+  await work.submit("card", run);
+  for (let n = 0; n < 2; n++) {
+    page.querySelector("[data-retry]")!.click();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+  assert.equal(new Set(keys).size, 1);
+  // That one was judged, so the next request is a new one. A first refusal is final.
+  await work.submit("card", run);
+  assert.equal(new Set(keys).size, 2);
+  assert.equal(page.querySelector("[data-retry]"), null);
+});

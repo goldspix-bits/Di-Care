@@ -969,3 +969,39 @@ test("two items with the same lot code are both kept", async () => {
     ["lot-1", "lot-3"],
   );
 });
+
+test("a dialyzer that another tablet recorded meanwhile is shown as the one on record", async () => {
+  let reads = 0;
+  const next = {
+    serial: "SYN-2",
+    use_no: 1,
+    max_uses: 1,
+    ownership: "FIRST",
+    capture: "barcode",
+    reason: "clotted",
+    occurred_at: "2026-12-01T08:00:00Z",
+  };
+  const { page, find, scan, type } = setup({
+    readUse: async () =>
+      ++reads === 1 ? recorded : { ...recorded, replacements: [next] },
+    readSerial: async () => ({ ...serial, serial: "SYN-2" }),
+    replaceDialyzer: async () => {
+      throw {
+        status: 409,
+        detail: { code: "same_dialyzer", retry: "never", fields: ["serial"] },
+      };
+    },
+  });
+  await settle();
+  find("data-scan-replace").click();
+  await scan("data-scan-serial-input", "SYN-2");
+  type("data-scan-replace-reason", "clotted");
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(reads, 2);
+  assert.equal(
+    find("data-scan-replacement").getAttribute("data-scan-replacement"),
+    "SYN-2",
+  );
+  assert.match(page.textContent, /on record already/);
+});

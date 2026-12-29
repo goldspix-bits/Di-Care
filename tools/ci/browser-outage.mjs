@@ -125,6 +125,7 @@ await run(async () => {
   await page.getByText("No connection. You can go on with your code").waitFor();
   await enter(CODE);
   await page.getByRole("heading", { name: "Working without a connection" }).waitFor();
+  await page.locator("[data-unsent]").first().waitFor();
   assert.equal(await page.locator("[data-unsent]").count(), 3);
   await connected(true);
   await press("Unlock and send");

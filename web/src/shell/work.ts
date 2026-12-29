@@ -1,6 +1,6 @@
 import { keepFocus } from "./focus.js";
 import { named, people } from "./names.js";
-import { sessionEnded } from "./unanswered.js";
+import { judged, sessionEnded } from "./unanswered.js";
 import { fromCode, refusal, toCode, tooLong } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
 import { typedZone } from "./zone.js";
@@ -257,7 +257,9 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     } catch (error) {
       if (disposed) return;
       job.ended = sessionEnded(error);
-      const text = job.ended ? null : refusal(error, options.refusals);
+      // A repeat may be refused before its turn. That says nothing about the first.
+      const open = job.ended || (known !== undefined && !judged(error));
+      const text = open ? null : refusal(error, options.refusals);
       if (text === null) job.lost = true;
       else {
         sent.delete(name);

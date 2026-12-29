@@ -108,21 +108,25 @@ export async function readOrCopy<T>(
   }
 }
 
-// Of two looks at the same time, only the one that began later counts.
-let looks = 0;
-let lookAnswered = 0;
+// Of two looks at the same time, only the one that began later counts. Whoever asked
+// for the earlier one waits for it.
+let latest: Promise<void> = Promise.resolve();
 /** After another page of this browser may have changed the store. */
-export async function lookIntoStore(): Promise<void> {
+export function lookIntoStore(): Promise<void> {
+  const look: Promise<void> = readStore(() => latest !== look);
+  latest = look;
+  return look;
+}
+async function readStore(overtaken: () => boolean): Promise<void> {
   const store = tablet ?? watched;
   // While no store is known here, a start could not ask it.
   if (!store) return;
-  const look = ++looks;
   const read = await store.load().then(
     () => true,
     () => false,
   );
-  if (store !== (tablet ?? watched) || look < lookAnswered) return;
-  lookAnswered = look;
+  if (store !== (tablet ?? watched)) return;
+  if (overtaken()) return latest;
   if (unread !== read) return;
   unread = !read;
   tabletChanged();
