@@ -1869,7 +1869,17 @@ export function mountRoster(
       }
       if (state.pendingCommand.kind === "start") {
         const { station_id } = state.pendingCommand.input.body;
-        const there = state.stations.some((s) => s.station_id === station_id);
+        const there = state.stations.find((s) => s.station_id === station_id);
+        if (there && !isReady(there)) {
+          const stopped = el(
+            "div",
+            "dc-banner dc-banner-warn",
+            `Nobody can start at station ${named(station_id)} now. ${stationText(there)}. Check receipt first: the start may be saved already. If it is not, sending it again is a new try, and the server refuses it as long as the station is stopped.`,
+          );
+          stopped.setAttribute("role", "alert");
+          stopped.setAttribute("data-roster-sent-stopped", "true");
+          card.appendChild(stopped);
+        }
         drawConfirm(card, there ? station_id : null);
       }
       const pRow = el("div", "dc-row");

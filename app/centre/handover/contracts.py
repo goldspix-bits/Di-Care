@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, Field
 from app.centre.guard.service import Readiness
 from app.sessions.contracts import CommandReceipt, Model, Reason
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 Status = Literal["ready", "short", "unknown"]
 TaskKind = Literal["gap", "action", "clinical"]
@@ -73,6 +73,13 @@ class ShiftReadiness(Model):
     missing_readings: tuple[MissingReading, ...]
     gaps: tuple[Gap, ...]
     tasks: tuple[Task, ...]
+    newer_recipe_id: Annotated[
+        UUID | None,
+        Field(
+            description="The newest revision of the kit, if `recipe_id` is an older one",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class StaffCount(Model):

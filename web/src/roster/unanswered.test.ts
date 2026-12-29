@@ -657,3 +657,20 @@ test("the totals belong to the sessions that are listed", async () => {
   assert.ok(find('count-draft="1"'));
   assert.ok(find('count-started="0"'));
 });
+
+test("a start without an answer shows what stops its station by now", async () => {
+  let stations: unknown[] = [station];
+  const { find, seen, click } = setup({
+    readStations: async () => ({ stations }),
+    start: lost,
+  });
+  await settle();
+  await click("roster-confirm");
+  await click("roster-start");
+  assert.equal(seen("roster-sent-stopped"), null);
+  stations = [{ ...station, readiness: "held" }];
+  await click("roster-refresh");
+  assert.match(find("roster-sent-stopped").textContent, /station-1/);
+  // The first try can be saved already, and a repeat is how to learn it.
+  assert.match(find("roster-sent-stopped").textContent, /Check receipt first/);
+});

@@ -947,6 +947,10 @@ test("kits from the copy on this tablet are read again before anything is sent",
   });
   await settle();
   await offline.record();
+  // An old kit can plan another amount, so somebody says what was opened.
+  assert.equal(sent.length, 1);
+  assert.match(offline.find("scan-copied-kit").textContent, /BL, lot L-7: 3/);
+  await offline.click("scan-copied-right");
   assert.equal(sent.length, 2);
   assert.equal(find("scan-submit").disabled, false);
 });
@@ -976,4 +980,211 @@ test("a lot that is scanned while the kits are read again is looked up", async (
   await settle();
   assert.equal(sent.length, 0);
   assert.ok(seen("scan-add-component"));
+});
+
+test("a use that an earlier question found late is still shown", async () => {
+  const answers: { yes: (use: unknown) => void; no: (why: unknown) => void }[] =
+    [];
+  let waits = true;
+  let changed: () => void = () => {};
+  const { seen, page } = setup({
+    waitsHere: () => waits,
+    watchHere: (act: () => void) => {
+      changed = act;
+      return () => {};
+    },
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  await settle();
+  waits = false;
+  changed();
+  answers[1]!.no({ status: 404, detail: { code: "use_not_recorded" } });
+  await settle();
+  // The first question reached the server after another tablet had recorded it.
+  answers[0]!.yes(recorded);
+  await settle();
+  assert.equal(answers.length, 3);
+  answers[2]!.yes(recorded);
+  await settle();
+  assert.match(page.textContent, /DZ-OLD/);
+  assert.ok(seen("scan-replace") ?? /use-1|DZ-OLD/.test(page.textContent));
+  assert.equal(answers.length, 3);
+});
+
+test("kits that were read a while ago are read again before anything is sent", async () => {
+  const sent: unknown[] = [];
+  let time = Date.parse("2026-12-01T08:00:00Z");
+  for (const reads of ["newer", "nothing"]) {
+    let answer = async (): Promise<unknown> => ({ kits: [kit("rev-1", "3")] });
+    const { find, seen, scan, click } = setup({
+      now: () => new Date(time).toISOString(),
+      readKits: () => answer(),
+      recordUse: (input: unknown) => {
+        sent.push(input);
+        return lost();
+      },
+    });
+    await settle();
+    await scan("scan-serial-input", "DZ-1");
+    await scan("scan-lot-input", "L-7");
+    await click("scan-add-component");
+    time += 61_000;
+    answer = async () =>
+      reads === "newer" ? { kits: [kit("rev-2", "1")] } : lost();
+    await click("scan-submit");
+    assert.equal(sent.length, 0, reads);
+    if (reads === "newer") assert.ok(seen("scan-leftover"));
+    else {
+      find("scan-copied-kit");
+      await click("scan-copied-right");
+      assert.equal(sent.length, 1);
+    }
+  }
+});
+
+test("a dialyzer that another answer contradicts is not shown as the present one", async () => {
+  const answers: { yes: (use: unknown) => void; no: (why: unknown) => void }[] =
+    [];
+  let waits = true;
+  let changed: () => void = () => {};
+  const { seen, page } = setup({
+    replaceDialyzer: lost,
+    waitsHere: () => waits,
+    watchHere: (act: () => void) => {
+      changed = act;
+      return () => {};
+    },
+    readUse: () =>
+      new Promise((yes, no) => {
+        answers.push({ yes, no });
+      }),
+  });
+  await settle();
+  waits = false;
+  changed();
+  answers[1]!.yes(recorded);
+  await settle();
+  assert.ok(seen("scan-replace"));
+  answers[0]!.yes({ ...recorded, serial: "DZ-B" });
+  await settle();
+  assert.doesNotMatch(page.textContent, /DZ-OLD/);
+  answers[2]!.no(new Error("Connection lost"));
+  await settle();
+  assert.doesNotMatch(page.textContent, /DZ-OLD/);
+  assert.equal(seen("scan-replace"), null);
+});
+
+test("half a time is still known after somebody leaves the screen", async () => {
+  const sent: unknown[] = [];
+  const operations = {
+    unanswered: new Map(),
+    recordUse: (input: unknown) => {
+      sent.push(input);
+      return lost();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  // The browser says nothing about it, and nothing is drawn again before leaving.
+  Object.assign(first.find("scan-used-at"), { validity: { badInput: true } });
+  first.dispose();
+  const second = setup(operations);
+  await settle();
+  await second.scan("scan-serial-input", "DZ-1");
+  await second.click("scan-submit");
+  assert.equal(sent.length, 0);
+  assert.match(second.page.textContent, /time was not complete/);
+});
+
+test("the time of a replacement that was not sent is not lost", async () => {
+  const operations = {
+    unanswered: new Map(),
+    readUse: async () => recorded,
+    replaceDialyzer: lost,
+  };
+  for (const lots of [true, false]) {
+    const first = setup(operations);
+    await settle();
+    await first.click("scan-replace");
+    first.find("scan-used-at").value = "2026-12-01T06:30";
+    first.find("scan-used-at").dispatchEvent({ type: "input" });
+    if (lots) {
+      await first.scan("scan-lot-input", "L-7");
+      await first.click("scan-add-component");
+    }
+    first.dispose();
+    const second = setup(operations);
+    await settle();
+    await second.click("scan-replace");
+    assert.equal(second.find("scan-used-at").value, "2026-12-01T06:30");
+    await second.click("scan-keep");
+    if (lots) await second.click("scan-leftover-out");
+    if (lots) await second.click("scan-keep");
+    second.dispose();
+    assert.equal(operations.unanswered.size, 0);
+  }
+});
+
+test("the time of a saved use is not taken over by the next dialyzer", async () => {
+  const { find, scan, click } = setup({
+    replaceDialyzer: lost,
+    recordUse: async () => ({
+      use: recorded,
+      session: { version: 3 },
+      receipt: { event_id: "event-1" },
+    }),
+  });
+  await settle();
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  find("scan-used-at").value = "2026-12-01T06:30";
+  find("scan-used-at").dispatchEvent({ type: "input" });
+  await click("scan-submit");
+  await click("scan-replace");
+  assert.equal(find("scan-used-at").value, "");
+});
+
+test("the reason for one serial is not kept for another one", async () => {
+  const { find, scan } = setup({ serial: "DZ-PHOTO" });
+  await settle();
+  await scan("scan-serial-input", "DZ-PHOTO");
+  assert.equal(find("scan-capture-reason").value, "Photo of the label");
+  // Typed by hand, with a mistake that is taken out again.
+  for (const value of ["DZ-12", "DZ-1"]) {
+    find("scan-serial-input").value = value;
+    find("scan-serial-input").dispatchEvent({ type: "input" });
+  }
+  await scan("scan-serial-input", "DZ-1");
+  assert.equal(find("scan-capture-reason").value, "");
+});
+
+test("a code that replaces the one from a photo does not keep its reason", async () => {
+  const { find, scan } = setup({ serial: "DZ-PHOTO" });
+  await settle();
+  find("scan-serial-input").value = "DZ-OTHER-1";
+  find("scan-serial-input").dispatchEvent({ type: "input" });
+  await scan("scan-serial-input", "DZ-OTHER-1");
+  assert.equal(find("scan-capture-reason").value, "");
+});
+
+test("a lot that could not be looked up is named, also with others waiting", async () => {
+  let fail: () => void = () => {};
+  const { find, scan } = setup({
+    findLots: () =>
+      new Promise((_, no) => (fail = () => no(new Error("Connection lost")))),
+  });
+  await settle();
+  await scan("scan-lot-input", "LOT-A");
+  await scan("scan-lot-input", "LOT-B");
+  fail();
+  await settle();
+  assert.match(find("scan-kit-problem").textContent, /LOT-A/);
+  assert.match(find("scan-leave-out").textContent, /LOT-A/);
+  assert.doesNotMatch(find("scan-leave-out").textContent, /LOT-B/);
 });

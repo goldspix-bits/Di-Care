@@ -698,7 +698,7 @@ test("a release sends the readings that were on the screen, with a proof", async
   await click("release", "loop-1");
   assert.deepEqual([asked, sent], [[], []]);
   assert.match(page.textContent, /Enter the reason/);
-  const field = at("field-release-reason")!;
+  const field = at("field-release-reason-loop-1")!;
   field.value = "Lab check";
   field.dispatchEvent({ type: "input" } as never);
   await click("release", "loop-1");
@@ -747,7 +747,7 @@ test("nothing is released without a proof, a policy or every reading", async () 
       },
     });
     await settle();
-    const field = at("field-release-reason")!;
+    const field = at("field-release-reason-loop-1")!;
     field.value = "x";
     field.dispatchEvent({ type: "input" } as never);
     await click("release", "loop-1");
@@ -1258,7 +1258,7 @@ test("no release is decided while a reading waits on this tablet", async () => {
     releaseLoop: async (input: unknown) => sent.push(input),
   });
   await settle();
-  type("release-reason", "Lab check");
+  type("release-reason-loop-1", "Lab check");
   assert.equal(at("release", "loop-1")!.disabled, true);
   await click("release", "loop-1");
   assert.deepEqual(asked, []);
@@ -1686,4 +1686,174 @@ test("a kit that gets a newer revision while the page is open is noticed", async
   for (let n = 0; n < 6; n++) await pass(10);
   assert.equal(at("save-shift")!.disabled, true);
   assert.match(page.textContent, /older revision/);
+});
+
+test("a kit is not trusted any more once the kits could not be read again", async () => {
+  let answer = async (): Promise<unknown> => ({
+    kits: [{ recipe_id: "REV-1", code: "HD", revision: 1 }],
+  });
+  for (const fails of [true, false]) {
+    const good = answer;
+    const { at, page, pass, type } = setup({
+      readKits: () => answer(),
+      readShift: async () => shift({ gaps: [], recipe_id: "REV-1" }),
+    });
+    await settle();
+    type("present", "3");
+    type("needed", "3");
+    assert.equal(at("save-shift")!.disabled, false);
+    answer = () =>
+      fails ? Promise.reject(new Error("lost")) : new Promise(() => {});
+    for (let n = 0; n < 9; n++) await pass(10);
+    await pass(1, 1000);
+    assert.equal(at("save-shift")!.disabled, true, String(fails));
+    assert.match(page.textContent, /kits could not be read/);
+    answer = good;
+    await pass(10);
+    assert.equal(at("save-shift")!.disabled, false, String(fails));
+  }
+});
+
+test("a hold that another look has read is not ended by an earlier one", async () => {
+  const slow = later<{ faults: never[] }>();
+  const handover = later<ShiftReadiness>();
+  const next = later<LoopView>();
+  const held = {
+    ...HELD,
+    running: [
+      {
+        session_id: "S",
+        source_booking_id: "B-1",
+        patient_ref: "P-1",
+        station_id: "station-1",
+      },
+    ],
+  };
+  let looks = 0;
+  let water = loop();
+  const { at, pass } = setup({
+    readLoop: () => (looks === 4 ? next.promise : Promise.resolve(water)),
+    readOutages: () =>
+      ++looks === 3 ? slow.promise : Promise.resolve({ faults: [] }),
+    readShift: () => (looks === 2 ? handover.promise : shift()),
+  });
+  await settle();
+  await pass(10);
+  water = held;
+  await pass(10);
+  assert.ok(at("on-loop", "B-1"));
+  // The second look read the water before the hold, and its handover after it.
+  handover.resolve(
+    shift({ loops: [{ loop_id: "loop-1", version: 3, readiness: "held" }] }),
+  );
+  await settle();
+  assert.ok(at("on-loop", "B-1"));
+  assert.ok(at("hold", "loop-1"));
+  assert.equal(at("start", "allowed"), null);
+  // Only a look that began later can say that it was released.
+  water = loop();
+  await pass(10);
+  next.resolve(water);
+  await settle();
+  assert.equal(at("hold", "loop-1"), null);
+  assert.ok(at("start", "allowed"));
+});
+
+test("a superseded kit is replaced before a handover, also by somebody who sees no kits", async () => {
+  const saved: { body: { recipe_id: string } }[] = [];
+  const { at, page, type, click } = setup(
+    {
+      readShift: async ({ recipe_id }: { recipe_id: string | null }) =>
+        recipe_id === "REV-2"
+          ? shift({ gaps: ["kits_short"], recipe_id })
+          : shift({
+              gaps: [],
+              recipe_id: "REV-1",
+              newer_recipe_id: "REV-2",
+            }),
+      recordShiftCheck: async (input: (typeof saved)[number]) => {
+        saved.push(input);
+        return { shift: shift() };
+      },
+    },
+    ["session.record_use"],
+  );
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  assert.equal(at("save-shift")!.disabled, true);
+  assert.match(page.textContent, /newer revision/);
+  await click("newer-kit");
+  // Its own amounts count now.
+  assert.ok(at("gap", "kits_short/unowned"));
+  assert.equal(at("save-shift")!.disabled, false);
+  type("owner-kits_short", "person-me");
+  type("due-kits_short", DUE);
+  await click("save-shift");
+  assert.equal(saved[0]!.body.recipe_id, "REV-2");
+});
+
+test("a kit that a colleague saved since is not replaced by a manager's older choice", async () => {
+  const saved: { body: { recipe_id: string } }[] = [];
+  let theirs = { revision: 2, recipe_id: "A-1", newer_recipe_id: "A-2" } as {
+    revision: number;
+    recipe_id: string;
+    newer_recipe_id?: string;
+  };
+  const { type, click, pass } = setup(
+    {
+      readShift: async ({ recipe_id }: { recipe_id: string | null }) =>
+        recipe_id
+          ? shift({ gaps: [], revision: theirs.revision, recipe_id })
+          : shift({ gaps: [], ...theirs }),
+      recordShiftCheck: async (input: (typeof saved)[number]) => {
+        saved.push(input);
+        return { shift: shift() };
+      },
+    },
+    ["session.record_use"],
+  );
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("newer-kit");
+  theirs = { revision: 3, recipe_id: "B-1" };
+  await pass(10);
+  await click("shift-keep");
+  await click("save-shift");
+  assert.equal(saved[0]!.body.recipe_id, "B-1");
+});
+
+test("each loop is released with its own reason", async () => {
+  const sent: { loop_id: string; body: { reason: string } }[] = [];
+  const { type, click } = setup({
+    readStations: async () => ({
+      stations: [
+        STATION,
+        { ...STATION, station_id: "station-2", loop_id: "loop-2" },
+      ],
+    }),
+    readLoop: async ({ loop_id }: { loop_id: string }) =>
+      loop({
+        ...HELD,
+        loop_id,
+        policy_revision: 2,
+        checks: [CHECKED],
+      } as Partial<LoopView>),
+    releaseLoop: async (input: (typeof sent)[number]) => {
+      sent.push(input);
+    },
+  });
+  await settle();
+  type("release-reason-loop-1", "Lab check");
+  type("release-reason-loop-2", "Filter changed");
+  await click("release", "loop-1");
+  await click("release", "loop-2");
+  assert.deepEqual(
+    sent.map((one) => [one.loop_id, one.body.reason]),
+    [
+      ["loop-1", "lab_check"],
+      ["loop-2", "filter_changed"],
+    ],
+  );
 });
