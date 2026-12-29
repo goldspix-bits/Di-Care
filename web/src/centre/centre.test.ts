@@ -1673,3 +1673,17 @@ test("the newest answer about a hold stays, whichever comes last", async () => {
     [older, newer].forEach((each) => Object.assign(each, later<LoopView>()));
   }
 });
+
+test("a kit that gets a newer revision while the page is open is noticed", async () => {
+  let recipe_id = "REV-1";
+  const { at, page, pass } = setup({
+    readKits: async () => ({ kits: [{ recipe_id, code: "HD", revision: 1 }] }),
+    readShift: async () => shift({ gaps: [], recipe_id: "REV-1" }),
+  });
+  await settle();
+  assert.equal(at("save-shift")!.disabled, false);
+  recipe_id = "REV-2";
+  for (let n = 0; n < 6; n++) await pass(10);
+  assert.equal(at("save-shift")!.disabled, true);
+  assert.match(page.textContent, /older revision/);
+});

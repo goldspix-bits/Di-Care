@@ -715,9 +715,10 @@ export function mountScan(
     if (disposed || mine !== seq) return false;
     state.busy = false;
     render();
-    if (state.kitsUnread === null && selectedRecipe()) return true;
+    // Something that was scanned meanwhile comes first.
+    const more = state.lotsNext.length > 0;
     nextLot();
-    return false;
+    return !more && state.kitsUnread === null && selectedRecipe() !== null;
   }
 
   async function submitUse(kitsChecked = false): Promise<void> {

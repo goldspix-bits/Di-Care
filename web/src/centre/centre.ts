@@ -17,6 +17,7 @@ import type {
 const LOOK_EVERY = 10_000;
 // As long as the writer's lease. After that, a hold may exist that nobody saw.
 const TRUSTED_FOR = 30_000;
+const KITS_EVERY = 60_000;
 
 type Gap = ShiftReadiness["gaps"][number];
 type Seen = {
@@ -76,11 +77,15 @@ export function mountCentre(
   // Whoever cannot read them hands over with the saved one, and is told so.
   const picksKit = can("handover.record") && can("session.record_use");
   let kitsKnown = false;
+  let kitsAge = (): number => Infinity;
   async function readKits(): Promise<void> {
-    if (!picksKit || kitsKnown) return;
+    // A newer revision can come while this page is open.
+    if (!picksKit || kitsAge() < KITS_EVERY) return;
+    const age = elapsed(now);
     try {
       kits = (await operations.readKits()).kits;
       kitsKnown = true;
+      kitsAge = age;
       if (!work.closed()) render();
     } catch {
       // The next look tries again.
@@ -891,7 +896,7 @@ export function mountCentre(
     const kitGone =
       picksKit && kitId !== "" && !kits.some((one) => one.recipe_id === kitId);
     const shows = [
-      [shown, seen?.savedKit, late, gaps, [...mine.again], kits.length],
+      [shown, seen?.savedKit, late, gaps, [...mine.again], kits],
       [shiftName(), stale, guessed, saved, kitGone, kitsKnown],
     ];
     part("shift", shows, (card) => {
