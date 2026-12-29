@@ -154,7 +154,10 @@ export function mountTabletFromShell(
     }
     if (saves) useTablet(store);
     else watchReadings(store);
-    storeUnread(false);
+    // The first look can have missed what another page saved meanwhile. Only a look
+    // that begins now, while this page hears of changes, says that nothing waits.
+    await lookIntoStore();
+    if (signal.aborted) return;
     if (!saves) {
       tabletChanged();
       // Its author can be signed in on another page of this browser.
@@ -175,7 +178,7 @@ export function mountTabletFromShell(
     });
     // Only somebody who may scan gets the copy.
     const work = (hurry = false): void => {
-      void store.send(hurry);
+      void lookIntoStore().then(() => store.send(hurry));
       if (options.openScan) void store.refresh(hurry);
     };
     const timer = window.setInterval(() => work(), EVERY);

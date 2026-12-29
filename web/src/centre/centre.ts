@@ -692,7 +692,9 @@ export function mountCentre(
       }
       doubt();
       Object.assign(fault, { asset: "", station: "", reason: "", due: "" });
-      return "The fault was accepted. It blocked new sessions on its station.";
+      return body.station_id
+        ? "The fault was accepted. It blocked new sessions on its station."
+        : "The fault was accepted. It stopped no station, because none was chosen.";
     });
   }
 

@@ -891,13 +891,14 @@ test("the next lot waits until the last one is added or left out", async () => {
     assert.deepEqual(asked, [code]);
     assert.match(page.textContent, new RegExp(`${code}.*was not added`));
     assert.equal(find("data-scan-lot-input").value, "");
-    // The same code again is another try, not another lot.
-    await scan("data-scan-lot-input", code);
-    assert.deepEqual(asked, [code, code]);
+    // The same code again is another try, if the first one found nothing.
+    const tries = code === "other" ? [code] : [code, code];
+    if (code !== "other") await scan("data-scan-lot-input", code);
+    assert.deepEqual(asked, tries);
     // The other one was scanned already, so it comes next by itself.
     find("data-scan-leave-out").click();
     await settle();
-    assert.deepEqual(asked, [code, code, "planned"]);
+    assert.deepEqual(asked, [...tries, "planned"]);
     find("data-scan-submit").click();
     await settle();
     assert.equal(sent.length, 0);
@@ -932,6 +933,12 @@ test("a lot scanned too early is not forgotten when the one before it is added",
   type("data-scan-lot-input", "");
   find("data-scan-add-component").click();
   await settle();
+  // B was scanned twice, and only a person knows why.
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(sent.length, 0);
+  find("data-scan-leave-out").click();
+  await settle();
   find("data-scan-submit").click();
   await settle();
   assert.deepEqual(
@@ -939,4 +946,26 @@ test("a lot scanned too early is not forgotten when the one before it is added",
     ["lot-A", "lot-C"],
   );
   assert.equal(page.querySelector("[data-scan-leave-out]"), null);
+});
+
+test("two items with the same lot code are both kept", async () => {
+  const { find, scan, choose, sent } = setup({
+    findLots: async () => ({ lots: [lot("1", "BL"), lot("3", "BL")] }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "both");
+  choose("data-scan-lot-match", "lot-1");
+  await scan("data-scan-lot-input", "both");
+  assert.equal(find("data-scan-add-component").disabled, false);
+  find("data-scan-add-component").click();
+  await settle();
+  choose("data-scan-lot-match", "lot-3");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.deepEqual(
+    sent[0]!.body.kit!.components.map((one) => one.lot_id),
+    ["lot-1", "lot-3"],
+  );
 });

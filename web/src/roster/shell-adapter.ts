@@ -21,6 +21,7 @@ import type { SelectedSession } from "../shell/shell.js";
 import { unansweredOf } from "../shell/unanswered.js";
 import {
   mountRoster,
+  type OpenedDraft,
   type UnansweredCard,
   type UnansweredFile,
 } from "./roster.js";
@@ -55,6 +56,10 @@ export function mountRosterFromShell(
     unanswered: unansweredOf<UnansweredCard>("roster", operations.owner),
     unansweredFile: unansweredOf<UnansweredFile>(
       "roster-file",
+      operations.owner,
+    ),
+    openedSupplies: unansweredOf<OpenedDraft>(
+      "roster-opened",
       operations.owner,
     ),
     readingsWait,

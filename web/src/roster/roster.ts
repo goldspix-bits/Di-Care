@@ -273,6 +273,12 @@ export type UnansweredFile = Pick<
   | "importError"
 >;
 
+/** What is entered as opened for one booking, before it is recorded. */
+export type OpenedDraft = Pick<
+  RosterState,
+  "opened" | "openedKind" | "openedCode" | "openedQty"
+>;
+
 const LOOK_EVERY = 20_000;
 // Longer than this, no answer about the water holds.
 const STATIONS_LAST = 60_000;
@@ -351,6 +357,8 @@ export function mountRoster(
   let typedDialyzer = "";
   let checking = 0;
   const unanswered = operations.unanswered ?? new Map<string, UnansweredCard>();
+  const openedSupplies =
+    operations.openedSupplies ?? new Map<string, OpenedDraft>();
   const unansweredFile =
     operations.unansweredFile ?? new Map<string, UnansweredFile>();
 
@@ -516,11 +524,18 @@ export function mountRoster(
   function keepUnanswered(): void {
     const id = state.selectedSessionId;
     if (!id) return;
+    const session = selectedSession();
+    openedSupplies.delete(id);
     if (!state.pendingCommand) {
       unanswered.delete(id);
+      const { opened, openedKind, openedCode, openedQty } = state;
+      if (
+        (opened.length > 0 || openedCode.trim()) &&
+        (!session || session.state === "draft")
+      )
+        openedSupplies.set(id, { opened, openedKind, openedCode, openedQty });
       return;
     }
-    const session = selectedSession();
     unanswered.set(id, {
       confirmedAt: state.confirmedAt,
       finishOutcome: state.finishOutcome,
@@ -552,6 +567,7 @@ export function mountRoster(
     const kept = sessionId ? unanswered.get(sessionId) : undefined;
     const { label: _, ...card } = kept ?? { label: "", ...emptyCard() };
     Object.assign(state, card);
+    if (sessionId && !kept) Object.assign(state, openedSupplies.get(sessionId));
   }
 
   // If the next load fails, no patient of the old date may stay on screen.
@@ -567,7 +583,7 @@ export function mountRoster(
 
   function selectSession(sessionId: string, restoreFocus = false): void {
     if (disposed || state.busyAction || state.busyCommit) return;
-    changeSelection(sessionId);
+    if (sessionId !== state.selectedSessionId) changeSelection(sessionId);
     render();
     if (restoreFocus) {
       const candidates = (
@@ -2075,7 +2091,7 @@ export function mountRoster(
   }
 
   const first = state.selectedSessionId;
-  if (first && unanswered.has(first)) {
+  if (first && (unanswered.has(first) || openedSupplies.has(first))) {
     state.selectedSessionId = null;
     changeSelection(first);
   }
@@ -2085,6 +2101,7 @@ export function mountRoster(
   let waited = operations.readingsWait?.() ?? false;
   const unwatch = operations.watchHere?.(() => {
     const waits = operations.readingsWait?.() ?? false;
+    if (waits === waited) return;
     const arrived = waited && !waits;
     waited = waits;
     if (arrived) {

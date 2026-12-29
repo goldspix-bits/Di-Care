@@ -409,9 +409,13 @@ test("a reading that another page of this browser saved is seen before a start",
   assert.equal(here.seen.sent.length, 1);
   // A store that no longer opens can hold one too.
   here.store.shelf.rows = async () => Promise.reject(new Error("closed"));
+  assert.equal(offline.readingsWait(), false);
   await assert.rejects(offline.sendReadingsFirst(), {
     detail: { code: "readings_unsent" },
   });
+  // The screens know it as well, until the store opens again.
+  assert.equal(offline.readingsWait(), true);
+  offline.storeUnread(false);
   useTablet(undefined);
 });
 

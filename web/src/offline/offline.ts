@@ -118,8 +118,9 @@ export async function lookIntoStore(): Promise<void> {
     () => false,
   );
   if (store !== (tablet ?? watched)) return;
+  if (unread !== read) return;
   unread = !read;
-  if (!read) tabletChanged();
+  tabletChanged();
 }
 
 /** True while this tablet may have a reading that the server lacks, whoever took it. */
@@ -137,15 +138,11 @@ export function readingsWait(): boolean {
 
 /** A start or a release may depend on a reading that only this tablet knows. */
 export async function sendReadingsFirst(): Promise<void> {
-  let known = true;
-  try {
-    // Another page of this browser can have saved one since.
-    await (tablet ?? watched)?.load();
-    if (readingsWait()) await tablet?.send(true);
-  } catch {
-    known = false;
-  }
-  if (!known || readingsWait())
+  // Another page of this browser can have saved one since.
+  await lookIntoStore();
+  // What stays unsent is seen below, whatever the reason.
+  if (readingsWait()) await tablet?.send(true).catch(() => {});
+  if (readingsWait())
     throw Object.assign(new Error("Unsent readings"), {
       status: 409,
       detail: { code: "readings_unsent" },

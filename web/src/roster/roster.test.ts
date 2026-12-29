@@ -1688,3 +1688,62 @@ test("a late answer to an end never hides a dialyzer that was scanned since", as
   assert.match(page.textContent, /event-1/);
   assert.doesNotMatch(page.textContent, /no dialyzer/i);
 });
+
+test("opened supplies are there again after a look at another patient or screen", async () => {
+  const openedSupplies = new Map();
+  const { find, page, dispose } = setup({ ...opening, openedSupplies });
+  await settle();
+  const code = find("data-roster-opened-code");
+  code.value = "DZ-3";
+  code.dispatchEvent({ type: "input" });
+  find("data-roster-opened-add").click();
+  await settle();
+  find('data-session-id="A"').click();
+  assert.match(page.textContent, /DZ-3/);
+  find('data-session-id="C"').click();
+  assert.doesNotMatch(page.textContent, /DZ-3/);
+  find('data-session-id="A"').click();
+  assert.match(page.textContent, /DZ-3/);
+  dispose();
+  const sent: { body: { opened: unknown[] } }[] = [];
+  const again = setup({
+    ...opening,
+    openedSupplies,
+    closeUndelivered: async (input: (typeof sent)[0]) => {
+      sent.push(input);
+      return {
+        session: {
+          ...session("A", "2026-12-01"),
+          state: "cancelled",
+          version: 2,
+        },
+        receipt: { event_id: "event-1" },
+      };
+    },
+  });
+  await settle();
+  const reason = again.find("data-roster-undelivered-reason");
+  reason.value = "Patient declined";
+  reason.dispatchEvent({ type: "input" });
+  again.find("data-roster-undelivered-submit").click();
+  await settle();
+  assert.equal(sent[0]!.body.opened.length, 1);
+  // They are recorded, so nobody is asked about them again.
+  again.find('data-session-id="C"').click();
+  assert.equal(openedSupplies.size, 0);
+});
+
+test("the tablet's store redraws the roster only if something changed", async () => {
+  let changed: () => void = () => {};
+  const { find } = setup({
+    readingsWait: () => false,
+    watchHere: (act: () => void) => {
+      changed = act;
+      return () => {};
+    },
+  });
+  await settle();
+  const before = find("data-roster-station-select");
+  changed();
+  assert.equal(find("data-roster-station-select"), before);
+});

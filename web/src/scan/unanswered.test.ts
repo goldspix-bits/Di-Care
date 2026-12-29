@@ -333,6 +333,32 @@ test("a time that is not complete never becomes the time now", async () => {
   assert.equal(sent.length, 1);
 });
 
+test("half a time that was removed is not found again in the old field", async () => {
+  const sent: unknown[] = [];
+  const { find, click, scan, page } = setup({
+    recordUse: async (input: unknown) => {
+      sent.push(input);
+      throw new Error("Connection lost");
+    },
+  });
+  await settle();
+  await scan("scan-serial-input", "DZ-1");
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  // Emptying the field is what ends half a time in a browser.
+  const validity = { badInput: true };
+  Object.defineProperty(find("scan-used-at"), "value", {
+    get: () => "",
+    set: () => (validity.badInput = false),
+  });
+  Object.assign(find("scan-used-at"), { validity });
+  await click("scan-submit");
+  assert.equal(sent.length, 0);
+  assert.match(page.textContent, /was not complete/);
+  await click("scan-submit");
+  assert.equal(sent.length, 1);
+});
+
 test("a time that came twice needs a choice, and one that never came is refused", async () => {
   const zone = process.env.TZ;
   process.env.TZ = "America/New_York";

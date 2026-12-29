@@ -468,8 +468,12 @@ export function mountScan(
     if (!trimmed || disposed || state.busy) return;
     state.lotQuery = "";
     // Looking up another one would forget it, and its stock would never be deducted.
-    if (state.lotCode && state.lotCode !== trimmed) {
-      if (!state.lotsNext.includes(trimmed)) state.lotsNext.push(trimmed);
+    // Two items can have the same code, so only one that found nothing is tried again.
+    if (
+      state.lotCode &&
+      (state.lotCode !== trimmed || state.lotMatches.length > 0)
+    ) {
+      state.lotsNext.push(trimmed);
       state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. After that comes ${state.lotsNext.join(", ")}.`;
       render();
       return;
@@ -645,6 +649,9 @@ export function mountScan(
     if (state.halfTime && !state.pendingOccurredAt) {
       state.halfTime = false;
       state.usedAt = "";
+      // Drawing again looks at the old field once more.
+      const at = root.querySelector<HTMLInputElement>("[data-scan-used-at]");
+      if (at) at.value = "";
       state.lastError =
         "The time was not complete and was removed. Enter it again. If the dialyzer is used now, record it once more.";
       render();
