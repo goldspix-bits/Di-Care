@@ -891,9 +891,10 @@ test("the next lot waits until the last one is added or left out", async () => {
     assert.deepEqual(asked, [code]);
     assert.match(page.textContent, new RegExp(`${code}.*was not added`));
     assert.equal(find("data-scan-lot-input").value, "");
-    // The same code again is another try, if the first one found nothing.
+    // Only the button tries it again. A scan would be another pack.
     const tries = code === "other" ? [code] : [code, code];
-    if (code !== "other") await scan("data-scan-lot-input", code);
+    if (code !== "other") find("data-scan-lot-again").click();
+    await settle();
     assert.deepEqual(asked, tries);
     // The other one was scanned already, so it comes next by itself.
     find("data-scan-leave-out").click();
