@@ -772,13 +772,41 @@ test("a kit that was replaced meanwhile is chosen again", async () => {
   await settle();
   assert.ok(second.seen("scan-leftover"));
   assert.equal(second.find("scan-recipe-select").value, "");
-  await second.scan("scan-serial-input", "DZ-1");
-  assert.equal(second.find("scan-submit").disabled, true);
-  second.choose("scan-recipe-select", "rev-2");
-  await second.click("scan-leftover-again");
-  await second.click("scan-submit");
+  second.dispose();
+  // As long as the kits are not read, nobody knows whether this one still counts.
+  const early = setup({ ...operations, readKits: () => new Promise(() => {}) });
+  await early.scan("scan-serial-input", "DZ-1");
+  assert.equal(early.find("scan-submit").disabled, true);
+  early.dispose();
+  const third = setup(operations);
+  await settle();
+  await third.scan("scan-serial-input", "DZ-1");
+  assert.equal(third.find("scan-submit").disabled, true);
+  third.choose("scan-recipe-select", "rev-2");
+  await third.click("scan-leftover-again");
+  await third.click("scan-submit");
   assert.equal(
     (sent[0] as { body: { kit: { recipe_id: string } } }).body.kit.recipe_id,
     "rev-2",
   );
+});
+
+test("a restored kit is not recorded before the kits are read", async () => {
+  let ready: (value: unknown) => void = () => {};
+  const operations = { unanswered: new Map(), recordUse: lost };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  const second = setup({
+    ...operations,
+    readKits: () => new Promise((resolve) => (ready = resolve)),
+  });
+  await second.scan("scan-serial-input", "DZ-1");
+  assert.ok(second.seen("scan-remove-component"));
+  assert.equal(second.find("scan-submit").disabled, true);
+  ready({ kits: [kit("three", "3")] });
+  await settle();
+  assert.equal(second.find("scan-submit").disabled, false);
 });

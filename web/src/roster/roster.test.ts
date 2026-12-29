@@ -831,6 +831,9 @@ test("a refused start needs a new look at the patient for another station", asyn
   find('data-session-id="C"').click();
   change("data-roster-station-select", "station-2");
   find('data-session-id="A"').click();
+  // Also the repeat needs a new look, at the station it was sent for.
+  assert.equal(find("data-roster-start").disabled, true);
+  find("data-roster-confirm").click();
   find("data-roster-start").click();
   await settle();
   assert.equal(tries, 2);

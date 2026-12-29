@@ -125,10 +125,20 @@ export function mountCentre(
 
   // Looking.
   // Each thing that can stop a start has a name of its own, so that none hides another.
+  const waterStops = (
+    id: string,
+    readiness: string,
+    held: boolean,
+  ): string[] => [
+    ...(held || readiness === "held" ? [`hold/${id}`] : []),
+    ...(held || readiness !== "released" ? [`loop/${id}`] : []),
+  ];
   const loopStops = (loop: LoopView): string[] =>
-    loop.readiness !== "released" || loop.holds.length > 0
-      ? [`loop/${loop.loop_id}`]
-      : [];
+    waterStops(loop.loop_id, loop.readiness, loop.holds.length > 0);
+  const shiftStops = (shift: Seen["shift"]): string[] =>
+    (shift?.loops ?? []).flatMap((one) =>
+      waterStops(one.loop_id, one.readiness, false),
+    );
   const faultStops = (faults: Fault[]): string[] =>
     faults.flatMap((one) =>
       one.station_id ? [`fault/${one.station_id}`] : [],
@@ -143,9 +153,12 @@ export function mountCentre(
       ...stationStops(one.stations),
       ...faultStops(one.faults),
       ...[...one.loops.values()].flatMap(loopStops),
+      ...shiftStops(one.shift),
     ]);
   // The last look that had already begun when a stop was seen.
   const stoppedAt = new Map<string, number>();
+  // The last look whose handover knew of a stop that its other answers did not have.
+  let askedTwice = 0;
   async function look(): Promise<void> {
     const turn = ++turns;
     const at = now();
@@ -196,12 +209,19 @@ export function mountCentre(
         saw(faultStops(found.faults));
         return found;
       };
+      const readHandover = async (
+        input: Parameters<typeof operations.readShift>[0],
+      ) => {
+        const found = await operations.readShift(input);
+        saw(shiftStops(found));
+        return found;
+      };
       const [{ stations, service_date }, { faults }, shift] = await Promise.all(
         [
           readWater(),
           readFaults(),
           can("handover.read") && day.date && day.shift
-            ? operations.readShift({
+            ? readHandover({
                 service_date: day.date,
                 shift_code: day.shift,
                 recipe_id: entered().recipe || null,
@@ -213,7 +233,7 @@ export function mountCentre(
       // With a kit chosen here, the answer does not say which one a colleague saved.
       let savedKit = shift?.recipe_id ?? null;
       if (shift && mine.recipe && mine.revision !== shift.revision) {
-        const saved = await operations.readShift({
+        const saved = await readHandover({
           service_date: asked,
           shift_code,
           recipe_id: null,
@@ -247,7 +267,7 @@ export function mountCentre(
           `water/${station_id}`,
           `fault/${station_id}`,
         ]),
-        ...[...next.loops.keys()].map((id) => `loop/${id}`),
+        ...[...next.loops.keys()].flatMap((id) => [`hold/${id}`, `loop/${id}`]),
       ];
       const unsure = asked.some(
         (one) => !stops.has(one) && turn <= (stoppedAt.get(one) ?? 0),
@@ -263,7 +283,23 @@ export function mountCentre(
     if (today !== null) guessed = false;
     if (wrongDay) day.date = today!;
     render();
-    if (wrongDay) void look();
+    if (wrongDay) return void look();
+    // The handover was read last, so the stop is newer than what the stations say.
+    const newer = next?.stations.some(
+      (one) =>
+        one.readiness === "released" &&
+        stops.has(`loop/${one.loop_id}`) &&
+        !(
+          next!.loops.has(one.loop_id) &&
+          loopStops(next!.loops.get(one.loop_id)!).length > 0
+        ),
+    );
+    if (!newer) return;
+    doubt();
+    render();
+    const before = askedTwice;
+    askedTwice = turn;
+    if (before !== turn - 1) void look();
   }
 
   // The clock of the server, and what went by here since somebody asked it. The clock
@@ -437,7 +473,11 @@ export function mountCentre(
       result(card, "loops");
       for (const loop of loops) {
         const item = el("div", "dc-work-item");
-        const old = loop.readiness === "released" && anyLate(loop);
+        const old =
+          loop.readiness === "released" &&
+          loop.holds.length === 0 &&
+          anyLate(loop);
+        const water = loop.holds.length > 0 ? "held" : loop.readiness;
         const state =
           !known ||
           (!old && ended(loop)) ||
@@ -445,7 +485,7 @@ export function mountCentre(
             ? "unknown"
             : old
               ? "stale"
-              : loop.readiness;
+              : water;
         mark(item, "loop", `${loop.loop_id}/${state}`);
         item.appendChild(
           el("strong", undefined, `${loop.loop_id}: ${READINESS[state]}`),

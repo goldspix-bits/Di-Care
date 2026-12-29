@@ -163,6 +163,10 @@ test("a command that was running when the screen closed is still known", async (
   const second = setup({ unanswered, start });
   await settle();
   assert.match(second.find("roster-start").textContent, /Retry/);
+  // The start can still happen, so somebody looks at the chair again.
+  assert.equal(second.find("roster-start").disabled, true);
+  assert.equal(second.find("roster-send-again").disabled, true);
+  await second.click("roster-confirm");
   await second.click("roster-start");
   assert.deepEqual(keys, ["key-1", "key-1"]);
 });
@@ -286,6 +290,7 @@ test("a start without an answer shows the station it was sent for", async () => 
   assert.match(find("roster-sent-station").textContent, /station-1/);
   assert.equal(seen("roster-station-select"), null);
   assert.equal(seen("loop-readiness"), null);
+  await click("roster-confirm");
   await click("roster-start");
   assert.deepEqual(
     sent.map((one) => one.body.station_id),
@@ -527,4 +532,63 @@ test("a station that was gone for a moment is chosen and confirmed again", async
   assert.equal(find("roster-start").disabled, true);
   assert.equal(find("roster-confirm").disabled, true);
   assert.match(page.textContent, /Choose/);
+});
+
+test("a late list without the confirmed station ends the confirmation", async () => {
+  let tick: () => void = () => {};
+  const other = { ...station, station_id: "station-2" };
+  const answers: ((value: unknown) => void)[] = [];
+  const both = { stations: [station, other] };
+  const { find, click } = setup({
+    readStations: () =>
+      answers.length === 0 && answers.push(() => {})
+        ? Promise.resolve(both)
+        : new Promise((resolve) => answers.push(resolve)),
+    every: (_: number, action: () => void) => ((tick = action), () => {}),
+  });
+  await settle();
+  const choice = find("roster-station-select");
+  choice.value = "station-2";
+  choice.dispatchEvent({ type: "change" });
+  await click("roster-confirm");
+  tick();
+  await click("roster-refresh");
+  answers[2]!(both);
+  await settle();
+  assert.equal(find("roster-start").disabled, false);
+  answers[1]!({ stations: [station] });
+  await settle();
+  answers[3]?.(both);
+  await settle();
+  assert.equal(find("roster-start").disabled, true);
+  assert.equal(find("roster-confirm").disabled, true);
+});
+
+test("a start without an answer is confirmed again when the list cannot be read", async () => {
+  const unanswered = new Map();
+  let online = true;
+  let sent = 0;
+  const changes = {
+    unanswered,
+    start: () => {
+      sent += 1;
+      return lost();
+    },
+    readRoster: async () => {
+      if (!online) throw new Error("Connection lost");
+      return { counts: {}, sessions: [session("A")], next_cursor: null };
+    },
+  };
+  const first = setup(changes);
+  await settle();
+  await first.click("roster-confirm");
+  await first.click("roster-start");
+  first.dispose();
+  online = false;
+  const second = setup({ ...changes, initialSessionId: "A" });
+  await settle();
+  assert.equal(second.find("roster-send-again").disabled, true);
+  await second.click("roster-confirm");
+  await second.click("roster-send-again");
+  assert.equal(sent, 2);
 });

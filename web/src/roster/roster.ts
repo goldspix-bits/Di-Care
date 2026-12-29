@@ -702,9 +702,19 @@ export function mountRoster(
       );
       for (const one of found.stations)
         if (stop(one)) stoppedAt.set(one.station_id, stationSeq);
+      // One that is not in the list any more is stopped as well.
+      const there = new Set(found.stations.map((one) => one.station_id));
+      const gone = state.stations.filter((one) => !there.has(one.station_id));
+      for (const one of gone) stoppedAt.set(one.station_id, stationSeq);
+      if (gone.some((one) => one.station_id === state.selectedStationId)) {
+        // If it comes back, somebody has to choose it and look at the chair again.
+        state.selectedStationId = GONE;
+        if (state.pendingCommand?.kind !== "start") state.confirmedAt = null;
+      }
       if (late) {
-        if (news.length === 0) return;
-        const doubt = new Set(news.map((one) => one.station_id));
+        const lost = gone.filter((one) => !stop(one));
+        if (news.length === 0 && lost.length === 0) return;
+        const doubt = new Set([...news, ...lost].map((one) => one.station_id));
         state.stations = state.stations.map((one) =>
           doubt.has(one.station_id) ? { ...one, readiness: "unknown" } : one,
         );
@@ -729,11 +739,6 @@ export function mountRoster(
       );
       if (stationsOld()) forgetStations();
       watchEnds();
-      // If it comes back, somebody has to choose it and look at the chair again.
-      if (state.selectedStationId && !selectedStation()) {
-        state.selectedStationId = GONE;
-        state.confirmedAt = null;
-      }
       if (!state.selectedStationId && state.stations.length > 0)
         state.selectedStationId = state.stations[0]!.station_id;
       const day = found.service_date ?? "";
@@ -954,6 +959,7 @@ export function mountRoster(
     const retry = next === null;
     const command = next ?? state.pendingCommand;
     if (disposed || commandsLocked() || !command) return;
+    if (retry && !mayRepeat()) return;
     if (!retry && state.pendingCommand) return;
     state.pendingCommand = command;
     state.busyAction = true;
@@ -1792,6 +1798,40 @@ export function mountRoster(
     return card;
   }
 
+  /** Who sits at this station is looked at before each start, also before a repeat. */
+  function drawConfirm(card: HTMLElement, place: string | null): void {
+    const confirmWrap = el("div", "dc-row");
+    confirmWrap.style.marginTop = "12px";
+    const confirmLabel = el("label");
+    const confirmBox = el("input");
+    confirmBox.type = "checkbox";
+    confirmBox.checked = place !== null && state.confirmedAt === place;
+    confirmBox.disabled = place === null;
+    confirmBox.setAttribute("data-roster-confirm", "true");
+    confirmBox.addEventListener(
+      "change",
+      () => {
+        state.confirmedAt = confirmBox.checked ? place : null;
+        render();
+      },
+      { signal },
+    );
+    confirmLabel.appendChild(confirmBox);
+    confirmLabel.appendChild(
+      doc.createTextNode(" Confirm patient identity matches chairside"),
+    );
+    confirmWrap.appendChild(confirmLabel);
+    card.appendChild(confirmWrap);
+  }
+
+  /** What was sent can still start somebody, so the chair is looked at once more. */
+  function mayRepeat(): boolean {
+    const sent = state.pendingCommand;
+    return (
+      sent?.kind !== "start" || state.confirmedAt === sent.input.body.station_id
+    );
+  }
+
   function buildChairsideSection(): HTMLElement {
     const card = el("section", "dc-card");
     card.setAttribute("data-roster-chairside", "true");
@@ -1817,10 +1857,12 @@ export function mountRoster(
         sent.setAttribute("data-roster-sent-command", "true");
         card.appendChild(sent);
       }
+      if (state.pendingCommand.kind === "start")
+        drawConfirm(card, state.pendingCommand.input.body.station_id);
       const pRow = el("div", "dc-row");
       const again = el("button", "dc-btn", "Send it again");
       again.type = "button";
-      again.disabled = commandsLocked();
+      again.disabled = commandsLocked() || !mayRepeat();
       again.setAttribute("data-roster-send-again", "true");
       again.addEventListener("click", () => void runPatientCommand(null), {
         signal,
@@ -1945,30 +1987,7 @@ export function mountRoster(
 
       if (operations.checkDialyzer) drawDialyzerCheck(card, session);
 
-      const confirmWrap = el("div", "dc-row");
-      confirmWrap.style.marginTop = "12px";
-      const confirmLabel = el("label");
-      const confirmBox = el("input");
-      confirmBox.type = "checkbox";
-      confirmBox.checked = confirmed();
-      confirmBox.disabled = !station;
-      confirmBox.setAttribute("data-roster-confirm", "true");
-      confirmBox.addEventListener(
-        "change",
-        () => {
-          state.confirmedAt = confirmBox.checked
-            ? (selectedStation()?.station_id ?? null)
-            : null;
-          render();
-        },
-        { signal },
-      );
-      confirmLabel.appendChild(confirmBox);
-      confirmLabel.appendChild(
-        doc.createTextNode(" Confirm patient identity matches chairside"),
-      );
-      confirmWrap.appendChild(confirmLabel);
-      card.appendChild(confirmWrap);
+      if (!sentTo) drawConfirm(card, station?.station_id ?? null);
 
       const startBtn = el(
         "button",
@@ -1984,6 +2003,7 @@ export function mountRoster(
       startBtn.setAttribute("data-roster-start", "true");
       startBtn.disabled =
         commandsLocked() ||
+        !mayRepeat() ||
         (!state.pendingCommand &&
           (!station ||
             state.stationsAsking ||
@@ -2285,6 +2305,9 @@ export function mountRoster(
         "data-roster-send-again",
         "data-roster-check-receipt",
         "data-roster-open-scan",
+        ...(state.pendingCommand.kind === "start"
+          ? ["data-roster-confirm"]
+          : []),
       ];
       for (const tag of ["input", "select", "button"] as const)
         for (const node of Array.from(card.querySelectorAll(tag)))

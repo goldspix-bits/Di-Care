@@ -1443,3 +1443,57 @@ test("a reading that another window sent counts between two seconds too", async 
   assert.equal(at("start", "allowed"), null);
   assert.equal(reads, 2);
 });
+
+test("a stop in the handover answer allows nothing until the next look", async () => {
+  const stop = { loop_id: "loop-1", version: 3, readiness: "held" as const };
+  let held = false;
+  let looks = 0;
+  const { at, pass } = setup({
+    readStations: async () => {
+      looks += 1;
+      return { stations: [STATION] };
+    },
+    // The hold began after the loop was read and before the handover was.
+    readShift: async () => shift({ loops: held ? [stop] : [] }),
+  });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  held = true;
+  await pass(10);
+  assert.equal(at("start", "allowed"), null);
+  assert.equal(at("loop", "loop-1/released"), null);
+  // It asks once more at once, and then with the usual pause.
+  assert.equal(looks, 3);
+  held = false;
+  await pass(10);
+  assert.ok(at("start", "allowed"));
+});
+
+test("a hold is told apart from water that is only out of date", async () => {
+  const [older, newer] = [later<LoopView>(), later<LoopView>()];
+  const stale = loop({ readiness: "stale" });
+  let reads = 0;
+  const { at, pass } = setup({
+    readLoop: () =>
+      [
+        Promise.resolve(stale),
+        older.promise,
+        newer.promise,
+        Promise.resolve(HELD),
+      ][reads++] ?? new Promise(() => {}),
+  });
+  await settle();
+  await pass(10);
+  await pass(10);
+  newer.resolve(stale);
+  await settle();
+  older.resolve(HELD);
+  await settle();
+  assert.ok(at("loop", "loop-1/held"));
+});
+
+test("a loop with an open hold is never called released", async () => {
+  const { at } = setup({ readLoop: async () => loop({ holds: HELD.holds }) });
+  await settle();
+  assert.ok(at("loop", "loop-1/held"));
+});

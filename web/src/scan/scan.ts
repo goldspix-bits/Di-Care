@@ -699,6 +699,8 @@ export function mountScan(
     if (state.recordedUse && !state.replacing && !retry) return;
     if (state.savedUnseen) return;
     if (!state.serial || !state.selectedRecipeId) return;
+    // Only a repeat may name a kit that is no longer offered.
+    if (!retry && !selectedRecipe()) return;
     if (state.components.length === 0 && !state.replacing) return;
     const reason = normalizeCode(state.replaceReason);
     if (state.replacing && !reason) {
@@ -1513,7 +1515,7 @@ export function mountScan(
       waitsHere() ||
       (state.components.length === 0 && !state.replacing) ||
       !state.serial ||
-      !state.selectedRecipeId ||
+      (!selectedRecipe() && !unsettled()) ||
       Boolean(state.serial && serialHardStopReason(state.serial)) ||
       (state.lastErrorHardStop && state.lastErrorRetry === "never");
     submitBtn.addEventListener("click", () => void submitUse(), { signal });
