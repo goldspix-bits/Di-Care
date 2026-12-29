@@ -1062,35 +1062,61 @@ export function mountRoster(
     state.openedAsk = null;
     state.openedMatches = [];
   }
+  /** After each change of the screen, so that no scanned code is forgotten. */
   function nextOpened(): void {
-    if (state.busyAction || state.openedAsk) return;
+    if (
+      disposed ||
+      state.busyAction ||
+      state.busyCommit ||
+      state.pendingCommand ||
+      state.openedAsk ||
+      selectedSession()?.state !== "draft"
+    )
+      return;
     const next = state.openedNext.shift();
     if (next) void runAddOpened(next);
   }
 
   // A scanner does not wait for the server, so its next code has to find the field.
   let lookingUp = false;
-  async function runAddOpened(queued?: OpenedAsk): Promise<void> {
-    const ask = queued ?? {
+  /** What was typed or scanned gets its turn. */
+  function enterOpened(): void {
+    const ask: OpenedAsk = {
       kind: state.openedKind,
       code: state.openedCode.trim(),
       qty: state.openedQty,
     };
-    const { code } = ask;
-    if (state.pendingCommand) return;
-    if (disposed || state.busyCommit || !code) return;
+    if (disposed || state.pendingCommand || !ask.code) return;
     if (state.busyAction && !lookingUp) return;
-    if (!queued) state.openedCode = "";
+    state.openedCode = "";
     const open = state.openedAsk;
+    // A label names one unit, so reading it again is no second one. Two packs of a lot
+    // have the same code, so each scan of a lot counts.
+    const name = ask.code.toUpperCase();
+    const same = (one: OpenedAsk | null): boolean =>
+      one?.kind === "serial" && one.code.toUpperCase() === name;
+    if (ask.kind === "serial") {
+      if (open && same(open) && !lookingUp && !state.busyCommit)
+        return void runAddOpened(open);
+      if (
+        same(open) ||
+        state.openedNext.some(same) ||
+        state.opened.some((o) => o.supply.serial?.toUpperCase() === name)
+      ) {
+        render();
+        return;
+      }
+    }
     // Another one would take its place, and its waste would never be recorded.
-    if (
-      open &&
-      (open.code !== code || lookingUp || state.openedMatches.length)
-    ) {
+    if (open || state.busyCommit) {
       state.openedNext.push(ask);
       render();
       return;
     }
+    void runAddOpened(ask);
+  }
+  async function runAddOpened(ask: OpenedAsk): Promise<void> {
+    const { code } = ask;
     leaveOpened();
     state.openedAsk = ask;
     const byLabel = ask.kind === "serial";
@@ -1129,7 +1155,6 @@ export function mountRoster(
     state.actionError = error;
     if (correctDay()) return;
     render();
-    nextOpened();
   }
 
   function buildOpenedSection(): HTMLElement {
@@ -1178,7 +1203,7 @@ export function mountRoster(
       (event) => {
         if ((event as KeyboardEvent).key !== "Enter") return;
         event.preventDefault();
-        void runAddOpened();
+        enterOpened();
       },
       { signal },
     );
@@ -1203,7 +1228,7 @@ export function mountRoster(
     add.type = "button";
     add.disabled = state.busyAction;
     add.setAttribute("data-roster-opened-add", "true");
-    add.addEventListener("click", () => void runAddOpened(), { signal });
+    add.addEventListener("click", enterOpened, { signal });
     row.appendChild(add);
     box.appendChild(row);
     for (const lot of state.openedMatches) {
@@ -1216,7 +1241,6 @@ export function mountRoster(
         () => {
           addOpenedLot(lot, state.openedAsk!);
           render();
-          nextOpened();
         },
         { signal },
       );
@@ -1242,12 +1266,27 @@ export function mountRoster(
           leaveOpened();
           state.actionError = null;
           render();
-          nextOpened();
         },
         { signal },
       );
+      if (!lookingUp && !state.openedMatches.length) {
+        const again = el("button", "dc-btn", `Look up ${ask.code} again`);
+        again.type = "button";
+        again.disabled = state.busyAction || state.busyCommit;
+        again.setAttribute("data-roster-opened-again", "true");
+        again.addEventListener("click", () => void runAddOpened(ask), {
+          signal,
+        });
+        left.appendChild(again);
+      }
       left.appendChild(leave);
       box.appendChild(left);
+    } else if (state.openedNext.length) {
+      const next = state.openedNext.map((one) => one.code).join(", ");
+      const wait = el("div", undefined, `Scanned, and looked up next: ${next}`);
+      wait.setAttribute("role", "status");
+      wait.setAttribute("data-roster-opened-next", "true");
+      box.appendChild(wait);
     }
     const list = el("ul");
     for (const entry of state.opened) {
@@ -2172,6 +2211,7 @@ export function mountRoster(
     grid.appendChild(rightCol);
     shell.appendChild(grid);
     focusKept(() => root.replaceChildren(style, shell));
+    nextOpened();
   }
 
   const first = state.selectedSessionId;

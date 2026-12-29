@@ -157,6 +157,8 @@ export type ScanState = {
   substitutedFor: string;
   substitutionReason: string;
   components: AddedComponent[];
+  // Added for another kit. Each one is added again, or somebody says it was not used.
+  leftover: AddedComponent[];
   // Local time from the form. Empty means now.
   usedAt: string;
   // Somebody typed half a time. The browser gives neither a value nor an event for it.
@@ -227,6 +229,7 @@ export function mountScan(
     substitutedFor: "",
     substitutionReason: "",
     components: [],
+    leftover: [],
     usedAt: "",
     halfTime: false,
     whichTime: "",
@@ -301,6 +304,7 @@ export function mountScan(
       byoModelMatches: false,
       byoNotExpired: false,
       components: [],
+      leftover: [],
       lotQuery: "",
       lotCode: "",
       lotsNext: [],
@@ -468,7 +472,7 @@ export function mountScan(
   // A scanner does not wait for the server, so its next code has to find the field.
   const lookingUp = (): boolean => state.busy && state.pendingKey === null;
 
-  /** `queued` codes come from the list, so what is in the field is another one. */
+  /** `queued` codes come from the list or are tried again, so the field has another one. */
   async function lookupLot(code: string, queued = false): Promise<void> {
     const trimmed = code.trim();
     if (!trimmed || disposed || (state.busy && !lookingUp())) return;
@@ -479,11 +483,8 @@ export function mountScan(
       return;
     }
     // Looking up another one would forget it, and its stock would never be deducted.
-    // Two items can have the same code, so only one that found nothing is tried again.
-    if (
-      state.lotCode &&
-      (state.lotCode !== trimmed || state.lotMatches.length > 0)
-    ) {
+    // Two packs have the same code, so each scan counts.
+    if (state.lotCode && !queued) {
       state.lotsNext.push(trimmed);
       state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used. After that comes ${state.lotsNext.join(", ")}.`;
       render();
@@ -550,6 +551,8 @@ export function mountScan(
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
     });
+    const again = state.leftover.findIndex((c) => c.lot_id === lot.lot_id);
+    if (again >= 0) state.leftover.splice(again, 1);
     leaveOut();
     kitChanged();
     render();
@@ -623,6 +626,12 @@ export function mountScan(
         "The last lot was not added. Add it, or leave it out if it was not used.";
       if (!state.kitProblem?.includes(left))
         state.kitProblem = [state.kitProblem, left].filter(Boolean).join(" ");
+      render();
+      return;
+    }
+    if (!retry && state.leftover.length > 0) {
+      state.lastError =
+        "Lots were added for the other kit. Add each one again, or say that it was not used.";
       render();
       return;
     }
@@ -1092,6 +1101,7 @@ export function mountScan(
         state.substitutedFor = "";
         state.substitutionReason = "";
         const dropped = state.components.length > 0;
+        state.leftover.push(...state.components);
         state.components = [];
         kitChanged();
         if (dropped && !state.lastErrorHardStop)
@@ -1273,6 +1283,46 @@ export function mountScan(
       }
       lotSec.appendChild(ul);
     }
+    if (state.leftover.length > 0) {
+      const box = el("div");
+      box.setAttribute("role", "status");
+      box.setAttribute("data-scan-leftover", "true");
+      box.appendChild(
+        el(
+          "div",
+          undefined,
+          "These were added for the other kit. Add each one again, or say that it was not used.",
+        ),
+      );
+      const ul = el("ul", "dc-scan-list");
+      for (const c of state.leftover) {
+        const li = el(
+          "li",
+          "dc-scan-item",
+          `${c.item_code} · lot ${c.lot_code} · qty ${c.quantity} `,
+        );
+        const out = el("button", "dc-scan-btn", "Not used");
+        out.type = "button";
+        out.setAttribute("data-scan-leftover-out", "true");
+        out.setAttribute(
+          "aria-label",
+          `${c.item_code} lot ${c.lot_code} was not used`,
+        );
+        out.addEventListener(
+          "click",
+          () => {
+            state.leftover = state.leftover.filter((other) => other !== c);
+            kitChanged();
+            render();
+          },
+          { signal },
+        );
+        li.appendChild(out);
+        ul.appendChild(li);
+      }
+      box.appendChild(ul);
+      lotSec.appendChild(box);
+    }
     card.appendChild(lotSec);
 
     const atField = el("div", "dc-scan-field");
@@ -1370,6 +1420,18 @@ export function mountScan(
       checkBtn.setAttribute("data-scan-check-receipt", "true");
       checkBtn.addEventListener("click", () => void checkReceipt(), { signal });
       submitRow.appendChild(checkBtn);
+    }
+    if (state.lotCode && state.lotMatches.length === 0) {
+      const again = el("button", "dc-scan-btn", "Look this lot up again");
+      again.type = "button";
+      again.disabled = state.busy;
+      again.setAttribute("data-scan-lot-again", "true");
+      again.addEventListener(
+        "click",
+        () => void lookupLot(state.lotCode, true),
+        { signal },
+      );
+      submitRow.appendChild(again);
     }
     if (state.kitProblem || state.lotCode || state.lotsNext.length > 0) {
       const leave = el("button", "dc-scan-btn", "Leave this lot out");
