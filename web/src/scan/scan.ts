@@ -157,7 +157,8 @@ export type ScanState = {
   substitutedFor: string;
   substitutionReason: string;
   components: AddedComponent[];
-  // Added for another kit. Each one is added again, or somebody says it was not used.
+  // Added for another kit or before a replacement. Each one is added again, or somebody
+  // says that it was not used.
   leftover: AddedComponent[];
   // Local time from the form. Empty means now.
   usedAt: string;
@@ -254,7 +255,28 @@ export function mountScan(
   let photo = operations.serial !== undefined;
   const unanswered = operations.unanswered;
   const kept = unanswered?.get(state.sessionId);
-  if (kept) {
+  if (kept && !kept.pendingKey) {
+    // Nothing was sent, so only what was scanned is left. The rest is asked again.
+    Object.assign(state, {
+      selectedRecipeId: kept.selectedRecipeId,
+      lotQuery: kept.lotQuery,
+      lotCode: kept.lotCode,
+      lotsNext: kept.lotsNext,
+      lotMatches: kept.lotMatches,
+      selectedLotId: kept.selectedLotId,
+      componentQty: kept.componentQty,
+      substitutedFor: kept.substitutedFor,
+      substitutionReason: kept.substitutionReason,
+      kitProblem: kept.kitProblem,
+      components: kept.components,
+      leftover: kept.leftover,
+      replacing: kept.replacing,
+      replaceReason: kept.replaceReason,
+      usedAt: kept.usedAt,
+      halfTime: kept.halfTime,
+      whichTime: kept.whichTime,
+    } satisfies Partial<ScanState>);
+  } else if (kept) {
     // Which use is on record can have changed since, so it is asked for again.
     Object.assign(state, kept, { recordedUse: null, useRead: "asking" });
     photo = false;
@@ -292,6 +314,18 @@ export function mountScan(
   function setReplacing(on: boolean): void {
     clearPending();
     photo = false;
+    // What was scanned before somebody chose to replace it still needs a decision.
+    const kept = on
+      ? {
+          leftover: [...state.leftover, ...state.components],
+          lotQuery: state.lotQuery,
+          lotCode: state.lotCode,
+          lotsNext: state.lotsNext,
+          lotMatches: state.lotMatches,
+          selectedLotId: state.selectedLotId,
+          kitProblem: state.kitProblem,
+        }
+      : {};
     Object.assign(state, {
       replacing: on,
       replaceReason: "",
@@ -318,6 +352,7 @@ export function mountScan(
       lastErrorHardStop: false,
       kitProblem: null,
       notice: null,
+      ...kept,
     } satisfies Partial<ScanState>);
     render();
     if (on) focusSelector('[data-scan-serial-input="true"]');
@@ -564,10 +599,24 @@ export function mountScan(
   function halfAdded(): boolean {
     return (
       state.kitProblem !== null ||
+      state.lotCode !== "" ||
       state.lotsNext.length > 0 ||
       state.lotMatches.length > 0 ||
       state.lotQuery.trim() !== ""
     );
+  }
+  /** Lots that were scanned, and that no recording has yet. */
+  function lotsOpen(): boolean {
+    return (
+      halfAdded() || state.components.length > 0 || state.leftover.length > 0
+    );
+  }
+  function stopReplacing(): void {
+    if (!lotsOpen()) return setReplacing(false);
+    // They would be gone, and nobody would have said that they were not used.
+    state.lastError =
+      "Lots are still listed. Record them with the new dialyzer, or take out each one that was not used.";
+    render();
   }
   function leaveOut(): void {
     // What is typed next to a lot that was found is another one.
@@ -631,7 +680,7 @@ export function mountScan(
     }
     if (!retry && state.leftover.length > 0) {
       state.lastError =
-        "Lots were added for the other kit. Add each one again, or say that it was not used.";
+        "Lots that were added before are still listed. Add each one again, or say that it was not used.";
       render();
       return;
     }
@@ -762,6 +811,8 @@ export function mountScan(
       if (mySeq !== seq) return;
       state.busy = false;
       clearPending();
+      // They belong to what was saved now.
+      state.components = [];
       if (savedHere(res)) {
         // It can be on the server too, if only its answer was lost.
         useSeq += 1;
@@ -1291,7 +1342,7 @@ export function mountScan(
         el(
           "div",
           undefined,
-          "These were added for the other kit. Add each one again, or say that it was not used.",
+          "These were added before. Add each one again, or say that it was not used.",
         ),
       );
       const ul = el("ul", "dc-scan-list");
@@ -1461,7 +1512,7 @@ export function mountScan(
       const stop = el("button", "dc-scan-btn", "Do not replace it");
       stop.type = "button";
       stop.setAttribute("data-scan-keep", "true");
-      stop.addEventListener("click", () => setReplacing(false), { signal });
+      stop.addEventListener("click", stopReplacing, { signal });
       submitRow.appendChild(stop);
     }
     card.appendChild(submitRow);
@@ -1614,6 +1665,18 @@ export function mountScan(
         busy: false,
         lastError: state.lastError ?? "No answer came. Send it again.",
         lastErrorRetry: "same_key",
+      });
+    else if (lotsOpen() && !waitsHere())
+      unanswered?.set(state.sessionId, {
+        ...state,
+        busy: false,
+        pendingKey: null,
+        pendingOccurredAt: null,
+        kitProblem:
+          state.kitProblem ??
+          (state.lotCode && !state.lotMatches.length
+            ? `The lot ${state.lotCode} was not looked up.`
+            : null),
       });
     else unanswered?.delete(state.sessionId);
     disposed = true;
