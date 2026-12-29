@@ -184,6 +184,8 @@ export type ScanState = {
   // The next dialyzer of this session is being recorded.
   replacing: boolean;
   replaceReason: string;
+  // The one that was on record when somebody chose to replace it.
+  replaces: string | null;
   busy: boolean;
 };
 
@@ -248,6 +250,7 @@ export function mountScan(
     savedUnseen: false,
     replacing: false,
     replaceReason: "",
+    replaces: null,
     busy: false,
   };
 
@@ -256,7 +259,8 @@ export function mountScan(
   const unanswered = operations.unanswered;
   const kept = unanswered?.get(state.sessionId);
   if (kept && !kept.pendingKey) {
-    // Nothing was sent, so only what was scanned is left. The rest is asked again.
+    // Nothing was sent, so only what was scanned is left. The rest is asked again. A
+    // replacement begins again too, since another dialyzer can be on record by now.
     Object.assign(state, {
       selectedRecipeId: kept.selectedRecipeId,
       lotQuery: kept.lotQuery,
@@ -270,15 +274,18 @@ export function mountScan(
       kitProblem: kept.kitProblem,
       components: kept.components,
       leftover: kept.leftover,
-      replacing: kept.replacing,
-      replaceReason: kept.replaceReason,
       usedAt: kept.usedAt,
       halfTime: kept.halfTime,
       whichTime: kept.whichTime,
     } satisfies Partial<ScanState>);
   } else if (kept) {
     // Which use is on record can have changed since, so it is asked for again.
-    Object.assign(state, kept, { recordedUse: null, useRead: "asking" });
+    // A kit can have a newer revision, so they are read again too.
+    Object.assign(state, kept, {
+      kits: [],
+      recordedUse: null,
+      useRead: "asking",
+    });
     photo = false;
   }
 
@@ -329,6 +336,11 @@ export function mountScan(
     Object.assign(state, {
       replacing: on,
       replaceReason: "",
+      replaces: on
+        ? (state.recordedUse?.replacements?.at(-1)?.serial ??
+          state.recordedUse?.serial ??
+          null)
+        : null,
       serialQuery: "",
       serial: null,
       capture: "barcode",
@@ -375,11 +387,26 @@ export function mountScan(
     if (node && typeof node.focus === "function") node.focus();
   }
 
+  let kitsRead = false;
+  let kitsCopied = false;
+  /** What was planned with a kit that is no longer offered is decided again. */
+  function kitGone(): void {
+    if (!kitsRead || state.busy || state.pendingKey) return;
+    if (!state.selectedRecipeId || selectedRecipe()) return;
+    state.selectedRecipeId = null;
+    state.leftover.push(...state.components);
+    state.components = [];
+    chooseLot(state.selectedLotId);
+    state.lastError ??= "This kit has changed. Choose the kit again.";
+  }
+
   async function loadInitialKits(): Promise<void> {
     try {
       const res = await operations.readKits();
       if (disposed) return;
       state.kits = res.kits;
+      kitsRead = true;
+      kitsCopied = res.copied === true;
       state.kitsUnread = null;
       if (!state.selectedRecipeId && res.kits.length > 0) {
         state.selectedRecipeId = res.kits[0].recipe_id;
@@ -394,10 +421,13 @@ export function mountScan(
 
   // Counts what was read, so that a slower answer to a command does not replace it.
   let usesRead = 0;
+  // The last request that was already made when a use was read.
+  let useKnownAt = 0;
   async function loadRecordedUse(): Promise<void> {
     const mine = ++useSeq;
     try {
       const use = await operations.readUse({ session_id: state.sessionId });
+      useKnownAt = useSeq;
       if (disposed || mine !== useSeq) return;
       usesRead += 1;
       state.recordedUse = use;
@@ -405,12 +435,18 @@ export function mountScan(
       state.savedUnseen = false;
     } catch (err) {
       if (disposed || mine !== useSeq) return;
-      state.useRead =
-        !state.savedUnseen && formatStockError(err).code === "use_not_recorded"
-          ? "answered"
-          : "unknown";
+      const none = formatStockError(err).code === "use_not_recorded";
+      // It was read before the use that an earlier request found.
+      if (none && mine <= useKnownAt) return loadRecordedUse();
+      state.useRead = none && !state.savedUnseen ? "answered" : "unknown";
     }
     render();
+  }
+
+  function lookForUse(): void {
+    state.useRead = "asking";
+    render();
+    void loadRecordedUse();
   }
 
   /** It is saved, and only the server knows which dialyzer is on record by now. */
@@ -657,11 +693,11 @@ export function mountScan(
   const unwatch = operations.watchHere?.(() => {
     const before = waited;
     waited = waitsHere();
-    if (!before || waited) return;
+    if (before === waited) return;
+    // Another window can have put it here.
+    if (waited) return render();
     // If it did not count, the tablet's own list says why.
-    state.useRead = "asking";
-    render();
-    void loadRecordedUse();
+    lookForUse();
   });
 
   /** Drawing the screen again empties a field that holds half a time. */
@@ -670,13 +706,29 @@ export function mountScan(
     if (at?.validity?.badInput) state.halfTime = true;
   }
 
-  async function submitUse(): Promise<void> {
+  /** A kit from the copy can have a newer revision. True if it still counts. */
+  async function checkKits(): Promise<boolean> {
+    const mine = ++seq;
+    state.busy = true;
+    render();
+    await loadInitialKits();
+    if (disposed || mine !== seq) return false;
+    state.busy = false;
+    render();
+    if (state.kitsUnread === null && selectedRecipe()) return true;
+    nextLot();
+    return false;
+  }
+
+  async function submitUse(kitsChecked = false): Promise<void> {
     if (disposed || state.busy || waitsHere()) return;
     const retry = unsettled();
     const readBefore = usesRead;
     if (state.recordedUse && !state.replacing && !retry) return;
     if (state.savedUnseen) return;
     if (!state.serial || !state.selectedRecipeId) return;
+    // Only a repeat may name a kit that is no longer offered.
+    if (!retry && !selectedRecipe()) return;
     if (state.components.length === 0 && !state.replacing) return;
     const reason = normalizeCode(state.replaceReason);
     if (state.replacing && !reason) {
@@ -748,6 +800,11 @@ export function mountScan(
       return;
     }
 
+    if (!retry && kitsCopied && !kitsChecked) {
+      if (await checkKits()) return submitUse(true);
+      return;
+    }
+
     let typed = "";
     if (state.usedAt && !state.pendingOccurredAt) {
       const moments = momentsOf(state.usedAt).map((one) => one.toISOString());
@@ -813,6 +870,7 @@ export function mountScan(
               body: {
                 ...body,
                 reason,
+                ...(state.replaces ? { replaces: state.replaces } : {}),
                 // Only what was opened in addition.
                 kit: body.kit.components.length ? body.kit : null,
               },
@@ -866,6 +924,13 @@ export function mountScan(
       if (sessionEnded(err) || (retry && !judged(err)))
         state.lastErrorRetry = "same_key";
       if (state.lastErrorRetry !== "same_key") clearPending();
+      if (formatted.code === "dialyzer_changed") {
+        // The reason was given for the other one. The lots stay.
+        dropSerial();
+        state.replacing = false;
+        state.replaceReason = "";
+        state.replaces = null;
+      }
       if (judged(err)) {
         // Somebody else may have recorded another one since. The message stays, whatever the
         // read says.
@@ -1153,6 +1218,13 @@ export function mountScan(
     recipeField.appendChild(el("label", undefined, "Kit recipe"));
     const rSelect = el("select");
     rSelect.setAttribute("data-scan-recipe-select", "true");
+    if (state.kits.length > 0 && !selectedRecipe()) {
+      const none = el("option", undefined, "Choose the kit");
+      none.value = "";
+      none.selected = true;
+      rSelect.appendChild(none);
+      rSelect.value = "";
+    }
     for (const kit of state.kits) {
       const opt = el("option", undefined, `${kit.code} (rev ${kit.revision})`);
       opt.value = kit.recipe_id;
@@ -1162,7 +1234,7 @@ export function mountScan(
     rSelect.addEventListener(
       "change",
       () => {
-        state.selectedRecipeId = rSelect.value;
+        state.selectedRecipeId = rSelect.value || null;
         // Quantities and substitutions were meant for the other kit.
         chooseLot(state.selectedLotId);
         state.substitutedFor = "";
@@ -1484,7 +1556,7 @@ export function mountScan(
       waitsHere() ||
       (state.components.length === 0 && !state.replacing) ||
       !state.serial ||
-      !state.selectedRecipeId ||
+      (!selectedRecipe() && !unsettled()) ||
       Boolean(state.serial && serialHardStopReason(state.serial)) ||
       (state.lastErrorHardStop && state.lastErrorRetry === "never");
     submitBtn.addEventListener("click", () => void submitUse(), { signal });
@@ -1593,9 +1665,13 @@ export function mountScan(
         const again = el("button", "dc-scan-btn", "Check again");
         again.type = "button";
         again.setAttribute("data-scan-read-use", "true");
-        again.addEventListener("click", () => void loadRecordedUse(), {
-          signal,
-        });
+        again.addEventListener(
+          "click",
+          () => {
+            if (state.useRead === "unknown") lookForUse();
+          },
+          { signal },
+        );
         card.appendChild(again);
       }
       return card;
@@ -1654,6 +1730,7 @@ export function mountScan(
   function render(): void {
     if (disposed) return;
     noteHalfTime();
+    kitGone();
     const style = el("style", undefined, SCAN_STYLES);
     const shell = el("div", "dc-scan");
     const grid = el("div", "dc-scan-grid");
@@ -1684,7 +1761,8 @@ export function mountScan(
   return () => {
     if (disposed) return;
     unwatch?.();
-    if (state.pendingKey && !waitsHere() && (state.busy || unsettled()))
+    // If it is kept on this tablet as well, a repeat with its key counts once.
+    if (state.pendingKey && (state.busy || unsettled()))
       unanswered?.set(state.sessionId, {
         ...state,
         busy: false,

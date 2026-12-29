@@ -24,3 +24,10 @@ def test_only_a_typed_code_is_explained() -> None:
         with pytest.raises(ValidationError, match="Only a manual capture"):
             ReplacementRequest.model_validate(wrong)
     ReplacementRequest.model_validate({**typed, "capture_reason": "torn_label"})
+
+
+def test_a_replacement_can_name_the_dialyzer_that_it_follows() -> None:
+    named = ReplacementRequest.model_validate({**SCAN, "replaces": "dz-1"})
+    assert named.replaces == "DZ-1"
+    # What was sent without it stays the same command.
+    assert "replaces" not in ReplacementRequest.model_validate(SCAN).model_dump()

@@ -1280,14 +1280,18 @@ test("a look that began before a stop was seen never ends it", async () => {
       // The look that was asked first is read last, and arrives in any order.
       const [older, newer] = [later<LoopView>(), later<LoopView>()];
       let looks = 0;
-      let reads = 0;
+      // In the order in which they are read.
+      const loops = stopFirst
+        ? [loop(), water, loop()]
+        : [loop(), loop(), water];
       const { at, page, pass } = setup({
-        readStations: async () => ({
-          stations: [[STATION, stopped, STATION, STATION][looks++]],
-        }),
+        readStations: async () => {
+          const mine = looks++;
+          await [null, older.promise, newer.promise][mine];
+          return { stations: [mine === 1 ? stopped : STATION] };
+        },
         readLoop: () =>
-          [Promise.resolve(loop()), older.promise, newer.promise][reads++] ??
-          new Promise(() => {}),
+          Promise.resolve(loops.shift() ?? new Promise<LoopView>(() => {})),
       });
       await settle();
       await pass(10);
@@ -1303,4 +1307,309 @@ test("a look that began before a stop was seen never ends it", async () => {
       // Only a look that began after it was seen can end it, and it is on its way.
       assert.equal(looks, 4);
     }
+});
+
+test("an answer that is not used still stops the stations it stops", async () => {
+  const second = { ...STATION, station_id: "station-2", loop_id: "loop-2" };
+  const closed = { out_of_service: true };
+  // Two looks overlap, and each one knows of another outage.
+  const [older, newer] = [later<unknown>(), later<unknown>()];
+  let looks = 0;
+  const one = setup({
+    readStations: () =>
+      [
+        Promise.resolve({ stations: [STATION, second] }),
+        older.promise,
+        newer.promise,
+      ][looks++] ?? new Promise(() => {}),
+  });
+  await settle();
+  await one.pass(10);
+  await one.pass(10);
+  older.resolve({ stations: [{ ...STATION, ...closed }, second] });
+  await settle();
+  assert.ok(one.at("start", "allowed"));
+  newer.resolve({ stations: [STATION, { ...second, ...closed }] });
+  await settle();
+  assert.equal(one.at("start", "allowed"), null);
+
+  // The handover changes while a look asks for its kit, and the next look hangs.
+  let hold = false;
+  let reads = 0;
+  const two = setup({
+    readKits: async () => ({
+      kits: [{ recipe_id: "KIT-A", code: "KIT-A", revision: 1 }],
+    }),
+    readLoop: () => {
+      if (hold && ++reads > 1) return new Promise(() => {});
+      return Promise.resolve(hold ? HELD : loop());
+    },
+    readShift: async ({ recipe_id }: { recipe_id: string | null }) =>
+      shift({ gaps: [], revision: hold ? (recipe_id ? 3 : 4) : 2, recipe_id }),
+  });
+  await settle();
+  two.type("recipe", "KIT-A");
+  await settle();
+  assert.ok(two.at("start", "allowed"));
+  hold = true;
+  await two.pass(10);
+  assert.equal(two.at("start", "allowed"), null);
+});
+
+test("a stop counts as soon as it is read, whatever else is still asked", async () => {
+  const never = new Promise<never>(() => {});
+  // The saved kit, the handover and the other loop each hang for once.
+  const hangs: [string, Changes][] = [
+    [
+      "saved kit",
+      {
+        readShift: ({ recipe_id }: { recipe_id: string | null }) =>
+          recipe_id || !stopped
+            ? Promise.resolve(shift({ gaps: [], revision: stopped ? 3 : 2 }))
+            : never,
+      },
+    ],
+    [
+      "handover",
+      { readShift: () => (stopped ? never : Promise.resolve(shift())) },
+    ],
+  ];
+  let stopped = false;
+  for (const [name, changes] of hangs) {
+    stopped = false;
+    const { at, pass, type } = setup({
+      readKits: async () => ({
+        kits: [{ recipe_id: "KIT-A", code: "KIT-A", revision: 1 }],
+      }),
+      readStations: async () => ({
+        stations: [{ ...STATION, ...(stopped ? { readiness: "held" } : {}) }],
+      }),
+      readLoop: async () => (stopped ? HELD : loop()),
+      ...changes,
+    });
+    await settle();
+    type("recipe", "KIT-A");
+    await settle();
+    assert.ok(at("start", "allowed"), name);
+    stopped = true;
+    await pass(10);
+    assert.equal(at("start", "allowed"), null, name);
+  }
+});
+
+test("a hold is seen although its station is stopped already", async () => {
+  const closed = { ...STATION, out_of_service: true };
+  const [older, newer] = [later<LoopView>(), later<LoopView>()];
+  let reads = 0;
+  const { at, pass } = setup({
+    readStations: async () => ({ stations: [closed] }),
+    readLoop: () =>
+      [
+        Promise.resolve(loop()),
+        older.promise,
+        newer.promise,
+        Promise.resolve(HELD),
+      ][reads++] ?? new Promise(() => {}),
+  });
+  await settle();
+  await pass(10);
+  await pass(10);
+  newer.resolve(loop());
+  await settle();
+  assert.ok(at("loop", "loop-1/released"));
+  older.resolve(HELD);
+  await settle();
+  assert.equal(at("loop", "loop-1/released"), null);
+  assert.ok(at("loop", "loop-1/held"));
+});
+
+test("a reading that another window sent counts between two seconds too", async () => {
+  let waits = false;
+  let moved = () => {};
+  let reads = 0;
+  const { at } = setup({
+    readingsWait: () => waits,
+    watchHere: (act: () => void) => ((moved = act), () => {}),
+    readLoop: () =>
+      ++reads === 1 ? Promise.resolve(loop()) : new Promise(() => {}),
+  });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  waits = true;
+  moved();
+  waits = false;
+  moved();
+  await settle();
+  assert.equal(at("start", "allowed"), null);
+  assert.equal(reads, 2);
+});
+
+test("a stop in the handover answer allows nothing until the next look", async () => {
+  const stop = { loop_id: "loop-1", version: 3, readiness: "held" as const };
+  let held = false;
+  let looks = 0;
+  const { at, pass } = setup({
+    readStations: async () => {
+      looks += 1;
+      return { stations: [STATION] };
+    },
+    // The hold began after the loop was read and before the handover was.
+    readShift: async () => shift({ loops: held ? [stop] : [] }),
+  });
+  await settle();
+  assert.ok(at("start", "allowed"));
+  held = true;
+  await pass(10);
+  assert.equal(at("start", "allowed"), null);
+  assert.equal(at("loop", "loop-1/released"), null);
+  // It asks once more at once, and then with the usual pause.
+  assert.equal(looks, 3);
+  held = false;
+  await pass(10);
+  assert.ok(at("start", "allowed"));
+});
+
+test("a hold is told apart from water that is only out of date", async () => {
+  const [older, newer] = [later<LoopView>(), later<LoopView>()];
+  const stale = loop({ readiness: "stale" });
+  let reads = 0;
+  const { at, pass } = setup({
+    readLoop: () =>
+      [
+        Promise.resolve(stale),
+        older.promise,
+        newer.promise,
+        Promise.resolve(HELD),
+      ][reads++] ?? new Promise(() => {}),
+  });
+  await settle();
+  await pass(10);
+  await pass(10);
+  newer.resolve(stale);
+  await settle();
+  older.resolve(HELD);
+  await settle();
+  assert.ok(at("loop", "loop-1/held"));
+});
+
+test("a loop with an open hold is never called released", async () => {
+  const { at } = setup({ readLoop: async () => loop({ holds: HELD.holds }) });
+  await settle();
+  assert.ok(at("loop", "loop-1/held"));
+});
+
+test("a hold in the handover answer is not lost behind another problem", async () => {
+  const stop = { loop_id: "loop-1", version: 3, readiness: "held" as const };
+  // The day of the tablet is corrected, and the look for the right day hangs.
+  let days = 0;
+  const wrong = setup({
+    initialServiceDate: undefined,
+    now: () => START,
+    readStations: () =>
+      ++days === 1
+        ? Promise.resolve({ stations: [STATION], service_date: "2026-12-02" })
+        : new Promise(() => {}),
+    readShift: async () => shift({ loops: [stop] }),
+  });
+  await settle();
+  assert.equal(wrong.at("start", "allowed"), null);
+  assert.equal(wrong.at("loop", "loop-1/released"), null);
+
+  // The loop was read as out of date, just before the hold.
+  let looks = 0;
+  const stale = setup({
+    readLoop: async () => (++looks === 1 ? loop({ readiness: "stale" }) : HELD),
+    readShift: async () => shift({ loops: [stop] }),
+  });
+  await settle();
+  assert.equal(looks, 2);
+  assert.ok(stale.at("loop", "loop-1/held"));
+});
+
+test("a hold and its patients are shown before the rest of the look ends", async () => {
+  const never = new Promise<never>(() => {});
+  const running = [
+    {
+      session_id: "s",
+      source_booking_id: "B-1",
+      patient_ref: "PAT-1",
+      station_id: "station-1",
+    },
+  ];
+  // Also when the last look only knew that the water is out of date.
+  for (const first of [loop(), loop({ readiness: "stale" }), null]) {
+    let looks = first ? 0 : 1;
+    const { at, pass } = setup({
+      readLoop: async () => (looks++ ? { ...HELD, running } : first!),
+      readShift: () => (looks > 1 ? never : Promise.resolve(shift())),
+      ...(first ? {} : { readShift: () => never }),
+    });
+    await settle();
+    if (first) await pass(10);
+    assert.ok(at("hold", "loop-1"));
+    assert.ok(at("on-loop", "B-1"));
+  }
+});
+
+test("a hold that only the stations know is told apart from old water", async () => {
+  const never = new Promise<never>(() => {});
+  let held = false;
+  const { at, page, pass } = setup({
+    readStations: async () => ({
+      stations: [{ ...STATION, readiness: held ? "held" : "stale" }],
+    }),
+    readLoop: () =>
+      held ? never : Promise.resolve(loop({ readiness: "stale" })),
+  });
+  await settle();
+  held = true;
+  await pass(10);
+  assert.ok(at("centre-unknown"));
+  assert.match(page.textContent, /Something changed that can stop a start/);
+});
+
+test("a kit that is not offered any more is decided before the handover", async () => {
+  const saved: { body: { recipe_id: string } }[] = [];
+  const { page, click, type } = setup({
+    readKits: async () => ({
+      kits: [{ recipe_id: "REV-2", code: "HD", revision: 2 }],
+    }),
+    readShift: async () => shift({ gaps: [], recipe_id: "REV-1" }),
+    recordShiftCheck: async (input: (typeof saved)[number]) => {
+      saved.push(input);
+      return { shift: shift({ gaps: [], revision: 3, recipe_id: "REV-2" }) };
+    },
+  });
+  await settle();
+  assert.match(page.textContent, /older revision/);
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  assert.equal(saved.length, 0);
+  type("recipe", "REV-2");
+  await settle();
+  await click("save-shift");
+  assert.equal(saved[0]!.body.recipe_id, "REV-2");
+});
+
+test("an own handover is not called the work of somebody else", async () => {
+  let looks = 0;
+  const { at, click, type, page } = setup({
+    readKits: async () => ({
+      kits: [{ recipe_id: "KIT-A", code: "KIT-A", revision: 1 }],
+    }),
+    readShift: async ({ recipe_id }: { recipe_id: string | null }) => {
+      if (++looks > 2) return new Promise<never>(() => {});
+      return shift({ gaps: [], recipe_id });
+    },
+  });
+  await settle();
+  type("recipe", "KIT-A");
+  await settle();
+  type("present", "3");
+  type("needed", "3");
+  await click("save-shift");
+  assert.match(page.textContent, /Handed over/);
+  assert.equal(at("shift-changed"), null);
+  assert.equal(at("save-shift")!.disabled, true);
 });

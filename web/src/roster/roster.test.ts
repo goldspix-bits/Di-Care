@@ -831,6 +831,9 @@ test("a refused start needs a new look at the patient for another station", asyn
   find('data-session-id="C"').click();
   change("data-roster-station-select", "station-2");
   find('data-session-id="A"').click();
+  // Also the repeat needs a new look, at the station it was sent for.
+  assert.equal(find("data-roster-start").disabled, true);
+  find("data-roster-confirm").click();
   find("data-roster-start").click();
   await settle();
   assert.equal(tries, 2);
@@ -2083,7 +2086,8 @@ test("opened supplies are settled before a start, and never vanish with one", as
   find("data-roster-opened-remove");
   find('data-session-id="C"').click();
   find('data-session-id="A"').click();
-  assert.match(page.textContent, /no recording has them/);
+  // Another screen or tablet can have recorded them by now.
+  assert.match(page.textContent, /Look first at what is recorded/);
   find("data-roster-opened-remove").click();
   assert.equal(page.querySelector("[data-roster-opened-kept]"), null);
   find('data-session-id="C"').click();

@@ -57,6 +57,8 @@ export type CentreOperations = {
   confirm: (action: string, object_ref: string) => Promise<string>;
   // True while this device has a reading that the server does not know.
   readingsWait?: () => boolean;
+  // Calls `act` after each change of what waits here, until the result is called.
+  watchHere?: (act: () => void) => () => void;
   recordShiftCheck: (input: {
     service_date: string;
     shift_code: string;
