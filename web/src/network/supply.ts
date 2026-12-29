@@ -262,6 +262,8 @@ const lotCard: Card = {
       ),
     );
     const find = async (): Promise<void> => {
+      const mine = `${Number(picked.get("lot_asked") ?? 0) + 1}`;
+      picked.set("lot_asked", mine);
       const code = (picked.get("lot") ?? "").trim();
       picked.delete("lot_found");
       if (!code || !page.lot) {
@@ -274,10 +276,11 @@ const lotCard: Card = {
       try {
         const found = await page.lot(code);
         // Somebody asked for another lot in the meantime.
-        if ((picked.get("lot") ?? "").trim() !== code) return;
+        if (picked.get("lot_asked") !== mine) return;
         picked.set("lot_found", JSON.stringify(found));
         picked.delete("lot_note");
       } catch (error) {
+        if (picked.get("lot_asked") !== mine) return;
         picked.set(
           "lot_note",
           refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
@@ -388,6 +391,10 @@ export function supplyInShort(both: Both): string[] {
   const [short, , , repair] = kpis();
   const total = both.supply.total.months[n];
   const at = both.places.filter((one) => one.months[n]?.supply.short_days);
+  const unknown = both.places
+    .filter((one) => !one.months[n]?.supply.stock_days)
+    .map((one) => one.name);
+  const rest = unknown.length ? ` Unknown at ${listed(unknown)}.` : "";
   const lots = both.places.flatMap((one) => one.supply.expiring);
   const out = both.places.flatMap((one) =>
     one.supply.machines.filter((machine) => machine.open_since),
@@ -399,8 +406,8 @@ export function supplyInShort(both: Both): string[] {
   return [
     total?.stock_days
       ? total.short_days
-        ? `In the last full month, ${listed(at.map((one) => `${one.name} (${shown(short!, figure(short!, [one.months[n]]))})`))} did not have an essential item for every booking on some mornings.`
-        : "In the last full month, every centre had the essential items for its bookings on each morning."
+        ? `In the last full month, ${listed(at.map((one) => `${one.name} (${shown(short!, figure(short!, [one.months[n]]))})`))} did not have an essential item for every booking on some mornings.${rest}`
+        : `In the last full month, ${unknown.length ? "each centre with a known stock" : "every centre"} had the essential items for its bookings on each morning.${rest}`
       : "No centre has kits, bookings and deliveries for a full month yet.",
     lots.length
       ? `Stock that expires within 90 days, or already did: ${worth(lots)}.`

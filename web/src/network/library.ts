@@ -29,8 +29,9 @@ export type Place = {
   // As things are now, without a period.
   supply: SupplyCentre;
   money: MoneyCentre | null;
-  weeks: Numbers[];
-  months: Numbers[];
+  // At the same position as in the list of periods. A hole means not known.
+  weeks: (Numbers | undefined)[];
+  months: (Numbers | undefined)[];
 };
 export type Both = {
   network: Network;
@@ -837,8 +838,8 @@ export function combine(
     const stock = supply.centres.find((same) => placeId(same) === id);
     const paid = money?.centres.find((same) => placeId(same) === id) ?? null;
     if (!other || !stock || (money && !paid)) return [];
-    const at = (which: Span): Numbers[] =>
-      network[which].flatMap((period, n): Numbers[] => {
+    const at = (which: Span): (Numbers | undefined)[] =>
+      network[which].map((period, n): Numbers | undefined => {
         // The day can change between the two answers.
         const at = (periods: Period[] | undefined): number =>
           periods?.findIndex((same) => same.start === period.start) ?? -1;
@@ -847,17 +848,15 @@ export function combine(
         const own = other.trend[which][m];
         const stored = stock.trend[which][at(supply[which])];
         return figures && own && stored
-          ? [
-              {
-                figures,
-                care: own,
-                typed:
-                  which === "months" ? (other.typed[m]?.totals ?? null) : null,
-                supply: stored,
-                money: paid?.trend[which][at(money?.[which])] ?? null,
-              },
-            ]
-          : [];
+          ? {
+              figures,
+              care: own,
+              typed:
+                which === "months" ? (other.typed[m]?.totals ?? null) : null,
+              supply: stored,
+              money: paid?.trend[which][at(money?.[which])] ?? null,
+            }
+          : undefined;
       });
     return [
       {

@@ -28,7 +28,9 @@ const {
   mountGaps,
   mountLibrary,
 } = await import("./strategy.ts");
-const { lasts, mountSupply, worth } = await import("./supply.ts");
+const { lasts, mountSupply, supplyInShort, worth } = await import(
+  "./supply.ts"
+);
 
 const AT = "2026-12-24T08:00:00Z";
 const none: CareFigures = {
@@ -328,11 +330,16 @@ const both = () => {
 };
 const kpi = (code: string) => library("INR").find((one) => one.code === code)!;
 
-async function setup(mount: typeof mountJourney) {
+async function setup(
+  mount: typeof mountJourney,
+  adapt: (all: ReturnType<typeof data>) => void = () => undefined,
+) {
   const dom = createPage();
   const opened: string[] = [];
   const asked: string[] = [];
+  const slow: (() => void)[] = [];
   const all = data();
+  adapt(all);
   let fails = false;
   const unmount = mount(dom.root as unknown as HTMLElement, {
     read: async () => {
@@ -345,6 +352,7 @@ async function setup(mount: typeof mountJourney) {
     lot: async (lot_code) => {
       if (fails) throw new Error("offline");
       asked.push(lot_code);
+      if (lot_code === "SLOW") await new Promise<void>((go) => slow.push(go));
       return {
         as_of: AT,
         lot_code,
@@ -379,6 +387,7 @@ async function setup(mount: typeof mountJourney) {
     find,
     opened,
     asked,
+    slow,
     unmount,
     text: () => root.textContent ?? "",
     fail: () => {
@@ -619,4 +628,76 @@ test("one centre stands beside all centres, and another can be chosen", async ()
   assert.deepEqual(page.row("TUBE/each").slice(1), ["5 · 2 days"]);
   assert.equal(page.find('[data-chart="Aspen"]').length, 0);
   assert.equal(page.find("[data-chart]").length, 2);
+});
+
+test("the answer about a lot is shown, also when somebody types on", async () => {
+  const page = await setup(mountSupply);
+  const find = async () => {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  };
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "SLOW2");
+  page.slow[0]!();
+  await settle();
+  assert.match(page.text(), /Lot SLOW: 7 sessions used it/);
+  assert.doesNotMatch(page.text(), /Looking at every centre/);
+  // A late answer never replaces the one that was asked for after it.
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "NONE");
+  await find();
+  page.slow[1]!();
+  await settle();
+  assert.match(page.text(), /No centre has a lot NONE/);
+});
+
+test("no page says that every centre is fine while one is unknown", async () => {
+  const nothing = (all: ReturnType<typeof data>) => {
+    for (const one of all.care.centres) {
+      one.trend = { weeks: [none, none, none], months: [none, none, none] };
+      one.typed = [null, null, null];
+    }
+  };
+  const empty = await setup(mountGaps, nothing);
+  assert.doesNotMatch(empty.text(), /Every centre reaches/);
+  assert.match(empty.text(), /No centre has a figure to compare yet/);
+  const some = await setup(mountGaps, (all) => {
+    for (const one of all.care.centres)
+      for (const form of one.typed) if (form) form.totals.catheter_patients = 0;
+  });
+  assert.doesNotMatch(some.text(), /Every centre reaches/);
+  assert.match(some.text(), /centres? with a figure/);
+
+  const { network, care } = data();
+  const supply = supplies();
+  supply.total.months[1] = stock(0);
+  for (const [n, centre] of supply.centres.entries())
+    centre.trend.months[1] = { ...stock(0), stock_days: n ? 0 : 6 };
+  const line = supplyInShort(combine(network, care, supply))[0]!;
+  assert.doesNotMatch(line, /every centre had/);
+  assert.match(line, /Unknown at Birch/);
+});
+
+test("a day that changes between two answers moves no week", () => {
+  const { network, care } = data();
+  // The second answer came after midnight and starts a week later.
+  care.weeks = care.weeks.slice(1);
+  for (const one of care.centres) one.trend.weeks = one.trend.weeks.slice(1);
+  const place = combine(network, care, supplies()).places[1]!;
+  assert.equal(place.weeks[0], undefined);
+  assert.equal(place.weeks[1]!.care.missed, 5);
+});
+
+test("safety tasks of two entities at one site are two places", async () => {
+  const page = await setup(mountExecutive, ({ network }) => {
+    network.actions = [null, "e"].map((entity_id) => ({
+      ...network.actions[0]!,
+      kind: "loop_held" as const,
+      priority: "safety" as const,
+      entity_id,
+    }));
+  });
+  assert.match(page.text(), /2 safety tasks wait at 2 centres/);
 });

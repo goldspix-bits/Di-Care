@@ -8,6 +8,7 @@ import {
   latest,
   latestOfAll,
   library,
+  placeId,
   shown,
   spanOf,
   STATES,
@@ -168,6 +169,20 @@ export function missed(
   });
 }
 
+/** What to say if no centre is known to fall short. Unknown is never "reached". */
+function reached(both: Both): string {
+  const all = library(both.currency);
+  const values = REFERENCES.flatMap((reference) => {
+    const kpi = reference.reach && all.find((o) => o.code === reference.kpi);
+    return kpi ? latest(both, kpi) : [];
+  });
+  return values.every((one) => one === null)
+    ? "No centre has a figure to compare yet."
+    : values.includes(null)
+      ? "Every centre with a figure reaches it. Some figures are unknown."
+      : "Every centre reaches them.";
+}
+
 /** Where one centre is furthest from all centres together, in points of 100. */
 export function apart(both: Both, most: number) {
   return library(both.currency)
@@ -283,8 +298,7 @@ const performanceCard: Card = {
       );
       list.appendChild(item);
     }
-    if (!short.length)
-      list.appendChild(el("li", undefined, "Every centre reaches them."));
+    if (!short.length) list.appendChild(el("li", undefined, reached(both)));
     card.appendChild(list);
     card.appendChild(el("h3", undefined, "Furthest from the other centres"));
     drawTable(
@@ -377,7 +391,7 @@ export function mountGaps(
         `${many(inState("none") + inState("partly"), "measure has", "measures have")} no figure yet. ${urgent.length} of them should come first: ${listed(urgent.map((one) => one.name.toLowerCase()))}.`,
         short.length
           ? `At least one centre falls short of ${many(short.length, "published figure", "published figures")}.`
-          : "Every centre reaches the published figures that we can compare.",
+          : `Published figures: ${reached(both)}`,
         ...(late.length
           ? [`${listed(late)} did not type the totals of last month.`]
           : []),
@@ -822,7 +836,7 @@ export function mountExecutive(
         ...(network.total.weeks[n]?.centres
           ? [
               safety.length
-                ? `${many(safety.length, "safety task waits", "safety tasks wait")} at ${many(new Set(safety.map((one) => one.site_id)).size, "centre", "centres")}.`
+                ? `${many(safety.length, "safety task waits", "safety tasks wait")} at ${many(new Set(safety.map(placeId)).size, "centre", "centres")}.`
                 : "No safety task waits.",
             ]
           : []),
