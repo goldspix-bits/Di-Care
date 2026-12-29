@@ -442,7 +442,7 @@ test("supplies of another kit wait for a decision, whatever else is wrong", asyn
   await scan("scan-serial-input", "DZ-1");
   await scan("scan-lot-input", "L-7");
   await click("scan-add-component");
-  // The same lot can stand on two lines. Adding it once settles one of them.
+  // The same lot can stand on two lines.
   await scan("scan-lot-input", "L-7");
   await click("scan-add-component");
   find("scan-replace-reason").value = "clotted";
@@ -459,10 +459,14 @@ test("supplies of another kit wait for a decision, whatever else is wrong", asyn
   // Added again, it is settled.
   await scan("scan-lot-input", "L-7");
   await click("scan-add-component");
-  assert.ok(seen("scan-leftover"));
+  // Another scan of the lot can be another pack, so it settles none of them.
+  assert.equal(page.querySelectorAll("[data-scan-leftover-out]").length, 2);
+  await click("scan-leftover-again");
+  assert.equal(page.querySelectorAll("[data-scan-remove-component]").length, 2);
   await click("scan-leftover-out");
   assert.equal(seen("scan-leftover"), null);
   choose("scan-recipe-select", "three");
+  await click("scan-leftover-out");
   await click("scan-leftover-out");
   assert.equal(seen("scan-leftover"), null);
   await click("scan-submit");
@@ -528,13 +532,14 @@ test("supplies that were scanned before the record was known are not forgotten",
   // The one that was found and the one that waited still have their turn.
   await click("scan-add-component");
   await click("scan-add-component");
+  await click("scan-leftover-again");
   assert.equal(seen("scan-leftover"), null);
   // Leaving the replacement needs a decision about each of them too.
   await click("scan-keep");
   assert.match(page.textContent, /Lots are still listed/);
   assert.ok(seen("scan-replace-reason"));
   await click("scan-submit");
-  assert.equal(sent[0]!.body.kit!.components.length, 2);
+  assert.equal(sent[0]!.body.kit!.components.length, 3);
 });
 
 test("supplies of a saved recording are not asked about again", async () => {
@@ -620,4 +625,37 @@ test("supplies that were added stay when somebody leaves the screen", async () =
   await fourth.scan("scan-lot-input", "L-7");
   await fourth.click("scan-leave-out");
   fourth.dispose();
+});
+
+test("supplies that are scanned while a recording waits here are kept", async () => {
+  const operations = {
+    unanswered: new Map(),
+    waitsHere: () => true,
+    watchHere: () => () => {},
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  first.dispose();
+  const second = setup({ ...operations, waitsHere: () => false });
+  await settle();
+  assert.ok(second.seen("scan-remove-component"));
+});
+
+test("a lot of another kit that needs a reason is looked up again", async () => {
+  const other = kit("tubes", "1");
+  other.components[0]!.item_id = "item-AVF";
+  other.components[0]!.item_code = "AVF";
+  const { seen, scan, click, choose } = setup({
+    readKits: async () => ({ kits: [kit("three", "3"), other] }),
+  });
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  await click("scan-add-component");
+  choose("scan-recipe-select", "tubes");
+  await click("scan-leftover-again");
+  assert.equal(seen("scan-leftover"), null);
+  assert.equal(seen("scan-remove-component"), null);
+  assert.ok(seen("scan-add-component"));
 });
