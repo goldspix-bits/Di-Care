@@ -619,7 +619,7 @@ export function mountScan(
       state.busy = false;
       state.lotMatches = [];
       chooseLot(null);
-      state.kitProblem = formatStockError(err).message;
+      state.kitProblem = `The lot ${trimmed} could not be looked up. ${formatStockError(err).message}`;
       render();
     }
   }
@@ -1669,7 +1669,11 @@ export function mountScan(
       submitRow.appendChild(again);
     }
     if (state.kitProblem || state.lotCode || state.lotsNext.length > 0) {
-      const leave = el("button", "dc-scan-btn", "Leave this lot out");
+      const leave = el(
+        "button",
+        "dc-scan-btn",
+        state.lotCode ? `Leave lot ${state.lotCode} out` : "Leave this lot out",
+      );
       leave.type = "button";
       leave.disabled = state.busy;
       leave.setAttribute("data-scan-leave-out", "true");

@@ -73,10 +73,17 @@ _NEWER = text("""
     JOIN public.kit_recipe n ON n.code = k.code AND n.revision > k.revision
     WHERE k.id = :recipe ORDER BY n.revision DESC LIMIT 1
 """)
+_HERE = text("""
+    SELECT owner FROM unnest(CAST(:owners AS uuid[])) owner
+    WHERE public.works_here(owner)
+""")
 _LATER = text("""
     SELECT now, EXISTS (
         SELECT FROM public.site s WHERE timezone(s.timezone, now)::date
-            <> timezone(s.timezone, CAST(:now AS timestamptz))::date) AS midnight
+            <> timezone(s.timezone, CAST(:now AS timestamptz))::date) AS midnight,
+        EXISTS (
+            SELECT FROM public.stock_reservation r WHERE r.cancel_event_id IS NULL
+              AND r.expires_at > :now AND r.expires_at <= now) AS freed
     FROM (SELECT clock_timestamp() AS now OFFSET 0) clock
 """)
 # What was set aside for a session of this shift is there for this shift. Only the
@@ -84,7 +91,7 @@ _LATER = text("""
 _STOCK = text(f"""
     SELECT a.item_id, a.status, a.late,
            greatest(a.on_hand - a.absent - coalesce(o.qty, 0), 0) AS there
-    FROM (SELECT l.*, l.status = 'usable' AND l.expiry < CAST(:on AS date) AS late
+    FROM (SELECT l.*, coalesce(l.expiry < CAST(:on AS date), false) AS late
           FROM public.lot_stock l) a
     LEFT JOIN LATERAL (
         SELECT sum(r.qty) AS qty FROM public.stock_reservation r
@@ -219,7 +226,8 @@ def _look(
         good = lot.status == "usable" and not lot.late
         there = lot.there if good else Decimal(0)
         stock[lot.item_id] = rules.Stock(
-            before.quantity + there, before.complete and lot.status != "unknown"
+            before.quantity + there,
+            before.complete and (lot.late or lot.status != "unknown"),
         )
     kits, certain = rules.kits(recipe, stock)
     stations = rules.compare(counted.open if known else None, len(working))
@@ -232,7 +240,11 @@ def _look(
     bookings = counted.open if known else None
     # The database judges the age of a reading and of a lot by its own clock.
     later = conn.execute(_LATER, {"now": now}).one()
-    if later.midnight or any(now < end <= later.now for end in ends(conn).values()):
+    if (
+        later.midnight
+        or later.freed
+        or any(now < end <= later.now for end in ends(conn).values())
+    ):
         return None
     return ShiftReadiness(
         service_date=day,
@@ -297,11 +309,8 @@ def _require_valid(
         raise Refused(422, "due_in_past", ("due_at",))
     kept = {t.reason: t.owner_id for t in seen.tasks if t.kind == "gap"}
     owners = {task.owner_id for task in tasks}
-    here = {
-        owner
-        for owner in owners | set(kept.values())
-        if conn.scalar(text("SELECT public.works_here(:owner)"), {"owner": owner})
-    }
+    # All of them at the same time.
+    here = set(conn.scalars(_HERE, {"owners": list(owners | set(kept.values()))}))
     if owners - here:
         raise Refused(422, "unknown_owner", ("owner_id",))
     # Somebody who no longer works here cannot look after a gap.

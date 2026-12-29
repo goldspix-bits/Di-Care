@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.event import listen, remove
 
 from app.centre.handover import rules, service
 from app.centre.handover.contracts import (
@@ -323,7 +324,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
         patch.object(service, "blocks", note),
     ):
         seen = look()
-    assert (seen.kits.have, asked) == (have - 1, [seen.as_of])
+    # Another shift's tube was free again before the end, so the look began again.
+    assert (seen.kits.have, len(asked), seen.as_of) == (have, 2, asked[-1])
     # What the database judges by its own clock is looked at again if it changed.
     asked.clear()
 
@@ -368,6 +370,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with patch.object(rules, "kits", wait):
         soon = gap("kits_short", due_at=now() + timedelta(seconds=1.5))
         refused("due_in_past", lambda: check(2, soon))
+    # Everybody who looks after a gap works here at the same time.
+    questions: list[str] = []
+
+    def count(conn: Any, cursor: Any, sql: str, *rest: Any) -> None:
+        questions.extend([sql] if "works_here" in sql else [])
+
+    listen(runtime, "before_cursor_execute", count)
+    refused("unknown_owner", lambda: check(2, gap("kits_short", uuid4()), chore))
+    remove(runtime, "before_cursor_execute", count)
+    assert len(questions) == 1
     # A gap that stays keeps its task. A new one for the same gap replaces it.
     third = check(2, gap("kits_short"))
     (kept,) = third.tasks
@@ -410,6 +422,14 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
     seen = read_shift(*access(manager), far, SHIFT, OLD_RECIPE)
     assert (seen.kits.status, seen.kits.have, seen.kits.short) == ("short", 0, 1)
+    # So nobody has to count it first.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO stock_lot (operator_id,site_id,entity_key,id,item_id,lot_code,
+                   expiry,actor_id) VALUES (%s,%s,'site',%s,%s,'NEVER-COUNTED',%s,%s)""",
+            (*OWNER, uuid4(), OLD_ITEM, far - timedelta(days=1), AVERY),
+        )
+    assert read_shift(*access(manager), far, SHIFT, OLD_RECIPE).kits == seen.kits
 
     # An open hold blocks. It is not the same as unknown.
     record_reading(

@@ -189,6 +189,15 @@ try {
   const { copy } = await stored(one.page);
   assert.ok(copy.length > 500 && !copy.includes("SYN-O"));
   await one.scanInOutage("OFF-1", "syn-off-1");
+  // Another patient in between, and the opened supplies are still there.
+  for (const booking of ["OFF-3", "OFF-1"]) {
+    await one.at("scan-offline", booking).click();
+    await one.page.getByRole("heading", { name: `Scan for ${booking}, patient SYN-` }).waitFor();
+  }
+  await one.page.getByRole("button", { name: /lot LOT-OFF-TUBING$/ }).waitFor();
+  await one.at("scan-serial-input").fill("syn-off-1");
+  await one.page.keyboard.press("Enter");
+  await one.at("scan-serial-view", "SYN-OFF-1").waitFor();
   await two.scan("OFF-2", "SYN-OFF-1");
   for (const { context, page, at, tab } of [one, two]) {
     await context.setOffline(true);

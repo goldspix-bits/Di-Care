@@ -63,3 +63,19 @@ test("a short code that is typed slowly was not scanned", () => {
   assert.equal(enter("DZ", 180).byHand(), true);
   assert.equal(enter("DZ", 8).byHand(), false);
 });
+
+test("a scanned code in which a character is replaced was entered by hand", () => {
+  const typing = enter("DZ-00017", 8);
+  typing.changed("DZ-00018", "insertText");
+  assert.equal(typing.byHand(), true);
+});
+
+test("a character that is added after a pause was entered by hand", () => {
+  assert.equal(enter("DZ-00017", 8, [8]).byHand(), false);
+  let at = 0;
+  const typing = watchTyping(() => at);
+  typing.changed("DZ-0001", "insertText");
+  at = 900;
+  typing.changed("DZ-00017", "insertText");
+  assert.equal(typing.byHand(), true);
+});

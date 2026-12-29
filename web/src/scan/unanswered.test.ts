@@ -1172,3 +1172,19 @@ test("a code that replaces the one from a photo does not keep its reason", async
   await scan("scan-serial-input", "DZ-OTHER-1");
   assert.equal(find("scan-capture-reason").value, "");
 });
+
+test("a lot that could not be looked up is named, also with others waiting", async () => {
+  let fail: () => void = () => {};
+  const { find, scan } = setup({
+    findLots: () =>
+      new Promise((_, no) => (fail = () => no(new Error("Connection lost")))),
+  });
+  await settle();
+  await scan("scan-lot-input", "LOT-A");
+  await scan("scan-lot-input", "LOT-B");
+  fail();
+  await settle();
+  assert.match(find("scan-kit-problem").textContent, /LOT-A/);
+  assert.match(find("scan-leave-out").textContent, /LOT-A/);
+  assert.doesNotMatch(find("scan-leave-out").textContent, /LOT-B/);
+});
