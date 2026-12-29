@@ -37,6 +37,7 @@ function windows(names: string[]) {
   const open = all.map(({ name, target }) => {
     const page = Object.assign(new EventTarget(), {
       visibilityState: "visible" as DocumentVisibilityState,
+      hasFocus: () => true,
     });
     const tab = watchTabs(
       () => heard.push(name),
@@ -83,11 +84,15 @@ test("without a channel, the other tabs hear it through the browser's storage", 
   assert.deepEqual(heard, []);
 });
 
-test("a page that nobody can tell takes itself down when it is hidden", () => {
+test("a page that nobody can tell takes itself down once somebody leaves it", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const heard: string[] = [];
   const shown = Object.assign(new EventTarget(), {
     visibilityState: "visible" as DocumentVisibilityState,
+    focused: true,
+    hasFocus: () => shown.focused,
   });
+  const own = new EventTarget();
   const refuse = (): never => {
     throw new Error("SecurityError");
   };
@@ -97,17 +102,35 @@ test("a page that nobody can tell takes itself down when it is hidden", () => {
     () => ({
       localStorage: { setItem: refuse, removeItem: refuse },
       document: shown,
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: own.addEventListener.bind(own),
+      removeEventListener: own.removeEventListener.bind(own),
     }),
   );
   tab.changed();
   shown.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(5000);
   assert.deepEqual(heard, []);
+  const wasLeft = (): boolean => heard.splice(0).length > 0;
   shown.visibilityState = "hidden";
   shown.dispatchEvent(new Event("visibilitychange"));
-  assert.deepEqual(heard, ["left"]);
-  tab.close();
+  assert.equal(wasLeft(), true);
+  shown.visibilityState = "visible";
   shown.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(heard.length, 1);
+  assert.equal(wasLeft(), false);
+  // Another window can be used while this one is still in sight.
+  shown.focused = false;
+  own.dispatchEvent(new Event("blur"));
+  assert.equal(wasLeft(), true);
+  // What a slow answer brings later is taken down as well.
+  t.mock.timers.tick(1000);
+  assert.equal(wasLeft(), true);
+  shown.focused = true;
+  t.mock.timers.tick(1000);
+  assert.equal(wasLeft(), false);
+  tab.close();
+  shown.focused = false;
+  own.dispatchEvent(new Event("blur"));
+  shown.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(5000);
+  assert.equal(wasLeft(), false);
 });

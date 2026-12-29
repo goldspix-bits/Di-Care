@@ -3,7 +3,7 @@ type Here = {
   localStorage: Pick<Storage, "setItem" | "removeItem">;
   document: Pick<
     Document,
-    "visibilityState" | "addEventListener" | "removeEventListener"
+    "visibilityState" | "hasFocus" | "addEventListener" | "removeEventListener"
   >;
   addEventListener: Window["addEventListener"];
   removeEventListener: Window["removeEventListener"];
@@ -33,14 +33,23 @@ function throughStorage(left: () => void, here: Here): Tabs {
 }
 
 /** Nobody can tell this page, so it shows nothing once somebody goes to another one. */
-function whenHidden(left: () => void, { document: page }: Here): Tabs {
+function whenLeft(left: () => void, here: Here): Tabs {
+  const page = here.document;
   const look = (): void => {
-    if (page.visibilityState === "hidden") left();
+    // Another window can be used while this one is still in sight.
+    if (page.visibilityState !== "visible" || !page.hasFocus()) left();
   };
   page.addEventListener("visibilitychange", look);
+  here.addEventListener("blur", look);
+  // A page that never had the focus is not told that it lost it.
+  const timer = setInterval(look, 1000);
   return {
     changed: () => {},
-    close: () => page.removeEventListener("visibilitychange", look),
+    close: () => {
+      clearInterval(timer);
+      here.removeEventListener("blur", look);
+      page.removeEventListener("visibilitychange", look);
+    },
   };
 }
 
@@ -60,7 +69,7 @@ export function watchTabs(
     try {
       return throughStorage(left, here());
     } catch {
-      return whenHidden(left, here());
+      return whenLeft(left, here());
     }
   }
   channel.onmessage = left;
