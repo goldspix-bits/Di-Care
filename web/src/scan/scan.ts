@@ -808,8 +808,14 @@ export function mountScan(
     const { serial } = state;
     // What was sent already is only repeated as it was.
     if (!serial || serial.in_use || state.pendingKey) return false;
-    if (!operations.takenHere?.(serial.serial, state.sessionId)) return false;
-    state.serial = { ...serial, in_use: true };
+    if (operations.takenHere?.(serial.serial, state.sessionId)) {
+      state.serial = { ...serial, in_use: true };
+      return true;
+    }
+    if (!operations.changedHere?.(serial.serial)) return false;
+    dropSerial();
+    state.lastError = `The dialyzer ${serial.serial} was used or changed since you looked it up. Scan it again.`;
+    state.lastErrorHardStop = false;
     return true;
   }
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
@@ -893,7 +899,7 @@ export function mountScan(
       render();
       return;
     }
-    takenMeanwhile();
+    if (takenMeanwhile() && !state.serial) return render();
     const hardStop = serialHardStopReason(state.serial);
     if (hardStop) {
       state.lastError = `HARD STOP: ${hardStop}`;

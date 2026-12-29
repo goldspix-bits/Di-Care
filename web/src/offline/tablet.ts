@@ -6,6 +6,7 @@ import type {
   Entry,
   EntryBody,
   KeptCopy,
+  Looked,
   OwnBody,
   Seen,
   Server,
@@ -56,6 +57,22 @@ const status = (error: unknown): number => {
 const synced = (entry: Seen): entry is Seen & { body: SyncBody } =>
   entry.body.kind === "use" || entry.body.kind === "reading";
 
+// Without locks there is one page only, as in a test.
+let line: Promise<unknown> = Promise.resolve();
+/** One after the other, in all pages of this browser. */
+function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request(name, work) as Promise<T>;
+  const turn = line.then(work);
+  line = turn.catch(() => {});
+  return turn;
+}
+const refusal = (code: string): Error =>
+  Object.assign(new Error(code), {
+    status: 409,
+    detail: { code, fields: ["serial"] },
+  });
+
 export const same = (one: string, other: string): boolean =>
   one.trim().toUpperCase() === other.trim().toUpperCase();
 
@@ -88,6 +105,8 @@ export function createTablet(options: TabletOptions) {
   let sending: Promise<void> | null = null;
   let closed = false;
   let copy: KeptCopy | null = null;
+  // It could not be corrected, so it counts no more until there is a new one.
+  let spoiled = false;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
@@ -109,7 +128,13 @@ export function createTablet(options: TabletOptions) {
     );
     return { iv, data };
   }
+  const copyTurn = <T>(work: () => Promise<T>): Promise<T> =>
+    inTurn(`di-care-copy-${device?.device_id}`, work);
   async function loadCopy(): Promise<void> {
+    if (spoiled) {
+      copy = null;
+      return;
+    }
     const sealed = device && copies ? await copies.copy() : null;
     let kept: KeptCopy | null = null;
     try {
@@ -151,11 +176,23 @@ export function createTablet(options: TabletOptions) {
     view: Correction["view"],
   ): Promise<void> {
     if (!copies || !device) return;
-    // Another page of this browser can have changed it.
-    await loadCopy();
-    if (!copy) return;
-    copy = correct(copy, [{ serial, view, at: now() }]);
-    await copies.keepCopy(await seal("copy", copy));
+    await copyTurn(async () => {
+      // Another page of this browser can have changed it.
+      await loadCopy();
+      if (!copy) return;
+      copy = correct(copy, [{ serial, view, at: now() }]);
+      try {
+        await copies.keepCopy(await seal("copy", copy));
+      } catch {
+        // No list is better than one that calls a used dialyzer available.
+        copy = null;
+        spoiled = true;
+        await copies.keepCopy(null).then(
+          () => (spoiled = false),
+          () => {},
+        );
+      }
+    });
   }
 
   /** `reason` says since when the server has it. No copy from before lives longer. */
@@ -223,13 +260,31 @@ export function createTablet(options: TabletOptions) {
   }
 
   /** False means that nothing was saved, because this tablet is not set up. */
-  async function save(event_id: string, body: EntryBody): Promise<boolean> {
+  async function save(
+    event_id: string,
+    body: EntryBody,
+    seen?: Looked,
+  ): Promise<boolean> {
     if (!device?.enrolled) return false;
+    if (body.kind !== "use") return add(event_id, body);
+    return copyTurn(async () => {
+      // Another page can have used or changed the dialyzer since this one looked.
+      await load();
+      if (entries.every((entry) => entry.event_id !== event_id)) {
+        if (takenHere(body.request.serial, body.session_id))
+          throw refusal("serial_in_use");
+        if (seen && changedHere(seen)) throw refusal("serial_changed");
+      }
+      return add(event_id, body);
+    });
+  }
+  async function add(event_id: string, body: EntryBody): Promise<boolean> {
     if (entries.some((entry) => entry.event_id === event_id)) return true;
     const entry: Entry = {
       recorded_by: me,
       saved_at: new Date(now()).toISOString(),
       body,
+      counted: true,
     };
     await shelf.add({ event_id, ...(await seal(event_id, entry)) });
     reached = false;
@@ -332,7 +387,10 @@ export function createTablet(options: TabletOptions) {
       for (const entry of batch) {
         tried.add(entry.event_id);
         // A receipt does not say whether the use counted. Only a repeat does.
-        if (entry.reason !== SENT && (await arrived(entry)))
+        const repeat =
+          entry.body.kind === "use" &&
+          (entry.reason === SENT || !entry.counted);
+        if (!repeat && (await arrived(entry)))
           await settle(entry, "accepted", null);
         else left.push(entry);
       }
@@ -388,10 +446,14 @@ export function createTablet(options: TabletOptions) {
       try {
         const since = now();
         const found = await copies.fetch(device.device_id);
-        await loadCopy();
-        // What was learned meanwhile can be newer than this answer.
-        const newer = copy?.corrected?.filter(({ at }) => at >= since) ?? [];
-        await copies.keepCopy(await seal("copy", correct(found, newer)));
+        await copyTurn(async () => {
+          await loadCopy();
+          // What was learned meanwhile can be newer than this answer.
+          const newer = copy?.corrected?.filter(({ at }) => at >= since) ?? [];
+          const kept = { ...correct(found, newer), kept_at: now() };
+          await copies.keepCopy(await seal("copy", kept));
+          spoiled = false;
+        });
         reached = true;
         copyDue = now() + COPY_EVERY;
       } catch (error) {
@@ -413,6 +475,31 @@ export function createTablet(options: TabletOptions) {
         body.kind === "use" &&
         same(body.request.serial, serial),
     );
+  /** Another session has it, in an entry that still waits here. */
+  const takenHere = (serial: string, session_id: string): boolean =>
+    entries.some(
+      ({ body, status: settled }) =>
+        settled === null &&
+        body.kind === "use" &&
+        body.session_id !== session_id &&
+        same(body.request.serial, serial),
+    );
+  /** Since somebody looked at it, the server said something else, to any page. */
+  function changedHere({ view, at }: Looked): boolean {
+    const newer = copy?.corrected?.find((one) => same(one.serial, view.serial));
+    if (newer && newer.at > at)
+      return (
+        newer.view?.version !== view.version ||
+        newer.view.state !== view.state ||
+        newer.view.in_use !== view.in_use
+      );
+    // A whole list from after the look names every dialyzer that can be used.
+    return (
+      (copy?.kept_at ?? 0) > at &&
+      copy!.complete &&
+      !copy!.serials.some((one) => same(one.serial, view.serial))
+    );
+  }
   const waitsFor = (session_id: string): boolean =>
     entries.some(
       ({ body, status: settled }) =>
@@ -480,15 +567,8 @@ export function createTablet(options: TabletOptions) {
     refresh,
     learn,
     waitsFor,
-    /** Another session has it, in an entry that still waits here. */
-    takenHere: (serial: string, session_id: string): boolean =>
-      entries.some(
-        ({ body, status: settled }) =>
-          settled === null &&
-          body.kind === "use" &&
-          body.session_id !== session_id &&
-          same(body.request.serial, serial),
-      ),
+    takenHere,
+    changedHere,
     endedHere: (session_id: string): boolean =>
       // What cannot be read can be the end of any treatment.
       unreadable.length > 0 || perhapsOver.has(session_id),

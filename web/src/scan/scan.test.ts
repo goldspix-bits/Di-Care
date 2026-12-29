@@ -1512,3 +1512,31 @@ test("a dialyzer that another window just used is not used again", async () => {
   await scan("data-scan-serial-input", "DZ-1");
   assert.equal(find("data-scan-submit").disabled, true);
 });
+
+test("a dialyzer that changed since the look is looked up again", async () => {
+  let gone = false;
+  let changed = () => {};
+  const { find, scan, page, sent } = setup({
+    changedHere: (code: string) => gone && code === "DZ-1",
+    watchHere: (act: () => void) => ((changed = act), () => {}),
+  });
+  await settle();
+  for (const told of [true, false]) {
+    gone = false;
+    await scan("data-scan-serial-input", "DZ-1");
+    if (told) {
+      await scan("data-scan-lot-input", "planned");
+      find("data-scan-add-component").click();
+      await settle();
+    }
+    gone = true;
+    if (told) changed();
+    else find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, 0);
+    assert.equal(page.querySelector("[data-scan-serial-view]"), null);
+    assert.match(page.textContent, /Scan it again/);
+  }
+  // The supplies are still there.
+  find("data-scan-remove-component");
+});

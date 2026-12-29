@@ -1,7 +1,9 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type { Tablet } from "./tablet.ts";
-import type { EntryBody } from "./types.ts";
+import type { EntryBody, Looked } from "./types.ts";
 
+/** Nobody answered, and this tablet knows something newer about the dialyzer. */
+export class NotKept extends Error {}
 export type SavedHere = { saved_here: true };
 export const savedHere = (value: object): value is SavedHere =>
   "saved_here" in value;
@@ -50,6 +52,8 @@ export const waitsFor = (session_id: string): boolean =>
   tablet?.waitsFor(session_id) ?? false;
 export const takenHere = (serial: string, session_id: string): boolean =>
   tablet?.takenHere(serial, session_id) ?? false;
+export const changedHere = (seen: Looked): boolean =>
+  tablet?.changedHere(seen) ?? false;
 /** Keeps what the server just said about a dialyzer, for a time without it. */
 export async function learn(
   serial: string,
@@ -72,6 +76,7 @@ export async function sendOrSave<T extends object>(
   send: (signal: AbortSignal) => Promise<T>,
   signal: AbortSignal,
   patience = 10_000,
+  seen?: Looked,
 ): Promise<T | SavedHere> {
   // The person may change while this waits.
   const store = tablet;
@@ -83,8 +88,12 @@ export async function sendOrSave<T extends object>(
       throw error;
     let kept = false;
     try {
-      kept = (await store?.save(key, body)) ?? false;
-    } catch {
+      kept = (await store?.save(key, body, seen)) ?? false;
+    } catch (refused) {
+      // Another page of this tablet was faster. The server did not say no: the
+      // request may have arrived.
+      if ((refused as { status?: unknown } | null)?.status === 409)
+        throw new NotKept();
       // Full or broken storage. The screen must not say that it was saved.
     }
     if (kept) return { saved_here: true };

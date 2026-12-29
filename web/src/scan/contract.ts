@@ -1,4 +1,5 @@
 import type { ApiError, SerialView } from "../generated/client.ts";
+import { NotKept } from "../offline/offline.ts";
 
 function isApiFailureLike(
   value: unknown,
@@ -112,6 +113,14 @@ export function formatStockError(
 }
 
 function describe(err: unknown): StockError {
+  if (err instanceof NotKept)
+    return {
+      message:
+        "Nobody answered, and it was not saved on this tablet: another window used this dialyzer, or it changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
+      retryable: "same_key",
+      code: null,
+      hardStop: false,
+    };
   if (isApiFailureLike(err)) {
     const detail: ApiError | null = err.detail ?? null;
     const code = detail?.code ?? null;

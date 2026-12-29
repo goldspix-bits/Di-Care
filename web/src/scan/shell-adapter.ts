@@ -11,6 +11,7 @@ import {
   type SerialView,
 } from "../generated/client.js";
 import {
+  changedHere,
   endedHere,
   learn,
   readOrCopy,
@@ -20,6 +21,7 @@ import {
   watchTablet,
 } from "../offline/offline.js";
 import { same } from "../offline/tablet.js";
+import type { Looked } from "../offline/types.js";
 import { unansweredOf } from "../shell/unanswered.js";
 import { formatStockError, refusedDialyzer } from "./contract.js";
 import { mountScan, type ScanState } from "./scan.js";
@@ -36,6 +38,10 @@ export type ShellScanOperations = {
   csrf?: () => string;
   owner?: string;
 };
+
+// How each dialyzer was when somebody here looked it up, also before leaving the screen.
+const looks = new Map<string, Looked>();
+const lookOf = (serial: string) => looks.get(serial.trim().toUpperCase());
 
 /** After an answer about a use, the list on this tablet is old for that dialyzer. */
 async function learning<T>(serial: string, answer: Promise<T>): Promise<T> {
@@ -72,8 +78,8 @@ export function mountScanFromShell(
         ({ kits }) => ({ kits, copied: true }),
         controller.signal,
       ),
-    readSerial: ({ serial }) =>
-      readOrCopy<SerialView & { copied?: boolean }>(
+    readSerial: async ({ serial }) => {
+      const view = await readOrCopy<SerialView & { copied?: boolean }>(
         async (signal) => {
           const view = await readSerial({ serial, signal });
           await learn(view.serial, view);
@@ -84,7 +90,10 @@ export function mountScanFromShell(
           return found && { ...found, copied: true };
         },
         controller.signal,
-      ),
+      );
+      looks.set(view.serial.trim().toUpperCase(), { view, at: Date.now() });
+      return view;
+    },
     findLots: ({ code }) =>
       readOrCopy<LotList & { copied?: boolean }>(
         (signal) => findLots({ code, signal }),
@@ -105,6 +114,8 @@ export function mountScanFromShell(
             recordUse({ session_id, key, version, csrf, body, signal }),
           ),
         controller.signal,
+        undefined,
+        lookOf(body.serial),
       );
     },
     replaceDialyzer: (input) =>
@@ -115,6 +126,10 @@ export function mountScanFromShell(
     waitsHere: waitsFor,
     endedHere,
     takenHere,
+    changedHere: (serial) => {
+      const seen = lookOf(serial);
+      return seen !== undefined && changedHere(seen);
+    },
     watchHere: watchTablet,
     readUse: ({ session_id }) => readUse({ session_id, signal: within(15) }),
     readReceipt: ({ key }) => readReceipt({ key, signal: within(15) }),

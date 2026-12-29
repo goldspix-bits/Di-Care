@@ -25,6 +25,8 @@ export type Entry = {
   recorded_by: string;
   saved_at: string;
   body: EntryBody;
+  // Its row says whether it went out. An entry of an older version does not have this.
+  counted?: true;
 };
 export type Row = {
   sequence: number;
@@ -74,7 +76,13 @@ export type Correction = {
   view: WorkingCopy["serials"][number] | null;
   at: number;
 };
-export type KeptCopy = WorkingCopy & { corrected?: Correction[] };
+export type KeptCopy = WorkingCopy & {
+  corrected?: Correction[];
+  // By the clock of this tablet.
+  kept_at?: number;
+};
+/** A dialyzer as somebody saw it on the screen, and when. */
+export type Looked = { view: WorkingCopy["serials"][number]; at: number };
 // Only for people who scan.
 export type Copies = CopyShelf & {
   fetch: (device_id: string) => Promise<WorkingCopy>;

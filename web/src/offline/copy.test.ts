@@ -113,7 +113,8 @@ async function setup(
   const tablet = createTablet({
     shelf: store.shelf,
     copies: {
-      ...store.copies,
+      copy: () => store.copies.copy(),
+      keepCopy: (copy) => store.copies.keepCopy(copy),
       fetch: async () => {
         seen.copies++;
         return (await seen.copy()) as never;
@@ -389,6 +390,124 @@ test("a use that did not count is not lost with the answer to it", async () => {
     [kept?.status, kept?.reason],
     ["contested", "serial_in_use"],
   );
+});
+
+test("two windows do not save one dialyzer for two sessions", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  const other = { ...use(), session_id: "session-2" } as EntryBody;
+  const results = await Promise.allSettled([
+    one.tablet.save("a", use()),
+    two.tablet.save("b", other),
+  ]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [
+    "fulfilled",
+    "rejected",
+  ]);
+  const { reason } = results.find(
+    (one) => one.status === "rejected",
+  ) as PromiseRejectedResult;
+  assert.equal(reason.status, 409);
+  assert.equal(reason.detail.code, "serial_in_use");
+  assert.equal(one.store.held.rows.length, 1);
+});
+
+test("two windows learn about two dialyzers, and forget neither", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  await Promise.all([
+    one.tablet.learn("SERIAL-9", null),
+    two.tablet.learn("SERIAL-10", null),
+  ]);
+  const next = await setup(undefined, { store: one.store });
+  assert.deepEqual(next.tablet.copy()!.serials, []);
+});
+
+test("what another window learned since the look stops a recording here", async () => {
+  const view = { ...serial("SERIAL-9"), version: 1, state: "AVAILABLE" };
+  for (const act of ["used", "exhausted", "refreshed", "same"]) {
+    const one = await setup();
+    await one.tablet.refresh();
+    const two = await setup(undefined, { store: one.store });
+    const seen = { view: view as never, at: START };
+    two.seen.time = one.seen.time = START + 600_000;
+    if (act === "used") await one.tablet.learn("SERIAL-9", null);
+    if (act === "exhausted")
+      await one.tablet.learn("SERIAL-9", {
+        ...view,
+        version: 2,
+        state: "EXHAUSTED",
+      } as never);
+    if (act === "same") await one.tablet.learn("SERIAL-9", view as never);
+    if (act === "refreshed") {
+      one.seen.copy = () => ({ ...COPY, serials: [serial("SERIAL-10")] });
+      await one.tablet.refresh(true);
+    }
+    const save = two.tablet.save("a", use(), seen);
+    if (act === "same") assert.equal(await save, true);
+    else
+      await assert.rejects(save, {
+        status: 409,
+        detail: { code: "serial_changed", fields: ["serial"] },
+      });
+    await two.tablet.load();
+    assert.equal(two.tablet.changedHere(seen), act !== "same", act);
+  }
+});
+
+test("a list that cannot be corrected is not used any more", async () => {
+  const { tablet, store, seen } = await setup();
+  await tablet.refresh();
+  const { keepCopy } = store.copies;
+  store.copies.keepCopy = async (copy) => {
+    if (copy) throw new Error("QuotaExceededError");
+    await keepCopy(copy);
+  };
+  await tablet.learn("SERIAL-9", null);
+  assert.equal(tablet.copy(), null);
+  const next = await setup(undefined, { store });
+  assert.equal(next.tablet.copy(), null);
+  // Even if nothing at all can be written.
+  store.copies.keepCopy = keepCopy;
+  seen.time += 600_000;
+  await tablet.refresh(true);
+  assert.ok(tablet.copy());
+  store.copies.keepCopy = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  await tablet.learn("SERIAL-9", null);
+  await tablet.load();
+  assert.equal(tablet.copy(), null);
+});
+
+test("a use from before this version is sent again, whatever its receipt says", async () => {
+  const found = await setup(verdict("contested", "serial_in_use"));
+  await found.tablet.save("a", use());
+  // An entry of the last version does not say whether it ever went out.
+  const { device, rows } = found.store.held;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: new TextEncoder().encode(`${device!.device_id}/a`),
+    },
+    device!.key,
+    new TextEncoder().encode(
+      JSON.stringify({
+        recorded_by: "avery",
+        saved_at: "2026-12-24T08:00:00Z",
+        body: use(),
+      }),
+    ),
+  );
+  Object.assign(rows[0]!, { iv, data });
+  found.known.add("a");
+  await found.tablet.send(true);
+  assert.equal(found.seen.sent.length, 1);
+  assert.equal(found.tablet.view().attention[0]?.status, "contested");
 });
 
 test("another session on this tablet can have the dialyzer", async () => {
@@ -692,5 +811,31 @@ test("a start looks once more after it sent what waited", async () => {
   await assert.rejects(offline.sendReadingsFirst(), {
     detail: { code: "readings_unsent" },
   });
+  useTablet(undefined);
+});
+
+test("a use that this tablet cannot save may still have arrived", async () => {
+  const offline = await import("./offline.ts");
+  const { formatStockError } = await import("../scan/contract.ts");
+  const { tablet } = await setup();
+  await tablet.save("a", use());
+  useTablet(tablet);
+  const other = { ...use(), session_id: "session-2" } as EntryBody;
+  await assert.rejects(
+    offline.sendOrSave(
+      "b",
+      other,
+      () => Promise.reject(new TypeError("network")),
+      new AbortController().signal,
+    ),
+    (error: unknown) => {
+      // It is not the server that refused it.
+      assert.equal((error as { status?: unknown }).status, undefined);
+      const { retryable, message } = formatStockError(error);
+      assert.equal(retryable, "same_key");
+      assert.match(message, /not saved on this tablet/);
+      return true;
+    },
+  );
   useTablet(undefined);
 });
