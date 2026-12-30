@@ -7,9 +7,10 @@ type Entry = { captured_at: string; known_holds?: string[] };
  */
 export function createTyped(now: () => number, holds: () => string[]) {
   const first = new Map<string, Entry>();
+  // The same number, exactly as the server counts it. Rounding could join two values.
   const key = (value: string): string => {
-    const number = Number(value.trim());
-    return Number.isNaN(number) ? value.trim() : String(number);
+    const found = /^0*(\d*)(?:\.(\d*?)0*)?$/.exec(value.trim());
+    return found ? `${found[1]}.${found[2] ?? ""}` : value.trim();
   };
   const entry = (): Entry => {
     const known_holds = [...new Set(holds())];

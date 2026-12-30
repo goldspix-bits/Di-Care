@@ -278,7 +278,7 @@ export function createTablet(options: TabletOptions) {
   /** The server says that this tablet may not have a list, or was stopped for good. */
   async function stop(revoked: boolean): Promise<void> {
     options.stopped?.();
-    // From now on nothing goes out or comes in. This window knows it in any case.
+    // From now on nothing new is saved. This window knows it in any case.
     if (revoked) stoppedHere = true;
     try {
       await dropList();
@@ -551,12 +551,7 @@ export function createTablet(options: TabletOptions) {
         times.set(body.session_id, at);
     };
     // Without its key, what is still here cannot be read, but it is here.
-    for (const stored of await shelf.rows()) {
-      // Its author has to look whether it arrived, because this tablet never asks again.
-      const row =
-        device?.stopped && stored.status === null
-          ? { ...stored, status: "stopped" }
-          : stored;
+    for (const row of await shelf.rows()) {
       try {
         if (!device) throw new Error("The key of this tablet is gone");
         const plain = await subtle.decrypt(
@@ -569,7 +564,14 @@ export function createTablet(options: TabletOptions) {
           row.data,
         );
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
-        if (row.status !== TAKEN && row.status !== SEEN)
+        // Nobody could tell the server which tablet sends it, so it never goes out. Its
+        // author has to look whether it arrived. The others go out, to be judged.
+        const never =
+          device.stopped &&
+          row.status === null &&
+          !synced({ ...entry, ...row });
+        if (never) read.push({ ...entry, ...row, status: "stopped" });
+        else if (row.status !== TAKEN && row.status !== SEEN)
           read.push({ ...entry, ...row });
         else if (forgotten({ ...entry, ...row }))
           await shelf.remove(row.event_id);
@@ -708,10 +710,13 @@ export function createTablet(options: TabletOptions) {
   ): Promise<void> {
     // Whatever was decided, the copy does not know it.
     if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
-    // It can have arrived before it was saved here, as another command.
+    // It can have arrived before it was saved here, as another command. The receipt of a
+    // reading says all: it was recorded, and stopped the loop if it had to.
     const has =
       result === "accepted" ||
-      (reason === "command_conflict" && (await arrived(entry)));
+      (entry.body.kind === "reading"
+        ? await server.known(entry.event_id)
+        : reason === "command_conflict" && (await arrived(entry)));
     if (entry.body.kind === "use" && (has || reason === "use_already_recorded"))
       await recorded(entry.body.session_id);
     if (has) await taken(entry);
@@ -777,7 +782,7 @@ export function createTablet(options: TabletOptions) {
       await copies.fetch(device!.device_id);
     } catch (error) {
       if (STOPPED.includes(status(error))) await stop(revokedBy(error));
-      throw error;
+      if (!revokedBy(error)) throw error;
     }
   }
   async function deliverSynced(
@@ -804,7 +809,7 @@ export function createTablet(options: TabletOptions) {
       const batch = ready()
         .filter((entry) => !tried.has(entry.event_id))
         .slice(0, MOST);
-      if (!batch.length || closed || device?.stopped) return;
+      if (!batch.length || closed) return;
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
@@ -817,12 +822,13 @@ export function createTablet(options: TabletOptions) {
         else left.push(entry);
       }
       // In the order in which they were saved: a use may need the treatment before it.
-      while (left.length && !device?.stopped) {
+      while (left.length) {
         const [first] = left;
         if (!synced(first!)) {
           // Each time, because it can have been stopped since the last answer.
-          await stillCounts();
-          await deliverOwn(first!, first!.body as OwnBody);
+          if (!device?.stopped) await stillCounts();
+          if (!device?.stopped)
+            await deliverOwn(first!, first!.body as OwnBody);
           left.shift();
           continue;
         }

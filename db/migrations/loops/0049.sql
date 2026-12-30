@@ -92,24 +92,33 @@ BEGIN
     WHERE (h.operator_id, h.id) = (found.operator_id, hold)
       AND NOT (coalesce(h.recorded_for, '{}') || coalesce(h.recorded_by, person)
                @> names AND h.recorded_by IS NOT NULL);
-    -- One of them released the loop after this hold, before anybody knew that name. That
-    -- release was not independent, so it ends.
+    -- One of them had closed this hold, before anybody knew that name. Unless somebody
+    -- independent has released the loop since, the hold is open again.
+    SELECT h.* INTO found FROM public.loop_hold h
+    WHERE (h.operator_id, h.id) = (found.operator_id, hold);
+    names := found.recorded_for || found.recorded_by || found.actor_id || found.acting_for;
+    IF found.release_event_id IS NULL OR EXISTS (
+        SELECT FROM public.release_evidence e
+        WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id)
+              = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
+          AND e.decided_at > found.opened_at
+          AND (e.actor_id = ANY (names) OR e.acting_for = ANY (names)) IS NOT TRUE
+    ) THEN
+        RETURN;
+    END IF;
+    UPDATE public.loop_hold h SET release_event_id = NULL
+    WHERE (h.operator_id, h.id) = (found.operator_id, hold);
     UPDATE public.centre_loop l SET version = l.version + 1,
         release_until = least(l.release_until, clock_timestamp()),
         confirmed_until = least(l.confirmed_until, clock_timestamp())
     WHERE (l.operator_id, l.site_id, l.entity_key, l.loop_id)
-          = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
-      AND EXISTS (
-          SELECT FROM public.release_evidence e
-          WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id, e.version)
-                = (l.operator_id, l.site_id, l.entity_key, l.loop_id, l.version)
-            AND e.decided_at > found.opened_at
-            AND (e.actor_id = ANY (names) OR e.acting_for = ANY (names)));
+          = (found.operator_id, found.site_id, found.entity_key, found.loop_id);
 END
 $$;
 REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;
 
--- A hold ends with a release of the same loop, and with nothing else.
+-- A hold ends with a release of the same loop, and with nothing else. It opens again only
+-- if whoever released it turns out to be one of its readers.
 CREATE OR REPLACE FUNCTION public.check_hold_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -119,6 +128,16 @@ BEGIN
             -- The key of the entity follows its id, and is not known yet here.
             AND to_jsonb(NEW) - '{recorded_by,recorded_for,entity_key}'::text[]
               = to_jsonb(OLD) - '{recorded_by,recorded_for,entity_key}'::text[] THEN
+            RETURN NEW;
+        END IF;
+        IF NEW.release_event_id IS NULL
+            AND to_jsonb(NEW) - '{release_event_id,entity_key}'::text[]
+              = to_jsonb(OLD) - '{release_event_id,entity_key}'::text[]
+            AND EXISTS (
+                SELECT FROM public.release_evidence e
+                WHERE (e.operator_id, e.id) = (OLD.operator_id, OLD.release_event_id)
+                  AND ARRAY[e.actor_id, e.acting_for]
+                      && (OLD.recorded_for || OLD.recorded_by)) THEN
             RETURN NEW;
         END IF;
         IF OLD.release_event_id IS NULL AND NEW.release_event_id IS NOT NULL
@@ -197,6 +216,10 @@ $$;
 CREATE FUNCTION public.end_writer_lease() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    -- Also one without a lease, because its first report can be on its way.
+    PERFORM 1 FROM public.writer_contact w
+    WHERE (w.operator_id, w.device_id) = (NEW.operator_id, NEW.device_id)
+    FOR UPDATE;
     UPDATE public.writer_contact w SET lease_until = NULL
     WHERE (w.operator_id, w.device_id) = (NEW.operator_id, NEW.device_id)
       AND w.lease_until IS NOT NULL;
@@ -383,7 +406,7 @@ BEGIN
       -- A device can send it long after, and its clock can be ahead. So it only counts
       -- if the device knew of the last hold when it was entered.
       AND (held_since IS NULL OR r.received_at > held_since
-           AND r.captured_at > held_since + interval '2 minutes'
+           AND r.captured_at > held_since
            AND last_hold = ANY (r.known_holds))
       -- Only the last reading of its kind on this loop speaks for it.
       AND NOT EXISTS (

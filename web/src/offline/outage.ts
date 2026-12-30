@@ -45,6 +45,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
+  // Whether or not the last reading could be saved.
+  let unsafe = "";
   const typed = createTyped(now, () =>
     (tablet.view().meters ?? []).flatMap(
       ({ last_hold_id }) => last_hold_id ?? [],
@@ -61,18 +63,25 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     reason: "",
   };
 
-  const keep = (name: string, body: EntryBody, text: string): void =>
+  // `saved` empties the form. Until then, what was entered stays on the screen.
+  const keep = (
+    name: string,
+    body: EntryBody,
+    text: string,
+    saved: () => void,
+  ): void =>
     void work.submit(name, async (key) => {
-      let saved: boolean;
+      let stored: boolean;
       try {
-        saved = await tablet.save(key, body);
+        stored = await tablet.save(key, body);
       } catch (error) {
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
         if (code === "use_after_end" || code === "store_unread") throw error;
         throw { status: 409, detail: { code: "storage" } };
       }
-      if (!saved) throw { status: 409, detail: { code: "not_set_up" } };
+      if (!stored) throw { status: 409, detail: { code: "not_set_up" } };
+      saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });
   const time = (value: string): string | null => {
@@ -89,11 +98,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     }
     const value = reading.value.trim();
     // The limit is only a warning here. The server judges the reading.
-    const high =
+    unsafe =
       meter.maximum != null && Number(value) > Number(meter.maximum)
-        ? ` It is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
+        ? `${value} ${meter.unit} is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
         : "";
-    reading.value = "";
     keep(
       "outage-reading",
       {
@@ -105,9 +113,14 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           ...typed.of(value),
         },
       },
-      `Reading ${value} ${meter.unit}.${high}`,
+      `Reading ${value} ${meter.unit}.`,
+      () => {
+        // The next one can be there already.
+        if (reading.value.trim() !== value) return;
+        reading.value = "";
+        typed.note("");
+      },
     );
-    typed.note("");
   }
   function saveFinish(view: TabletView): void {
     if (work.busy("outage-finish")) return;
@@ -122,7 +135,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       );
       return;
     }
-    finish.session = finish.at = finish.reason = "";
+    const was = JSON.stringify(finish);
     keep(
       "outage-finish",
       {
@@ -136,6 +149,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         },
       },
       `End of ${session.source_booking_id}.`,
+      () => {
+        if (JSON.stringify(finish) === was)
+          finish.session = finish.at = finish.reason = "";
+      },
     );
   }
   function savePaper(view: TabletView): void {
@@ -171,18 +188,22 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         reason: short ? reason : null,
       },
     };
-    Object.assign(paper, {
-      session: "",
-      sheet: "",
-      from: "",
-      to: "",
-      reason: "",
-      outcome: "completed",
-    });
+    const was = JSON.stringify(paper);
     keep(
       "outage-paper",
       body,
       `Treatment of ${booked.source_booking_id}. Keep the sheet, because a manager compares it.`,
+      () => {
+        if (JSON.stringify(paper) !== was) return;
+        Object.assign(paper, {
+          session: "",
+          sheet: "",
+          from: "",
+          to: "",
+          reason: "",
+          outcome: "completed",
+        });
+      },
     );
   }
 
@@ -209,9 +230,15 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       card.appendChild(note);
     });
     // Another refresh must not wipe a form, so each one names what it depends on.
-    part("outage-reading", [shown, shown && view.meters], (card) => {
+    part("outage-reading", [shown, shown && view.meters, unsafe], (card) => {
       if (!shown) return;
       card.appendChild(el("h3", undefined, "Meter reading"));
+      if (unsafe) {
+        const note = el("p", "dc-work-note dc-work-bad", unsafe);
+        note.setAttribute("role", "alert");
+        mark(note, "unsafe-water");
+        card.appendChild(note);
+      }
       work.result(card, "outage-reading");
       card.appendChild(
         choice(

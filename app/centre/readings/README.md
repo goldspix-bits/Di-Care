@@ -37,15 +37,15 @@ A person with the `release` role decides. That role records no readings or holds
 
 - The person has just signed in with a second factor for `loop.release` on `loop/<loop_id>`. See the [identity guide](../../identity/README.md).
 - The loop version and the policy revision are still the ones that were read.
-- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken more than two minutes after the last hold was opened. The clock of a device can be wrong, so the reading also has to name that hold in `known_holds`: the `last_hold_id` of the loops that the device knew when the value was entered. The screens send it. A reading from a photo or an older screen names none, so it cannot release a loop that was ever stopped. Type the value in then.
-- The person did not record these readings or report an open hold, also not through cover in either direction. Cover that ended up to a month before counts too, because the clock of a device can be wrong.
+- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken after the last hold was opened. The clock of a device can be wrong, so the reading also has to name that hold in `known_holds`: the `last_hold_id` of the loops that the device knew when the value was entered. The screens send it. A reading from a photo or an older screen names none, so it cannot release a loop that was ever stopped. Type the value in then.
+- The person did not record these readings or report an open hold, also not through cover in either direction. Cover that ended up to a month before counts too, because the clock of a device can be wrong. A device that was offline for longer than that, with a clock that is wrong by as much, can still hide such a cover.
 - The loop's designated writer, if any, is in contact and has nothing waiting.
 
 The release closes every open hold and creates a new loop version. It ends after `release_minutes`. Then the loop is `stale` until the next release. Devices need a connection to release a loop.
 
 | Code | Meaning |
 | --- | --- |
-| `evidence_incomplete` | A check has no acceptable reading. Read the meters again, more than two minutes after the last hold. |
+| `evidence_incomplete` | A check has no acceptable reading. When the page shows the last hold, read the meters again and type the values in. |
 | `not_independent` | Somebody else has to decide. |
 | `stale_version`, `stale_policy` | Refresh, look at the readings again, and decide again. |
 | `policy_missing` | The site has not approved a policy. |

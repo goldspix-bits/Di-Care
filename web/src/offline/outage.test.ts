@@ -323,6 +323,30 @@ test("a second value waits until the first one is saved", async () => {
   assert.match(page.text(), /above the limit of 50 ppm/);
 });
 
+test("a value that could not be saved stays, with its warning", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const page = screen(tablet, ALL);
+  tablet.save = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.match(page.text(), /could not save it/);
+  assert.match(page.text(), /80 ppm is above the limit of 50 ppm/);
+  assert.equal(page.at("[data-field-outage-value]")!.value, "80");
+  page.fill("outage-session", "run-1");
+  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  await page.click("[data-outage-finish]");
+  assert.equal(
+    page.at("[data-field-outage-ended]")!.value,
+    "2026-12-24T11:45:00Z",
+  );
+});
+
 test("somebody who may not treat gets no forms for it", async () => {
   const { tablet } = await open(async () => ({}));
   await tablet.save("0", reading);

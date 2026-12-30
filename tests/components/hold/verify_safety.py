@@ -218,13 +218,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
     close = "UPDATE loop_hold SET release_event_id=%s WHERE operator_id=%s AND id=%s"
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(close, (unrelated, OWNER[0], first))
-    # Its reading has to be later than a clock that runs ahead can make it look.
-    pass_time(90)
-    early = read()
+    # A reading from before it does not count, nor one that does not name it. The clock of a tablet says nothing about that. The hold that it knew does.
+    early = read(at=datetime.now(UTC) - timedelta(minutes=1))
     refused("evidence_incomplete", lambda: release(early))
-    pass_time()
-    # The clock of a tablet says nothing about that. The hold that it knew does.
-    ahead = read(knows=False)
+    ahead = read(knows=False, at=datetime.now(UTC) + timedelta(minutes=1))
     refused("evidence_incomplete", lambda: release(ahead))
     done = release(read())
     with admin.connect() as conn:
@@ -522,6 +519,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 ).scalar_one()
                 is still
             )
+    # That hold is open again, so the same person cannot simply decide once more.
+    refused("not_independent", lambda: release(read()))
+    close_all()
 
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)

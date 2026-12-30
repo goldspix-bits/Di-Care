@@ -38,12 +38,20 @@ test("another value is another reading, and so is one that is typed after a save
   typed.note("0.5");
   assert.equal(typed.of("0.5").captured_at, "1970-01-01T00:01:00.000Z");
   assert.deepEqual(typed.of("0.5").known_holds, ["hold-60000"]);
+  // As numbers of this language they would be the same.
+  typed.note("10000000000.000001");
+  later();
+  typed.note("10000000000.000002");
+  assert.equal(
+    typed.of("10000000000.000002").captured_at,
+    "1970-01-01T00:02:00.000Z",
+  );
   // Nothing says when this one was read. The oldest time is the safe one.
   assert.equal(typed.of("0.7").captured_at, "1970-01-01T00:00:00.000Z");
   later();
   typed.note("");
   typed.note("0.4");
-  assert.equal(typed.of("0.4").captured_at, "1970-01-01T00:02:00.000Z");
+  assert.equal(typed.of("0.4").captured_at, "1970-01-01T00:03:00.000Z");
 });
 
 test("each stop is named once, and none if nobody told one", () => {

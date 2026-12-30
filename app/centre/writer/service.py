@@ -76,7 +76,9 @@ _BLOCKS = text("""
 # When the contact of its device, or the reading for one of its checks, is too old.
 _ENDS = text("""
     SELECT loop_id, min(ends_at) AS ends_at FROM (
-        SELECT loop_id, lease_until AS ends_at FROM public.writer_contact
+        -- Without a lease yet, nothing says how long the answer holds.
+        SELECT loop_id, coalesce(lease_until, clock_timestamp()) AS ends_at
+        FROM public.writer_contact
         UNION ALL
         SELECT c.loop_id, (
             SELECT r.captured_at FROM public.asset_reading r

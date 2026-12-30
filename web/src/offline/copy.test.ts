@@ -1784,7 +1784,6 @@ test("a stopped tablet shows no list, whatever cannot be written", async () => {
     await tablet.load();
     assert.equal(tablet.copy(), null);
     assert.equal(tablet.view().stopped, true);
-    assert.deepEqual(tablet.view().waiting, []);
     if (broken === "stopped") continue;
     const next = await setup(undefined, { store });
     assert.equal(next.tablet.copy(), null);
@@ -1862,4 +1861,21 @@ test("nothing is saved or ended while what was learned cannot be read", async ()
   await tablet.refresh(true);
   assert.equal(tablet.view().unreadable, 0);
   assert.equal(await tablet.save("a", use()), true);
+});
+
+test("a reading that had arrived counts, whatever is said about its copy", async () => {
+  const { tablet, known } = await setup(
+    verdict("quarantined", "device_revoked"),
+  );
+  await tablet.refresh();
+  await tablet.save("a", reading());
+  await tablet.save("b", reading());
+  known.add("a");
+  await tablet.send(true);
+  const left = tablet.view().attention;
+  assert.deepEqual(
+    left.map((one) => one.event_id),
+    ["b"],
+  );
+  assert.match(outcome(left[0]!), /this copy does not count.*Look on another/);
 });
