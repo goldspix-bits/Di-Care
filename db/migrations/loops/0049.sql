@@ -11,8 +11,13 @@ ALTER TABLE public.loop_hold ADD COLUMN recorded_for uuid[];
 -- The device keeps a secret, and the site registers the SHA-256 of it here.
 ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
     CHECK (proof_hash ~ '^[0-9a-f]{64}$');
+-- The last holds that the device knew when a reading was entered. The clock of a device
+-- can be wrong. But nobody can name a hold before there is one.
+ALTER TABLE public.asset_reading ADD COLUMN known_holds uuid[];
 
--- Whom a person covered at a place at any time since a moment.
+-- Whom a person covered at a place at any time since a moment. A device named that
+-- moment, and its clock can be ahead by any time. So the clock of the server counts, less
+-- a month in which the device can have been without a connection.
 CREATE FUNCTION public.covered_since(
     op uuid, place uuid, entity uuid, person uuid, since timestamptz
 ) RETURNS uuid[]
@@ -25,7 +30,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         WHERE a.operator_id = op AND a.principal_id = person
           AND a.site_id = place AND a.entity_id IS NOT DISTINCT FROM entity
           AND a.starts_at <= clock_timestamp()
-          AND least(a.expires_at, a.revoked_at) >= least(clock_timestamp(), since))
+          AND least(a.expires_at, a.revoked_at)
+              >= least(clock_timestamp(), since) - interval '30 days')
 $$;
 REVOKE ALL ON FUNCTION public.covered_since(uuid, uuid, uuid, uuid, timestamptz) FROM PUBLIC;
 
@@ -86,11 +92,33 @@ BEGIN
     WHERE (h.operator_id, h.id) = (found.operator_id, hold)
       AND NOT (coalesce(h.recorded_for, '{}') || coalesce(h.recorded_by, person)
                @> names AND h.recorded_by IS NOT NULL);
+    -- One of them had closed this hold, before anybody knew that name. Unless somebody
+    -- independent has released the loop since, the hold is open again.
+    SELECT h.* INTO found FROM public.loop_hold h
+    WHERE (h.operator_id, h.id) = (found.operator_id, hold);
+    names := found.recorded_for || found.recorded_by || found.actor_id || found.acting_for;
+    IF found.release_event_id IS NULL OR EXISTS (
+        SELECT FROM public.release_evidence e
+        WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id)
+              = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
+          AND e.decided_at > found.opened_at
+          AND (e.actor_id = ANY (names) OR e.acting_for = ANY (names)) IS NOT TRUE
+    ) THEN
+        RETURN;
+    END IF;
+    UPDATE public.loop_hold h SET release_event_id = NULL
+    WHERE (h.operator_id, h.id) = (found.operator_id, hold);
+    UPDATE public.centre_loop l SET version = l.version + 1,
+        release_until = least(l.release_until, clock_timestamp()),
+        confirmed_until = least(l.confirmed_until, clock_timestamp())
+    WHERE (l.operator_id, l.site_id, l.entity_key, l.loop_id)
+          = (found.operator_id, found.site_id, found.entity_key, found.loop_id);
 END
 $$;
 REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;
 
--- A hold ends with a release of the same loop, and with nothing else.
+-- A hold ends with a release of the same loop, and with nothing else. It opens again only
+-- if whoever released it turns out to be one of its readers.
 CREATE OR REPLACE FUNCTION public.check_hold_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -100,6 +128,16 @@ BEGIN
             -- The key of the entity follows its id, and is not known yet here.
             AND to_jsonb(NEW) - '{recorded_by,recorded_for,entity_key}'::text[]
               = to_jsonb(OLD) - '{recorded_by,recorded_for,entity_key}'::text[] THEN
+            RETURN NEW;
+        END IF;
+        IF NEW.release_event_id IS NULL
+            AND to_jsonb(NEW) - '{release_event_id,entity_key}'::text[]
+              = to_jsonb(OLD) - '{release_event_id,entity_key}'::text[]
+            AND EXISTS (
+                SELECT FROM public.release_evidence e
+                WHERE (e.operator_id, e.id) = (OLD.operator_id, OLD.release_event_id)
+                  AND ARRAY[e.actor_id, e.acting_for]
+                      && (OLD.recorded_for || OLD.recorded_by)) THEN
             RETURN NEW;
         END IF;
         IF OLD.release_event_id IS NULL AND NEW.release_event_id IS NOT NULL
@@ -178,6 +216,10 @@ $$;
 CREATE FUNCTION public.end_writer_lease() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    -- Also one without a lease, because its first report can be on its way.
+    PERFORM 1 FROM public.writer_contact w
+    WHERE (w.operator_id, w.device_id) = (NEW.operator_id, NEW.device_id)
+    FOR UPDATE;
     UPDATE public.writer_contact w SET lease_until = NULL
     WHERE (w.operator_id, w.device_id) = (NEW.operator_id, NEW.device_id)
       AND w.lease_until IS NOT NULL;
@@ -210,6 +252,8 @@ BEGIN
         NEW.operator_id, NEW.site_id, coalesce(NEW.entity_id::text, 'site'), NEW.meter_id), 0));
     NEW.received_at := clock_timestamp();
     NEW.acting_for := public.acting_for();
+    NEW.known_holds := string_to_array(
+        nullif(current_setting('care.known_holds', true), ''), ',')::uuid[];
     NEW.review := NULL;
     IF NEW.captured_at > NEW.received_at + interval '2 minutes' THEN
         NEW.review := 'future';
@@ -253,6 +297,7 @@ DECLARE
     policy public.loop_policy;
     needed bigint;
     held_since timestamptz;
+    last_hold uuid;
     moment timestamptz;
 BEGIN
     IF NOT public.scope_active() OR NOT EXISTS (
@@ -304,8 +349,9 @@ BEGIN
         RAISE EXCEPTION 'The loop writer is out of contact' USING ERRCODE = 'DC002';
     END IF;
     -- Closed ones too: a reading from before a hold never speaks for the water after it.
-    SELECT max(h.opened_at) INTO held_since FROM public.loop_hold h
-    WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id) = (op, place, ekey, target);
+    SELECT h.opened_at, h.id INTO held_since, last_hold FROM public.loop_hold h
+    WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id) = (op, place, ekey, target)
+    ORDER BY h.opened_at DESC, h.id DESC LIMIT 1;
     IF EXISTS (
         SELECT FROM public.asset_reading r
         WHERE (r.operator_id, r.site_id, r.entity_key) = (op, place, ekey)
@@ -320,8 +366,10 @@ BEGIN
                    WHERE a.operator_id = op AND a.principal_id = r.actor_id
                      AND a.site_id = place
                      AND a.entity_id IS NOT DISTINCT FROM r.entity_id
-                     AND a.starts_at <= r.captured_at
-                     AND least(a.expires_at, a.revoked_at) > r.captured_at
+                     -- The clock of a device can be wrong, see `covered_since`.
+                     AND a.starts_at <= r.received_at
+                     AND least(a.expires_at, a.revoked_at)
+                         > least(r.captured_at, r.received_at) - interval '30 days'
                      AND original.principal_id IN (me, behind)))
     ) OR EXISTS (
         SELECT FROM public.loop_hold h
@@ -355,10 +403,11 @@ BEGIN
       AND r.id = ANY (evidence) AND r.review IS NULL AND r.value <= c.maximum
       AND r.captured_at <= moment
       AND r.captured_at > moment - c.max_age_minutes * interval '1 minute'
-      -- The clock of a device can run ahead by two minutes before a reading of it
-      -- counts as one from the future. So only a reading after that is surely later.
+      -- A device can send it long after, and its clock can be ahead. So it only counts
+      -- if the device knew of the last hold when it was entered.
       AND (held_since IS NULL OR r.received_at > held_since
-           AND r.captured_at > held_since + interval '2 minutes')
+           AND r.captured_at > held_since
+           AND last_hold = ANY (r.known_holds))
       -- Only the last reading of its kind on this loop speaks for it.
       AND NOT EXISTS (
           SELECT FROM public.asset_reading later

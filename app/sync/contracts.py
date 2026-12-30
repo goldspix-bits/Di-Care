@@ -157,6 +157,13 @@ class CopiedMeter(Model):
     unit: str
     loop_id: UUID | None
     maximum: Quantity | None
+    last_hold_id: Annotated[
+        UUID | None,
+        Field(
+            description="The newest hold of its loop. A reading names it",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class WorkingCopy(Model):

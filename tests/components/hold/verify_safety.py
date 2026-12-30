@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Engine
 
 from app.centre.readings.contracts import ReadingRequest, ReleaseRequest
-from app.centre.readings.service import record_reading, release_loop
+from app.centre.readings.service import read_loop, record_reading, release_loop
 from app.centre.writer.contracts import (
     ContactRequest,
     ContactResult,
@@ -149,12 +149,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
         meter: UUID = TDS,
         unit: str = "ppm",
         at: datetime | None = None,
+        knows: bool = True,
     ) -> UUID:
+        last = read_loop(*access(casey), LOOP).last_hold_id if knows else None
         return record_reading(
             *access(by), uuid4(),
             ReadingRequest(
                 meter_id=meter, value=value, unit=unit,
                 captured_at=at or datetime.now(UTC),
+                known_holds=(last, uuid4()) if last else (),
             ),
         ).result.reading_id  # fmt: skip
 
@@ -215,11 +218,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     close = "UPDATE loop_hold SET release_event_id=%s WHERE operator_id=%s AND id=%s"
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(close, (unrelated, OWNER[0], first))
-    # Its reading has to be later than a clock that runs ahead can make it look.
-    pass_time(90)
-    early = read()
+    # A reading from before it does not count, nor one that does not name it. The clock of a tablet says nothing about that. The hold that it knew does.
+    early = read(at=datetime.now(UTC) - timedelta(minutes=1))
     refused("evidence_incomplete", lambda: release(early))
-    pass_time()
+    ahead = read(knows=False, at=datetime.now(UTC) + timedelta(minutes=1))
+    refused("evidence_incomplete", lambda: release(ahead))
     done = release(read())
     with admin.connect() as conn:
         assert (
@@ -254,6 +257,34 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("not_independent", lambda: release(read()))
     close_all()
 
+    # The cover ended before the time on the hold, but that clock was ahead.
+    ended = uuid4()
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,
+               relation,model_version,starts_at,expires_at,delegated_from)
+           VALUES (%s,%s,%s,%s,%s,'capture','v1',now()-interval '3 days',
+                   now()-interval '2 days',%s)""",
+        OWNER[0], ended, CASEY, *OWNER[1:], PRIMARY.assignment_id,
+    )  # fmt: skip
+    hold(by=casey)
+    refused("not_independent", lambda: release(read()))
+    close_all()
+    # The same for a reading.
+    pass_time()
+    touched = read()
+    refused("not_independent", lambda: release(touched))
+
+    def long_ago(cover: UUID) -> None:
+        owner_sql("ALTER TABLE assignment DISABLE TRIGGER USER")
+        owner_sql(
+            """UPDATE assignment SET starts_at=starts_at-interval '40 days',
+                   expires_at=expires_at-interval '40 days' WHERE id=%s""",
+            cover,
+        )
+        owner_sql("ALTER TABLE assignment ENABLE TRIGGER USER")
+
+    long_ago(ended)
+
     # Nor somebody whom the reader of the meter covered, whoever sends the hold.
     hold(recorded_by=str(COVER.principal_id))
     refused("not_independent", lambda: release(read()))
@@ -282,7 +313,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with admin.connect() as conn:
         assert (
             conn.exec_driver_sql(
-                "SELECT received_at FROM observation WHERE event_id=%s", (again,)
+                "SELECT accepted_at FROM command_receipt WHERE event_id=%s", (again,)
             ).scalar_one()
             == record_hold(
                 *access(casey), again, LOOP, HoldRequest.model_validate(more)
@@ -459,6 +490,39 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("not_independent", lambda: release(read()))
     close_all()
 
+    # The clock of the device was eight days ahead, and its cover had just ended.
+    ended = uuid4()
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,
+               relation,model_version,starts_at,expires_at,delegated_from)
+           VALUES (%s,%s,%s,%s,%s,'capture','v1',now()-interval '3 hours',
+                   now()-interval '1 minute',%s)""",
+        OWNER[0], ended, CASEY, *OWNER[1:], PRIMARY.assignment_id,
+    )  # fmt: skip
+    hold(observed_at=datetime.now(UTC) + timedelta(days=8))
+    refused("not_independent", lambda: release(read()))
+    close_all()
+    long_ago(ended)
+
+    # A name that arrives after the release ends it, if that person had decided.
+    for named, still in ((uuid4(), True), (AVERY, False)):
+        again = uuid4()
+        record_hold(*access(casey), again, LOOP, body)
+        pass_time()
+        release(read())
+        record_hold(*access(casey), again, LOOP, body, named)
+        with admin.connect() as conn:
+            assert (
+                conn.exec_driver_sql(
+                    "SELECT release_until > now() FROM centre_loop" + AT,
+                    (*OWNER, LOOP),
+                ).scalar_one()
+                is still
+            )
+    # That hold is open again, so the same person cannot simply decide once more.
+    refused("not_independent", lambda: release(read()))
+    close_all()
+
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)
     refused("evidence_incomplete", lambda: release(elsewhere))
@@ -531,11 +595,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
                relation,model_version,starts_at,expires_at,delegated_from)
            VALUES (%s,%s,%s,%s,%s,'capture','v1',now()-interval '20 minutes',
                    now()-interval '5 minutes',%s)""",
-        OWNER[0], uuid4(), CASEY, *OWNER[1:], PRIMARY.assignment_id,
+        OWNER[0], ended := uuid4(), CASEY, *OWNER[1:], PRIMARY.assignment_id,
     )  # fmt: skip
     pass_time()
     covered = read(at=datetime.now(UTC) - timedelta(minutes=10))
     refused("not_independent", lambda: release(covered))
+    long_ago(ended)
     release(read())
 
     writer(admin, avery, manager, access)
