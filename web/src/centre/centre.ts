@@ -34,6 +34,17 @@ type Seen = {
   // The kit of the saved handover, whatever was chosen here since.
   savedKit: string | null;
 };
+/** The whole number of a meter in its one spelling, or nothing. */
+function meterOf(typed: string): string {
+  // The server takes one without hyphens, in braces or as a URN too.
+  const digits = typed
+    .toLowerCase()
+    .replace(/^urn:uuid:/, "")
+    .replace(/[{}-]/g, "");
+  const parts = /^(.{8})(.{4})(.{4})(.{4})(.{12})$/.exec(digits);
+  return parts && /^[0-9a-f]+$/.test(digits) ? parts.slice(1).join("-") : "";
+}
+
 export function mountCentre(
   root: HTMLElement,
   operations: CentreOperations,
@@ -48,7 +59,7 @@ export function mountCentre(
   });
   const { view, el, mark, button, input, choice, ownerFields, pick, part } =
     work;
-  const { submit, invalid, result, busy: waiting } = work;
+  const { submit, invalid, moment, result, busy: waiting } = work;
   const now = operations.now ?? (() => Date.now());
   const every =
     operations.every ??
@@ -706,6 +717,8 @@ export function mountCentre(
     });
   }
 
+  // Without names its number is typed, and a part of a number is no meter yet.
+  const chosenMeter = (): string => meterOf(reading.meter);
   function drawReading(): void {
     if (!can("reading.record")) return;
     const busy = waiting("reading");
@@ -713,9 +726,9 @@ export function mountCentre(
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
-        if (field === "value") typed.note(value, reading.meter);
+        if (field === "value") typed.note(value, chosenMeter());
         reading[field] = value.trim();
-        if (field !== "meter" || !typed.moved(reading.meter)) return;
+        if (field !== "meter" || !typed.moved(chosenMeter())) return;
         reading.value = "";
         const node = card.querySelector<HTMLInputElement>("[data-field-value]");
         if (node) node.value = "";
@@ -750,11 +763,16 @@ export function mountCentre(
       invalid("reading", "Enter the meter, its value and the unit.");
       return;
     }
+    const meter_id = chosenMeter();
+    if (!meter_id) {
+      invalid("reading", "Enter the whole number of the meter.");
+      return;
+    }
     const body = {
-      meter_id: reading.meter,
+      meter_id,
       value: reading.value,
       unit: reading.unit,
-      ...typed.of(reading.value, reading.meter),
+      ...typed.of(reading.value, meter_id),
     };
     void submit("reading", async (key) => {
       let saved;
@@ -870,7 +888,8 @@ export function mountCentre(
   }
   function saveFault(): void {
     const reason = toCode(fault.reason);
-    if (!fault.asset || !reason || !fault.owner || !fault.due) {
+    const due_at = moment(fault.due);
+    if (!fault.asset || !reason || !fault.owner || !due_at) {
       invalid(
         "faults",
         "Enter the asset, what is wrong, an owner and a due time.",
@@ -883,7 +902,7 @@ export function mountCentre(
       station_id: fault.station || null,
       reason,
       owner_id: fault.owner,
-      due_at: new Date(fault.due).toISOString(),
+      due_at,
     };
     void submit("faults", async (key) => {
       try {
@@ -1267,7 +1286,8 @@ export function mountCentre(
     const tasks = [];
     for (const gap of lacking) {
       const held = mine.owners.get(gap);
-      if (!held?.owner || !held.due) {
+      const due_at = held ? moment(held.due) : null;
+      if (!held?.owner || !due_at) {
         invalid(
           "shift",
           "Everything that is missing needs an owner and a due time.",
@@ -1278,7 +1298,7 @@ export function mountCentre(
         kind: "gap" as const,
         reason: gap,
         owner_id: held.owner,
-        due_at: new Date(held.due).toISOString(),
+        due_at,
       });
     }
     const counted = !missing(shift).includes("staff_unknown");
