@@ -143,11 +143,19 @@ def hold_content(loop_id: UUID, request: HoldRequest) -> dict[str, Any]:
     return {"loop_id": str(loop_id), **request.model_dump(mode="json")}
 
 
-def same_hold(one: dict[str, Any], other: dict[str, Any]) -> bool:
-    """Two requests for a hold that differ in the names of its readers at most."""
-    left, right = (
-        {k: v for k, v in x.items() if k not in _NAMES} for x in (one, other)
+def of_centre(request: HoldRequest, scope: Scope) -> bool:
+    centre = request.centre
+    return centre is None or (
+        (centre.operator_id, centre.site_id, centre.entity_id)
+        == (scope.operator_id, scope.site_id, scope.entity_id)
     )
+
+
+def same_hold(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether another request for a saved hold only names more: its readers, or the
+    centre, which devices did not name at first. The caller checks that centre."""
+    more = _NAMES if one.get("centre") else _NAMES | {"centre"}
+    left, right = ({k: v for k, v in x.items() if k not in more} for x in (one, other))
     return left == right
 
 
@@ -166,13 +174,7 @@ def _held_before(
         if saved is None or opened is None or saved[:2] != ("loop.held", at):
             return None
         # Another reader makes no other hold. The release has to know every name.
-        known = {k: v for k, v in saved[2].items() if k not in _NAMES}
-        given = {
-            k: v
-            for k, v in content.items()
-            if k not in _NAMES and (k != "centre" or k in known)
-        }
-        if known != given:
+        if not same_hold(saved[2], content):
             return None
     return CommandReceipt(event_id=key, accepted_at=opened)
 
@@ -194,12 +196,7 @@ def record_hold(
     """
     access.read(subject, binding, "loop.hold")
     scope = binding.scope
-    centre = request.centre
-    if centre is not None and (
-        centre.operator_id,
-        centre.site_id,
-        centre.entity_id,
-    ) != (scope.operator_id, scope.site_id, scope.entity_id):
+    if not of_centre(request, scope):
         raise Refused(409, "other_centre", ("centre",))
     person = request.recorded_by or recorded_by
     # A wrong name never keeps a hold out. If two are named, neither may release it.

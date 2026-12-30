@@ -359,6 +359,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "UPDATE sync_device SET proof_hash=NULL WHERE device_id=%s", (ONE,)
         )
     refused("device_not_proven", lambda: read_copy(*by("avery"), ONE))
+    # Nor can anybody send in its name.
+    refused("device_not_proven", lambda: sync(*by("avery"), ONE, empty))
     # It is revoked while it asks. Then it gets no names, whatever it shows.
     with ThreadPoolExecutor(1) as pool:
         with admin.connect() as conn, conn.begin():

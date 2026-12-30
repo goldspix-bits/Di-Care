@@ -23,6 +23,8 @@ const COPY_EVERY = 300_000;
 const COPY_AGAIN = 15_000;
 // As long as an outage is planned for. After that, only paper is safe.
 export const COPY_LIVES = 72 * 3_600_000;
+// Of what outlives the list. It is more than some days of a centre.
+const MOST_KEPT = 1000;
 // The end of a treatment that the server has, while the copy still calls it running.
 const TAKEN = "accepted";
 // The server refused it, and its author has seen that. Somebody else can have ended it.
@@ -69,6 +71,7 @@ function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
   line = turn.catch(() => {});
   return turn;
 }
+type Change = (from: KeptCopy, turn: number) => KeptCopy | null;
 const NO_LIST: KeptCopy = {
   none: true,
   taken_at: "",
@@ -134,8 +137,11 @@ export function createTablet(options: TabletOptions) {
   let copy: KeptCopy | null = null;
   // The same, or what was learned while there is no list.
   let kept: KeptCopy | null = null;
-  // It could not be corrected, so it counts no more until there is a new one.
-  let spoiled = false;
+  // What was learned here and could not be written. It comes on top of whatever the
+  // storage has, and until then there is no list.
+  let missed: { change: Change; turn: number }[] = [];
+  // The storage has something that perhaps only another window knows.
+  let others = false;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
@@ -167,26 +173,78 @@ export function createTablet(options: TabletOptions) {
     kept = found;
     copy = found?.none ? null : found;
   }
-  async function loadCopy(): Promise<void> {
-    if (spoiled) return;
+  /** Treatments that have their dialyzer, also those that only the list names. */
+  function usesOf(from: KeptCopy | null): { session_id: string; at: number }[] {
+    const at = from?.turn ?? 0;
+    const listed = (from?.scanned ?? []).map((one) => one.session_id);
+    return [
+      ...(from?.used ?? []).filter((one) => !listed.includes(one.session_id)),
+      ...listed.map((session_id) => ({ session_id, at })),
+    ];
+  }
+  /**
+   * What stays when the list has to go. It names no patient, and no clock says that it
+   * is over: an end that was sent can still arrive.
+   */
+  function remains(from: KeptCopy): KeptCopy | null {
+    const used = usesOf(from);
+    const told = from.told ?? [];
+    if (!used.length && !told.length) return null;
+    const turn = (from.turn ?? 0) + 1;
+    const taken_at = new Date(now()).toISOString();
+    return { ...NO_LIST, taken_at, used, told, kept_at: turn, turn };
+  }
+  /** What there is without the list. */
+  const bare = (): KeptCopy => ({
+    ...NO_LIST,
+    taken_at: new Date(now()).toISOString(),
+    corrected: kept?.corrected ?? [],
+    used: usesOf(kept),
+    told: kept?.told ?? [],
+    ...(kept?.kept_at && { kept_at: kept.kept_at }),
+    ...(kept?.turn && { turn: kept.turn }),
+  });
+  /** Tells whether the storage has something that is too old, or that nobody can read. */
+  async function loadCopy(): Promise<boolean> {
     const sealed = device && copies ? await copies.copy() : null;
     let read: KeptCopy | null = null;
-    try {
-      if (!sealed) return;
-      const plain = await subtle.decrypt(
-        { name: "AES-GCM", iv: sealed.iv, additionalData: label("copy") },
-        device!.key,
-        sealed.data,
-      );
-      const found = JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
-      if (now() - Date.parse(found.taken_at) < COPY_LIVES) read = found;
-    } catch {
-      // Unreadable is as good as none.
-    } finally {
-      // Until here, somebody may still use the one from before.
-      hold(read);
+    if (sealed)
+      try {
+        const plain = await subtle.decrypt(
+          { name: "AES-GCM", iv: sealed.iv, additionalData: label("copy") },
+          device!.key,
+          sealed.data,
+        );
+        read = JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
+      } catch {
+        // Unreadable is as good as none.
+      }
+    const fresh = !!read && now() - Date.parse(read.taken_at) < COPY_LIVES;
+    others = !!read && !!remains(read);
+    // Until here, somebody may still use the one from before.
+    hold(read && !fresh ? remains(read) : read);
+    if (missed.length) {
+      // That list lacks something. Whoever looked before it was missed looks again.
+      const first = missed[0]!.turn;
+      hold({
+        ...bare(),
+        kept_at: Math.max(kept?.kept_at ?? 0, first),
+        turn: Math.max(mark(), first),
+      });
+      for (const { change, turn } of missed) {
+        const found = change(kept!, turn);
+        if (found) hold({ ...found, turn: Math.max(mark(), turn) });
+      }
     }
-    if (!read) await copies!.keepCopy(null);
+    return !!sealed && !fresh;
+  }
+  /** Writes what this window knows. */
+  async function keep(): Promise<void> {
+    await copies!.keepCopy(kept ? await seal("copy", kept) : null);
+    missed = [];
+  }
+  async function tidy(): Promise<void> {
+    if (await loadCopy()) await keep();
   }
   /**
    * How much this window knows. Each change of the copy gets a higher number, in all
@@ -221,52 +279,37 @@ export function createTablet(options: TabletOptions) {
     };
   }
   /** Changes the copy, or what there is until the first one. */
-  const amend = (
-    change: (from: KeptCopy, turn: number) => KeptCopy | null,
-  ): Promise<void> => copyTurn(() => amendHere(change));
+  const amend = (change: Change): Promise<void> =>
+    copyTurn(() => amendHere(change));
   /** The same, for work that has its turn already. */
-  async function amendHere(
-    change: (from: KeptCopy, turn: number) => KeptCopy | null,
-  ): Promise<void> {
+  async function amendHere(change: Change): Promise<void> {
     if (!copies || !device) return;
-    const write = async (found: KeptCopy): Promise<void> =>
-      copies.keepCopy(await seal("copy", found));
-    const bare = (): KeptCopy => ({
-      ...NO_LIST,
-      taken_at: new Date(now()).toISOString(),
-      corrected: kept?.corrected ?? [],
-      used: kept?.used ?? [],
-      told: kept?.told ?? [],
-      ...(kept?.kept_at && { kept_at: kept.kept_at }),
-    });
-    if (!spoiled)
-      try {
-        // Another page of this browser can have changed it.
-        await loadCopy();
-        const turn = nextTurn();
-        const found = change(copy ?? bare(), turn);
-        if (!found) return;
-        await write({ ...found, turn });
-        return hold({ ...found, turn });
-      } catch {
-        // No list is better than one that calls a used dialyzer available.
-      }
+    try {
+      // Another page of this browser can have changed it.
+      await loadCopy();
+      const turn = nextTurn();
+      const found = change(copy ?? bare(), turn);
+      if (!found && !missed.length) return;
+      hold({ ...(found ?? bare()), turn });
+      return await keep();
+    } catch {
+      // No list is better than one that calls a used dialyzer available.
+    }
     // What was learned takes less room than the list, and the other windows need it.
     // Whatever they looked up before has to be looked up again.
     const turn = nextTurn();
+    missed.push({ change, turn });
     const from = bare();
-    const found = { ...(change(from, turn) ?? from), kept_at: turn, turn };
-    hold(found);
-    spoiled = true;
-    await write(found)
-      .catch(async () => {
-        await copies.keepCopy(null);
-        await write(found);
-      })
-      .then(
-        () => (spoiled = false),
-        () => {},
-      );
+    hold({ ...(change(from, turn) ?? from), kept_at: turn, turn });
+    for (const again of [false, true])
+      try {
+        // Another window can have saved something meanwhile, and that stays.
+        await loadCopy();
+        if (again && !others) await copies.keepCopy(null);
+        return await keep();
+      } catch {
+        // It is repeated with the next change, or the next look.
+      }
   }
   /**
    * The server said how a dialyzer is, or that it is no longer as in the copy.
@@ -355,20 +398,24 @@ export function createTablet(options: TabletOptions) {
     key: string,
   ): Promise<void> =>
     copyTurn(async () => {
-      await load();
+      await load(true);
       // One of these can be such a use.
       if (unreadable.length) throw refusal("store_unread");
       if (usedAfter(session_id, at))
         throw refusal("use_after_end", "occurred_at");
       if (!copies || !device || toldOf(session_id)?.ended_at) return;
-      await amendHere((from, turn) => {
+      const reserve: Change = (from, turn) => {
         const known = toldOf(session_id);
         const others = (known?.sent ?? []).filter((one) => one.key !== key);
         const sent = [...others, { key, at }];
         return note(from, [{ ...known, session_id, sent }], turn);
-      });
-      // The other windows would not know.
-      if (spoiled) throw refusal("store_unread");
+      };
+      await amendHere(reserve);
+      if (!missed.length) return;
+      // The other windows would not know, so it does not go out.
+      missed = missed.filter(({ change }) => change !== reserve);
+      await loadCopy().catch(() => {});
+      throw refusal("store_unread");
     });
   /** The server refused that end, so it never comes. */
   async function endRefused(session_id: string, key: string): Promise<void> {
@@ -421,10 +468,12 @@ export function createTablet(options: TabletOptions) {
       ? shelf.remove(entry.event_id)
       : shelf.settle(entry.event_id, how, new Date(now()).toISOString());
 
-  async function load(): Promise<void> {
+  /** `turned`: this has its turn for the copy already. */
+  async function load(turned = false): Promise<void> {
     const look = ++looks;
     device = await shelf.device();
-    await loadCopy();
+    if (await loadCopy())
+      await (turned ? tidy() : copyTurn(tidy)).catch(() => {});
     free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
     const lost: typeof unreadable = [];
@@ -500,7 +549,7 @@ export function createTablet(options: TabletOptions) {
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
       return copyTurn(async () => {
-        await load();
+        await load(true);
         // One of these can be a use after this end.
         if (unreadable.length) throw refusal("store_unread");
         const end =
@@ -509,11 +558,11 @@ export function createTablet(options: TabletOptions) {
             : body.request.occurred_at;
         if (usedAfter(body.session_id, end, event_id))
           throw refusal("use_after_end", "occurred_at");
-        return add(event_id, body);
+        return add(event_id, body, true);
       });
     return copyTurn(async () => {
       // Another page can have used or changed the dialyzer since this one looked.
-      await load();
+      await load(true);
       if (entries.every((entry) => entry.event_id !== event_id)) {
         if (waitsFor(body.session_id) || hasUse(body.session_id))
           throw refusal("use_already_recorded");
@@ -531,10 +580,14 @@ export function createTablet(options: TabletOptions) {
           throw refusal("serial_in_use");
         if (seen && changedHere(seen)) throw refusal("serial_changed");
       }
-      return add(event_id, body);
+      return add(event_id, body, true);
     });
   }
-  async function add(event_id: string, body: EntryBody): Promise<boolean> {
+  async function add(
+    event_id: string,
+    body: EntryBody,
+    turned = false,
+  ): Promise<boolean> {
     if (entries.some((entry) => entry.event_id === event_id)) return true;
     const entry: Entry = {
       recorded_by: me,
@@ -546,7 +599,7 @@ export function createTablet(options: TabletOptions) {
     reached = false;
     failures = Math.max(failures, 1);
     next = Math.max(next, now() + FIRST_WAIT);
-    await load();
+    await load(turned);
     return true;
   }
 
@@ -742,26 +795,38 @@ export function createTablet(options: TabletOptions) {
             [found.sessions, found.scanned, found.booked].some((list) =>
               list?.some((one) => one.session_id === id),
             );
-          const counts = (one: { session_id: string; at: number }) =>
-            now() - one.at < COPY_LIVES || lists(one.session_id);
+          // The last ones, and not those of the last days, because a clock can jump.
+          const counts = (
+            one: { session_id: string } & Partial<Told>,
+            place: number,
+            all: unknown[],
+          ) =>
+            place >= all.length - MOST_KEPT ||
+            lists(one.session_id) ||
+            !!one.sent?.length;
           const turn = nextTurn();
           const next = {
             ...correct(found, stops),
             // A list of what runs now says nothing about what is over.
-            used: (kept?.used ?? []).filter(counts),
+            used: usesOf(kept).filter(counts),
             told: (kept?.told ?? []).filter(counts),
             kept_at: turn,
             turn,
           };
           await copies.keepCopy(await seal("copy", next));
-          spoiled = false;
+          missed = [];
         });
         reached = true;
         copyDue = now() + COPY_EVERY;
       } catch (error) {
         const code = status(error);
         reached = code !== 0 && code < 500;
-        if ([403, 404, 409].includes(code)) await copies.keepCopy(null);
+        if ([403, 404, 409].includes(code))
+          await copyTurn(async () => {
+            await loadCopy();
+            hold(kept && remains(kept));
+            await keep();
+          });
       }
     })().finally(async () => {
       copying = null;

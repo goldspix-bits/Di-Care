@@ -17,7 +17,7 @@ from sqlalchemy import Connection, Row, text
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app.centre.readings.service import record_reading
-from app.centre.writer.service import hold_content, record_hold, same_hold
+from app.centre.writer.service import hold_content, of_centre, record_hold, same_hold
 from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -322,10 +322,13 @@ def _doubt(
     return None if times.covered else "no_cover"
 
 
-def _names_readers(row: Row[Any], event: DeviceEvent, body: dict[str, Any]) -> bool:
-    """A hold that is sent again can name another reader. It is the same hold."""
+def _names_more(
+    row: Row[Any], event: DeviceEvent, body: dict[str, Any], binding: Binding
+) -> bool:
+    """A hold can name another reader when it is sent again, or its centre at last."""
     return (
         isinstance(event.body, HoldEvent)
+        and of_centre(event.body.request, binding.scope)
         and row.event_id == event.event_id
         and row.body["kind"] == "hold"
         and row.body["loop_id"] == body["loop_id"]
@@ -334,7 +337,7 @@ def _names_readers(row: Row[Any], event: DeviceEvent, body: dict[str, Any]) -> b
 
 
 def _stored(row: Row[Any], event: DeviceEvent) -> DeviceEvent:
-    """What was saved first. Only a hold can differ, in the names of its readers."""
+    """What was saved first. Only a hold can differ, see `same_hold`."""
     if not isinstance(event.body, HoldEvent):
         return event
     return event.model_copy(
@@ -386,7 +389,7 @@ def _receive(
         )
         row = conn.execute(_SAVED, place).one_or_none()
     if row is not None and (
-        row.body_hash == checksum or _names_readers(row, event, content["body"])
+        row.body_hash == checksum or _names_more(row, event, content["body"], binding)
     ):
         return row
     return EventResult(
@@ -523,7 +526,7 @@ def sync(
             # Nobody enrolled it here. Do not look again, because by then somebody could
             # have, and nothing would have checked the proof.
             raise Refused(404, "unknown_device")
-        if not proven:
+        if not proven or not request.proof:
             raise Refused(403, "device_not_proven")
     results = []
     for event in request.events:

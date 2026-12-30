@@ -1451,3 +1451,105 @@ test("a treatment keeps its dialyzer after a list that does not have it any more
     detail: { code: "use_already_recorded", fields: ["serial"] },
   });
 });
+
+test("a treatment keeps a dialyzer that only the list named", async () => {
+  const { tablet, seen } = await setup();
+  const [first, ...others] = COPY.sessions;
+  seen.copy = () => ({ ...COPY, sessions: others, scanned: [first] });
+  await tablet.refresh();
+  // Somebody has its form open since before. The server says so, too.
+  await tablet.recorded("session-1");
+  await tablet.told([
+    { session_id: "session-1", ended_at: "2026-12-24T09:00:00Z" },
+  ]);
+  seen.copy = () => ({ ...COPY, sessions: others });
+  for (let time = 0; time < 2; time++) {
+    await tablet.refresh(true);
+    await assert.rejects(tablet.save("a", use()), {
+      detail: { code: "use_already_recorded", fields: ["serial"] },
+    });
+  }
+});
+
+test("a window that could not write keeps what another one saved since", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  const { keepCopy } = one.store.copies;
+  one.store.copies.keepCopy = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  await one.tablet.learn("SERIAL-9", null);
+  await one.tablet.recorded("session-2");
+  one.store.copies.keepCopy = keepCopy;
+  await two.tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
+  await one.tablet.learn("SERIAL-10", null);
+  const next = await setup(undefined, { store: one.store });
+  for (const { tablet } of [one, two, next]) {
+    await assert.rejects(tablet.save("a", use()), {
+      detail: { code: "after_session_end", fields: ["serial"] },
+    });
+    const other = { ...use(), session_id: "session-2" } as EntryBody;
+    await assert.rejects(tablet.save("b", other), {
+      detail: { code: "use_already_recorded", fields: ["serial"] },
+    });
+  }
+  // The end went out and was refused, and that is not forgotten either.
+  one.store.copies.keepCopy = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  await two.tablet.endRefused("session-1", "end-1");
+  assert.equal(two.tablet.timesOf("session-1").end, null);
+  one.store.copies.keepCopy = keepCopy;
+  await two.tablet.learn("SERIAL-9", null);
+  await one.tablet.load();
+  assert.equal(one.tablet.timesOf("session-1").end, null);
+});
+
+test("an end that could not be reserved does not go out, and stops nothing", async () => {
+  const { tablet, store } = await setup();
+  await tablet.refresh();
+  const { keepCopy } = store.copies;
+  store.copies.keepCopy = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  await assert.rejects(
+    tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1"),
+    { detail: { code: "store_unread", fields: ["serial"] } },
+  );
+  store.copies.keepCopy = keepCopy;
+  assert.equal(await tablet.save("a", use()), true);
+});
+
+test("an end that was sent outlives the list, whatever the clock says", async () => {
+  const { tablet, seen, store } = await setup();
+  await tablet.refresh();
+  await tablet.recorded("session-2");
+  const looked = { view: serial("SERIAL-9") as never, at: tablet.mark() };
+  seen.time += 72 * 3_600_000 - 60_000;
+  await tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
+  for (const jump of [60_000, 90 * 24 * 3_600_000]) {
+    seen.time += jump;
+    await tablet.load();
+    assert.equal(tablet.copy(), null);
+    // Nothing that names a patient or a dialyzer stays.
+    const next = await setup(undefined, { store });
+    assert.equal(next.tablet.copy(), null);
+    assert.equal(next.tablet.changedHere(looked), true);
+    await tablet.refresh(true);
+    await assert.rejects(tablet.save("a", use()), {
+      detail: { code: "after_session_end", fields: ["serial"] },
+    });
+    const other = { ...use(), session_id: "session-2" } as EntryBody;
+    await assert.rejects(tablet.save("b", other), {
+      detail: { code: "use_already_recorded", fields: ["serial"] },
+    });
+  }
+  // Nor does a refused look end it.
+  seen.copy = () => {
+    throw failure(403);
+  };
+  await tablet.refresh(true);
+  assert.equal(tablet.copy(), null);
+  assert.equal(tablet.timesOf("session-1").end, "2026-12-24T07:30:00Z");
+});

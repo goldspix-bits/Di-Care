@@ -353,6 +353,51 @@ def verify(admin: Engine, runtime: Engine) -> None:
         refused("not_independent", lambda: release(read()))
         owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
+    # A hold that waited or was accepted before its device could name the centre.
+    for sequence, stopped in ((4, True), (5, False)):
+        again = uuid4()
+
+        def upgraded(
+            centre: object, sequence: int = sequence, again: UUID = again
+        ) -> SyncRequest:
+            request = {**old, "device_id": sender, "centre": centre}
+            content = {"kind": "hold", "loop_id": LOOP, "request": request}
+            event = dict(
+                sequence=sequence, event_id=again, recorded_by=CASEY, body=content
+            )
+            if centre is not None:
+                request["also_recorded_by"] = AVERY
+            return SyncRequest.model_validate({"proof": SECRET, "events": [event]})
+
+        with patch(
+            "app.sync.service.record_hold",
+            side_effect=RuntimeError if stopped else record_hold,
+        ):
+            try:
+                sync(*access(casey), sender, upgraded(None))
+            except RuntimeError:
+                pass
+        # Such an old body does not have the field at all.
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE sync_result SET body = body #- '{request,centre}'"
+                " WHERE event_id=%s",
+                (again,),
+            )
+            conn.exec_driver_sql(
+                "UPDATE observation SET payload = payload - 'centre' WHERE event_id=%s",
+                (again,),
+            )
+        abroad = {**more["centre"], "site_id": uuid4()}  # type: ignore[dict-item]
+        (answer,) = sync(*access(casey), sender, upgraded(abroad)).results
+        assert answer.status == "conflict", answer
+        for _ in range(2):
+            (answer,) = sync(*access(casey), sender, upgraded(more["centre"])).results
+            assert answer.status == "accepted", answer
+        refused("not_independent", lambda: release(read()))
+        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
     # Somebody was named only as covered by another. As the reader of the meter, they
     # also bring those whom they covered.
     again = uuid4()
@@ -536,4 +581,10 @@ def writer(
     revoke_device(
         *access(manager), uuid4(), DEVICE, RevokeRequest(occurred_at=now, reason="lost")
     )
+    # Nothing starts or is released on what it reported before, not even for a second.
+    with admin.connect() as conn:
+        left = conn.exec_driver_sql(
+            "SELECT lease_until, sequence FROM writer_contact" + AT, (*OWNER, LOOP)
+        ).one()
+    assert left.lease_until is None and left.sequence == 11, left
     refused("device_revoked", lambda: contact(12))

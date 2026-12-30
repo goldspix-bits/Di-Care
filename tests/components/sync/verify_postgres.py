@@ -175,7 +175,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def send(
         device: UUID, *events: dict[str, Any], by: Binding = avery
     ) -> tuple[EventResult, ...]:
-        request = SyncRequest.model_validate({"events": events})
+        request = SyncRequest.model_validate({"proof": "s" * 64, "events": events})
         return sync(access, by.subject, by, device, request).results
 
     def said(results: tuple[EventResult, ...]) -> list[tuple[int, str, str | None]]:

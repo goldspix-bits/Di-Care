@@ -140,6 +140,13 @@ BEGIN
         NEW.lease_until := NULL;
         RETURN NEW;
     END IF;
+    -- The lease of a stopped device ends with it. The application cannot write this.
+    -- The key of the entity follows its id, and is not known yet here.
+    IF OLD.lease_until IS NOT NULL AND NEW.lease_until IS NULL
+        AND to_jsonb(NEW) - '{lease_until,entity_key}'::text[]
+        = to_jsonb(OLD) - '{lease_until,entity_key}'::text[] THEN
+        RETURN NEW;
+    END IF;
     IF NEW.sequence <= OLD.sequence THEN
         RAISE EXCEPTION 'Writer contact must advance' USING ERRCODE = '23514';
     END IF;
@@ -165,6 +172,21 @@ BEGIN
     RETURN NEW;
 END
 $$;
+
+-- A report that is on its way waits for this, and then sees that the device stopped.
+CREATE FUNCTION public.end_writer_lease() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    UPDATE public.writer_contact w SET lease_until = NULL
+    WHERE (w.operator_id, w.device_id) = (NEW.operator_id, NEW.device_id)
+      AND w.lease_until IS NOT NULL;
+    RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION public.end_writer_lease() FROM PUBLIC;
+CREATE TRIGGER end_lease AFTER UPDATE OF revoked_at ON public.sync_device
+    FOR EACH ROW WHEN (NEW.revoked_at IS NOT NULL)
+    EXECUTE FUNCTION public.end_writer_lease();
 
 CREATE OR REPLACE FUNCTION public.judge_reading() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
