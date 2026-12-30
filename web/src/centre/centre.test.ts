@@ -313,6 +313,9 @@ test("a refused reading can be corrected and is a new request", async () => {
   assert.match(at("refused", "reading")!.textContent, /No meter/);
   assert.equal(at("field-value")!.value, "0.4");
   type("meter", "right");
+  // The value was entered for the other meter.
+  assert.equal(at("field-value")!.value, "");
+  type("value", "0.4");
   await click("save-reading");
   assert.ok(at("saved", "reading"));
   assert.deepEqual(keys, ["key-1", "key-2"]);
@@ -1922,4 +1925,28 @@ test("a reading names no stop that nobody told it", async () => {
   await click("save-reading");
   assert.equal(bodies.length, 1);
   assert.ok(!("known_holds" in bodies[0]!));
+});
+
+test("another meter needs a value of its own", async () => {
+  const bodies: { meter_id: string; captured_at: string }[] = [];
+  const { click, type, pass, at } = setup({
+    recordReading: async ({ body }: { body: (typeof bodies)[number] }) => {
+      bodies.push(body);
+      throw { status: 422, detail: { code: "wrong_unit" } };
+    },
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "9");
+  type("unit", "ppm");
+  await click("save-reading");
+  await settle();
+  await pass(60);
+  type("meter", "meter-2");
+  assert.equal(at("field-value")?.value, "");
+  type("value", "9");
+  await click("save-reading");
+  await settle();
+  const [one, two] = bodies.map((body) => Date.parse(body.captured_at));
+  assert.ok(two! - one! >= 60_000);
 });

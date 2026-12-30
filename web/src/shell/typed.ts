@@ -15,10 +15,11 @@ type Entry = { captured_at: string; known_holds?: string[] };
 /**
  * When each value of a reading was first typed, and the last stops that were known then.
  * Spelling it in another way, or saving it later, does not make it a newer reading. An
- * empty field begins a new one.
+ * empty field begins a new one, and so does another meter.
  */
 export function createTyped(now: () => number, holds: () => string[]) {
   const first = new Map<string, Entry>();
+  let owner = "";
   const key = (value: string): string =>
     parts(value)?.join(".") ?? value.trim();
   const entry = (): Entry => {
@@ -29,11 +30,21 @@ export function createTyped(now: () => number, holds: () => string[]) {
     };
   };
   return {
-    note(value: string): void {
+    note(value: string, meter = ""): void {
+      owner = value.trim() && meter;
       if (!value.trim()) first.clear();
       else if (!first.has(key(value))) first.set(key(value), entry());
     },
-    of: (value: string): Entry =>
-      first.get(key(value)) ?? [...first.values()][0] ?? entry(),
+    /** Whether the value was entered for another meter, so that it has to go. */
+    moved(meter: string): boolean {
+      if (!owner || owner === meter) return false;
+      first.clear();
+      owner = "";
+      return true;
+    },
+    of(value: string, meter = ""): Entry {
+      owner = meter;
+      return first.get(key(value)) ?? [...first.values()][0] ?? entry();
+    },
   };
 }

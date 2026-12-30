@@ -713,8 +713,12 @@ export function mountCentre(
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
-        if (field === "value") typed.note(value);
+        if (field === "value") typed.note(value, reading.meter);
         reading[field] = value.trim();
+        if (field !== "meter" || !typed.moved(reading.meter)) return;
+        reading.value = "";
+        const node = card.querySelector<HTMLInputElement>("[data-field-value]");
+        if (node) node.value = "";
       };
       const row = el("div", "dc-work-row");
       row.appendChild(
@@ -750,7 +754,7 @@ export function mountCentre(
       meter_id: reading.meter,
       value: reading.value,
       unit: reading.unit,
-      ...typed.of(reading.value),
+      ...typed.of(reading.value, reading.meter),
     };
     void submit("reading", async (key) => {
       let saved;
