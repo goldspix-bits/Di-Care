@@ -30,7 +30,7 @@ Keep an old key for as long as a backup from its time exists. After restoring su
 
 ## An installation that ran without keys
 
-What it stored before stays readable, and `status` counts it as `open`. Make a key, restart, and run `reseal`. PostgreSQL keeps old versions of a row until it cleans up, so then run `VACUUM FULL import_row, evidence_file` while nobody works. Backups from before still hold everything open: make a new one, and destroy the old ones when you no longer need them.
+What it stored before stays readable, and `status` counts it as not sealed. Make a key, restart, and run `reseal`. PostgreSQL keeps old versions of a row until it cleans up, so then run `VACUUM FULL import_row, evidence_file` while nobody works. Backups from before still hold everything open: make a new one, and destroy the old ones when you no longer need them.
 
 ## What stays readable
 
