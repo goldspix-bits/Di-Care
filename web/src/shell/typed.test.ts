@@ -97,3 +97,16 @@ test("a value belongs to the meter that it was entered for", () => {
   typed.note("9", "two");
   assert.notDeepEqual(typed.of("9", "two"), first);
 });
+
+test("a value typed before any meter belongs to the first one chosen", () => {
+  const { typed, later } = setup();
+  typed.note("9", "");
+  assert.equal(typed.moved("one"), false);
+  assert.equal(typed.moved("one"), false);
+  later();
+  // Nothing was saved in between.
+  assert.equal(typed.moved("two"), true);
+  assert.equal(typed.moved("two"), false);
+  typed.note("9", "two");
+  assert.equal(typed.of("9", "two").captured_at, "1970-01-01T00:01:00.000Z");
+});
