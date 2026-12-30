@@ -25,6 +25,8 @@ export type Entry = {
   recorded_by: string;
   saved_at: string;
   body: EntryBody;
+  // Its row says whether it went out. An entry of an older version does not have this.
+  counted?: true;
 };
 export type Row = {
   sequence: number;
@@ -53,7 +55,12 @@ export type Shelf = {
   // Gives the next sequence and saves the entry, both or neither.
   add: (row: Omit<Row, "sequence" | "status" | "reason">) => Promise<void>;
   rows: () => Promise<Row[]>;
-  settle: (event_id: string, status: string, reason: string) => Promise<void>;
+  // Without a status it still waits.
+  settle: (
+    event_id: string,
+    status: string | null,
+    reason: string,
+  ) => Promise<void>;
   remove: (event_id: string) => Promise<void>;
   close: () => void;
 };
@@ -62,7 +69,39 @@ export type Sealed = Pick<Row, "iv" | "data">;
 export type CopyShelf = {
   copy: () => Promise<Sealed | null>;
   keepCopy: (copy: Sealed | null) => Promise<void>;
+  // What was learned since, and stays without it.
+  facts: () => Promise<Sealed | null>;
+  keepFacts: (facts: Sealed | null) => Promise<void>;
 };
+/** What the server said about one dialyzer since the copy. Null: ask it again. */
+export type Correction = {
+  serial: string;
+  view: WorkingCopy["serials"][number] | null;
+  at: number;
+};
+export type Told = {
+  session_id: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+  // Ends that went out from this tablet, until the server gives one or refuses them.
+  sent?: { key: string; at: string }[];
+};
+export type KeptCopy = WorkingCopy & {
+  corrected?: Correction[];
+  // Treatments whose dialyzer is on record since the copy.
+  used?: { session_id: string; at: number }[];
+  // What the server said about the times of treatments.
+  told?: (Told & { at: number })[];
+  // There is no list yet, only corrections for the one that comes.
+  none?: true;
+  // The turn of the last change, and of the list itself. Each change has a higher one.
+  turn?: number;
+  kept_at?: number;
+  // The turn of the last time that the server refused a list.
+  refused?: number;
+};
+/** A dialyzer as somebody saw it on the screen, and the turn from before they asked. */
+export type Looked = { view: WorkingCopy["serials"][number]; at: number };
 // Only for people who scan.
 export type Copies = CopyShelf & {
   fetch: (device_id: string) => Promise<WorkingCopy>;

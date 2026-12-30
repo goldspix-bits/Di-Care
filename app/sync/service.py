@@ -17,7 +17,7 @@ from sqlalchemy import Connection, Row, text
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app.centre.readings.service import record_reading
-from app.centre.writer.service import hold_content, record_hold
+from app.centre.writer.service import hold_content, of_centre, record_hold, same_hold
 from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -56,7 +56,10 @@ _RUNNING = text("""
                AS source_booking_id,
            r.payload->>'service_date' AS service_date,
            r.payload->>'patient_ref' AS patient_ref, s.patient_ref AS patient_id,
-           s.station_id, s.operator_id, s.batch_id, s.line
+           s.station_id, s.operator_id, s.batch_id, s.line,
+           (SELECT e.observed_at FROM public.session_event e
+            WHERE (e.operator_id, e.session_id) = (s.operator_id, s.id)
+              AND e.kind = 'started') AS started_at
     FROM public.care_session s
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
          = (s.operator_id, s.batch_id, s.line)
@@ -142,7 +145,8 @@ _SAVE = text("""
     ON CONFLICT DO NOTHING
 """)
 _SAVED = text("""
-    SELECT body_hash, recorded_by, status, reason FROM public.sync_result
+    SELECT event_id, body, body_hash, recorded_by, status, reason
+    FROM public.sync_result
     WHERE device_id = :device AND sequence = :sequence
 """)
 _WAITING = text("""
@@ -318,6 +322,40 @@ def _doubt(
     return None if times.covered else "no_cover"
 
 
+def _names_more(
+    row: Row[Any], event: DeviceEvent, body: dict[str, Any], binding: Binding
+) -> bool:
+    """A hold can name another reader when it is sent again, or its centre at last."""
+    return (
+        isinstance(event.body, HoldEvent)
+        and of_centre(event.body.request, binding.scope)
+        and row.event_id == event.event_id
+        and row.body["kind"] == "hold"
+        and row.body["loop_id"] == body["loop_id"]
+        and same_hold(row.body["request"], body["request"])
+    )
+
+
+def _stored(row: Row[Any], event: DeviceEvent) -> DeviceEvent:
+    """What was saved first. Only a hold can differ, see `same_hold`."""
+    if not isinstance(event.body, HoldEvent):
+        return event
+    return event.model_copy(
+        update={
+            "recorded_by": row.recorded_by,
+            "body": HoldEvent.model_validate(row.body),
+        }
+    )
+
+
+def _readers(event: DeviceEvent) -> frozenset[UUID]:
+    if not isinstance(event.body, HoldEvent):
+        return frozenset()
+    request = event.body.request
+    names = (event.recorded_by, request.recorded_by, request.also_recorded_by)
+    return frozenset(name for name in names if name is not None)
+
+
 def _receive(
     access: Access, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> Row[Any] | EventResult:
@@ -350,7 +388,9 @@ def _receive(
             ),
         )
         row = conn.execute(_SAVED, place).one_or_none()
-    if row is not None and row.body_hash == checksum:
+    if row is not None and (
+        row.body_hash == checksum or _names_more(row, event, content["body"], binding)
+    ):
         return row
     return EventResult(
         sequence=event.sequence,
@@ -369,7 +409,12 @@ class _Revoked(Exception):
 
 
 def _run(
-    access: Access, subject: str, binding: Binding, device_id: UUID, event: DeviceEvent
+    access: Access,
+    subject: str,
+    binding: Binding,
+    device_id: UUID,
+    event: DeviceEvent,
+    readers: frozenset[UUID] = frozenset(),
 ) -> tuple[str, str | None]:
     """Carry it out under its own identifier, so that a repeat has no second effect."""
     body, key = event.body, event.event_id
@@ -401,6 +446,7 @@ def _run(
                 body.request,
                 event.recorded_by,
                 undecided,
+                readers,
             )
     except _Settled:
         # The saved outcome counts, and not this one.
@@ -480,7 +526,7 @@ def sync(
             # Nobody enrolled it here. Do not look again, because by then somebody could
             # have, and nothing would have checked the proof.
             raise Refused(404, "unknown_device")
-        if not proven:
+        if not proven or not request.proof:
             raise Refused(403, "device_not_proven")
     results = []
     for event in request.events:
@@ -489,13 +535,20 @@ def sync(
             results.append(row)
             continue
         status, reason = row.status, row.reason
+        if status == "accepted" and isinstance(event.body, HoldEvent):
+            # Whoever is named only now cannot release it either.
+            if _run(access, subject, binding, device_id, event)[0] != "accepted":
+                status, reason = "retry", None
         if status == "received":
             if (
                 isinstance(event.body, HoldEvent)
                 or row.recorded_by == binding.scope.principal_id
             ):
-                outcome = _run(access, subject, binding, device_id, event)
-                row = _settle(access, binding, device_id, event, outcome)
+                # If a hold was interrupted, the reader from the first time counts too.
+                first = _stored(row, event)
+                names = _readers(event)
+                outcome = _run(access, subject, binding, device_id, first, names)
+                row = _settle(access, binding, device_id, first, outcome)
                 status, reason = row.status, row.reason
             else:
                 # Only the person who recorded it can finish what was interrupted.
@@ -563,6 +616,7 @@ def read_copy(
             raise Refused(403, "device_not_proven")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
+        timezone = conn.scalar(text("SELECT timezone FROM public.site"))
         sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()
         serials = load_serials(
             conn,
@@ -585,6 +639,7 @@ def read_copy(
         meters = conn.execute(_COPIED_METERS, limit).mappings().all()
     return WorkingCopy(
         taken_at=taken_at,
+        timezone=timezone,
         sessions=tuple(
             RunningSession(**_opened(row, access)) for row in sessions[:MAX_COPY]
         ),

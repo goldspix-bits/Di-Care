@@ -143,6 +143,22 @@ def hold_content(loop_id: UUID, request: HoldRequest) -> dict[str, Any]:
     return {"loop_id": str(loop_id), **request.model_dump(mode="json")}
 
 
+def of_centre(request: HoldRequest, scope: Scope) -> bool:
+    centre = request.centre
+    return centre is None or (
+        (centre.operator_id, centre.site_id, centre.entity_id)
+        == (scope.operator_id, scope.site_id, scope.entity_id)
+    )
+
+
+def same_hold(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether another request for a saved hold only names more: its readers, or the
+    centre, which devices did not name at first. The caller checks that centre."""
+    more = _NAMES if one.get("centre") else _NAMES | {"centre"}
+    left, right = ({k: v for k, v in x.items() if k not in more} for x in (one, other))
+    return left == right
+
+
 def _held_before(
     access: Access,
     scope: Scope,
@@ -152,21 +168,21 @@ def _held_before(
 ) -> CommandReceipt | None:
     with scoped_transaction(access.engine, scope) as conn:
         saved = read_saved(conn, key)
-        opened = conn.scalar(
-            text("SELECT opened_at FROM public.loop_hold WHERE id = :key"), {"key": key}
+        accepted = conn.scalar(
+            text("""
+                SELECT o.received_at FROM public.loop_hold h
+                JOIN public.observation o
+                  ON (o.operator_id, o.event_id) = (h.operator_id, h.id)
+                WHERE h.id = :key
+            """),
+            {"key": key},
         )
-        if saved is None or opened is None or saved[:2] != ("loop.held", at):
+        if saved is None or accepted is None or saved[:2] != ("loop.held", at):
             return None
         # Another reader makes no other hold. The release has to know every name.
-        known = {k: v for k, v in saved[2].items() if k not in _NAMES}
-        given = {
-            k: v
-            for k, v in content.items()
-            if k not in _NAMES and (k != "centre" or k in known)
-        }
-        if known != given:
+        if not same_hold(saved[2], content):
             return None
-    return CommandReceipt(event_id=key, accepted_at=opened)
+    return CommandReceipt(event_id=key, accepted_at=accepted)
 
 
 def record_hold(
@@ -178,20 +194,20 @@ def record_hold(
     request: HoldRequest,
     recorded_by: UUID | None = None,
     before: Callable[[Connection], None] | None = None,
+    readers: frozenset[UUID] = frozenset(),
 ) -> Held:
-    """Any device may report a hold. The key is the identifier it saved locally."""
+    """Any device may report a hold. The key is the identifier it saved locally.
+
+    `readers` are others whom the device named. None of them can release it.
+    """
     access.read(subject, binding, "loop.hold")
     scope = binding.scope
-    centre = request.centre
-    if centre is not None and (
-        centre.operator_id,
-        centre.site_id,
-        centre.entity_id,
-    ) != (scope.operator_id, scope.site_id, scope.entity_id):
+    if not of_centre(request, scope):
         raise Refused(409, "other_centre", ("centre",))
     person = request.recorded_by or recorded_by
     # A wrong name never keeps a hold out. If two are named, neither may release it.
     also = recorded_by if recorded_by != person else None
+    named = {person, also, request.also_recorded_by, *readers} - {None}
 
     def write(conn: Connection) -> None:
         if before is not None:
@@ -210,12 +226,12 @@ def record_hold(
                 actor=scope.principal_id,
             ),
         )
-        if request.also_recorded_by is not None:
-            conn.execute(_READER, {"hold": key, "person": request.also_recorded_by})
+        for name in named - {person, also}:
+            conn.execute(_READER, {"hold": key, "person": name})
 
     def name_readers() -> None:
         with scoped_transaction(access.engine, scope) as conn:
-            for name in {person, also, request.also_recorded_by} - {None}:
+            for name in named:
                 conn.execute(_READER, {"hold": key, "person": name})
 
     content = hold_content(loop_id, request)

@@ -28,6 +28,12 @@ export function unansweredOf<T>(
   return found as Map<string, T>;
 }
 
+// These come from this tablet, before anything is sent.
+const HERE = new Set<unknown>([
+  "readings_unsent",
+  "use_after_end",
+  "store_unread",
+]);
 /**
  * Whether a repeated command was judged. The server lets a repeat wait for the first
  * try, so its refusal is final. A refused sign-in, or a check on this tablet, comes
@@ -43,7 +49,7 @@ export function judged(err: unknown): boolean {
     status >= 400 &&
     status < 500 &&
     ![401, 403, 408, 425, 429].includes(status) &&
-    detail?.code !== "readings_unsent"
+    !HERE.has(detail?.code)
   );
 }
 

@@ -29,6 +29,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     refusals: {
       not_set_up: "This tablet is not set up for this. Use paper.",
       storage: "This tablet could not save it. Use paper.",
+      store_unread:
+        "This tablet cannot read all that it saved, so nobody can see if a dialyzer was used after this end. Use paper, and tell your manager.",
+      use_after_end:
+        "A dialyzer that is saved on this tablet was used after this end. Compare both times, and enter when the treatment really ended.",
     },
     me: options.me,
     createIdempotencyKey: options.createIdempotencyKey,
@@ -56,7 +60,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       let saved: boolean;
       try {
         saved = await tablet.save(key, body);
-      } catch {
+      } catch (error) {
+        const { code } =
+          (error as { detail?: { code?: string } } | null)?.detail ?? {};
+        if (code === "use_after_end" || code === "store_unread") throw error;
         throw { status: 409, detail: { code: "storage" } };
       }
       if (!saved) throw { status: 409, detail: { code: "not_set_up" } };

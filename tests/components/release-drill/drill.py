@@ -118,6 +118,14 @@ class Drill:
         from app.identity.scope import scoped_transaction
 
         lead = self.lead
+        # As if it was read some minutes ago, because a release waits for that.
+        with self.admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE loop_hold SET opened_at=opened_at-interval '3 minutes'"
+                " WHERE loop_id=%s",
+                (self.loop,),
+            )
         view = read_loop(self.access, lead.subject, lead, self.loop)
         now = datetime.now(UTC)
         with scoped_transaction(self.runtime, lead.scope) as conn:
