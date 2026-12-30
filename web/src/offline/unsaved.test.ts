@@ -432,11 +432,48 @@ test("a reading too large for the room that is left still stops", () => {
   assert.equal(here.waits(), false);
   state.full = true;
   const holds = Array.from({ length: 1000 }, (_, n) => `hold-${n}`.padEnd(36));
-  assert.equal(here.begin("a", { ...request(), known_holds: holds }), false);
-  state.full = false;
+  const large = { ...request(), known_holds: holds };
+  assert.equal(here.begin("a", large), false);
+  // The next try has another number, and less room than the first one had.
+  state.blind = true;
+  assert.equal(here.begin("b", large), false);
+  state.full = state.blind = false;
   // It was never sent. But somebody read the meter, and nobody has the value.
   const [left] = page().list();
   assert.deepEqual([left?.id, left?.refused], ["a", "no_room"]);
   assert.deepEqual(left?.request, request());
   assert.equal(page().waits(), true);
+});
+
+test("a reading that moves into the store is seen in one of both places", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page()];
+  assert.equal(here.waits(), false);
+  here.begin("a", request());
+  let stored = false;
+  let seen = 0;
+  let looks = 0;
+  offline.useUnsaved(there);
+  offline.useTablet({
+    load: async () => {
+      // What is there now. Reading it takes time, and meanwhile the reading moves here.
+      const found = stored ? 1 : 0;
+      await settle();
+      if (looks++ === 0) {
+        stored = true;
+        here.settled(request());
+      }
+      seen = found;
+    },
+    send: async () => undefined,
+    view: () => ({ waiting: [], otherReadings: seen, unreadable: 0 }),
+  } as never);
+  try {
+    await assert.rejects(offline.sendReadingsFirst(), {
+      detail: { code: "readings_unsent" },
+    });
+  } finally {
+    offline.useTablet(undefined);
+    offline.useUnsaved(undefined);
+  }
 });

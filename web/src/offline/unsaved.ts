@@ -40,6 +40,8 @@ const AGAIN = 15_000;
 // Room that is given up for a reading when the storage is full.
 const SPARE = "di-care-unsaved-spare";
 const ROOM = 20_000;
+// Changes each time that one leaves this list, perhaps for the store of the tablet.
+const MOVES = "di-care-unsaved-moves";
 // Longer than a request may take. Until then, its own page takes care of it.
 const UNDER_WAY = 15_000;
 /** One measurement, whatever the spelling of its value. */
@@ -137,6 +139,18 @@ export function createUnsaved(options: UnsavedOptions) {
   }
   function drop(ids: string[]): void {
     if (!ids.length) return;
+    const note = `${Math.random()}`.padEnd(24, "0");
+    try {
+      const place = options.storage();
+      try {
+        place.setItem(MOVES, note);
+      } catch {
+        place.removeItem(SPARE);
+        place.setItem(MOVES, note);
+      }
+    } catch {
+      // Then nothing could be written down here either.
+    }
     for (const id of ids) {
       memory.delete(id);
       try {
@@ -176,6 +190,14 @@ export function createUnsaved(options: UnsavedOptions) {
   return {
     list,
     overdue,
+    /** Compare it before and after a look into the store. */
+    moves(): string | null {
+      try {
+        return options.storage().getItem(MOVES);
+      } catch {
+        return null;
+      }
+    },
     /** Whether one is open, or the next one could get lost. */
     waits: (): boolean => !prepared() || list().length > 0,
     /**
@@ -200,9 +222,9 @@ export function createUnsaved(options: UnsavedOptions) {
         // It does not go out. What stands for it needs hardly any room.
         const { known_holds: _, ...short } = request;
         const one = { id, me, request: short, refused: "no_room" };
-        if (!write(one)) memory.set(id, one);
-      }
-      if (there && there.id !== id) drop([there.id]);
+        // One from an earlier try stays, because it is written down.
+        if (!there && !write(one)) memory.set(id, one);
+      } else if (there && there.id !== id) drop([there.id]);
       changed();
       return kept;
     },

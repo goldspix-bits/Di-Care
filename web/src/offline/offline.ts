@@ -265,17 +265,28 @@ export function readingsWait(): boolean {
 
 /** A start or a release may depend on a reading that only this tablet knows. */
 export async function sendReadingsFirst(): Promise<void> {
+  let before = unsaved?.moves();
   // Another page of this browser can have saved one since.
   await lookIntoStore();
   await unsaved?.send(true).catch(() => {});
   // What stays unsent is seen below, whatever the reason.
   if (readingsWait() && tablet) {
     await tablet.send(true).catch(() => {});
+    before = unsaved?.moves();
     await lookIntoStore();
   }
-  if (readingsWait())
-    throw Object.assign(new Error("Unsent readings"), {
-      status: 409,
-      detail: { code: "readings_unsent" },
-    });
+  // Another page can just be moving one from the list into the store. Then the look can
+  // have missed it in both. It notes the move first, so the list is read before the note.
+  for (let looks = 0; ; looks++) {
+    const waits = readingsWait();
+    const moves = unsaved?.moves();
+    if (!waits && moves === before) return;
+    if (waits || looks === 5)
+      throw Object.assign(new Error("Unsent readings"), {
+        status: 409,
+        detail: { code: "readings_unsent" },
+      });
+    before = moves;
+    await lookIntoStore();
+  }
 }
