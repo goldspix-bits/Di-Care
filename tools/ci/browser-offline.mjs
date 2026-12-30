@@ -261,10 +261,12 @@ try {
   assert.equal(await two.at("scan-saved-here").count(), 0);
   await two.says("ready");
   server = JSON.parse(await control("/offline/verify"));
+  // It asks with the same number, and the server finds what it has. Nothing counts twice.
   assert.equal(server.uses, 2);
   assert.deepEqual(server.results.slice(1).map((row) => row.slice(0, 2)), [
     ["use", "accepted"],
     ["use", "contested"],
+    ["use", "accepted"],
   ]);
 
   // A stopped tablet keeps nothing secret from its author, and changes nothing.
