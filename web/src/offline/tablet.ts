@@ -34,6 +34,8 @@ const SEEN = "seen";
 const SENT = "sent";
 // The server does not know this tablet, or not any more, or not for this person.
 const STOPPED = [403, 404, 409];
+// A manager stopped it. That is final.
+const REVOKED = "device_revoked";
 
 export type TabletOptions = {
   shelf: Shelf;
@@ -46,6 +48,8 @@ export type TabletOptions = {
   // The person who is signed in. Only this person's entries are shown and sent.
   me: string;
   changed: () => void;
+  // The server says that this tablet or person may not go on here.
+  stopped?: () => void;
   now?: () => number;
   // Opened without a connection, so nothing is sent until the next sign-in.
   outage?: boolean;
@@ -269,10 +273,25 @@ export function createTablet(options: TabletOptions) {
   async function tidy(): Promise<void> {
     if (await loadCopy()) await keep().catch(() => {});
   }
-  /** The server says that this tablet may not have a list. */
-  const stop = (): Promise<void> =>
+  /** The server says that this tablet may not have a list, or was stopped for good. */
+  async function stop(revoked: boolean): Promise<void> {
+    options.stopped?.();
+    if (revoked) await stopForGood();
+    await dropList();
+  }
+  /** Nothing goes out or comes in any more. Each author sees what did not count. */
+  async function stopForGood(): Promise<void> {
+    await shelf.stopped?.();
+    device = await shelf.device();
+    for (const { event_id, status: settled } of await shelf.rows())
+      if (settled === null)
+        await shelf.settle(event_id, "quarantined", REVOKED);
+  }
+  const revokedBy = (error: unknown): boolean =>
+    (error as { detail?: { code?: unknown } } | null)?.detail?.code === REVOKED;
+  const dropList = (): Promise<void> =>
     copyTurn(async () => {
-      if (!copies || !device) return;
+      if (!copies || !device) return options.dropCopy?.();
       copyDue = 0;
       // The names go first, whatever else can be written. A list that is on its way to
       // any window does not count any more, and to say so takes no storage.
@@ -577,7 +596,7 @@ export function createTablet(options: TabletOptions) {
     seen?: Looked,
     until?: string | null,
   ): Promise<boolean> {
-    if (!device?.enrolled) return false;
+    if (!device?.enrolled || device.stopped) return false;
     if (body.kind === "reading") return add(event_id, body);
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
@@ -624,17 +643,28 @@ export function createTablet(options: TabletOptions) {
     turned = false,
   ): Promise<boolean> {
     if (entries.some((entry) => entry.event_id === event_id)) return true;
+    // Another window can have heard that the tablet was stopped.
+    device = await shelf.device();
+    if (!device?.enrolled || device.stopped) return false;
     const entry: Entry = {
       recorded_by: me,
       saved_at: new Date(now()).toISOString(),
       body,
       counted: true,
     };
-    await shelf.add({ event_id, ...(await seal(event_id, entry)) });
+    const sealed = await seal(event_id, entry);
+    await shelf.add({ event_id, ...sealed });
     reached = false;
     failures = Math.max(failures, 1);
     next = Math.max(next, now() + FIRST_WAIT);
-    await load(turned);
+    // It is stored, so nobody may hear that it was not.
+    await load(turned).catch(() => {
+      entries = [
+        ...entries,
+        { ...entry, event_id, status: null, reason: null },
+      ];
+      if (!closed) changed();
+    });
     return true;
   }
 
@@ -714,16 +744,30 @@ export function createTablet(options: TabletOptions) {
         })),
       )
       .catch(async (error: unknown) => {
-        if (STOPPED.includes(status(error))) await stop().catch(() => {});
+        if (STOPPED.includes(status(error)))
+          await stop(revokedBy(error)).catch(() => {});
         throw error;
       });
     // Before anything else, because the next answer can be a long time away.
-    if (results.some(({ reason }) => reason === "device_revoked"))
-      await stop().catch(() => {});
+    if (results.some(({ reason }) => reason === REVOKED))
+      await stop(true).catch(() => {});
     for (const entry of batch) {
       const found = results.find((one) => one.event_id === entry.event_id);
       if (found && found.status !== "retry")
         await settle(entry, found.status, found.reason);
+    }
+  }
+  /**
+   * The end of a treatment does not say which tablet sends it. So ask first whether
+   * this one still counts. Only for people who scan does the server tell.
+   */
+  async function stillCounts(): Promise<void> {
+    if (!copies) return;
+    try {
+      await copies.fetch(device!.device_id);
+    } catch (error) {
+      if (STOPPED.includes(status(error))) await stop(revokedBy(error));
+      throw error;
     }
   }
   async function deliverSynced(
@@ -746,11 +790,12 @@ export function createTablet(options: TabletOptions) {
   async function sendAll(): Promise<void> {
     await load();
     const tried = new Set<string>();
+    if (ready().some((entry) => !synced(entry))) await stillCounts();
     for (;;) {
       const batch = ready()
         .filter((entry) => !tried.has(entry.event_id))
         .slice(0, MOST);
-      if (!batch.length || closed) return;
+      if (!batch.length || closed || device?.stopped) return;
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
@@ -763,7 +808,7 @@ export function createTablet(options: TabletOptions) {
         else left.push(entry);
       }
       // In the order in which they were saved: a use may need the treatment before it.
-      while (left.length) {
+      while (left.length && !device?.stopped) {
         const [first] = left;
         if (!synced(first!)) {
           await deliverOwn(first!, first!.body as OwnBody);
@@ -807,8 +852,9 @@ export function createTablet(options: TabletOptions) {
   /** Gets the copy for a scan. A stopped tablet has to forget the one it has. */
   function refresh(hurry = false): Promise<void> {
     if (copying) return copying;
-    if (!copies || !device?.enrolled || (!hurry && now() < copyDue))
+    if (!copies || !device?.enrolled || device.stopped)
       return Promise.resolve();
+    if (!hurry && now() < copyDue) return Promise.resolve();
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
@@ -879,7 +925,7 @@ export function createTablet(options: TabletOptions) {
         const code = status(error);
         reached = code !== 0 && code < 500;
         if (STOPPED.includes(code)) {
-          await stop();
+          await stop(revokedBy(error));
           copyDue = now() + COPY_AGAIN;
         }
       }
@@ -1038,6 +1084,7 @@ export function createTablet(options: TabletOptions) {
       );
       return {
         enrolled: device ? device.enrolled : null,
+        ...(device?.stopped && { stopped: true }),
         reached,
         waiting: due(),
         attention: mine().filter((entry) => entry.status !== null),

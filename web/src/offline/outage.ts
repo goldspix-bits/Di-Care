@@ -44,8 +44,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
-  // The time of the list, by the clock of the server, when the value was typed.
-  let typedAfter: string | null = null;
+  // The last stops of the water that the list knew when the value was typed.
+  let knownThen: string[] = [];
   const finish = { session: "", outcome: "completed", reason: "", at: "" };
   const paper = {
     session: "",
@@ -77,6 +77,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   };
 
   function saveReading(view: TabletView): void {
+    if (work.busy("outage-reading")) return;
     const meter = view.meters?.find((one) => one.meter_id === reading.meter);
     if (!meter || !NUMBER.test(reading.value.trim())) {
       work.invalid("outage-reading", "Choose the meter and enter its value.");
@@ -98,13 +99,14 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           value,
           unit: meter.unit,
           captured_at: new Date(now()).toISOString(),
-          ...(typedAfter && { seen_at: typedAfter }),
+          ...(knownThen.length && { known_holds: knownThen }),
         },
       },
       `Reading ${value} ${meter.unit}.${high}`,
     );
   }
   function saveFinish(view: TabletView): void {
+    if (work.busy("outage-finish")) return;
     const session = view.open?.find((o) => o.session_id === finish.session);
     const at = time(finish.at);
     const reason = toCode(finish.reason);
@@ -133,6 +135,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     );
   }
   function savePaper(view: TabletView): void {
+    if (work.busy("outage-paper")) return;
     const booked = view.booked?.find((o) => o.session_id === paper.session);
     const [from, to] = [time(paper.from), time(paper.to)];
     const reason = toCode(paper.reason);
@@ -188,7 +191,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   function render(): void {
     if (work.closed()) return;
     const view = tablet.view();
-    const shown = view.enrolled === true && !view.reached;
+    const shown = view.enrolled === true && !view.reached && !view.stopped;
     part("outage", shown, (card) => {
       if (!shown) return;
       card.appendChild(el("h2", undefined, "Work without a connection"));
@@ -225,13 +228,20 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       );
       card.appendChild(
         input("Value as shown", "outage-value", reading.value, (value) => {
+          if (reading.value.trim() !== value.trim())
+            knownThen = (tablet.view().meters ?? []).flatMap(
+              ({ last_hold_id }) => last_hold_id ?? [],
+            );
           reading.value = value;
-          typedAfter = tablet.view().copied;
         }),
       );
       card.appendChild(
-        button("Save the reading", "outage-reading", "true", () =>
-          saveReading(tablet.view()),
+        button(
+          "Save the reading",
+          "outage-reading",
+          "true",
+          () => saveReading(tablet.view()),
+          work.busy("outage-reading"),
         ),
       );
     });
@@ -288,8 +298,12 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         ),
       );
       card.appendChild(
-        button("Save the end", "outage-finish", "true", () =>
-          saveFinish(tablet.view()),
+        button(
+          "Save the end",
+          "outage-finish",
+          "true",
+          () => saveFinish(tablet.view()),
+          work.busy("outage-finish"),
         ),
       );
     });
@@ -366,8 +380,12 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           ),
         );
         card.appendChild(
-          button("Save the sheet", "outage-paper", "true", () =>
-            savePaper(tablet.view()),
+          button(
+            "Save the sheet",
+            "outage-paper",
+            "true",
+            () => savePaper(tablet.view()),
+            work.busy("outage-paper"),
           ),
         );
       },

@@ -116,6 +116,12 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
           );
         return;
       }
+      if (view.stopped)
+        say(
+          "stopped",
+          "A manager stopped this tablet. It saves and sends nothing any more. Enter what did not count on another tablet or on paper.",
+          true,
+        );
       if (level === 2)
         say(
           "very-late",

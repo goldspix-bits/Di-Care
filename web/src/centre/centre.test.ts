@@ -1858,53 +1858,55 @@ test("each loop is released with its own reason", async () => {
   );
 });
 
-test("a reading says what the server had told before it was entered", async () => {
-  const bodies: { captured_at: string; seen_at?: string }[] = [];
-  let broken = false;
-  let minutes = 1;
+test("a reading names the stops that were known when its value was typed", async () => {
+  const bodies: { known_holds?: string[] }[] = [];
+  let last = "hold-1";
   const { click, type, pass } = setup({
     readStations: async () => ({
-      stations: [STATION, { ...STATION, station_id: "s-2", loop_id: "loop-2" }],
+      stations: [
+        STATION,
+        { ...STATION, station_id: "s-2", loop_id: "loop-2" },
+        { ...STATION, station_id: "s-3", loop_id: "loop-3" },
+      ],
     }),
-    // Of two loops, the earlier answer counts for both.
-    readLoop: async ({ loop_id }: { loop_id: string }) => {
-      if (broken) throw new Error("lost");
-      const minute = minutes + (loop_id === "loop-1" ? 1 : 0);
-      return loop({ loop_id, checked_at: `2026-12-01T08:0${minute}:00Z` });
-    },
+    readLoop: async ({ loop_id }: { loop_id: string }) =>
+      loop({
+        loop_id,
+        ...(loop_id === "loop-1" && { last_hold_id: last }),
+        ...(loop_id === "loop-2" && { last_hold_id: "other" }),
+      }),
     recordReading: async ({ body }: { body: (typeof bodies)[number] }) => {
       bodies.push(body);
       return { review: null, held: false };
     },
   });
   await settle();
-  const fill = () => {
+  const fill = (value: string) => {
     type("meter", "meter-1");
-    type("value", "0.4");
+    type("value", value);
     type("unit", "ppm");
   };
-  fill();
-  // It was read off the meter before this answer.
-  minutes = 5;
+  fill("0.4");
+  // It was read off the meter before this stop, and a space does not change that.
+  last = "hold-2";
   await pass(120);
+  type("value", "0.4 ");
   await click("save-reading");
   await settle();
-  broken = true;
-  await pass(120);
-  fill();
+  fill("0.4");
   await click("save-reading");
   assert.deepEqual(
-    bodies.map((one) => one.seen_at),
-    ["2026-12-01T08:01:00Z", "2026-12-01T08:05:00Z"],
+    bodies.map((one) => one.known_holds),
+    [
+      ["hold-1", "other"],
+      ["hold-2", "other"],
+    ],
   );
 });
 
-test("a reading without any answer of the server does not claim one", async () => {
+test("a reading names no stop that nobody told it", async () => {
   const bodies: object[] = [];
   const { click, type } = setup({
-    readLoop: async () => {
-      throw new Error("lost");
-    },
     recordReading: async ({ body }: { body: object }) => {
       bodies.push(body);
       return { review: null, held: false };
@@ -1916,5 +1918,5 @@ test("a reading without any answer of the server does not claim one", async () =
   type("unit", "ppm");
   await click("save-reading");
   assert.equal(bodies.length, 1);
-  assert.ok(!("seen_at" in bodies[0]!));
+  assert.ok(!("known_holds" in bodies[0]!));
 });

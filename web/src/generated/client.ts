@@ -472,6 +472,7 @@ export type CopiedMeter = {
   unit: string;
   loop_id: string | null;
   maximum: string | null;
+  last_hold_id?: string | null;
 };
 export type CountLine = {
   line_id: string;
@@ -1022,6 +1023,7 @@ export type LoopView = {
   checks: Array<Check>;
   running?: Array<OnLoop> | null;
   ready_for_seconds?: number | null;
+  last_hold_id?: string | null;
 };
 export type LotAt = {
   site_id: string;
@@ -1610,7 +1612,7 @@ export type ReadingRequest = {
   value: string;
   unit: string;
   captured_at: string;
-  seen_at?: string | null;
+  known_holds?: Array<string>;
 };
 export type ReadingResult = {
   receipt: CommandReceipt;

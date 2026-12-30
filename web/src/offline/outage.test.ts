@@ -42,6 +42,7 @@ const COPY = {
       unit: "ppm",
       loop_id: "l",
       maximum: "50",
+      last_hold_id: "hold-1",
     },
   ],
 };
@@ -278,12 +279,48 @@ test("the outage screen records work, and offers no start", async () => {
     ["reading", "reading", "finish", "paper"],
   );
   const [, typed, end, paper] = waiting;
-  // What the server had said by then, and not the clock of this tablet.
+  // The stop that the list knew when the value was typed.
   assert.ok(typed?.kind === "reading");
-  assert.equal(typed.request.seen_at, COPY.taken_at);
+  assert.deepEqual(typed.request.known_holds, ["hold-1"]);
   assert.ok(end?.kind === "finish" && end.version === 2);
   assert.ok(paper?.kind === "paper" && paper.request.paper_ref === "S-7");
   assert.deepEqual(tablet.view().open, []);
+});
+
+test("a second value waits until the first one is saved", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const saves: (() => void)[] = [];
+  const { save } = tablet;
+  tablet.save = async (...given) => {
+    await new Promise<void>((resolve) => saves.push(resolve));
+    return save(...given);
+  };
+  const page = screen(tablet, ALL);
+  const enter = async (value: string) => {
+    page.fill("outage-meter", "meter-1");
+    page.fill("outage-value", value);
+    await page.click("[data-outage-reading]");
+  };
+  await enter("9");
+  const button = page.at("[data-outage-reading]") as unknown as {
+    disabled: boolean;
+  };
+  assert.equal(button.disabled, true);
+  await enter("80");
+  assert.equal(saves.length, 1);
+  assert.equal(page.at("[data-field-outage-value]")!.value, "80");
+  saves[0]!();
+  for (let n = 0; n < 200 && !/Reading 9 ppm/.test(page.text()); n++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  await page.click("[data-outage-reading]");
+  assert.equal(saves.length, 2);
+  saves[1]!();
+  for (let n = 0; n < 200 && !/Reading 80 ppm/.test(page.text()); n++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.match(page.text(), /above the limit of 50 ppm/);
 });
 
 test("somebody who may not treat gets no forms for it", async () => {

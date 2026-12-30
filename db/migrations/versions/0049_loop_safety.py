@@ -15,7 +15,14 @@ BEFORE = {
 }
 
 
-TABLES = ("loop_hold", "asset_reading", "observation", "sync_result", "writer_contact")
+TABLES = (
+    "loop_hold",
+    "asset_reading",
+    "observation",
+    "sync_result",
+    "writer_contact",
+    "centre_loop",
+)
 
 # The command of a device that became this hold. A number alone proves nothing: a
 # refused command, or one from another centre, can carry the same one.
@@ -62,6 +69,16 @@ def upgrade() -> None:
         ALTER TABLE public.writer_contact DISABLE TRIGGER writer_lease;
         UPDATE public.writer_contact SET lease_until = NULL;
         ALTER TABLE public.writer_contact ENABLE TRIGGER writer_lease;
+    """)
+    # A release after a hold was judged by weaker rules. Somebody has to release the loop
+    # again. A loop without any hold keeps its release.
+    op.execute("""
+        UPDATE public.centre_loop l SET version = l.version + 1,
+            release_until = now(), confirmed_until = now()
+        WHERE l.release_until > now() AND EXISTS (
+            SELECT FROM public.loop_hold h
+            WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id)
+                  = (l.operator_id, l.site_id, l.entity_key, l.loop_id))
     """)
     op.execute(_rules("FORCE"))
 
@@ -114,5 +131,5 @@ def downgrade() -> None:
         ALTER TABLE public.loop_hold DROP COLUMN acting_for, DROP COLUMN recorded_by,
             DROP COLUMN recorded_for;
         ALTER TABLE public.writer_contact DROP COLUMN proof_hash;
-        ALTER TABLE public.asset_reading DROP COLUMN seen_at;
+        ALTER TABLE public.asset_reading DROP COLUMN known_holds;
     """)

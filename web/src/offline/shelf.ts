@@ -102,6 +102,12 @@ export async function openShelf(name: string): Promise<
         request.onsuccess = () =>
           store.put({ ...(request.result as Device), enrolled: true }, "this");
       }),
+    stopped: () =>
+      write("device", (store) => {
+        const request = store.get("this");
+        request.onsuccess = () =>
+          store.put({ ...(request.result as Device), stopped: true }, "this");
+      }),
     add: (row) =>
       write("entries", (store) =>
         store.add({ ...row, status: null, reason: null }),

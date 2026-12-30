@@ -44,6 +44,8 @@ export type Device = {
   enrol_key: string;
   enrol_at: string;
   enrolled: boolean;
+  // A manager stopped it, and the server said so.
+  stopped?: true;
 };
 
 /** Storage of one tablet at one site. Each call has ended safely once it returns. */
@@ -52,6 +54,7 @@ export type Shelf = {
   // Keeps the first device, if another tab was faster.
   begin: (device: Device) => Promise<Device>;
   enrolled: () => Promise<void>;
+  stopped?: () => Promise<void>;
   // Gives the next sequence and saves the entry, both or neither.
   add: (row: Omit<Row, "sequence" | "status" | "reason">) => Promise<void>;
   rows: () => Promise<Row[]>;
@@ -114,6 +117,8 @@ export type Seen = Entry & Pick<Row, "event_id" | "status" | "reason">;
 export type TabletView = {
   // Null while nobody has set this tablet up.
   enrolled: boolean | null;
+  // A manager stopped it. It saves and sends nothing any more.
+  stopped?: true;
   reached: boolean;
   waiting: Seen[];
   attention: Seen[];

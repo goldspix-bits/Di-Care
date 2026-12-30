@@ -11,12 +11,12 @@ ALTER TABLE public.loop_hold ADD COLUMN recorded_for uuid[];
 -- The device keeps a secret, and the site registers the SHA-256 of it here.
 ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
     CHECK (proof_hash ~ '^[0-9a-f]{64}$');
--- The last time that the server had told the device before a reading was entered. The
--- clock of a device can be wrong. This one is the clock that also dates each hold.
-ALTER TABLE public.asset_reading ADD COLUMN seen_at timestamptz;
+-- The last holds that the device knew when a reading was entered. The clock of a device
+-- can be wrong. But nobody can name a hold before there is one.
+ALTER TABLE public.asset_reading ADD COLUMN known_holds uuid[];
 
 -- Whom a person covered at a place at any time since a moment. A device named that
--- moment, and its clock can be ahead. So a cover that ended up to an hour before counts.
+-- moment, and its clock can be ahead. So a cover that ended up to a week before counts.
 CREATE FUNCTION public.covered_since(
     op uuid, place uuid, entity uuid, person uuid, since timestamptz
 ) RETURNS uuid[]
@@ -30,7 +30,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
           AND a.site_id = place AND a.entity_id IS NOT DISTINCT FROM entity
           AND a.starts_at <= clock_timestamp()
           AND least(a.expires_at, a.revoked_at)
-              >= least(clock_timestamp(), since - interval '1 hour'))
+              >= least(clock_timestamp(), since - interval '7 days'))
 $$;
 REVOKE ALL ON FUNCTION public.covered_since(uuid, uuid, uuid, uuid, timestamptz) FROM PUBLIC;
 
@@ -215,11 +215,8 @@ BEGIN
         NEW.operator_id, NEW.site_id, coalesce(NEW.entity_id::text, 'site'), NEW.meter_id), 0));
     NEW.received_at := clock_timestamp();
     NEW.acting_for := public.acting_for();
-    NEW.seen_at := nullif(current_setting('care.reading_seen', true), '')::timestamptz;
-    -- The server cannot have said that yet.
-    IF NEW.seen_at > NEW.received_at THEN
-        NEW.seen_at := NULL;
-    END IF;
+    NEW.known_holds := string_to_array(
+        nullif(current_setting('care.known_holds', true), ''), ',')::uuid[];
     NEW.review := NULL;
     IF NEW.captured_at > NEW.received_at + interval '2 minutes' THEN
         NEW.review := 'future';
@@ -263,6 +260,7 @@ DECLARE
     policy public.loop_policy;
     needed bigint;
     held_since timestamptz;
+    last_hold uuid;
     moment timestamptz;
 BEGIN
     IF NOT public.scope_active() OR NOT EXISTS (
@@ -314,8 +312,9 @@ BEGIN
         RAISE EXCEPTION 'The loop writer is out of contact' USING ERRCODE = 'DC002';
     END IF;
     -- Closed ones too: a reading from before a hold never speaks for the water after it.
-    SELECT max(h.opened_at) INTO held_since FROM public.loop_hold h
-    WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id) = (op, place, ekey, target);
+    SELECT h.opened_at, h.id INTO held_since, last_hold FROM public.loop_hold h
+    WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id) = (op, place, ekey, target)
+    ORDER BY h.opened_at DESC, h.id DESC LIMIT 1;
     IF EXISTS (
         SELECT FROM public.asset_reading r
         WHERE (r.operator_id, r.site_id, r.entity_key) = (op, place, ekey)
@@ -330,11 +329,10 @@ BEGIN
                    WHERE a.operator_id = op AND a.principal_id = r.actor_id
                      AND a.site_id = place
                      AND a.entity_id IS NOT DISTINCT FROM r.entity_id
-                     -- It was entered between what the server last said and its
-                     -- arrival. Without the first, its clock can be ahead.
+                     -- The clock of a device can be wrong, see `covered_since`.
                      AND a.starts_at <= r.received_at
-                     AND least(a.expires_at, a.revoked_at) > least(r.captured_at,
-                         coalesce(r.seen_at, r.captured_at - interval '1 hour'))
+                     AND least(a.expires_at, a.revoked_at)
+                         > r.captured_at - interval '7 days'
                      AND original.principal_id IN (me, behind)))
     ) OR EXISTS (
         SELECT FROM public.loop_hold h
@@ -369,11 +367,12 @@ BEGIN
       AND r.captured_at <= moment
       AND r.captured_at > moment - c.max_age_minutes * interval '1 minute'
       -- A device can send it long after, and its clock can be ahead. So it only counts
-      -- if the server had told the device something later than the hold before it was
-      -- entered. If nobody knows that, a day covers any wrong clock.
+      -- if the device knew of the last hold when it was entered. If it names none, a week
+      -- covers any wrong clock.
       AND (held_since IS NULL OR r.received_at > held_since
            AND r.captured_at > held_since + interval '2 minutes'
-           AND coalesce(r.seen_at, r.captured_at - interval '1 day') > held_since)
+           AND (last_hold = ANY (r.known_holds)
+                OR r.captured_at > held_since + interval '7 days'))
       -- Only the last reading of its kind on this loop speaks for it.
       AND NOT EXISTS (
           SELECT FROM public.asset_reading later

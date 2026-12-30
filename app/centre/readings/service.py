@@ -49,7 +49,7 @@ _READ = text("""
             :captured, :actor)
 """)
 # The database keeps it with the reading, see `judge_reading`.
-_SEEN = text("SELECT set_config('care.reading_seen', :seen, true)")
+_KNOWN = text("SELECT set_config('care.known_holds', :holds, true)")
 _READING = text("""
     SELECT r.review, EXISTS (SELECT FROM public.loop_hold h
                              WHERE (h.operator_id, h.id) = (r.operator_id, r.id)) AS held
@@ -71,6 +71,10 @@ _LOOP = text("""
 _HOLDS = text("""
     SELECT id, policy_version, opened_at FROM public.loop_hold
     WHERE loop_id = :loop AND release_event_id IS NULL ORDER BY opened_at, id
+""")
+_LAST_HOLD = text("""
+    SELECT id FROM public.loop_hold
+    WHERE loop_id = :loop ORDER BY opened_at DESC, id DESC LIMIT 1
 """)
 _CHECKS = text("""
     SELECT c.kind, c.unit, c.maximum, c.max_age_minutes, last.*
@@ -139,8 +143,7 @@ def record_reading(
         )
         if known is None:
             raise Refused(404, "unknown_meter")
-        seen = request.seen_at
-        conn.execute(_SEEN, {"seen": seen.isoformat() if seen else ""})
+        conn.execute(_KNOWN, {"holds": ",".join(map(str, request.known_holds))})
         conn.execute(
             _READ,
             dict(
@@ -197,6 +200,7 @@ def read_loop(
             given,
         )
         holds = conn.execute(_HOLDS, given).all()
+        last_hold = conn.scalar(_LAST_HOLD, given)
         checks = conn.execute(_CHECKS, {**given, "revision": revision}).all()
         running = (
             conn.execute(_RUNNING, given).mappings().all() if sees_patients else None
@@ -212,6 +216,7 @@ def read_loop(
         ready_for_seconds=state.seconds_left(readiness, now, until),
         policy_revision=revision,
         checked_at=now,
+        last_hold_id=last_hold,
         holds=tuple(
             OpenHold(
                 hold_id=hold.id,

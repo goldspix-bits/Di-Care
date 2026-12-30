@@ -66,6 +66,7 @@ export function mountTabletFromShell(
       shelf,
       me,
       outage: options.outage,
+      stopped: options.stopped,
       changed: () => {
         strip?.render();
         outage?.render();
@@ -85,23 +86,13 @@ export function mountTabletFromShell(
         ask: shelf.ask,
         asked: shelf.asked,
         forget: shelf.forget,
-        fetch: async (device_id) => {
-          try {
-            // The first look also registers the proof of a tablet from before.
-            return await apiGet<WorkingCopy>(
-              `/api/v1/devices/${encodeURIComponent(device_id)}/copy`,
-              patient(),
-              { "x-device-proof": await shelf.proof() },
-            );
-          } catch (error) {
-            if (
-              error instanceof ApiFailure &&
-              [403, 404, 409].includes(error.status)
-            )
-              options.stopped?.();
-            throw error;
-          }
-        },
+        // The first look also registers the proof of a tablet from before.
+        fetch: async (device_id) =>
+          apiGet<WorkingCopy>(
+            `/api/v1/devices/${encodeURIComponent(device_id)}/copy`,
+            patient(),
+            { "x-device-proof": await shelf.proof() },
+          ),
       },
       server: {
         sync: async (device_id, events) =>

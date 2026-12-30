@@ -453,7 +453,12 @@ def release_journey(
 
     def read(value: str) -> dict[str, Any]:
         moment = datetime.now(UTC).isoformat()
-        body = {"meter_id": TDS, "value": value, "unit": "ppm", "captured_at": moment}
+        last = nurse.get(f"/api/v1/loops/{LOOP}").json().get("last_hold_id")
+        body: dict[str, Any] = {
+            "meter_id": TDS, "value": value, "unit": "ppm", "captured_at": moment,
+        }  # fmt: skip
+        if last:
+            body["known_holds"] = [last]
         answer = send(nurse, "readings", body)
         assert answer.status_code == 201, answer.text
         return dict(answer.json())

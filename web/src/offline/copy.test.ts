@@ -63,6 +63,9 @@ function memory() {
     enrolled: async () => {
       held.device = { ...held.device!, enrolled: true };
     },
+    stopped: async () => {
+      held.device = { ...held.device!, stopped: true };
+    },
     add: async (row) => {
       if (held.full) throw new Error("QuotaExceededError");
       held.rows.push({
@@ -120,6 +123,8 @@ async function setup(
   const seen = {
     sent: [] as Sent[],
     enrolled: [] as string[],
+    own: [] as string[],
+    stopped: 0,
     time: START,
     copies: 0,
     copy: (): unknown => COPY,
@@ -148,6 +153,7 @@ async function setup(
     changed: () => undefined,
     dropCopy: () => store.copies.forget(),
     facts: store.copies,
+    stopped: () => seen.stopped++,
     now: () => seen.time,
     createId: () => `id-${++ids}`,
     alone: (_name, work) => work(),
@@ -156,6 +162,7 @@ async function setup(
         seen.sent.push(events);
         return (await answer(events)) as never;
       },
+      own: async (key) => void seen.own.push(key),
       known: async (key) => known.has(key),
       enrol: async (device) => {
         seen.enrolled.push(`${device.device_id}/${device.enrol_key}`);
@@ -1686,7 +1693,66 @@ test("a tablet that was stopped forgets the list with the first answer that says
     late(COPY);
     await asked;
     assert.equal(tablet.copy(), null);
+    // Nobody can unlock it without the server any more.
+    assert.ok(seen.stopped > 0);
   }
+});
+
+test("a tablet that a manager stopped sends and saves nothing more", async () => {
+  const finish = {
+    kind: "finish",
+    session_id: "session-1",
+    version: 2,
+    request: { occurred_at: "2026-12-24T07:45:00Z", outcome: "completed" },
+  } as EntryBody;
+  const revoked = () => {
+    throw Object.assign(failure(409), { detail: { code: "device_revoked" } });
+  };
+  for (const first of ["reading", "finish"]) {
+    const { tablet, store, seen } = await setup(
+      verdict("quarantined", "device_revoked"),
+    );
+    await tablet.refresh();
+    if (first === "reading") await tablet.save("a", reading());
+    await tablet.save("b", finish);
+    const other = await setup(undefined, { store });
+    // The end itself does not say which tablet sends it, so it asks before.
+    seen.copy = revoked;
+    await tablet.send(true);
+    assert.deepEqual(seen.own, []);
+    assert.deepEqual(tablet.view().waiting, []);
+    assert.deepEqual(
+      [...new Set(tablet.view().attention.map((one) => one.reason))],
+      ["device_revoked"],
+    );
+    assert.equal(tablet.view().stopped, true);
+    assert.equal(await tablet.save("c", reading()), false);
+    // Its author has seen it. Then it stands in the way of nothing.
+    for (const { event_id } of tablet.view().attention)
+      await tablet.dismiss(event_id);
+    assert.equal(await other.tablet.save("c", reading()), false);
+    const next = await setup(undefined, { store });
+    assert.equal(next.tablet.view().stopped, true);
+    assert.deepEqual(next.tablet.view().attention, []);
+    assert.equal(await next.tablet.save("c", reading()), false);
+  }
+});
+
+test("an entry that was stored counts as saved, whatever fails after that", async () => {
+  const { tablet, store } = await setup();
+  await tablet.refresh();
+  const { rows, add } = store.shelf;
+  store.shelf.add = async (row) => {
+    await add(row);
+    store.shelf.rows = async () => {
+      throw new Error("UnknownError");
+    };
+  };
+  assert.equal(await tablet.save("a", reading()), true);
+  assert.equal(tablet.view().waiting.length, 1);
+  Object.assign(store.shelf, { rows, add });
+  assert.equal(await tablet.save("a", reading()), true);
+  assert.equal(store.held.rows.length, 1);
 });
 
 test("a full storage does not bring back the list of a stopped tablet", async () => {

@@ -3037,6 +3037,19 @@
             "title": "Kind",
             "type": "string"
           },
+          "last_hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest hold of its loop. A reading names it",
+            "title": "Last Hold Id"
+          },
           "loop_id": {
             "anyOf": [
               {
@@ -7096,6 +7109,19 @@
             },
             "title": "Holds",
             "type": "array"
+          },
+          "last_hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest hold, also if it was closed. A reading names it",
+            "title": "Last Hold Id"
           },
           "loop_id": {
             "format": "uuid",
@@ -11335,23 +11361,21 @@
             "title": "Captured At",
             "type": "string"
           },
+          "known_holds": {
+            "default": [],
+            "description": "`last_hold_id` of the loops that the device knew when this was entered. Only a reading that names the last hold of its loop can soon release it, because the clock of a device can be wrong",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Known Holds",
+            "type": "array"
+          },
           "meter_id": {
             "format": "uuid",
             "title": "Meter Id",
             "type": "string"
-          },
-          "seen_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The last time that the server had told the device, by its own clock, before this was entered. Without it, the reading cannot soon release a loop that was stopped",
-            "title": "Seen At"
           },
           "unit": {
             "pattern": "^[A-Za-z0-9%/._-]{1,16}$",

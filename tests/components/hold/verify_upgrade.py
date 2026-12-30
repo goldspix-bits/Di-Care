@@ -23,6 +23,7 @@ def verify(
 ) -> None:
     """`admin` is a database of revision 0048."""
     hold, sent, device, loop = uuid4(), uuid4(), uuid4(), uuid4()
+    untouched = uuid4()
     # Three direct holds. A command of a device had the same number each time, but was
     # refused, came from another centre, or was no hold.
     refused, elsewhere, reading = (uuid4() for _ in range(3))
@@ -69,6 +70,16 @@ def verify(
                VALUES (%s,%s,%s,%s,%s,1,0,now(),now()+interval '1 hour')""",
             (*OWNER, loop, device),
         )
+        # Two loops are released, and only the first one ever had a hold.
+        for one in (loop, untouched):
+            run(
+                """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
+                       status,policy_id,released_at,release_until,confirmed_version,
+                       confirmed_at,confirmed_until)
+                   VALUES (%s,%s,%s,%s,1,'released',%s,now(),now()+interval '1 hour',1,
+                           now(),now()+interval '1 hour')""",
+                (*OWNER, one, uuid4()),
+            )
     # The owner of the tables can be an ordinary login, for which the rules hold too.
     before = os.environ["DATABASE_URL"]
     with plain_owner(admin) as owner:
@@ -98,11 +109,18 @@ def verify(
                 "SELECT count(*) FROM writer_contact WHERE lease_until > now()"
             )
             assert conn.exec_driver_sql(open_leases).scalar_one() == 0
+            # A release after a hold was judged by the rules from before.
+            released = """SELECT loop_id FROM centre_loop WHERE release_until > now()
+                AND confirmed_until > now() AND loop_id = ANY (%s)"""
+            assert conn.exec_driver_sql(
+                released, ([loop, untouched],)
+            ).scalars().all() == [untouched]  # fmt: skip
             # The rules hold for the owner again.
             forced = """SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN (
                 'loop_hold'::regclass, 'asset_reading'::regclass,
                 'observation'::regclass,
-                'sync_result'::regclass, 'writer_contact'::regclass)"""
+                'sync_result'::regclass, 'writer_contact'::regclass,
+                'centre_loop'::regclass)"""
             assert conn.exec_driver_sql(forced).scalar_one()
         # A name that only this version keeps cannot be lost by going back.
         with admin.begin() as conn:
@@ -130,5 +148,8 @@ def verify(
                 )
             conn.exec_driver_sql(
                 "DELETE FROM writer_contact WHERE loop_id = %s", (loop,)
+            )
+            conn.exec_driver_sql(
+                "DELETE FROM centre_loop WHERE loop_id = ANY (%s)", ([loop, untouched],)
             )
     print("Verified that an upgrade keeps readers and ends earlier leases.")

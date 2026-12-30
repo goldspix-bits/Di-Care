@@ -22,15 +22,16 @@ class ReadingRequest(Model):
     value: Quantity
     unit: Unit
     captured_at: AwareDatetime
-    seen_at: Annotated[
-        AwareDatetime | None,
+    known_holds: Annotated[
+        tuple[UUID, ...],
         Field(
-            description="The last time that the server had told the device, by its own"
-            " clock, before this was entered. Without it, the reading cannot soon"
-            " release a loop that was stopped",
-            exclude_if=lambda v: v is None,
+            max_length=200,
+            description="`last_hold_id` of the loops that the device knew when this was"
+            " entered. Only a reading that names the last hold of its loop can soon"
+            " release it, because the clock of a device can be wrong",
+            exclude_if=lambda v: not v,
         ),
-    ] = None
+    ] = ()
 
 
 class ReadingResult(Model):
@@ -89,6 +90,13 @@ class LoopView(Model):
             ge=0,
             description="Seconds until a released loop needs a new release, contact"
             " or reading",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
+    last_hold_id: Annotated[
+        UUID | None,
+        Field(
+            description="The newest hold, also if it was closed. A reading names it",
             exclude_if=lambda v: v is None,
         ),
     ] = None
