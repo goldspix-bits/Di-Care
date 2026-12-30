@@ -1887,6 +1887,7 @@ export type RunningSession = {
   patient_ref: string;
   patient_id: string;
   station_id: string | null;
+  started_at?: string | null;
 };
 export type SchemeFile = {
   import_id: string;
@@ -2454,6 +2455,7 @@ export type WorkingCopy = {
   stations?: Array<string>;
   meters?: Array<CopiedMeter>;
   scanned?: Array<RunningSession>;
+  timezone?: string | null;
 };
 export type Workload = { open: number; past_due: number };
 export function endAccess(input: {

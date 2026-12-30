@@ -1,4 +1,5 @@
 import type { ApiError, SerialView } from "../generated/client.ts";
+import type { NotKept } from "../offline/offline.ts";
 
 function isApiFailureLike(
   value: unknown,
@@ -10,12 +11,16 @@ function isApiFailureLike(
   );
 }
 
+/** A reason as the server accepts it: a letter first, and 64 characters at most. */
 export function normalizeCode(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/^_+/, "")
+    .replace(/^(?=[0-9])/, "reason_")
+    .slice(0, 64)
+    .replace(/_+$/, "");
 }
 
 export function isByoComplete(check: {
@@ -37,11 +42,51 @@ export function serialHardStopReason(serial: SerialView): string | null {
   if (serial.in_use) {
     return "Serial is currently in use by another running session.";
   }
+  // Staff read the label of what a patient brings.
+  if (serial.owner !== "BYO" && serial.expiry === null) {
+    return "No expiry date is on record for this dialyzer, so it cannot be used.";
+  }
   if (serial.uses >= serial.max_uses) {
     return `Uses exhausted (${serial.uses}/${serial.max_uses}) — cannot be used again.`;
   }
   return null;
 }
+
+/** What the state in stock does not say. The server still decides about each use. */
+export function labelNote(serial: SerialView, today: string): string {
+  const { owner, expiry, patient_id } = serial;
+  // Staff read the label of what a patient brings.
+  if (owner !== "BYO" && expiry && expiry < today)
+    return `It expired on ${expiry}. Do not use it.`;
+  const whose = patient_id
+    ? "It belongs to one patient. Compare the name"
+    : "Compare the patient";
+  return `${whose} and the expiry date${expiry ? ` (${expiry})` : ""} with its label. The server checks them only when you record.`;
+}
+
+/** Another look at the stock changes nothing about these. */
+export const REFUSED_FOR_GOOD: ReadonlySet<string | null> = new Set([
+  "wrong_patient",
+  "uses_exhausted",
+  "reuse_not_approved",
+  "lot_expired",
+  "lot_expiry_unknown",
+]);
+/** These can end, but a copy from before says nothing about that. */
+export const REFUSED_FOR_NOW: ReadonlySet<string | null> = new Set([
+  "serial_unavailable",
+  "serial_in_use",
+  "release_missing",
+]);
+
+/** True if the stock itself is not as this tablet knew it. */
+export const refusedDialyzer = ({
+  code,
+  fields,
+}: ReturnType<typeof formatStockError>): boolean =>
+  code !== "wrong_patient" &&
+  fields.includes("serial") &&
+  (REFUSED_FOR_GOOD.has(code) || REFUSED_FOR_NOW.has(code));
 
 const HARD_STOP_CODES = new Set([
   "wrong_patient",
@@ -72,6 +117,14 @@ export function formatStockError(
 }
 
 function describe(err: unknown): StockError {
+  if ((err as NotKept | null)?.notKept)
+    return {
+      message:
+        "Nobody answered, and it was not saved on this tablet: another window recorded a dialyzer for this treatment, this time is before the start or after the end of the treatment, something in it can have expired, or this dialyzer was used or changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
+      retryable: "same_key",
+      code: null,
+      hardStop: false,
+    };
   if (isApiFailureLike(err)) {
     const detail: ApiError | null = err.detail ?? null;
     const code = detail?.code ?? null;

@@ -1,7 +1,11 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type { Tablet } from "./tablet.ts";
-import type { EntryBody } from "./types.ts";
+import type { EntryBody, Looked, Told } from "./types.ts";
 
+/** Nobody answered, and this tablet knows something newer about the dialyzer. */
+export class NotKept extends Error {
+  readonly notKept = true;
+}
 export type SavedHere = { saved_here: true };
 export const savedHere = (value: object): value is SavedHere =>
   "saved_here" in value;
@@ -28,13 +32,19 @@ export function storeUnread(value: boolean): void {
  * its storage, because an entry from before can be in it.
  */
 export function canStore(
-  page: { isSecureContext: boolean; indexedDB?: unknown } = globalThis,
+  page: {
+    isSecureContext: boolean;
+    indexedDB?: unknown;
+    navigator?: { locks?: unknown };
+  } = globalThis,
 ): boolean {
   // Browsers give a key store only to pages with a secure address. Another address
   // has a store of its own.
   if (!page.isSecureContext) return false;
   unread = true;
   if (!page.indexedDB) throw new Error("This browser hides its storage");
+  // Two windows could give one dialyzer to two patients.
+  if (!page.navigator?.locks) throw new Error("This browser has no locks");
   return true;
 }
 const watchers = new Set<() => void>();
@@ -48,6 +58,63 @@ export function watchTablet(act: () => void): () => void {
 }
 export const waitsFor = (session_id: string): boolean =>
   tablet?.waitsFor(session_id) ?? false;
+export const takenHere = (serial: string, session_id: string): boolean =>
+  tablet?.takenHere(serial, session_id) ?? false;
+export const changedHere = (seen: Looked): boolean =>
+  tablet?.changedHere(seen) ?? false;
+/** Keeps what the server just said about a dialyzer, for a time without it. */
+export async function learn(
+  serial: string,
+  view: WorkingCopy["serials"][number] | null,
+  asked?: number,
+): Promise<void> {
+  // A full storage must not stop the work that the server has accepted.
+  await tablet?.learn(serial, view, asked).catch(() => {});
+}
+/** The server has a dialyzer on record for this treatment. */
+export async function recorded(
+  session_id: string,
+  uses: { serial: string; use_no: number }[],
+): Promise<void> {
+  await tablet?.recorded(session_id, uses).catch(() => {});
+}
+/** The server said when treatments began or ended, on any screen. */
+export async function told(sessions: Told[]): Promise<void> {
+  await tablet?.told(sessions).catch(() => {});
+}
+/** The server cannot know of a use that still waits here, so ask this before an end. */
+export async function reserveEnd(
+  session_id: string,
+  at: string,
+  key: string,
+): Promise<void> {
+  try {
+    if (unread) throw new Error("The store did not open");
+    await tablet?.reserveEnd(session_id, at, key);
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status === 409) throw error;
+    throw Object.assign(new Error("Nobody can see what waits here"), {
+      status: 409,
+      detail: { code: "store_unread" },
+    });
+  }
+}
+export async function endRefused(
+  session_id: string,
+  key: string,
+): Promise<void> {
+  await tablet?.endRefused(session_id, key).catch(() => {});
+}
+export const timesOf = (session_id: string) =>
+  tablet?.timesOf(session_id) ?? { start: null, end: null };
+export const patientOf = (session_id: string): string | null =>
+  tablet?.patientOf(session_id) ?? null;
+export const dayOf = (moment: string): string | null =>
+  tablet?.dayOf(moment) ?? null;
+/** How much this window knows now, to compare a later answer with. */
+export const markHere = (): number => tablet?.mark() ?? 0;
+export const endedHere = (session_id: string): boolean =>
+  tablet?.endedHere(session_id) ?? false;
 
 /**
  * Sends one entry, or saves it on this tablet if nobody answers in time.
@@ -60,6 +127,9 @@ export async function sendOrSave<T extends object>(
   send: (signal: AbortSignal) => Promise<T>,
   signal: AbortSignal,
   patience = 10_000,
+  seen?: Looked,
+  // The last day on which everything in it may be used.
+  until?: string | null,
 ): Promise<T | SavedHere> {
   // The person may change while this waits.
   const store = tablet;
@@ -71,8 +141,12 @@ export async function sendOrSave<T extends object>(
       throw error;
     let kept = false;
     try {
-      kept = (await store?.save(key, body)) ?? false;
-    } catch {
+      kept = (await store?.save(key, body, seen, until)) ?? false;
+    } catch (refused) {
+      // Another page of this tablet was faster. The server did not say no: the
+      // request may have arrived.
+      if ((refused as { status?: unknown } | null)?.status === 409)
+        throw new NotKept();
       // Full or broken storage. The screen must not say that it was saved.
     }
     if (kept) return { saved_here: true };

@@ -102,3 +102,17 @@ test("a refused code explains itself", async () => {
   await page.click("[data-save-code]");
   assert.match(page.text(), /easy to guess/);
 });
+
+test("the page hears that somebody began to enter a code", async () => {
+  let begun = 0;
+  const page = using((root) =>
+    mountUnlock(root, {
+      people,
+      begun: () => begun++,
+      unlock: async () => {},
+    }),
+  );
+  assert.equal(begun, 0);
+  await page.click('[data-person="Asha"]');
+  assert.equal(begun, 1);
+});

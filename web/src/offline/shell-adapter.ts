@@ -75,9 +75,12 @@ export function mountTabletFromShell(
         const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
         return quota === undefined ? null : Math.max(0, quota - (usage ?? 0));
       },
+      dropCopy: () => shelf.keepCopy(null),
       copies: options.openScan && {
         copy: shelf.copy,
         keepCopy: shelf.keepCopy,
+        facts: shelf.facts,
+        keepFacts: shelf.keepFacts,
         fetch: async (device_id) => {
           try {
             // The first look also registers the proof of a tablet from before.
