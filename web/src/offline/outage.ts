@@ -95,7 +95,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       const notKept = (code: string) => {
         if (body.kind === "reading") {
           if (!again) failed.push({ key, body });
-          options.unsaved?.failed(key, body.request, true);
+          options.unsaved?.failed(body.request, true);
         }
         return { status: 409, detail: { code } };
       };

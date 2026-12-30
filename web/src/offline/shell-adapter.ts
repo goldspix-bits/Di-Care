@@ -73,7 +73,7 @@ export function mountTabletFromShell(
         { kind: "reading", request },
         undefined,
         undefined,
-        () => unsaved?.renew(request) ?? true,
+        () => unsaved?.renew(request, "auto") ?? true,
       )
     )
       return;

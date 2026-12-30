@@ -199,7 +199,7 @@ export async function sendOrSave<T extends object>(
     }
     // Also where nobody set the tablet up. Another screen has to know of it.
     if (body.kind !== "reading") throw error;
-    list?.failed(key, body.request);
+    list?.failed(body.request);
     // Whatever the status was, it is no refusal. So the form keeps this number.
     throw status === 401 ? error : new Error("Nobody has judged this reading");
   }

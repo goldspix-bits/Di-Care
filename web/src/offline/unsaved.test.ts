@@ -595,3 +595,38 @@ test("nobody settles one while it goes out or waits for the store", async () => 
     offline.useUnsaved(undefined);
   }
 });
+
+test("one try that fails does not open a reading that another try still sends", async () => {
+  const { page, state } = browser();
+  const { signal } = new AbortController();
+  const there = page(undefined, "manager");
+  const [here, twin] = [page(), page()];
+  here.put("a", request());
+  let fail: (error: Error) => void = () => undefined;
+  offline.useUnsaved(here);
+  try {
+    // The person presses the same request once more.
+    const again = offline.sendOrSave(
+      "a",
+      body,
+      () => new Promise<object>((_, no) => (fail = no)),
+      signal,
+    );
+    await settle();
+    assert.equal(there.settle("a"), false);
+    // Another tab of the same person tries, too, and fails at once.
+    await twin.send(true);
+    assert.equal(there.settle("a"), false);
+    fail(new Error("timeout"));
+    await assert.rejects(again);
+    assert.equal(there.settle("a"), true);
+    // A tab that died in the middle stops nobody for good.
+    here.put("b", request());
+    here.renew(request());
+    assert.equal(there.settle("b"), false);
+    state.time += 26_000;
+    assert.equal(there.settle("b"), true);
+  } finally {
+    offline.useUnsaved(undefined);
+  }
+});
