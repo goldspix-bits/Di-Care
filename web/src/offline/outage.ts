@@ -49,9 +49,9 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
-  // The last one that could not be saved. The same reading keeps its key, because it is
-  // also sent on its own.
-  let failed: { key: string; body: EntryBody } | null = null;
+  // Those that could not be saved. The same reading keeps its key, because it is also
+  // sent on its own.
+  let failed: { key: string; body: EntryBody }[] = [];
   // Whether or not the last reading could be saved.
   let unsafe = "";
   const typed = createTyped(now, () =>
@@ -81,13 +81,16 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       const reading = given.kind === "reading" ? given.request : null;
       const again =
         reading &&
-        failed?.body.kind === "reading" &&
-        sameReading(failed.body.request, reading);
+        failed.find(
+          (one) =>
+            one.body.kind === "reading" &&
+            sameReading(one.body.request, reading),
+        );
       // Exactly as it was, because the server compares the content under a key.
-      const { key, body } = again ? failed! : { key: fresh, body: given };
+      const { key, body } = again || { key: fresh, body: given };
       const notKept = (code: string) => {
         if (body.kind === "reading") {
-          failed = { key, body };
+          if (!again) failed.push({ key, body });
           options.unsaved?.put(key, body.request, true);
         }
         return { status: 409, detail: { code } };
@@ -103,7 +106,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       }
       if (!stored) throw notKept("not_set_up");
       if (body.kind === "reading") {
-        failed = null;
+        failed = failed.filter((one) => one.key !== key);
         options.unsaved?.settled(key, body.request);
       }
       saved();

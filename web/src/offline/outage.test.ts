@@ -698,6 +698,7 @@ test("a reading that could not be stored keeps its key, and stops starts", async
     storage: () => {
       throw new Error("SecurityError");
     },
+    marks: { ids: () => [], set: () => undefined, drop: () => undefined },
     send: async () => ({}),
     changed: () => undefined,
   });
@@ -726,8 +727,20 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   assert.equal(keys.length, 3);
   assert.equal(new Set(keys).size, 1);
   assert.deepEqual(values, ["80", "80", "80"]);
+  // Two that could not be saved, and then the first one again.
+  how = "no";
+  for (const value of ["70", "71", "70"]) {
+    page.fill("outage-value", value);
+    await page.click("[data-outage-reading]");
+  }
+  const [first, second, again] = keys.slice(3);
+  assert.notEqual(first, second);
+  assert.equal(again, first);
+  how = "yes";
+  await page.click("[data-outage-reading]");
+  const before = new Set(keys).size;
   // The next one is another reading.
   page.fill("outage-value", "80");
   await page.click("[data-outage-reading]");
-  assert.equal(new Set(keys).size, 2);
+  assert.equal(new Set(keys).size, before + 1);
 });

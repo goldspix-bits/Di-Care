@@ -124,6 +124,7 @@ async function setup(
     sent: [] as Sent[],
     enrolled: [] as string[],
     own: [] as string[],
+    refuse: undefined as Error | undefined,
     stopped: 0,
     time: START,
     copies: 0,
@@ -163,7 +164,10 @@ async function setup(
         return (await answer(events)) as never;
       },
       compares: true,
-      own: async (key) => void seen.own.push(key),
+      own: async (key) => {
+        seen.own.push(key);
+        if (seen.refuse) throw seen.refuse;
+      },
       known: async (key) => known.has(key),
       enrol: async (device) => {
         seen.enrolled.push(`${device.device_id}/${device.enrol_key}`);
@@ -1953,4 +1957,63 @@ test("a list on its way never brings back what a full tablet learned", async () 
       false,
     false,
   );
+});
+
+test("a receipt for something else never ends a treatment", async () => {
+  const { tablet, known, seen } = await setup();
+  await tablet.refresh();
+  known.add("b");
+  await tablet.save("b", {
+    kind: "finish",
+    session_id: "session-1",
+    version: 2,
+    request: { occurred_at: "2026-12-24T07:45:00Z", outcome: "completed" },
+  } as EntryBody);
+  seen.refuse = Object.assign(failure(409), {
+    detail: { code: "command_conflict" },
+  });
+  await tablet.send(true);
+  assert.deepEqual(seen.own, ["b"]);
+  assert.equal(tablet.view().attention[0]?.reason, "command_conflict");
+});
+
+test("only the same entry of the same person is saved already", async () => {
+  const here = await setup();
+  const conflict = { status: 409, message: "command_conflict" };
+  assert.equal(await here.tablet.save("a", reading()), true);
+  assert.equal(await here.tablet.save("a", reading()), true);
+  const other = reading() as { request: { value: string } } & EntryBody;
+  other.request = { ...other.request, value: "81" };
+  await assert.rejects(here.tablet.save("a", other), conflict);
+  const blair = await setup(undefined, { store: here.store, me: "blair" });
+  await assert.rejects(blair.tablet.save("a", reading()), conflict);
+  assert.equal(here.store.held.rows.length, 1);
+});
+
+test("a list that ends while a new one comes takes no correction with it", async () => {
+  const here = await setup();
+  await here.tablet.refresh();
+  const there = await setup(undefined, { store: here.store });
+  let answer: (copy: unknown) => void = () => undefined;
+  there.seen.time = here.seen.time =
+    Date.parse(COPY.taken_at) + 71.9 * 3_600_000;
+  const fresh = {
+    ...COPY,
+    taken_at: new Date(there.seen.time).toISOString(),
+  };
+  there.seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = there.tablet.refresh(true);
+  await tick();
+  await here.tablet.learn("SERIAL-9", null);
+  there.seen.time = here.seen.time += 3_600_000;
+  answer(fresh);
+  await asked;
+  const free = () =>
+    there.tablet.copy()?.serials.some((one) => one.serial === "SERIAL-9");
+  assert.notEqual(free(), true);
+  // It asks again soon, and that answer began later.
+  there.seen.copy = () => fresh;
+  there.seen.time += 15_000;
+  await there.tablet.refresh();
+  assert.equal(free(), true);
 });

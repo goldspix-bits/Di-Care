@@ -22,17 +22,43 @@ type Place = Pick<
   Storage,
   "length" | "key" | "getItem" | "setItem" | "removeItem"
 >;
+/** Remembers that a reading was lost, where a full storage does not matter. */
+export type Marks = {
+  ids: () => string[];
+  set: (id: string) => void;
+  drop: (id: string) => void;
+};
 export type UnsavedOptions = {
   // One centre of one operator.
   name: string;
   me: string;
   // Every page of this browser sees it, and it is not the store that was full.
   storage: () => Place;
+  marks: Marks;
   send: (one: Unsaved & { request: ReadingRequest }) => Promise<unknown>;
   changed: () => void;
   now?: () => number;
 };
 export type UnsavedList = ReturnType<typeof createUnsaved>;
+
+const MARK = "di-care-unsaved.";
+/**
+ * One cookie for each reading that could not be written down. There is always room for
+ * it, because nobody can sign in without cookies. It says nothing about the reading.
+ */
+export function cookieMarks(page: { cookie: string }, name: string): Marks {
+  const rest = "Path=/; SameSite=Strict; Secure";
+  return {
+    ids: () =>
+      page.cookie
+        .split("; ")
+        .filter((one) => one.startsWith(MARK) && one.endsWith(`=${name}`))
+        .map((one) => one.slice(MARK.length, -name.length - 1)),
+    set: (id) =>
+      void (page.cookie = `${MARK}${id}=${name}; Max-Age=31536000; ${rest}`),
+    drop: (id) => void (page.cookie = `${MARK}${id}=; Max-Age=0; ${rest}`),
+  };
+}
 
 const AGAIN = 15_000;
 // Room that is given up for a reading when the storage is full.
@@ -85,8 +111,10 @@ export function createUnsaved(options: UnsavedOptions) {
         found.set(id, read(id, place.getItem(key)));
       }
     } catch {
-      // This browser keeps nothing, so only this page knows.
+      // This browser keeps nothing, so only this page knows what it was.
     }
+    for (const id of options.marks.ids())
+      if (!found.has(id)) found.set(id, { id, me: "", request: null });
     return [...found.values()];
   }
   function write(one: Unsaved): void {
@@ -109,10 +137,13 @@ export function createUnsaved(options: UnsavedOptions) {
           place.setItem(start + id, text);
         }
         memory.delete(id);
+        options.marks.drop(id);
       }
       if (place.getItem(SPARE) === null) place.setItem(SPARE, "-".repeat(ROOM));
       return true;
     } catch {
+      // This page can be closed before there is room.
+      for (const id of memory.keys()) options.marks.set(id);
       return false;
     }
   }
@@ -120,6 +151,7 @@ export function createUnsaved(options: UnsavedOptions) {
     if (!ids.length) return;
     for (const id of ids) {
       memory.delete(id);
+      options.marks.drop(id);
       try {
         options.storage().removeItem(start + id);
       } catch {
@@ -133,6 +165,8 @@ export function createUnsaved(options: UnsavedOptions) {
     for (const one of list()) {
       const { id, request } = one;
       if (one.me !== me || one.refused || !request) continue;
+      // Somebody can have settled it while another one was sent.
+      if (list().every((other) => other.id !== id)) continue;
       try {
         await options.send({ ...one, request });
         drop([id]);

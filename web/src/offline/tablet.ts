@@ -104,6 +104,13 @@ const dayIn = (timeZone: string, moment: string): string =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(moment));
+/** The same content, in whatever order its fields come. */
+const plain = (value: unknown): string =>
+  JSON.stringify(value, (_, one: unknown) =>
+    one && typeof one === "object" && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).sort())
+      : one,
+  );
 const refusal = (code: string, field = "serial"): Error =>
   Object.assign(new Error(code), {
     status: 409,
@@ -656,7 +663,13 @@ export function createTablet(options: TabletOptions) {
     body: EntryBody,
     turned = false,
   ): Promise<boolean> {
-    if (entries.some((entry) => entry.event_id === event_id)) return true;
+    const there = entries.find((entry) => entry.event_id === event_id);
+    if (there) {
+      if (there.recorded_by === me && plain(there.body) === plain(body))
+        return true;
+      // Nothing else may count as saved because something has its number.
+      throw refusal("command_conflict", "event_id");
+    }
     // Another window can have heard that the tablet was stopped.
     device = await thisDevice();
     if (!device?.enrolled || device.stopped) return false;
@@ -701,7 +714,7 @@ export function createTablet(options: TabletOptions) {
 
   // Whether a receipt says enough about this entry.
   const byReceipt = (entry: Seen): boolean =>
-    server.compares ? !synced(entry) : entry.body.kind !== "reading";
+    !server.compares && entry.body.kind !== "reading";
   // A first request may have arrived although no answer did.
   async function arrived(entry: Seen): Promise<boolean> {
     return server.known(entry.event_id);
@@ -813,8 +826,7 @@ export function createTablet(options: TabletOptions) {
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
-        // A receipt says only that something has this number. For these the server
-        // compares the content.
+        // A receipt says only that something has this number. The server compares.
         if (byReceipt(entry) && (await arrived(entry)))
           await settle(entry, "accepted", null);
         else left.push(entry);
@@ -872,6 +884,7 @@ export function createTablet(options: TabletOptions) {
     if (!hurry && now() < copyDue) return Promise.resolve();
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
+      let useful = true;
       try {
         const { ask, since } = await copyTurn(async () => {
           await loadCopy();
@@ -883,7 +896,12 @@ export function createTablet(options: TabletOptions) {
         await copyTurn(async () => {
           await loadCopy();
           // The server refused another window since. It can have stopped the tablet.
-          if (factsLost || (await copies.asked()) !== ask) return;
+          // Or the old list ended meanwhile, and with it what was learned since.
+          useful =
+            !factsLost &&
+            (await copies.asked()) === ask &&
+            (!!copy || (kept?.kept_at ?? 0) <= since);
+          if (!useful) return;
           // Another window asked at the same time, and got a newer one.
           if (
             copy &&
@@ -935,7 +953,7 @@ export function createTablet(options: TabletOptions) {
           );
         });
         reached = true;
-        copyDue = now() + COPY_EVERY;
+        copyDue = now() + (useful ? COPY_EVERY : COPY_AGAIN);
       } catch (error) {
         const code = status(error);
         reached = code !== 0 && code < 500;

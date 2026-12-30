@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
-const { createUnsaved, mountUnsaved } = await import("./unsaved.ts");
+const { cookieMarks, createUnsaved, mountUnsaved } = await import(
+  "./unsaved.ts"
+);
 const offline = await import("./offline.ts");
 
 const request = (value = "80", meter_id = "meter-1") => ({
@@ -17,6 +19,7 @@ const failure = (status: number, code = "") =>
 
 function browser() {
   const kept = new Map<string, string>();
+  const marks = new Set<string>();
   const state = { full: false, blind: false };
   const size = (map: Map<string, string>) =>
     [...map.values()].reduce((sum, one) => sum + one.length, 0);
@@ -48,6 +51,11 @@ function browser() {
       name,
       me,
       storage: () => place,
+      marks: {
+        ids: () => [...marks],
+        set: (id) => void marks.add(id),
+        drop: (id) => void marks.delete(id),
+      },
       send,
       changed: () => undefined,
     });
@@ -103,7 +111,7 @@ test("a browser that can keep nothing starts nothing", () => {
   // It is written down as soon as that is possible.
   state.blind = false;
   assert.equal(here.waits(), true);
-  assert.equal(page().list().length, 1);
+  assert.deepEqual(page().list()[0]!.request, request());
   here.forget("a");
   assert.equal(here.waits(), false);
 });
@@ -277,4 +285,80 @@ test("one from a tablet says so, and one from a stopped tablet is not sent", asy
     here.list().map((one) => [one.id, one.refused]),
     [["a", "device_revoked"]],
   );
+});
+
+test("a reading that was never written down still stops after a reload", () => {
+  const { page, state } = browser();
+  // Full before the first page opened, so there never was any room.
+  state.full = true;
+  page().put("a", request());
+  state.full = false;
+  const next = page();
+  assert.equal(next.waits(), true);
+  // What it was is lost, so somebody has to read every meter again.
+  assert.deepEqual(next.list(), [{ id: "a", me: "", request: null }]);
+  next.forget("a");
+  assert.equal(page().waits(), false);
+});
+
+test("the cookie of a lost reading belongs to one centre", () => {
+  const jar = new Map<string, string>();
+  const page = {
+    get cookie() {
+      return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+    },
+    set cookie(text: string) {
+      const [pair, ...rest] = text.split("; ");
+      const [name, value] = pair!.split("=") as [string, string];
+      if (rest.includes("Max-Age=0")) jar.delete(name);
+      else jar.set(name, value);
+    },
+  };
+  const [one, two] = [cookieMarks(page, "o/s/1"), cookieMarks(page, "o/s/2")];
+  page.cookie = "other=o/s/1";
+  one.set("a");
+  two.set("b");
+  assert.deepEqual([one.ids(), two.ids()], [["a"], ["b"]]);
+  one.drop("a");
+  assert.deepEqual([one.ids(), two.ids()], [[], ["b"]]);
+});
+
+test("one that somebody settled meanwhile is not sent", async () => {
+  const { page } = browser();
+  const sent: string[] = [];
+  let answer: () => void = () => undefined;
+  const here = page(async ({ id }) => {
+    sent.push(id);
+    await new Promise<void>((resolve) => (answer = resolve));
+  });
+  here.put("a", request());
+  here.put("b", request("80", "meter-2"));
+  const sending = here.send(true);
+  await settle();
+  // A manager had that meter read again.
+  page(undefined, "manager").forget("b");
+  answer();
+  await sending;
+  assert.deepEqual(sent, ["a"]);
+});
+
+test("a reading that the store refuses is not forgotten", async () => {
+  const { page } = browser();
+  const here = page();
+  offline.useUnsaved(here);
+  offline.useTablet({
+    save: async () => {
+      throw failure(409, "command_conflict");
+    },
+    view: () => ({ waiting: [], otherReadings: 0, unreadable: 0 }),
+  } as never);
+  try {
+    const lost = () => Promise.reject(failure(503));
+    const { signal } = new AbortController();
+    await assert.rejects(offline.sendOrSave("a", body, lost, signal));
+    assert.equal(here.list().length, 1);
+  } finally {
+    offline.useTablet(undefined);
+    offline.useUnsaved(undefined);
+  }
 });

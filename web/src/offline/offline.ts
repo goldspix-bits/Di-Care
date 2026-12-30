@@ -163,7 +163,10 @@ export async function sendOrSave<T extends object>(
     } catch (refused) {
       // Another page of this tablet was faster. The server did not say no: the
       // request may have arrived.
-      if ((refused as { status?: unknown } | null)?.status === 409)
+      if (
+        body.kind !== "reading" &&
+        (refused as { status?: unknown } | null)?.status === 409
+      )
         throw new NotKept();
       // Full or broken storage. The screen must not say that it was saved.
     }

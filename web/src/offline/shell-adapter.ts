@@ -25,7 +25,12 @@ import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
-import { createUnsaved, mountUnsaved, type UnsavedList } from "./unsaved.js";
+import {
+  cookieMarks,
+  createUnsaved,
+  mountUnsaved,
+  type UnsavedList,
+} from "./unsaved.js";
 
 const EVERY = 5_000;
 
@@ -73,6 +78,7 @@ export function mountTabletFromShell(
       name,
       me,
       storage: () => window.localStorage,
+      marks: cookieMarks(document, name),
       send: ({ id, request, tablet: here }) =>
         here
           ? throughTablet(id, request)
@@ -88,7 +94,8 @@ export function mountTabletFromShell(
       unsaved: list,
       me,
       canSettle: can("device.enrol"),
-      canSee: can("loop.read"),
+      // Not whoever only releases the water, and records nothing here.
+      canSee: saves && can("loop.read"),
     });
     unsaved = list;
     useUnsaved(list);
