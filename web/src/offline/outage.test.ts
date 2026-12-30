@@ -767,12 +767,17 @@ test("a reading that the server did not count is not said to be saved again", as
   });
   await tablet.save("0", reading);
   const page = screen(tablet, ALL);
+  let asked = 0;
   tablet.save = async () => {
+    asked++;
     throw { status: 409, detail: { code: "entry_refused" } };
   };
   page.fill("outage-meter", "meter-1");
   page.fill("outage-value", "80");
   await page.click("[data-outage-reading]");
   assert.match(page.text(), /did not count/);
+  // Only a new value of the meter goes out.
+  await page.click("[data-outage-reading]");
+  assert.equal(asked, 1);
   assert.doesNotMatch(page.text(), /was saved on this tablet/);
 });

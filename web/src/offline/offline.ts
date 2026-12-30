@@ -142,7 +142,7 @@ export async function sendOrSave<T extends object>(
   const store = tablet;
   const list = body.kind === "reading" ? unsaved : undefined;
   // Its answer can get lost, and then this page can be closed. So it does not go out.
-  if (list && !list.ready())
+  if (body.kind === "reading" && list && !list.ready(body.request))
     throw Object.assign(new Error("No room for a reading"), {
       status: 409,
       detail: { code: "no_room" },

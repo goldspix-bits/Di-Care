@@ -97,7 +97,7 @@ export function createUnsaved(options: UnsavedOptions) {
    * Whether this browser could keep one more reading. If not, one that is lost here
    * could not stop another page, so nothing may start at all.
    */
-  function prepared(): boolean {
+  function prepared(room = ROOM): boolean {
     try {
       const place = options.storage();
       for (const [id, { id: _, ...rest }] of memory) {
@@ -110,7 +110,8 @@ export function createUnsaved(options: UnsavedOptions) {
         }
         memory.delete(id);
       }
-      if (place.getItem(SPARE) === null) place.setItem(SPARE, "-".repeat(ROOM));
+      if ((place.getItem(SPARE) ?? "").length < room)
+        place.setItem(SPARE, "-".repeat(room));
       return true;
     } catch {
       return false;
@@ -157,7 +158,8 @@ export function createUnsaved(options: UnsavedOptions) {
   return {
     list,
     /** Whether a reading that does not arrive would be kept. Ask before it goes out. */
-    ready: prepared,
+    ready: (request: ReadingRequest): boolean =>
+      prepared(Math.max(ROOM, 2 * JSON.stringify(request).length)),
     /** Whether one is open, or could get lost. */
     waits: (): boolean => !prepared() || list().length > 0,
     put(id: string, request: ReadingRequest, tablet = false): void {

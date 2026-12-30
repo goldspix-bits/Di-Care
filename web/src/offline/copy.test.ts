@@ -2026,3 +2026,20 @@ test("an entry that was refused is not saved again by a repeat", async () => {
   await assert.rejects(tablet.save("a", reading()), refused);
   assert.equal(seen.sent.length, 1);
 });
+
+test("a repeat asks the store whether another window knows more", async () => {
+  const one = await setup();
+  await one.tablet.save("a", reading());
+  const two = await setup(verdict("quarantined", "no_cover"), {
+    store: one.store,
+  });
+  await two.tablet.send(true);
+  // This window has not heard of it yet.
+  assert.equal(one.tablet.view().waiting.length, 1);
+  const refused = { status: 409, message: "entry_refused" };
+  await assert.rejects(one.tablet.save("a", reading()), refused);
+  // And one that only the other window has is not saved twice.
+  await two.tablet.save("b", reading());
+  assert.equal(await one.tablet.save("b", reading()), true);
+  assert.equal(one.store.held.rows.length, 2);
+});

@@ -663,6 +663,9 @@ export function createTablet(options: TabletOptions) {
     body: EntryBody,
     turned = false,
   ): Promise<boolean> {
+    // Another window can have saved it, or heard what the server says about it.
+    if ((await shelf.rows()).some((row) => row.event_id === event_id))
+      await load(turned);
     const there = entries.find((entry) => entry.event_id === event_id);
     if (there) {
       if (there.recorded_by === me && plain(there.body) === plain(body)) {

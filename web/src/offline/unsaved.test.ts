@@ -341,3 +341,17 @@ test("a browser without room sends no reading that it could lose", async () => {
     offline.useUnsaved(undefined);
   }
 });
+
+test("the room that is kept is enough for this very reading", () => {
+  const { page, state } = browser();
+  const here = page();
+  const long = {
+    ...request(),
+    known_holds: Array.from({ length: 1000 }, (_, n) => `hold-${n}`.padEnd(36)),
+  };
+  assert.equal(here.ready(long), true);
+  state.full = true;
+  here.put("a", long);
+  assert.equal(page().list().length, 1);
+  assert.equal(here.ready(long), false);
+});
