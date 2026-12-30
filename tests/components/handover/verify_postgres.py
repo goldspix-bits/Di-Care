@@ -28,6 +28,7 @@ from app.centre.readings.service import record_reading
 from app.centre.writer.service import ends
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import ReserveRequest
@@ -150,7 +151,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
     entity = Binding(subject=str(AVERY), role="capture", scope=PRIMARY)
 
     def access(by: Binding) -> tuple[Access, str, Binding]:
-        return Access(runtime, "demo", (by,), FixedRoles()), by.subject, by
+        return (
+            Access(
+                runtime,
+                "demo",
+                (by,),
+                FixedRoles(),
+                patients=PatientKeys(synthetic=True),
+            ),
+            by.subject,
+            by,
+        )
 
     def now() -> datetime:
         return datetime.now(UTC)

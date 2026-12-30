@@ -19,6 +19,7 @@ from app.events.service import read_receipt
 from app.finance.contracts.pricing import ServiceDisposition
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.roster.preview import PreviewError
 from app.sessions.contracts import (
     FinishRequest,
@@ -152,7 +153,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         )
     )
     primary, cover, other_operator, site_only, expired = bindings
-    access = Access(runtime, "demo", bindings, FixedRoles())
+    access = Access(
+        runtime, "demo", bindings, FixedRoles(), patients=PatientKeys(synthetic=True)
+    )
     counter = iter(range(10_000, 20_000))
 
     def key() -> UUID:

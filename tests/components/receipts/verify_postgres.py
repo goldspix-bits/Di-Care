@@ -3,6 +3,7 @@
 import json
 from base64 import b64encode
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -143,6 +144,28 @@ def verify(admin: Engine, runtime: Engine) -> None:
         raise AssertionError("A moved file opened")
     copy = keep(PHOTO).result.evidence
     assert copy.seen_before == photo.evidence_id
+
+    # Without a key for the operator, nothing at all is kept.
+    def kept() -> list[int]:
+        with admin.connect() as conn:
+            return [
+                conn.exec_driver_sql(f"SELECT count(*) FROM {name}").scalar_one()
+                for name in ("evidence_file", "observation", "command_receipt",
+                             "event_audit", "event_outbox", "expense_detail")
+            ]  # fmt: skip
+
+    before = kept()
+    for ring in (
+        PatientKeys(),
+        PatientKeys(operators={uuid4(): KEYS.operators[PRIMARY.operator_id]}),
+    ):
+        bare = replace(access, patients=ring)
+        try:
+            keep_file(bare, clerk.subject, clerk, uuid4(), now(), PHOTO + b"bare")
+        except PatientKeyError:
+            continue
+        raise AssertionError("A file was kept without a key")
+    assert kept() == before
 
     # The bill, what stands on it, and others that look the same.
     one = enter("REC-1", evidence_id=photo.evidence_id, asset_ref="RO-2")

@@ -7,6 +7,7 @@ from sqlalchemy import Engine, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.patients.keys import PatientKeys
 from app.roster.preview import ImportContext, preview_csv
 from app.roster.service import scoped_preview
 from tools.ci.services.identity import (
@@ -36,7 +37,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         Binding(subject=str(scope.principal_id), role="capture", scope=scope)
         for scope in (PRIMARY, SECOND, SITE_ONLY)
     )
-    access = Access(runtime, "demo", bindings, FixedRoles())
+    access = Access(
+        runtime, "demo", bindings, FixedRoles(), patients=PatientKeys(synthetic=True)
+    )
     seed_date = date(2026, 12, 18)
     primary_batch = UUID(int=101)
     other_batch = UUID(int=102)

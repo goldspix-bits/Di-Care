@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, create_engine
 
+from app.patients.keys import PatientKeys
+
 PLACE, ITEM, TUBING = UUID(int=24), UUID(int=3_950), UUID(int=3_951)
 STATION, LOOP, RECIPE = UUID(int=3_952), UUID(int=3_953), UUID(int=3_954)
 LOTS = {ITEM: UUID(int=3_955), TUBING: UUID(int=3_956)}
@@ -64,7 +66,13 @@ class ReuseDrill:
     def _access(self, *bindings: Any) -> Any:
         from app.identity.access import Access, FixedRoles
 
-        return Access(self.runtime, self.issuer, bindings, FixedRoles())
+        return Access(
+            self.runtime,
+            self.issuer,
+            bindings,
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
+        )
 
     def prepare(self) -> dict[str, Any]:
         from app.stock.catalogue.service import Catalogue

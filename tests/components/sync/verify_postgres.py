@@ -16,6 +16,7 @@ from app.centre.readings.contracts import ReadingRequest
 from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.jobs.service import LostLease, finish_job, take_job
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster, start_session
@@ -131,7 +132,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
         for s in (PRIMARY, COVER)
     )
     manager = Binding(subject=str(PRIMARY.principal_id), role="manager", scope=PRIMARY)
-    access = Access(runtime, "demo", (avery, blair, manager), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (avery, blair, manager),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     who, boss = (access, avery.subject, avery), (access, manager.subject, manager)
 
     def now() -> datetime:

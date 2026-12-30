@@ -18,6 +18,8 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import Engine
 
+from app.patients.keys import PatientKeys
+
 DAY = date(2026, 11, 2)
 LOOP, STATION, RECIPE = (UUID(int=120_000 + n) for n in (1, 2, 3))
 DIALYZER, TUBING = (UUID(int=120_010 + n) for n in (0, 1))
@@ -134,7 +136,17 @@ def seed(admin: Engine, runtime: Engine, issuer: str, seeds: dict[str, Any]) -> 
             (UUID(int=120_902),),
         )
     nurse, checker = found
-    who = (Access(runtime, issuer, (nurse,), FixedRoles()), nurse.subject, nurse)
+    who = (
+        Access(
+            runtime,
+            issuer,
+            (nurse,),
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
+        ),
+        nurse.subject,
+        nurse,
+    )
     now, site = datetime.now(UTC), primary.site_id
     content = (
         HEADER

@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import (
     FinishRequest,
     SessionView,
@@ -133,7 +134,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
         Binding(subject=str(s.principal_id), role="capture", scope=s)
         for s in (PRIMARY, COVER, SECOND, SITE_ONLY)
     )
-    access = Access(runtime, "demo", (primary, cover, abroad, site_only), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (primary, cover, abroad, site_only),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     who = (access, primary.subject, primary)
 
     def now() -> datetime:

@@ -208,7 +208,7 @@ def _stock(store: Engine, today: date) -> None:
     # The third patient brings a dialyzer from home.
     catalogue.issue_label(
         STORE, UUID(int=3_750), "SYN-OWN-3", "BYO", 5, "CHAIRSIDE",
-        patient_ref=PatientKeys().patient_id(A, "SYN-3"), provenance_ref="synthetic:own-3",
+        patient_ref=PatientKeys(synthetic=True).patient_id(A, "SYN-3"), provenance_ref="synthetic:own-3",
     )  # fmt: skip
 
 

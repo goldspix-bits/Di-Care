@@ -48,11 +48,13 @@ class OperatorKeys(BaseModel):
 
 
 class PatientKeys(BaseModel):
-    """An operator without keys stores its references as they came."""
+    """An operator without keys can store nothing. What it stored before stays readable."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     operators: dict[UUID, OperatorKeys] = {}
+    # Only for the isolated local demonstration, where an operator may have no keys.
+    synthetic: bool = False
 
     @model_validator(mode="after")
     def check(self) -> "PatientKeys":
@@ -66,8 +68,14 @@ class PatientKeys(BaseModel):
             raise ValueError("Operators never share a key")
         return self
 
-    def seal(self, operator: UUID, batch: UUID, line: int, reference: str) -> str:
+    def _own(self, operator: UUID) -> OperatorKeys | None:
         own = self.operators.get(operator)
+        if own is None and not self.synthetic:
+            raise PatientKeyError("This operator has no key, so nothing is stored")
+        return own
+
+    def seal(self, operator: UUID, batch: UUID, line: int, reference: str) -> str:
+        own = self._own(operator)
         if own is None:
             return reference
         nonce = secrets.token_bytes(12)
@@ -94,7 +102,7 @@ class PatientKeys(BaseModel):
         return opened.decode()
 
     def seal_file(self, operator: UUID, file: UUID, content: bytes) -> bytes:
-        own = self.operators.get(operator)
+        own = self._own(operator)
         if own is None:
             return content
         nonce = secrets.token_bytes(12)
@@ -108,13 +116,14 @@ class PatientKeys(BaseModel):
             return stored
         name, _, raw = stored.removeprefix(SEALED.encode()).partition(b":")
         own = self.operators.get(operator)
-        if own is None or name.decode() not in own.keys:
+        key = own and own.keys.get(name.decode(errors="replace"))
+        if not key:
             raise PatientKeyError("No key for this file")
         try:
-            return AESGCM(b64decode(own.keys[name.decode()])).decrypt(
+            return AESGCM(b64decode(key)).decrypt(
                 raw[:12], raw[12:], f"{operator}:file:{file}".encode()
             )
-        except InvalidTag:
+        except (InvalidTag, ValueError):
             raise PatientKeyError("This file does not open") from None
 
     def is_current(self, operator: UUID, stored: str) -> bool:
@@ -140,7 +149,7 @@ class PatientKeys(BaseModel):
         ).hexdigest()
 
     def _lookup(self, operator: UUID) -> bytes | None:
-        own = self.operators.get(operator)
+        own = self._own(operator)
         return b64decode(own.lookup) if own and own.lookup else None
 
 
@@ -151,4 +160,7 @@ def _place(operator: UUID, batch: UUID, line: int) -> bytes:
 def load_keys(path: str | None) -> PatientKeys:
     if not path:
         return PatientKeys()
-    return PatientKeys.model_validate_json(Path(path).read_bytes())
+    ring = PatientKeys.model_validate_json(Path(path).read_bytes())
+    if ring.synthetic:
+        raise ValueError("A key file cannot switch the protection off")
+    return ring

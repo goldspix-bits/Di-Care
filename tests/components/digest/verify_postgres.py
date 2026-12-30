@@ -20,6 +20,7 @@ from app.followup.contracts import (
 from app.followup.service import open_incident, resolve_follow_up
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.reporting.digest import service
 from app.reporting.digest.contracts import Digest, RevisionRequest
 from app.reporting.digest.service import (
@@ -129,7 +130,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     nurse = Binding(subject=str(AVERY), role="capture", scope=NURSE)
     lead = Binding(subject=str(BLAIR), role="manager", scope=LEAD)
     head = Binding(subject=str(DANA), role="manager", scope=HEAD)
-    access = Access(runtime, "demo", (nurse, lead, head), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, lead, head),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     care, manage, chief = ((access, b.subject, b) for b in (nurse, lead, head))
 
     def now() -> datetime:
@@ -325,7 +332,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
             (OPERATOR, late.assignment_id, AVERY, PLACE),
         )
     newcomer = Binding(subject=str(AVERY), role="manager", scope=late)
-    fresh = (Access(runtime, "demo", (newcomer,), FixedRoles()), str(AVERY), newcomer)
+    fresh = (
+        Access(
+            runtime,
+            "demo",
+            (newcomer,),
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
+        ),
+        str(AVERY),
+        newcomer,
+    )
     assert list_digests(*fresh).digests == ()
     refused("not_found", lambda: read_digest(*fresh, third.digest_id))
 

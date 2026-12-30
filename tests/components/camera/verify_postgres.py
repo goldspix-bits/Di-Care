@@ -15,6 +15,7 @@ from app.centre.readings.contracts import ReadingRequest
 from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.sessions.lifecycle import Refused
 from tools.ci.services.identity import BLAIR, PRIMARY
 
@@ -77,7 +78,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 subject=str(person), role=role,
                 scope=Scope(owner[0], person, *owner[1:], grant),
             )  # fmt: skip
-    access = Access(runtime, "demo", tuple(people.values()), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        tuple(people.values()),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     reader = Counting()
     cameras = (
         Camera(

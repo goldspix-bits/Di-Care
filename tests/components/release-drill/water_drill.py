@@ -10,6 +10,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Engine
 
+from app.patients.keys import PatientKeys
+
 ENTITY, LOOP, POLICY, METER, STATION = (UUID(int=n) for n in range(2_990, 2_995))
 
 
@@ -91,7 +93,13 @@ class WaterDrill:
         nurse = Binding(
             subject=str(person), role=role, scope=Scope(a, person, site, x, grant)
         )
-        access = Access(self.runtime, self.shift["ISSUER"], (nurse,), FixedRoles())
+        access = Access(
+            self.runtime,
+            self.shift["ISSUER"],
+            (nurse,),
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
+        )
         roster = f"{self.shift['HEADER']}WAT-1,{site},{self.day},AM,SYN-W1,HD,PAYER\n"
         commit_roster(
             access, nurse.subject, nurse, uuid4(), roster.encode(),

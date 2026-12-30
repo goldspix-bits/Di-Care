@@ -90,10 +90,10 @@ def test_cursor_round_trip_and_rejection() -> None:
 
 
 def test_patient_identity_is_stable_and_separate_per_operator() -> None:
-    first = PatientKeys().patient_id(UUID(int=1), "SYN-1")
-    assert first == PatientKeys().patient_id(UUID(int=1), "SYN-1")
-    assert first != PatientKeys().patient_id(UUID(int=2), "SYN-1")
-    assert first != PatientKeys().patient_id(UUID(int=1), "SYN-2")
+    first = PatientKeys(synthetic=True).patient_id(UUID(int=1), "SYN-1")
+    assert first == PatientKeys(synthetic=True).patient_id(UUID(int=1), "SYN-1")
+    assert first != PatientKeys(synthetic=True).patient_id(UUID(int=2), "SYN-1")
+    assert first != PatientKeys(synthetic=True).patient_id(UUID(int=1), "SYN-2")
 
 
 def test_published_contract_describes_every_session_route() -> None:

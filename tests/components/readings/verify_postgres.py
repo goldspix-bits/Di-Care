@@ -20,6 +20,7 @@ from app.centre.writer.service import blocks, record_hold, renew_contact
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster, start_session
@@ -169,6 +170,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         "demo",
         (nurse, helper, releaser, own, cover, pretender, abroad, site_only),
         FixedRoles(),
+        patients=PatientKeys(synthetic=True),
     )
 
     def owner_sql(sql: str, *params: object) -> None:

@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from app.centre.guard.service import stations
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import (
     FinishRequest,
     OpenedSupply,
@@ -173,7 +174,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         for scope in (PRIMARY, COVER, SECOND, SITE_ONLY)
     )
     primary, cover, other_operator, site_only = bindings
-    access = Access(runtime, "demo", bindings, FixedRoles())
+    access = Access(
+        runtime, "demo", bindings, FixedRoles(), patients=PatientKeys(synthetic=True)
+    )
     who = (access, primary.subject, primary)
     stock = LedgerStock()
     counter = iter(range(40_000, 50_000))
