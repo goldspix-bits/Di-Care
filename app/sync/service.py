@@ -17,7 +17,7 @@ from sqlalchemy import Connection, Row, text
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app.centre.readings.service import record_reading
-from app.centre.writer.service import hold_content, record_hold
+from app.centre.writer.service import hold_content, record_hold, same_hold
 from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
@@ -145,7 +145,8 @@ _SAVE = text("""
     ON CONFLICT DO NOTHING
 """)
 _SAVED = text("""
-    SELECT body_hash, recorded_by, status, reason FROM public.sync_result
+    SELECT event_id, body, body_hash, recorded_by, status, reason
+    FROM public.sync_result
     WHERE device_id = :device AND sequence = :sequence
 """)
 _WAITING = text("""
@@ -321,6 +322,17 @@ def _doubt(
     return None if times.covered else "no_cover"
 
 
+def _names_readers(row: Row[Any], event: DeviceEvent, body: dict[str, Any]) -> bool:
+    """A hold that is sent again can name another reader. It is the same hold."""
+    return (
+        isinstance(event.body, HoldEvent)
+        and row.event_id == event.event_id
+        and row.body["kind"] == "hold"
+        and row.body["loop_id"] == body["loop_id"]
+        and same_hold(row.body["request"], body["request"])
+    )
+
+
 def _receive(
     access: Access, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> Row[Any] | EventResult:
@@ -353,7 +365,9 @@ def _receive(
             ),
         )
         row = conn.execute(_SAVED, place).one_or_none()
-    if row is not None and row.body_hash == checksum:
+    if row is not None and (
+        row.body_hash == checksum or _names_readers(row, event, content["body"])
+    ):
         return row
     return EventResult(
         sequence=event.sequence,
@@ -492,6 +506,10 @@ def sync(
             results.append(row)
             continue
         status, reason = row.status, row.reason
+        if status == "accepted" and isinstance(event.body, HoldEvent):
+            # Whoever is named only now cannot release it either.
+            if _run(access, subject, binding, device_id, event)[0] != "accepted":
+                status, reason = "retry", None
         if status == "received":
             if (
                 isinstance(event.body, HoldEvent)

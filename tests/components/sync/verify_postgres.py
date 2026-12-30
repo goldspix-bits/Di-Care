@@ -70,7 +70,8 @@ def seed(admin: Engine, runtime: Engine) -> None:
             GRANT SELECT, INSERT, UPDATE (fence, lease_until, attempt, finished_at)
                 ON public.job_lease TO scope_reader;
             GRANT EXECUTE ON FUNCTION public.covered_at(timestamptz) TO scope_reader;
-            GRANT SELECT, INSERT ON public.loop_hold TO scope_reader
+            GRANT SELECT, INSERT ON public.loop_hold TO scope_reader;
+            GRANT EXECUTE ON FUNCTION public.name_hold_reader(uuid, uuid) TO scope_reader
         """)
         run(
             """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
@@ -332,8 +333,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ),
     )  # fmt: skip
     before = counts()
-    answered([(11, "accepted", None)], send(ONE, event(11, hold)))
+    first = event(11, hold)
+    answered([(11, "accepted", None)], send(ONE, first))
     grew(before, loop_hold=1, observation=1, command_receipt=1, sync_result=1)
+    # Another reader makes no other hold, and a release has to know every name.
+    before = counts()
+    named = {**hold["request"], "also_recorded_by": COVER.principal_id}
+    again = {**first, "body": {**hold, "request": named}}
+    for _ in range(2):
+        answered([(11, "accepted", None)], send(ONE, again))
+    grew(before)
+    # Any other change is another event.
+    other = {**first, "body": {**hold, "request": {**named, "value": "90"}}}
+    answered([(11, "conflict", "sequence_conflict")], send(ONE, other))
+    answered(
+        [(11, "conflict", "sequence_conflict")],
+        send(ONE, {**again, "event_id": uuid4()}),
+    )
     # Whoever is signed in by now, a hold counts. It can only stop a loop.
     old = {**hold, "request": {**hold["request"], "observed_at": early}}
     answered([(12, "accepted", None)], send(ONE, event(12, old), by=blair))

@@ -12,10 +12,11 @@ import {
   startSession,
 } from "../generated/client.js";
 import {
+  endAfterUses,
   markHere,
+  perhapsEnded,
   readingsWait,
   sendReadingsFirst,
-  timesOf,
   told,
   watchTablet,
 } from "../offline/offline.js";
@@ -41,6 +42,9 @@ export type ShellRosterOperations = {
   selected?: SelectedSession;
   openScan?: (session: SelectedSession) => void;
 };
+
+// The ends that went out, also before the screen was left.
+const sent = new Set<string>();
 
 export function mountRosterFromShell(
   root: HTMLElement,
@@ -114,7 +118,7 @@ export function mountRosterFromShell(
     checkDialyzer: (input) => checkDialyzer({ ...input, signal: within(15) }),
     start: async ({ session_id, key, version, body }) => {
       await sendReadingsFirst();
-      return startSession({
+      const found = await startSession({
         session_id,
         key,
         version,
@@ -122,8 +126,13 @@ export function mountRosterFromShell(
         body,
         signal: within(30),
       });
+      await told([found.session]);
+      return found;
     },
     finish: async ({ session_id, key, version, body }) => {
+      // What was sent once can have arrived, so it is only repeated.
+      if (!sent.has(key)) await endAfterUses(session_id, body.occurred_at);
+      sent.add(key);
       try {
         const found = await finishSession({
           session_id,
@@ -137,10 +146,7 @@ export function mountRosterFromShell(
         return found;
       } catch (error) {
         // It can have ended there. The next answer about it says so, or not.
-        if (!judged(error)) {
-          const started_at = timesOf(session_id).start;
-          await told([{ session_id, started_at, ended_at: body.occurred_at }]);
-        }
+        if (!judged(error)) await perhapsEnded(session_id, body.occurred_at);
         throw error;
       }
     },

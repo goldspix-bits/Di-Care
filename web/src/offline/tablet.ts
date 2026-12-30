@@ -94,10 +94,10 @@ const dayIn = (timeZone: string, moment: string): string =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(moment));
-const refusal = (code: string): Error =>
+const refusal = (code: string, field = "serial"): Error =>
   Object.assign(new Error(code), {
     status: 409,
-    detail: { code, fields: ["serial"] },
+    detail: { code, fields: [field] },
   });
 
 export const same = (one: string, other: string): boolean =>
@@ -336,6 +336,14 @@ export function createTablet(options: TabletOptions) {
     });
     if (!closed) changed();
   }
+  /** Nobody answered, so it can have ended then. Only the server knows better. */
+  async function perhapsEnded(session_id: string, at: string): Promise<void> {
+    // Another window can have an answer that this one did not hear of.
+    if (device) await copyTurn(loadCopy).catch(() => {});
+    const { start, end } = timesOf(session_id);
+    if (!end || Date.parse(at) < Date.parse(end))
+      await told([{ session_id, started_at: start, ended_at: at }]);
+  }
   const toldOf = (session_id: string) =>
     kept?.told?.find((one) => one.session_id === session_id);
   /** As this tablet knows them. Of two ends, nobody knows which one counts. */
@@ -454,7 +462,17 @@ export function createTablet(options: TabletOptions) {
     if (!device?.enrolled) return false;
     if (body.kind === "reading") return add(event_id, body);
     // An end waits too, so that a use never misses one.
-    if (body.kind !== "use") return copyTurn(() => add(event_id, body));
+    if (body.kind !== "use")
+      return copyTurn(async () => {
+        await load();
+        const end =
+          body.kind === "paper"
+            ? body.request.ended_at
+            : body.request.occurred_at;
+        if (usedAfter(body.session_id, end, event_id))
+          throw refusal("use_after_end", "occurred_at");
+        return add(event_id, body);
+      });
     return copyTurn(async () => {
       // Another page can have used or changed the dialyzer since this one looked.
       await load();
@@ -741,6 +759,20 @@ export function createTablet(options: TabletOptions) {
   /** The day at the centre, or null if this tablet does not know its zone. */
   const dayOf = (moment: string): string | null =>
     copy?.timezone ? dayIn(copy.timezone, moment) : null;
+  /** A use waits here that this end would leave out. A saved end is only repeated. */
+  const usedAfter = (
+    session_id: string,
+    end: string,
+    event_id?: string,
+  ): boolean =>
+    entries.every((entry) => entry.event_id !== event_id) &&
+    entries.some(
+      ({ body, status: settled }) =>
+        settled === null &&
+        body.kind === "use" &&
+        body.session_id === session_id &&
+        Date.parse(body.request.occurred_at) > Date.parse(end),
+    );
   const waitsFor = (session_id: string): boolean =>
     entries.some(
       ({ body, status: settled }) =>
@@ -826,6 +858,8 @@ export function createTablet(options: TabletOptions) {
       isOver(session_id),
     timesOf,
     told,
+    perhapsEnded,
+    usedAfter,
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {

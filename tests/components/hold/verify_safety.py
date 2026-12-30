@@ -23,8 +23,8 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
-from app.sync.contracts import DeviceRequest, RevokeRequest
-from app.sync.service import enrol_device, revoke_device
+from app.sync.contracts import DeviceRequest, RevokeRequest, SyncRequest
+from app.sync.service import enrol_device, revoke_device, sync
 from tools.ci.services.identity import (
     AVERY,
     COVER,
@@ -296,6 +296,35 @@ def verify(admin: Engine, runtime: Engine) -> None:
         owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
     again = uuid4()
     assert record_hold(*access(casey), again, LOOP, both).created
+    refused("not_independent", lambda: release(read()))
+    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+
+    # A device sends its hold once more, and only now names the other reader.
+    sender, again = uuid4(), uuid4()
+    enrol_device(
+        *access(manager), uuid4(), sender,
+        DeviceRequest(
+            occurred_at=datetime.now(UTC), key_ref="device/names",
+            proof_hash=sha256(SECRET.encode()).hexdigest(),
+        ),
+    )  # fmt: skip
+    for more_names in ({}, {"also_recorded_by": AVERY}) * 2:
+        content = {**old, "device_id": sender, "recorded_by": CASEY, **more_names}
+        sent = SyncRequest.model_validate(
+            {
+                "proof": SECRET,
+                "events": [
+                    {
+                        "sequence": 1,
+                        "event_id": again,
+                        "recorded_by": CASEY,
+                        "body": {"kind": "hold", "loop_id": LOOP, "request": content},
+                    }
+                ],
+            }
+        )
+        (answer,) = sync(*access(casey), sender, sent).results
+        assert answer.status == "accepted", answer
     refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 

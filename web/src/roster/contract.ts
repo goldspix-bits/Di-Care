@@ -193,6 +193,14 @@ export function formatApiFailure(err: unknown): {
         code,
       };
     }
+    if (code === "use_after_end") {
+      return {
+        message:
+          "A dialyzer that is saved on this tablet was used after this end. Compare both times, and enter when the treatment really ended.",
+        retryable: "never",
+        code,
+      };
+    }
     if (code === "readings_unsent") {
       return {
         message:

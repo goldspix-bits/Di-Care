@@ -34,7 +34,7 @@ An event is quarantined with these reasons, or with the reason of the command th
 - `no_cover`: the person did not have the same role here at that time.
 - `clock_ahead`: the event is more than five minutes in the future.
 
-A hold can only stop a loop. So it counts whoever is signed in and whatever the clock says, unless the device is revoked. The loop of a revoked device stops anyway when its contact ends.
+A hold can be sent again to name another reader (`also_recorded_by`). It stays the same hold, and that person cannot release the loop either. A hold can only stop a loop. So it counts whoever is signed in and whatever the clock says, unless the device is revoked. The loop of a revoked device stops anyway when its contact ends.
 
 ## The proof of a device
 

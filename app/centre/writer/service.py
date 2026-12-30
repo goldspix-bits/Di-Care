@@ -143,6 +143,14 @@ def hold_content(loop_id: UUID, request: HoldRequest) -> dict[str, Any]:
     return {"loop_id": str(loop_id), **request.model_dump(mode="json")}
 
 
+def same_hold(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Two requests for a hold that differ in the names of its readers at most."""
+    left, right = (
+        {k: v for k, v in x.items() if k not in _NAMES} for x in (one, other)
+    )
+    return left == right
+
+
 def _held_before(
     access: Access,
     scope: Scope,

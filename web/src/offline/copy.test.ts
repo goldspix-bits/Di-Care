@@ -1146,7 +1146,7 @@ test("the end of a treatment waits until a use is saved", async () => {
     kind: "finish",
     session_id: "session-1",
     version: 2,
-    request: { occurred_at: "2026-12-24T07:30:00Z", outcome: "completed" },
+    request: { occurred_at: "2026-12-24T08:30:00Z", outcome: "completed" },
   } as EntryBody;
   const { add } = one.store.shelf;
   let go: () => void = () => {};
@@ -1314,4 +1314,50 @@ test("what the server said about a treatment is known without it", async () => {
   seen.copy = () => ({ ...COPY, sessions: COPY.sessions.slice(1) });
   await tablet.refresh(true);
   await assert.rejects(tablet.save("a", use()), { status: 409 });
+});
+
+test("a treatment does not end before a use that waits here", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store, me: "blair" });
+  await one.tablet.save("a", use());
+  const finish = (occurred_at: string) =>
+    ({
+      kind: "finish",
+      session_id: "session-1",
+      version: 2,
+      request: { occurred_at, outcome: "completed" },
+    }) as EntryBody;
+  const early = finish("2026-12-24T07:45:00Z");
+  await assert.rejects(two.tablet.save("end", early), {
+    status: 409,
+    detail: { code: "use_after_end", fields: ["occurred_at"] },
+  });
+  assert.equal(two.tablet.usedAfter("session-1", "2026-12-24T07:45:00Z"), true);
+  assert.equal(
+    two.tablet.usedAfter("session-1", "2026-12-24T08:00:00Z"),
+    false,
+  );
+  assert.equal(
+    two.tablet.usedAfter("session-2", "2026-12-24T07:45:00Z"),
+    false,
+  );
+  assert.equal(
+    await two.tablet.save("end", finish("2026-12-24T08:30:00Z")),
+    true,
+  );
+});
+
+test("an end that nobody confirmed never hides one that the server gave", async () => {
+  const { tablet } = await setup();
+  await tablet.refresh();
+  const end = (ended_at: string) => ({ session_id: "session-1", ended_at });
+  await tablet.told([end("2026-12-24T07:30:00Z")]);
+  await tablet.perhapsEnded("session-1", "2026-12-24T09:00:00Z");
+  assert.equal(tablet.timesOf("session-1").end, "2026-12-24T07:30:00Z");
+  await tablet.perhapsEnded("session-2", "2026-12-24T09:00:00Z");
+  assert.equal(tablet.timesOf("session-2").end, "2026-12-24T09:00:00Z");
+  // The server says how it is.
+  await tablet.told([{ session_id: "session-2", ended_at: null }]);
+  assert.equal(tablet.timesOf("session-2").end, null);
 });
