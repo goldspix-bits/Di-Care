@@ -32,6 +32,10 @@ const TAKEN = "accepted";
 const SEEN = "seen";
 // It went out once, so the server can have decided about it.
 const SENT = "sent";
+// The server does not know this tablet, or not any more, or not for this person.
+const STOPPED = [403, 404, 409];
+// A manager stopped it. That is final.
+const REVOKED = "device_revoked";
 
 export type TabletOptions = {
   shelf: Shelf;
@@ -39,9 +43,13 @@ export type TabletOptions = {
   copies?: Copies;
   // Removes the copy for whoever may not read it.
   dropCopy?: () => Promise<void>;
+  // What was learned, also for whoever gets no copy, to see if it can be read.
+  facts?: Pick<Copies, "facts" | "keepFacts">;
   // The person who is signed in. Only this person's entries are shown and sent.
   me: string;
   changed: () => void;
+  // The server says that this tablet or person may not go on here.
+  stopped?: () => void;
   now?: () => number;
   // Opened without a connection, so nothing is sent until the next sign-in.
   outage?: boolean;
@@ -141,6 +149,9 @@ export function createTablet(options: TabletOptions) {
   // What was learned here and could not be written. It comes on top of whatever the
   // storage has, and until then there is no list.
   let missed: { change: Change; turn: number }[] = [];
+  // What was learned is there, but this key cannot open it. An end can be in it.
+  let factsLost = false;
+  let stoppedHere = false;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
@@ -198,35 +209,38 @@ export function createTablet(options: TabletOptions) {
     told: from?.told ?? [],
     kept_at: from?.kept_at ?? 0,
     turn: from?.turn ?? 0,
-    refused: from?.refused ?? 0,
   });
   /**
    * The list and what was learned since are kept apart, so that the second stays when
    * the first has to go. They belong together if both have the same `kept_at`.
    *
-   * Tells whether the storage has something that does not count any more.
+   * Tells whether the storage has a list that does not count any more. Only work that
+   * has its turn calls this, because it replaces what this window knows.
    */
   async function loadCopy(): Promise<boolean> {
-    const none = { list: null, facts: null };
-    const sealed =
-      device && copies
-        ? { list: await copies.copy(), facts: await copies.facts() }
-        : none;
+    const source = copies ?? options.facts;
+    const sealed = {
+      list: (device && (await copies?.copy())) || null,
+      facts: (device && (await source?.facts())) || null,
+    };
     const list = await open("copy", sealed.list);
+    const learned = await open("facts", sealed.facts);
+    factsLost = !!sealed.facts && !learned;
+    if (!copies) return false;
     // An earlier version kept both in one.
-    const facts =
-      (await open("facts", sealed.facts)) ?? (sealed.facts ? null : list);
+    const facts = learned ?? (factsLost ? null : list);
     const listed =
       !!list &&
+      !device?.stopped &&
       !!facts &&
       !facts.none &&
       list.kept_at === facts.kept_at &&
       now() - Date.parse(list.taken_at) < COPY_LIVES;
     // Until here, somebody may still use the one from before.
     if (listed) {
-      const { corrected = [], used, told, turn, refused } = facts;
+      const { corrected = [], used, told, turn } = facts;
       const plain = { ...list, corrected: [] };
-      hold({ ...correct(plain, corrected), used, told, turn, refused });
+      hold({ ...correct(plain, corrected), used, told, turn });
     } else if (!facts || facts.none) hold(facts);
     else {
       // The list is gone, and with it whatever somebody looked up in it.
@@ -247,18 +261,51 @@ export function createTablet(options: TabletOptions) {
         if (found) hold({ ...found, turn: Math.max(mark(), turn) });
       }
     }
-    return !!(sealed.list && !listed) || !!(sealed.facts && !facts);
+    return !!sealed.list && !listed;
   }
   /** Writes what was learned. The list only comes from the server. */
   async function keep(): Promise<void> {
-    if (!copy) await copies!.keepCopy(null);
     const facts = kept && { ...bare(), none: kept.none };
+    if (!copy) await copies!.keepCopy(null);
+    // It stays until a manager has seen it.
+    if (factsLost) throw new Error("What was learned cannot be read");
     await copies!.keepFacts(facts && (await seal("facts", facts)));
     missed = [];
   }
   async function tidy(): Promise<void> {
-    if (await loadCopy()) await keep();
+    if (await loadCopy()) await keep().catch(() => {});
   }
+  /** The server says that this tablet may not have a list, or was stopped for good. */
+  async function stop(revoked: boolean): Promise<void> {
+    options.stopped?.();
+    // From now on nothing new is saved. This window knows it in any case.
+    if (revoked) stoppedHere = true;
+    try {
+      await dropList();
+    } finally {
+      if (revoked) await shelf.stopped?.();
+      await load();
+    }
+  }
+  async function thisDevice(): Promise<Device | null> {
+    const found = await shelf.device();
+    if (found?.stopped) stoppedHere = true;
+    return found && stoppedHere ? { ...found, stopped: true } : found;
+  }
+  const revokedBy = (error: unknown): boolean =>
+    (error as { detail?: { code?: unknown } } | null)?.detail?.code === REVOKED;
+  const dropList = (): Promise<void> =>
+    copyTurn(async () => {
+      if (!copies || !device) return options.dropCopy?.();
+      copyDue = 0;
+      // The names go first, whatever else can be written. A list that is on its way to
+      // any window does not count any more, and to say so takes no storage.
+      await copies.forget();
+      await loadCopy();
+      const turn = nextTurn();
+      hold({ ...bare(), kept_at: turn, turn });
+      await keep();
+    });
   /**
    * How much this window knows. Each change of the copy gets a higher number, in all
    * windows, so whatever was asked for before a change can be told from what came after.
@@ -482,12 +529,11 @@ export function createTablet(options: TabletOptions) {
   /** `turned`: this has its turn for the copy already. */
   async function load(turned = false): Promise<void> {
     const look = ++looks;
-    device = await shelf.device();
-    if (await loadCopy())
-      await (turned ? tidy() : copyTurn(tidy)).catch(() => {});
+    device = await thisDevice();
+    await (turned ? tidy() : copyTurn(tidy));
     free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
-    const lost: typeof unreadable = [];
+    const lost: typeof unreadable = factsLost ? ["facts"] : [];
     const ended = new Set<string>();
     const refusedEnds = new Set<string>();
     const times = new Map<string, string>();
@@ -518,7 +564,14 @@ export function createTablet(options: TabletOptions) {
           row.data,
         );
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
-        if (row.status !== TAKEN && row.status !== SEEN)
+        // Nobody could tell the server which tablet sends it, so it never goes out. Its
+        // author has to look whether it arrived. The others go out, to be judged.
+        const never =
+          device.stopped &&
+          row.status === null &&
+          !synced({ ...entry, ...row });
+        if (never) read.push({ ...entry, ...row, status: "stopped" });
+        else if (row.status !== TAKEN && row.status !== SEEN)
           read.push({ ...entry, ...row });
         else if (forgotten({ ...entry, ...row }))
           await shelf.remove(row.event_id);
@@ -555,8 +608,10 @@ export function createTablet(options: TabletOptions) {
     seen?: Looked,
     until?: string | null,
   ): Promise<boolean> {
-    if (!device?.enrolled) return false;
-    if (body.kind === "reading") return add(event_id, body);
+    if (!device?.enrolled || device.stopped) return false;
+    // Another window that asks what waits, before a start or a release, waits for this.
+    if (body.kind === "reading")
+      return copyTurn(() => add(event_id, body, true));
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
       return copyTurn(async () => {
@@ -575,6 +630,8 @@ export function createTablet(options: TabletOptions) {
       // Another page can have used or changed the dialyzer since this one looked.
       await load(true);
       if (entries.every((entry) => entry.event_id !== event_id)) {
+        // One of these can be the end of this treatment, or this dialyzer.
+        if (unreadable.length) throw refusal("store_unread");
         if (waitsFor(body.session_id) || hasUse(body.session_id))
           throw refusal("use_already_recorded");
         const { start, end } = timesOf(body.session_id);
@@ -600,17 +657,28 @@ export function createTablet(options: TabletOptions) {
     turned = false,
   ): Promise<boolean> {
     if (entries.some((entry) => entry.event_id === event_id)) return true;
+    // Another window can have heard that the tablet was stopped.
+    device = await thisDevice();
+    if (!device?.enrolled || device.stopped) return false;
     const entry: Entry = {
       recorded_by: me,
       saved_at: new Date(now()).toISOString(),
       body,
       counted: true,
     };
-    await shelf.add({ event_id, ...(await seal(event_id, entry)) });
+    const sealed = await seal(event_id, entry);
+    await shelf.add({ event_id, ...sealed });
     reached = false;
     failures = Math.max(failures, 1);
     next = Math.max(next, now() + FIRST_WAIT);
-    await load(turned);
+    // It is stored, so nobody may hear that it was not.
+    await load(turned).catch(() => {
+      entries = [
+        ...entries,
+        { ...entry, event_id, status: null, reason: null },
+      ];
+      if (!closed) changed();
+    });
     return true;
   }
 
@@ -644,10 +712,13 @@ export function createTablet(options: TabletOptions) {
   ): Promise<void> {
     // Whatever was decided, the copy does not know it.
     if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
-    // It can have arrived before it was saved here, as another command.
+    // It can have arrived before it was saved here, as another command. The receipt of a
+    // reading says all: it was recorded, and stopped the loop if it had to.
     const has =
       result === "accepted" ||
-      (reason === "command_conflict" && (await arrived(entry)));
+      (entry.body.kind === "reading"
+        ? await server.known(entry.event_id)
+        : reason === "command_conflict" && (await arrived(entry)));
     if (entry.body.kind === "use" && (has || reason === "use_already_recorded"))
       await recorded(entry.body.session_id);
     if (has) await taken(entry);
@@ -679,19 +750,41 @@ export function createTablet(options: TabletOptions) {
     for (const { event_id, body, reason } of batch)
       if (body.kind === "use" && reason !== SENT)
         await shelf.settle(event_id, null, SENT);
-    const { results } = await server.sync(
-      device!.device_id,
-      batch.map((entry) => ({
-        sequence: sequences.get(entry.event_id)!,
-        event_id: entry.event_id,
-        recorded_by: entry.recorded_by,
-        body: entry.body,
-      })),
-    );
+    const { results } = await server
+      .sync(
+        device!.device_id,
+        batch.map((entry) => ({
+          sequence: sequences.get(entry.event_id)!,
+          event_id: entry.event_id,
+          recorded_by: entry.recorded_by,
+          body: entry.body,
+        })),
+      )
+      .catch(async (error: unknown) => {
+        if (STOPPED.includes(status(error)))
+          await stop(revokedBy(error)).catch(() => {});
+        throw error;
+      });
+    // Before anything else, because the next answer can be a long time away.
+    if (results.some(({ reason }) => reason === REVOKED))
+      await stop(true).catch(() => {});
     for (const entry of batch) {
       const found = results.find((one) => one.event_id === entry.event_id);
       if (found && found.status !== "retry")
         await settle(entry, found.status, found.reason);
+    }
+  }
+  /**
+   * The end of a treatment does not say which tablet sends it. So ask first whether
+   * this one still counts. Only for people who scan does the server tell.
+   */
+  async function stillCounts(): Promise<void> {
+    if (!copies) return;
+    try {
+      await copies.fetch(device!.device_id);
+    } catch (error) {
+      if (STOPPED.includes(status(error))) await stop(revokedBy(error));
+      if (!revokedBy(error)) throw error;
     }
   }
   async function deliverSynced(
@@ -734,7 +827,10 @@ export function createTablet(options: TabletOptions) {
       while (left.length) {
         const [first] = left;
         if (!synced(first!)) {
-          await deliverOwn(first!, first!.body as OwnBody);
+          // Each time, because it can have been stopped since the last answer.
+          if (!device?.stopped) await stillCounts();
+          if (!device?.stopped)
+            await deliverOwn(first!, first!.body as OwnBody);
           left.shift();
           continue;
         }
@@ -775,18 +871,23 @@ export function createTablet(options: TabletOptions) {
   /** Gets the copy for a scan. A stopped tablet has to forget the one it has. */
   function refresh(hurry = false): Promise<void> {
     if (copying) return copying;
-    if (!copies || !device?.enrolled || (!hurry && now() < copyDue))
+    if (!copies || !device?.enrolled || device.stopped)
       return Promise.resolve();
+    if (!hurry && now() < copyDue) return Promise.resolve();
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
-        await copyTurn(loadCopy);
-        const since = mark();
+        const { ask, since } = await copyTurn(async () => {
+          await loadCopy();
+          // Not on top of what nobody can read.
+          return { ask: factsLost ? null : await copies.ask(), since: mark() };
+        });
+        if (ask === null) return;
         const found = await copies.fetch(device.device_id);
         await copyTurn(async () => {
           await loadCopy();
           // The server refused another window since. It can have stopped the tablet.
-          if ((kept?.refused ?? 0) > since) return;
+          if (factsLost || (await copies.asked()) !== ask) return;
           // Another window asked at the same time, and got a newer one.
           if (
             copy &&
@@ -828,7 +929,6 @@ export function createTablet(options: TabletOptions) {
               ...scanned.map((session_id) => ({ session_id, at: turn })),
             ].filter(counts),
             told: (kept?.told ?? []).filter(counts),
-            refused: kept?.refused,
             kept_at: turn,
             turn,
           };
@@ -843,15 +943,10 @@ export function createTablet(options: TabletOptions) {
       } catch (error) {
         const code = status(error);
         reached = code !== 0 && code < 500;
-        if ([403, 404, 409].includes(code))
-          await copyTurn(async () => {
-            // The names go first, whatever else can be written.
-            await copies.keepCopy(null);
-            await loadCopy();
-            const turn = nextTurn();
-            hold({ ...bare(), kept_at: turn, turn, refused: turn });
-            await keep();
-          });
+        if (STOPPED.includes(code)) {
+          await stop(revokedBy(error));
+          copyDue = now() + COPY_AGAIN;
+        }
       }
     })().finally(async () => {
       copying = null;
@@ -962,7 +1057,12 @@ export function createTablet(options: TabletOptions) {
     /** After the meters were read again. Nobody can ever send these. */
     forgetUnreadable: async (): Promise<void> => {
       // One of them can be the end of a treatment that the copy still calls running.
-      await options.dropCopy?.();
+      await copyTurn(async () => {
+        await options.dropCopy?.();
+        // Another window can have done this already, and learned something since.
+        await loadCopy();
+        if (factsLost) await (copies ?? options.facts)?.keepFacts(null);
+      });
       for (const event_id of unreadable) await shelf.remove(event_id);
       await load();
     },
@@ -1003,6 +1103,7 @@ export function createTablet(options: TabletOptions) {
       );
       return {
         enrolled: device ? device.enrolled : null,
+        ...(device?.stopped && { stopped: true }),
         reached,
         waiting: due(),
         attention: mine().filter((entry) => entry.status !== null),

@@ -296,7 +296,7 @@ try {
     return copy === undefined;
   });
   await two.context.setOffline(true);
-  await two.says("no-copy");
+  await two.says("stopped");
   await desk.getByRole("button", { name: "Look again" }).click();
   await desktop("kept", "reading/device_revoked").waitFor();
   await desk.screenshot({ path: "/browser/tablets.png", fullPage: true });
