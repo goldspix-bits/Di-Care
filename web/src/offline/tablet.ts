@@ -665,8 +665,11 @@ export function createTablet(options: TabletOptions) {
   ): Promise<boolean> {
     const there = entries.find((entry) => entry.event_id === event_id);
     if (there) {
-      if (there.recorded_by === me && plain(there.body) === plain(body))
-        return true;
+      if (there.recorded_by === me && plain(there.body) === plain(body)) {
+        if (there.status === null) return true;
+        // It never goes out again.
+        throw refusal("entry_refused", "event_id");
+      }
       // Nothing else may count as saved because something has its number.
       throw refusal("command_conflict", "event_id");
     }

@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
-const { cookieMarks, createUnsaved, mountUnsaved } = await import(
-  "./unsaved.ts"
-);
+const { createUnsaved, mountUnsaved } = await import("./unsaved.ts");
 const offline = await import("./offline.ts");
 
 const request = (value = "80", meter_id = "meter-1") => ({
@@ -19,7 +17,6 @@ const failure = (status: number, code = "") =>
 
 function browser() {
   const kept = new Map<string, string>();
-  const marks = new Set<string>();
   const state = { full: false, blind: false };
   const size = (map: Map<string, string>) =>
     [...map.values()].reduce((sum, one) => sum + one.length, 0);
@@ -51,11 +48,6 @@ function browser() {
       name,
       me,
       storage: () => place,
-      marks: {
-        ids: () => [...marks],
-        set: (id) => void marks.add(id),
-        drop: (id) => void marks.delete(id),
-      },
       send,
       changed: () => undefined,
     });
@@ -287,42 +279,6 @@ test("one from a tablet says so, and one from a stopped tablet is not sent", asy
   );
 });
 
-test("a reading that was never written down still stops after a reload", () => {
-  const { page, state } = browser();
-  // Full before the first page opened, so there never was any room.
-  state.full = true;
-  page().put("a", request());
-  state.full = false;
-  const next = page();
-  assert.equal(next.waits(), true);
-  // What it was is lost, so somebody has to read every meter again.
-  assert.deepEqual(next.list(), [{ id: "a", me: "", request: null }]);
-  next.forget("a");
-  assert.equal(page().waits(), false);
-});
-
-test("the cookie of a lost reading belongs to one centre", () => {
-  const jar = new Map<string, string>();
-  const page = {
-    get cookie() {
-      return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
-    },
-    set cookie(text: string) {
-      const [pair, ...rest] = text.split("; ");
-      const [name, value] = pair!.split("=") as [string, string];
-      if (rest.includes("Max-Age=0")) jar.delete(name);
-      else jar.set(name, value);
-    },
-  };
-  const [one, two] = [cookieMarks(page, "o/s/1"), cookieMarks(page, "o/s/2")];
-  page.cookie = "other=o/s/1";
-  one.set("a");
-  two.set("b");
-  assert.deepEqual([one.ids(), two.ids()], [["a"], ["b"]]);
-  one.drop("a");
-  assert.deepEqual([one.ids(), two.ids()], [[], ["b"]]);
-});
-
 test("one that somebody settled meanwhile is not sent", async () => {
   const { page } = browser();
   const sent: string[] = [];
@@ -359,6 +315,29 @@ test("a reading that the store refuses is not forgotten", async () => {
     assert.equal(here.list().length, 1);
   } finally {
     offline.useTablet(undefined);
+    offline.useUnsaved(undefined);
+  }
+});
+
+test("a browser without room sends no reading that it could lose", async () => {
+  const { page, state } = browser();
+  const { signal } = new AbortController();
+  let sent = 0;
+  const send = async () => ({ sent: ++sent });
+  // Full before the first page opened, so there never was any room.
+  state.full = true;
+  offline.useUnsaved(page());
+  try {
+    await assert.rejects(offline.sendOrSave("a", body, send, signal), {
+      detail: { code: "no_room" },
+    });
+    assert.equal(sent, 0);
+    assert.equal(offline.readingsWait(), true);
+    state.full = false;
+    await offline.sendOrSave("a", body, send, signal);
+    assert.equal(sent, 1);
+    assert.equal(offline.readingsWait(), false);
+  } finally {
     offline.useUnsaved(undefined);
   }
 });

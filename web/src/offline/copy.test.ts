@@ -2017,3 +2017,12 @@ test("a list that ends while a new one comes takes no correction with it", async
   await there.tablet.refresh();
   assert.equal(free(), true);
 });
+
+test("an entry that was refused is not saved again by a repeat", async () => {
+  const { tablet, seen } = await setup(verdict("quarantined", "no_cover"));
+  await tablet.save("a", reading());
+  await tablet.send(true);
+  const refused = { status: 409, message: "entry_refused" };
+  await assert.rejects(tablet.save("a", reading()), refused);
+  assert.equal(seen.sent.length, 1);
+});

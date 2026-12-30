@@ -692,13 +692,24 @@ test("a reading that could not be stored keeps its key, and stops starts", async
     throw { status: 503 };
   });
   await tablet.save("0", reading);
+  const kept = new Map<string, string>();
+  const place = {
+    get length() {
+      return kept.size;
+    },
+    key: (n: number) => [...kept.keys()][n] ?? null,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  };
+  let blind = true;
   const list = createUnsaved({
     name: "one",
     me: "avery",
     storage: () => {
-      throw new Error("SecurityError");
+      if (blind) throw new Error("SecurityError");
+      return place;
     },
-    marks: { ids: () => [], set: () => undefined, drop: () => undefined },
     send: async () => ({}),
     changed: () => undefined,
   });
@@ -714,6 +725,11 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   const page = screen(tablet, ALL, undefined, list);
   page.fill("outage-meter", "meter-1");
   page.fill("outage-value", "80");
+  // Without room for it, nothing takes the reading, and it says so.
+  await page.click("[data-outage-reading]");
+  assert.deepEqual([keys.length, list.list().length], [0, 0]);
+  assert.match(page.text(), /no room to keep this reading/);
+  blind = false;
   await page.click("[data-outage-reading]");
   assert.equal(list.list().length, 1);
   // Another spelling is still the same measurement. A manager stopped the tablet.
@@ -743,4 +759,20 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   page.fill("outage-value", "80");
   await page.click("[data-outage-reading]");
   assert.equal(new Set(keys).size, before + 1);
+});
+
+test("a reading that the server did not count is not said to be saved again", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const page = screen(tablet, ALL);
+  tablet.save = async () => {
+    throw { status: 409, detail: { code: "entry_refused" } };
+  };
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.match(page.text(), /did not count/);
+  assert.doesNotMatch(page.text(), /was saved on this tablet/);
 });

@@ -32,6 +32,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     render,
     look: async () => render(),
     refusals: {
+      no_room:
+        "This browser has no room to keep this reading if it gets lost, so nobody has it. Use another tablet or paper. If the value is above the limit, follow the procedure for unsafe water now.",
+      entry_refused:
+        "The server got this reading before, and it did not count. See why above, and read the meter again.",
       not_set_up: "This tablet is not set up for this. Use paper.",
       storage: "This tablet could not save it. Use paper.",
       store_unread:
@@ -95,13 +99,23 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         }
         return { status: 409, detail: { code } };
       };
+      // Neither store may have it in the end, and then this page can be closed.
+      if (reading && options.unsaved && !options.unsaved.ready())
+        throw { status: 409, detail: { code: "no_room" } };
       let stored: boolean;
       try {
         stored = await tablet.save(key, body);
       } catch (error) {
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
-        if (code === "use_after_end" || code === "store_unread") throw error;
+        if (code === "entry_refused")
+          failed = failed.filter((one) => one.key !== key);
+        if (
+          code === "use_after_end" ||
+          code === "store_unread" ||
+          code === "entry_refused"
+        )
+          throw error;
         throw notKept("storage");
       }
       if (!stored) throw notKept("not_set_up");

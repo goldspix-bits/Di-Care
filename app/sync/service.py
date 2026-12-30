@@ -132,6 +132,7 @@ _DEVICES = text(f"""
     ORDER BY d.revoked_at IS NOT NULL, o.received_at DESC, d.device_id LIMIT :limit
 """)
 _DEVICE = "SELECT revoked_at FROM public.sync_device WHERE device_id = :device"
+_AUTHOR = text("SELECT actor_id FROM public.observation WHERE event_id = :event")
 _ARRIVED = text("SELECT received_at FROM public.observation WHERE event_id = :event")
 _ENROL = text("""
     INSERT INTO public.sync_device
@@ -537,6 +538,11 @@ def _done(conn: Connection, event: DeviceEvent) -> tuple[str, str | None] | None
     done = conn.execute(
         _EFFECTS[body.kind], {"event": event.event_id, "target": target}
     ).one_or_none()
+    if not isinstance(body, HoldEvent) and event.recorded_by != conn.scalar(
+        _AUTHOR, {"event": event.event_id}
+    ):
+        # The same content of somebody else is not this event either.
+        return None
     saved = read_saved(conn, event.event_id)
     kind, at, content = _content(event)
     # Something else under the same number is not this event.

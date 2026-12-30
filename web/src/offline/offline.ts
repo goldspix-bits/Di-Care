@@ -141,6 +141,12 @@ export async function sendOrSave<T extends object>(
   // The person may change while this waits.
   const store = tablet;
   const list = body.kind === "reading" ? unsaved : undefined;
+  // Its answer can get lost, and then this page can be closed. So it does not go out.
+  if (list && !list.ready())
+    throw Object.assign(new Error("No room for a reading"), {
+      status: 409,
+      detail: { code: "no_room" },
+    });
   const settled = () =>
     body.kind === "reading" && list?.settled(key, body.request);
   try {

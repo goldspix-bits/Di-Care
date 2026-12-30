@@ -491,12 +491,21 @@ def verify(admin: Engine, runtime: Engine) -> None:
     now_here = {d.device_id: d.quarantined for d in list_devices(*boss).devices}
     assert now_here[LOST] == kept_here[LOST] - 1
     answered([(7, "accepted", None)], send(LOST, behind))
+    # The very same reading of somebody else under that number is not this one.
+    theirs = event(8, reading())
+    record_reading(
+        access, blair.subject, blair, theirs["event_id"],
+        ReadingRequest(**theirs["body"]["request"]),
+    )  # fmt: skip
+    for _ in range(2):
+        answered([(8, "quarantined", "device_revoked")], send(LOST, theirs))
+    assert read_quarantine(*boss).total == after_it.total + 1
     # The same holds for a use.
     record_use(
         *who, offline["event_id"], sessions["Y3"], 2,
         UseRequest(**offline["body"]["request"]),
     )  # fmt: skip
-    assert read_quarantine(*boss).total == after_it.total - 1
+    assert read_quarantine(*boss).total == after_it.total
     answered([(2, "accepted", None)], send(LOST, offline))
     assert read_serial(*who, "SYNC-2").uses == 1
     refused("unknown_device", lambda: send(uuid4(), event(1, reading())))

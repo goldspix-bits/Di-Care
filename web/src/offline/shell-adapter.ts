@@ -25,12 +25,7 @@ import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
-import {
-  cookieMarks,
-  createUnsaved,
-  mountUnsaved,
-  type UnsavedList,
-} from "./unsaved.js";
+import { createUnsaved, mountUnsaved, type UnsavedList } from "./unsaved.js";
 
 const EVERY = 5_000;
 
@@ -78,7 +73,6 @@ export function mountTabletFromShell(
       name,
       me,
       storage: () => window.localStorage,
-      marks: cookieMarks(document, name),
       send: ({ id, request, tablet: here }) =>
         here
           ? throughTablet(id, request)
