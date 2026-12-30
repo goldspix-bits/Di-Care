@@ -727,7 +727,8 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   page.fill("outage-value", "80");
   // Without room for it, nothing takes the reading, and it says so.
   await page.click("[data-outage-reading]");
-  assert.deepEqual([keys.length, list.list().length], [0, 0]);
+  assert.equal(keys.length, 0);
+  assert.equal(list.list()[0]?.refused, "no_room");
   assert.match(page.text(), /no room to keep this reading/);
   blind = false;
   await page.click("[data-outage-reading]");

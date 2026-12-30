@@ -49,6 +49,7 @@ export const sameReading = (
 ): boolean =>
   one !== null &&
   one.meter_id === other.meter_id &&
+  one.unit === other.unit &&
   sameNumber(one.value, other.value) &&
   one.captured_at === other.captured_at;
 
@@ -183,8 +184,11 @@ export function createUnsaved(options: UnsavedOptions) {
      */
     begin(id: string, request: ReadingRequest, tablet = false): boolean {
       const all = list();
-      if (all.some((one) => sameReading(one.request, request))) return true;
-      if (all.some((one) => one.id === id)) return false;
+      const there = all.find((one) => sameReading(one.request, request));
+      // There can be room by now.
+      const again = there?.refused === "no_room";
+      if (there && !again) return true;
+      if (!there && all.some((one) => one.id === id)) return false;
       const kept = write({
         id,
         me,
@@ -192,7 +196,14 @@ export function createUnsaved(options: UnsavedOptions) {
         at: now(),
         ...(tablet && { tablet }),
       });
-      if (kept) changed();
+      if (!kept) {
+        // It does not go out. What stands for it needs hardly any room.
+        const { known_holds: _, ...short } = request;
+        const one = { id, me, request: short, refused: "no_room" };
+        if (!write(one)) memory.set(id, one);
+      }
+      if (there && there.id !== id) drop([there.id]);
+      changed();
       return kept;
     },
     /** It has no answer, so it is sent again. */
@@ -282,7 +293,9 @@ export function mountUnsaved(
             : "A reading that cannot be shown. Read every meter again.";
         const why =
           one.refused && seen
-            ? ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
+            ? one.refused === "no_room"
+              ? " It was not sent, because this browser had no room for it. Read the meter again."
+              : ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
             : "";
         const row = el("li", "dc-work-item", what + why);
         mark(row, "unsaved", one.id);

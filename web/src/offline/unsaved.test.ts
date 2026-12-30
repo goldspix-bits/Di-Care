@@ -405,8 +405,17 @@ test("what nobody judged stays, and a first refusal does not", async () => {
   try {
     await assert.rejects(say(403));
     assert.equal(here.list().length, 0);
-    await assert.rejects(say(429));
+    // Without a status, the form keeps its number for the next try.
+    await assert.rejects(say(429), (error: object) => !("status" in error));
     assert.equal(here.overdue().length, 1);
+    // Another request is refused, and this one still waits.
+    const wrong = { ...body, request: { ...request(), unit: "x" } };
+    const no = () => Promise.reject(failure(422));
+    await assert.rejects(offline.sendOrSave("b", wrong, no, signal));
+    assert.deepEqual(
+      here.list().map((one) => one.id),
+      ["a"],
+    );
     // Its first request can have arrived.
     await assert.rejects(say(403));
     assert.equal(here.list().length, 1);
@@ -415,4 +424,19 @@ test("what nobody judged stays, and a first refusal does not", async () => {
   } finally {
     offline.useUnsaved(undefined);
   }
+});
+
+test("a reading too large for the room that is left still stops", () => {
+  const { page, state } = browser();
+  const here = page();
+  assert.equal(here.waits(), false);
+  state.full = true;
+  const holds = Array.from({ length: 1000 }, (_, n) => `hold-${n}`.padEnd(36));
+  assert.equal(here.begin("a", { ...request(), known_holds: holds }), false);
+  state.full = false;
+  // It was never sent. But somebody read the meter, and nobody has the value.
+  const [left] = page().list();
+  assert.deepEqual([left?.id, left?.refused], ["a", "no_room"]);
+  assert.deepEqual(left?.request, request());
+  assert.equal(page().waits(), true);
 });

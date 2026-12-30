@@ -162,12 +162,15 @@ export async function sendOrSave<T extends object>(
     };
     // Another page changed the sign-in, so nobody has judged it, as with an ended one.
     const nobody =
-      [401, 408, 425, 429].includes(status as number) ||
+      status === 401 ||
       detail?.code === "session_changed" ||
-      // An earlier try can have arrived, before this person lost the right to it.
-      (status === 403 && !!before);
+      (body.kind === "reading" &&
+        ([408, 425, 429].includes(status as number) ||
+          // An earlier try can have arrived, before this person lost the right to it.
+          (status === 403 && !!before)));
     if (typeof status === "number" && status < 500 && !nobody) {
-      settled();
+      // Only this request was judged, and not another one of the same moment.
+      list?.forget(key);
       throw error;
     }
     let kept = false;
@@ -188,8 +191,10 @@ export async function sendOrSave<T extends object>(
       return { saved_here: true };
     }
     // Also where nobody set the tablet up. Another screen has to know of it.
-    if (body.kind === "reading") list?.put(key, body.request);
-    throw error;
+    if (body.kind !== "reading") throw error;
+    list?.put(key, body.request);
+    // Whatever the status was, it is no refusal. So the form keeps this number.
+    throw status === 401 ? error : new Error("Nobody has judged this reading");
   }
 }
 
