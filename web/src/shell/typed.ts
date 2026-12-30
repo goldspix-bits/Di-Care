@@ -35,8 +35,12 @@ export function createTyped(now: () => number, holds: () => string[]) {
       if (!value.trim()) first.clear();
       else if (!first.has(key(value))) first.set(key(value), entry());
     },
-    /** Whether the value was entered for another meter, so that it has to go. */
+    /**
+     * Whether the value was entered for another meter, so that it has to go. A value
+     * that came before any meter belongs to the first one that is chosen.
+     */
     moved(meter: string): boolean {
+      if (!owner && first.size) owner = meter;
       if (!owner || owner === meter) return false;
       first.clear();
       owner = "";
