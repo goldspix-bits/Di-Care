@@ -186,6 +186,11 @@ export function createUnsaved(options: UnsavedOptions) {
   return {
     list,
     overdue,
+    /** Whether closing this page would lose one. It tries once more to write it down. */
+    onlyHere: (): boolean => {
+      prepared();
+      return memory.size > 0;
+    },
     /** Then even the mark of a reading could get lost, so nobody may enter one. */
     noRoom: (): boolean => !prepared(),
     /** Compare it before and after a look into the store. */
@@ -260,6 +265,21 @@ export function createUnsaved(options: UnsavedOptions) {
 
 export const NO_ROOM =
   "This browser has no room to keep a reading, so no water reading can be entered here. Use another tablet or paper. If the value is above the limit, follow the procedure for unsafe water now.";
+
+/** The browser asks the person before it closes a page that alone knows of a reading. */
+export function warnBeforeClosing(
+  page: EventTarget,
+  unsaved: UnsavedList,
+  signal: AbortSignal,
+): void {
+  page.addEventListener(
+    "beforeunload",
+    (event) => {
+      if (unsaved.onlyHere()) event.preventDefault();
+    },
+    { signal },
+  );
+}
 
 /** Names each one, so that nobody settles another by mistake. */
 export function mountUnsaved(

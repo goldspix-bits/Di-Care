@@ -25,7 +25,12 @@ import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
-import { createUnsaved, mountUnsaved, type UnsavedList } from "./unsaved.js";
+import {
+  createUnsaved,
+  mountUnsaved,
+  type UnsavedList,
+  warnBeforeClosing,
+} from "./unsaved.js";
 
 const EVERY = 5_000;
 
@@ -93,6 +98,7 @@ export function mountTabletFromShell(
     });
     unsaved = list;
     useUnsaved(list);
+    warnBeforeClosing(window, list, signal);
     const unwatch = watchTablet(() => alarm?.render());
     signal.addEventListener("abort", unwatch);
     const again = (hurry = false): void => {

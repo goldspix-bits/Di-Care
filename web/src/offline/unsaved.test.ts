@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
-const { createUnsaved, mountUnsaved } = await import("./unsaved.ts");
+const { createUnsaved, mountUnsaved, warnBeforeClosing } = await import(
+  "./unsaved.ts"
+);
 const offline = await import("./offline.ts");
 
 const request = (value = "80", meter_id = "meter-1") => ({
@@ -491,4 +493,23 @@ test("a page is told of a move, however full the storage is", () => {
   assert.notEqual(before, null);
   here.forget("a");
   assert.notEqual(there.moves(), before);
+});
+
+test("a page that alone knows of a reading warns before it closes", () => {
+  const { page, state } = browser();
+  const here = page();
+  const place = new EventTarget();
+  const { signal } = new AbortController();
+  warnBeforeClosing(place, here, signal);
+  const close = () =>
+    place.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  assert.equal(close(), true);
+  // The browser stops giving access after the value was typed.
+  state.blind = true;
+  assert.equal(here.begin("a", request()), false);
+  assert.equal(close(), false);
+  // Once it is written down, every page knows.
+  state.blind = false;
+  assert.equal(close(), true);
+  assert.equal(page().list().length, 1);
 });
