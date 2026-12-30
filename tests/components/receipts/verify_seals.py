@@ -153,6 +153,35 @@ def verify(admin: Engine, runtime: Engine) -> None:
         raise AssertionError("A file got a new seal without being opened")
     assert reseal(admin, both, OPERATOR) == (0, 6) and opened(two, stored())
 
+    # Two sites, and two entities of one, can have a file with the same number.
+    twins = {("site", 2): b"second", ("entity", 1): b"third"}
+    with admin.begin() as conn:
+        run = conn.exec_driver_sql
+        run("SET LOCAL session_replication_role = replica")
+        for (kind, _), content in twins.items():
+            run(
+                """INSERT INTO evidence_file (operator_id, site_id, entity_id, id,
+                       fingerprint, media_type, size, body, actor_id)
+                   VALUES (%s, %s, %s, %s, %s, 'image/jpeg', %s, %s, %s)""",
+                (
+                    OPERATOR, uuid4() if kind == "site" else SITE,
+                    uuid4() if kind == "entity" else None, names[2],
+                    hashlib.sha256(content).hexdigest(), len(content),
+                    one.seal_file(OPERATOR, names[2], content), uuid4(),
+                ),
+            )  # fmt: skip
+    assert reseal(admin, both, OPERATOR) == (0, 2)
+    with admin.connect() as conn:
+        found = conn.exec_driver_sql(
+            "SELECT body FROM evidence_file WHERE (operator_id, id) = (%s, %s)",
+            (OPERATOR, names[2]),
+        ).all()
+    assert {two.open_file(OPERATOR, names[2], bytes(r.body)) for r in found} == {
+        files[names[2]],
+        *twins.values(),
+    }
+    assert status(admin, OPERATOR) == {("file", "two"): 8}
+
     # The table itself keeps the rest, and the service can do none of this.
     for engine, statement in (
         (admin, "UPDATE evidence_file SET body = 'open again'"),
