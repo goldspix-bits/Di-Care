@@ -609,7 +609,9 @@ export function createTablet(options: TabletOptions) {
     until?: string | null,
   ): Promise<boolean> {
     if (!device?.enrolled || device.stopped) return false;
-    if (body.kind === "reading") return add(event_id, body);
+    // Another window that asks what waits, before a start or a release, waits for this.
+    if (body.kind === "reading")
+      return copyTurn(() => add(event_id, body, true));
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
       return copyTurn(async () => {

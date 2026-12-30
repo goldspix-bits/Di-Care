@@ -1,3 +1,15 @@
+/** Both parts of a decimal number, without the zeros that say nothing. */
+const parts = (value: string): [string, string] | null => {
+  const found = /^0*(\d*)(?:\.(\d*?)0*)?$/.exec(value.trim());
+  return found && [found[1] ?? "", found[2] ?? ""];
+};
+/** Exactly, as the server compares them. Rounding could make two values equal. */
+export function above(value: string, limit: string): boolean {
+  const [one, other] = [parts(value), parts(limit)];
+  if (!one || !other) return Number(value) > Number(limit);
+  if (one[0].length !== other[0].length) return one[0].length > other[0].length;
+  return one[0] === other[0] ? one[1] > other[1] : one[0] > other[0];
+}
 type Entry = { captured_at: string; known_holds?: string[] };
 
 /**
@@ -7,11 +19,8 @@ type Entry = { captured_at: string; known_holds?: string[] };
  */
 export function createTyped(now: () => number, holds: () => string[]) {
   const first = new Map<string, Entry>();
-  // The same number, exactly as the server counts it. Rounding could join two values.
-  const key = (value: string): string => {
-    const found = /^0*(\d*)(?:\.(\d*?)0*)?$/.exec(value.trim());
-    return found ? `${found[1]}.${found[2] ?? ""}` : value.trim();
-  };
+  const key = (value: string): string =>
+    parts(value)?.join(".") ?? value.trim();
   const entry = (): Entry => {
     const known_holds = [...new Set(holds())];
     return {

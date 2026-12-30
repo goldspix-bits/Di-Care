@@ -23,7 +23,7 @@ def verify(
 ) -> None:
     """`admin` is a database of revision 0048."""
     hold, sent, device, loop = uuid4(), uuid4(), uuid4(), uuid4()
-    untouched = uuid4()
+    untouched, release, other_release, sender_of = (uuid4() for _ in range(4))
     # Three direct holds. A command of a device had the same number each time, but was
     # refused, came from another centre, or was no hold.
     refused, elsewhere, reading = (uuid4() for _ in range(3))
@@ -31,17 +31,28 @@ def verify(
     with admin.begin() as conn:
         run = conn.exec_driver_sql
         run("SET LOCAL session_replication_role = replica")
+        run(
+            "INSERT INTO principal VALUES (%s,%s,'upgrade',%s)",
+            (OWNER[0], sender_of, str(sender_of)),
+        )
         # The one who was covered read the meter, and somebody else sent it later.
         # The one who covered also sent a hold that names no reader at all.
         for key, sender in (
-            (hold, uuid4()), (sent, COVER.principal_id), *((k, uuid4()) for k in direct),
+            (hold, sender_of), (sent, COVER.principal_id), *((k, uuid4()) for k in direct),
         ):  # fmt: skip
             run(
                 """INSERT INTO loop_hold (operator_id, site_id, entity_id, id, loop_id,
                        policy_version, actor_id, release_event_id)
                    VALUES (%s,%s,%s,%s,%s,'v1',%s,%s)""",
-                (*OWNER, key, loop, sender, uuid4()),
+                (*OWNER, key, loop, sender, release if key == hold else uuid4()),
             )
+        run(
+            """INSERT INTO observation (operator_id,event_id,site_id,entity_id,actor_id,
+                   event_type,schema_version,correlation_id,occurred_at,business_date,
+                   site_timezone,payload)
+               VALUES (%s,%s,%s,%s,%s,'loop.held',1,%s,now(),current_date,'UTC','{}')""",
+            (OWNER[0], hold, *OWNER[1:], BLAIR, hold),
+        )
         here, there = OWNER[1:], (uuid4(), None)
         for n, (place, key, kind, status) in enumerate(
             (
@@ -80,6 +91,18 @@ def verify(
                            now(),now()+interval '1 hour')""",
                 (*OWNER, one, uuid4()),
             )
+        # The one who was covered had closed the first hold.
+        for one, key, person in (
+            (loop, release, AVERY), (untouched, other_release, BLAIR),
+        ):  # fmt: skip
+            run(
+                """INSERT INTO release_evidence (operator_id,site_id,entity_id,id,loop_id,
+                       version,policy_revision,proof_id,reason,decided_at,valid_until,
+                       actor_id)
+                   VALUES (%s,%s,%s,%s,%s,2,1,%s,'lab_check',clock_timestamp(),
+                           now()+interval '1 hour',%s)""",
+                (*OWNER, key, one, uuid4(), person),
+            )
     # The owner of the tables can be an ordinary login, for which the rules hold too.
     before = os.environ["DATABASE_URL"]
     with plain_owner(admin) as owner:
@@ -115,12 +138,17 @@ def verify(
             assert conn.exec_driver_sql(
                 released, ([loop, untouched],)
             ).scalars().all() == []  # fmt: skip
+            # Nobody independent had decided about the first hold, so it is open again.
+            assert conn.exec_driver_sql(
+                "SELECT id FROM loop_hold WHERE release_event_id IS NULL"
+                " AND loop_id = %s", (loop,)
+            ).scalars().all() == [hold]  # fmt: skip
             # The rules hold for the owner again.
             forced = """SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN (
                 'loop_hold'::regclass, 'asset_reading'::regclass,
                 'observation'::regclass,
                 'sync_result'::regclass, 'writer_contact'::regclass,
-                'centre_loop'::regclass)"""
+                'centre_loop'::regclass, 'release_evidence'::regclass)"""
             assert conn.exec_driver_sql(forced).scalar_one()
         # A name that only this version keeps cannot be lost by going back.
         with admin.begin() as conn:
@@ -141,11 +169,16 @@ def verify(
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
             for table, column in (
                 ("loop_hold", "id"), ("sync_result", "event_id"),
+                ("observation", "event_id"), ("principal", "id"),
             ):  # fmt: skip
                 conn.exec_driver_sql(
                     f"DELETE FROM {table} WHERE {column} = ANY (%s)",
-                    ([hold, sent, *direct],),
+                    ([hold, sent, sender_of, *direct],),
                 )
+            conn.exec_driver_sql(
+                "DELETE FROM release_evidence WHERE id = ANY (%s)",
+                ([release, other_release],),
+            )
             conn.exec_driver_sql(
                 "DELETE FROM writer_contact WHERE loop_id = %s", (loop,)
             )

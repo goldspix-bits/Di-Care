@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createTyped } from "./typed.ts";
+import { above, createTyped } from "./typed.ts";
 
 function setup() {
   const state = { now: 0, holds: ["a"] };
@@ -67,4 +67,19 @@ test("each stop is named once, and none if nobody told one", () => {
   );
   none.note("1");
   assert.ok(!("known_holds" in none.of("1")));
+});
+
+test("a value is compared with its limit exactly", () => {
+  for (const [value, limit] of [
+    ["10000000000.000002", "10000000000.000001"],
+    ["50.1", "50"],
+    ["100", "50"],
+    ["0.5", "0.25"],
+    ["051", "50.00"],
+  ] as const) {
+    assert.equal(above(value, limit), true, value);
+    assert.equal(above(limit, value), false, value);
+  }
+  assert.equal(above("50.0", "50"), false);
+  assert.equal(above("0", "0.00"), false);
 });

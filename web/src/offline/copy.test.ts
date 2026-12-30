@@ -1879,3 +1879,22 @@ test("a reading that had arrived counts, whatever is said about its copy", async
   );
   assert.match(outcome(left[0]!), /this copy does not count.*Look on another/);
 });
+
+test("a start waits for a reading that another window is just saving", async () => {
+  const one = await setup();
+  const two = await setup(undefined, { store: one.store });
+  const { device } = one.store.shelf;
+  let slow = true;
+  one.store.shelf.device = async () => {
+    const found = await device();
+    if (slow) {
+      slow = false;
+      await tick();
+    }
+    return found;
+  };
+  const saving = one.tablet.save("a", reading());
+  await two.tablet.load();
+  assert.equal(two.tablet.view().waiting.length, 1);
+  await saving;
+});

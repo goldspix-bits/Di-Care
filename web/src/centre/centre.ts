@@ -3,7 +3,7 @@ import { localDate } from "../roster/roster.js";
 import { elapsed } from "../shell/elapsed.js";
 import { assets, byName } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
-import { createTyped } from "../shell/typed.js";
+import { above, createTyped } from "../shell/typed.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
 import { GAPS, READINESS, REFUSALS, REVIEWS } from "./contract.js";
 import type {
@@ -618,7 +618,7 @@ export function mountCentre(
   }
 
   const over = (check: LoopView["checks"][number]): boolean =>
-    check.value !== null && Number(check.value) > Number(check.maximum);
+    check.value !== null && above(check.value, check.maximum);
 
   function drawRelease(item: HTMLElement, loop: LoopView): void {
     const busy = waiting("loops") || confirming || readingUnsent();

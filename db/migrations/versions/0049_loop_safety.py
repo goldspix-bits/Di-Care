@@ -22,6 +22,7 @@ TABLES = (
     "sync_result",
     "writer_contact",
     "centre_loop",
+    "release_evidence",
 )
 
 # The command of a device that became this hold. A number alone proves nothing: a
@@ -62,6 +63,21 @@ def upgrade() -> None:
         LEFT JOIN public.observation o
           ON (o.operator_id, o.event_id) = (k.operator_id, k.id)
         WHERE (k.operator_id, k.id) = (h.operator_id, h.id);
+        -- One of them had closed the hold, and nobody independent has decided since. So
+        -- it is open again, as in `name_hold_reader`.
+        UPDATE public.loop_hold h SET release_event_id = NULL
+        FROM public.release_evidence closing
+        WHERE (closing.operator_id, closing.id) = (h.operator_id, h.release_event_id)
+          AND ARRAY[closing.actor_id, closing.acting_for]
+              && (h.recorded_for || h.recorded_by || h.actor_id || h.acting_for)
+          AND NOT EXISTS (
+              SELECT FROM public.release_evidence e
+              WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id)
+                    = (h.operator_id, h.site_id, h.entity_key, h.loop_id)
+                AND e.decided_at > h.opened_at
+                AND NOT coalesce(ARRAY[e.actor_id, e.acting_for]
+                    && (h.recorded_for || h.recorded_by || h.actor_id || h.acting_for),
+                    false));
         ALTER TABLE public.loop_hold ENABLE TRIGGER hold_change;
     """)
     # No writer has a proof yet, so no earlier lease counts any longer.
@@ -71,10 +87,14 @@ def upgrade() -> None:
         ALTER TABLE public.writer_contact ENABLE TRIGGER writer_lease;
     """)
     # Every release was judged by weaker rules. Somebody has to release each loop again.
+    # Only `release_loop` releases one, and it always leaves its evidence.
     op.execute("""
         UPDATE public.centre_loop l SET version = l.version + 1,
             release_until = now(), confirmed_until = now()
-        WHERE l.release_until > now()
+        WHERE l.release_until > now() AND EXISTS (
+            SELECT FROM public.release_evidence e
+            WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id)
+                  = (l.operator_id, l.site_id, l.entity_key, l.loop_id))
     """)
     op.execute(_rules("FORCE"))
 

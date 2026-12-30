@@ -309,16 +309,24 @@ test("a second value waits until the first one is saved", async () => {
     disabled: boolean;
   };
   assert.equal(button.disabled, true);
-  await enter("80");
-  assert.equal(saves.length, 1);
-  assert.equal(page.at("[data-field-outage-value]")!.value, "80");
+  // The same value of another meter is another reading, too.
+  page.fill("outage-meter", "meter-2");
+  page.fill("outage-value", "9");
   saves[0]!();
-  for (let n = 0; n < 200 && !page.text().includes("Reading 9 ppm"); n++)
+  for (let n = 0; n < 200 && !page.text().includes("Reading 9 ppm of"); n++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(page.at("[data-field-outage-value]")!.value, "9");
+  await enter("8");
+  await enter("80");
+  assert.equal(saves.length, 2);
+  assert.equal(page.at("[data-field-outage-value]")!.value, "80");
+  saves[1]!();
+  for (let n = 0; n < 200 && !page.text().includes("Reading 8 ppm of"); n++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   await page.click("[data-outage-reading]");
-  assert.equal(saves.length, 2);
-  saves[1]!();
-  for (let n = 0; n < 200 && !page.text().includes("Reading 80 ppm"); n++)
+  assert.equal(saves.length, 3);
+  saves[2]!();
+  for (let n = 0; n < 200 && !page.text().includes("Reading 80 ppm of"); n++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   assert.match(page.text(), /above the limit of 50 ppm/);
 });

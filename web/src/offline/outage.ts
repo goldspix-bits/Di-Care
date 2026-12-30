@@ -1,5 +1,5 @@
 import { createWork } from "../shell/work.js";
-import { createTyped } from "../shell/typed.js";
+import { above, createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
@@ -84,6 +84,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });
+  const nameOf = (one: { kind: string; unit: string; meter_id: string }) =>
+    `${one.kind}, ${one.unit}, ${one.meter_id.slice(-8)}`;
   const time = (value: string): string | null => {
     const at = Date.parse(value);
     return Number.isNaN(at) || at > now() ? null : new Date(at).toISOString();
@@ -99,8 +101,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     const value = reading.value.trim();
     // The limit is only a warning here. The server judges the reading.
     unsafe =
-      meter.maximum != null && Number(value) > Number(meter.maximum)
-        ? `${value} ${meter.unit} is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
+      meter.maximum != null && above(value, meter.maximum)
+        ? `${nameOf(meter)}: ${value} ${meter.unit} is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
         : "";
     keep(
       "outage-reading",
@@ -113,10 +115,11 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           ...typed.of(value),
         },
       },
-      `Reading ${value} ${meter.unit}.`,
+      `Reading ${value} ${meter.unit} of ${nameOf(meter)}.`,
       () => {
         // The next one can be there already.
-        if (reading.value.trim() !== value) return;
+        if (reading.meter !== meter.meter_id || reading.value.trim() !== value)
+          return;
         reading.value = "";
         typed.note("");
       },
@@ -248,10 +251,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           [
             PICK,
             ...(view.meters ?? []).map(
-              (one): Choice => [
-                one.meter_id,
-                `${one.kind}, ${one.unit}, ${one.meter_id.slice(-8)}`,
-              ],
+              (one): Choice => [one.meter_id, nameOf(one)],
             ),
           ],
           (value) => (reading.meter = value),
