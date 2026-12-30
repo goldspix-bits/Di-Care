@@ -379,6 +379,7 @@ test("a browser without room for a reading does not send it", async () => {
 test("two readings of one moment each have their own place", () => {
   const { page, state } = browser();
   const [here, there] = [page(), page()];
+  assert.equal(here.waits(), false);
   assert.equal(here.begin("a", request()), true);
   state.full = true;
   // A repeat needs hardly any room.
