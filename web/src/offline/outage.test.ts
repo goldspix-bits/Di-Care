@@ -313,12 +313,12 @@ test("a second value waits until the first one is saved", async () => {
   assert.equal(saves.length, 1);
   assert.equal(page.at("[data-field-outage-value]")!.value, "80");
   saves[0]!();
-  for (let n = 0; n < 200 && !/Reading 9 ppm/.test(page.text()); n++)
+  for (let n = 0; n < 200 && !page.text().includes("Reading 9 ppm"); n++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   await page.click("[data-outage-reading]");
   assert.equal(saves.length, 2);
   saves[1]!();
-  for (let n = 0; n < 200 && !/Reading 80 ppm/.test(page.text()); n++)
+  for (let n = 0; n < 200 && !page.text().includes("Reading 80 ppm"); n++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   assert.match(page.text(), /above the limit of 50 ppm/);
 });
