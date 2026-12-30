@@ -2043,3 +2043,13 @@ test("a repeat asks the store whether another window knows more", async () => {
   assert.equal(await one.tablet.save("b", reading()), true);
   assert.equal(one.store.held.rows.length, 2);
 });
+
+test("a reading that was settled while it waited its turn is not saved", async () => {
+  const { tablet, store } = await setup();
+  const save = (still: boolean) =>
+    tablet.save("a", reading(), undefined, undefined, () => still);
+  await assert.rejects(save(false), { message: "settled_meanwhile" });
+  assert.equal(store.held.rows.length, 0);
+  assert.equal(await save(true), true);
+  assert.equal(store.held.rows.length, 1);
+});

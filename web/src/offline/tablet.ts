@@ -614,11 +614,13 @@ export function createTablet(options: TabletOptions) {
     body: EntryBody,
     seen?: Looked,
     until?: string | null,
+    // Asked once more right before it is stored, because it can wait long for its turn.
+    still?: () => boolean,
   ): Promise<boolean> {
     if (!device?.enrolled || device.stopped) return false;
     // Another window that asks what waits, before a start or a release, waits for this.
     if (body.kind === "reading")
-      return copyTurn(() => add(event_id, body, true));
+      return copyTurn(() => add(event_id, body, true, still));
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
       return copyTurn(async () => {
@@ -662,6 +664,7 @@ export function createTablet(options: TabletOptions) {
     event_id: string,
     body: EntryBody,
     turned = false,
+    still?: () => boolean,
   ): Promise<boolean> {
     // Another window can have saved it, or heard what the server says about it.
     if ((await shelf.rows()).some((row) => row.event_id === event_id))
@@ -686,6 +689,7 @@ export function createTablet(options: TabletOptions) {
       counted: true,
     };
     const sealed = await seal(event_id, entry);
+    if (still && !still()) throw refusal("settled_meanwhile", "event_id");
     await shelf.add({ event_id, ...sealed });
     reached = false;
     failures = Math.max(failures, 1);

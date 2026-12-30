@@ -108,7 +108,15 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         throw { status: 409, detail: { code: "no_room" } };
       let stored: boolean;
       try {
-        stored = await tablet.save(key, body);
+        stored = await tablet.save(
+          key,
+          body,
+          undefined,
+          undefined,
+          body.kind === "reading" && options.unsaved
+            ? () => options.unsaved!.renew(body.request)
+            : undefined,
+        );
       } catch (error) {
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};

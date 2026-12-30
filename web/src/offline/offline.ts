@@ -173,12 +173,16 @@ export async function sendOrSave<T extends object>(
       list?.forget(key);
       throw error;
     }
-    // Somebody can have settled it while this page was asleep.
-    if (body.kind === "reading" && list && !list.failed(key, body.request))
+    // Somebody can have settled it while this page was asleep. Then it stays settled.
+    const still =
+      body.kind === "reading" && list
+        ? () => list.renew(body.request)
+        : undefined;
+    if (still && !still())
       throw new Error("This reading was settled meanwhile");
     let kept = false;
     try {
-      kept = (await store?.save(key, body, seen, until)) ?? false;
+      kept = (await store?.save(key, body, seen, until, still)) ?? false;
     } catch (refused) {
       // Another page of this tablet was faster. The server did not say no: the
       // request may have arrived.
@@ -195,6 +199,7 @@ export async function sendOrSave<T extends object>(
     }
     // Also where nobody set the tablet up. Another screen has to know of it.
     if (body.kind !== "reading") throw error;
+    list?.failed(key, body.request);
     // Whatever the status was, it is no refusal. So the form keeps this number.
     throw status === 401 ? error : new Error("Nobody has judged this reading");
   }

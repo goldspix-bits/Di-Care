@@ -67,7 +67,16 @@ export function mountTabletFromShell(
   let unsaved: UnsavedList | undefined;
   // One from this tablet goes out through it, so that a stopped tablet proves nothing.
   const throughTablet = async (id: string, request: ReadingRequest) => {
-    if (await tablet?.save(id, { kind: "reading", request })) return;
+    if (
+      await tablet?.save(
+        id,
+        { kind: "reading", request },
+        undefined,
+        undefined,
+        () => unsaved?.renew(request) ?? true,
+      )
+    )
+      return;
     throw tablet?.view().stopped
       ? { status: 409, detail: { code: "device_revoked" } }
       : new Error("This tablet cannot store it yet");

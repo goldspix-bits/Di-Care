@@ -17,6 +17,8 @@ export type Unsaved = {
   tablet?: true;
   // When its request went out. Not there once that has no answer.
   at?: number;
+  // Since when it goes out once more, or waits for the store. Nobody settles it then.
+  trying?: number;
   // Why the server did not take it. Then only a person can settle it.
   refused?: string;
 };
@@ -46,6 +48,8 @@ const SMALL = 1_000;
 const MOVES = "di-care-unsaved-moves";
 // Longer than a request may take. Until then, its own page takes care of it.
 const UNDER_WAY = 15_000;
+// The same for a repeat, which may take longer.
+const TRYING = 25_000;
 /** One measurement, whatever the spelling of its value. */
 export const sameReading = (
   one: ReadingRequest | null,
@@ -76,6 +80,7 @@ export function createUnsaved(options: UnsavedOptions) {
         refused,
         tablet,
         at,
+        trying,
       } = JSON.parse(text ?? "");
       if (typeof author === "string" && request?.meter_id)
         return {
@@ -84,6 +89,7 @@ export function createUnsaved(options: UnsavedOptions) {
           request,
           ...(tablet && { tablet }),
           ...(typeof at === "number" && { at }),
+          ...(typeof trying === "number" && { trying }),
           ...(refused && { refused }),
         };
     } catch {
@@ -179,6 +185,7 @@ export function createUnsaved(options: UnsavedOptions) {
       // Somebody can have settled it while another one was sent.
       if (list().every((other) => other.id !== id)) continue;
       try {
+        renew(request);
         await options.send({ ...one, request });
         drop([id]);
       } catch (error) {
@@ -187,6 +194,7 @@ export function createUnsaved(options: UnsavedOptions) {
           detail?: { code?: unknown };
         };
         const code = typeof detail?.code === "string" ? detail.code : "unknown";
+        failed(id, request, one.tablet);
         // Nobody judged it.
         if (![404, 409, 422].includes(status as number)) continue;
         if (code === "session_changed") return;
@@ -199,7 +207,7 @@ export function createUnsaved(options: UnsavedOptions) {
   }
   function put(id: string, request: ReadingRequest, tablet = false): void {
     const there = list().find((one) => sameReading(one.request, request));
-    if (there && there.at === undefined) return;
+    if (there && there.at === undefined && there.trying === undefined) return;
     const one = {
       id: there?.id ?? id,
       me,
@@ -209,8 +217,32 @@ export function createUnsaved(options: UnsavedOptions) {
     if (!write(one)) memory.set(one.id, one);
     changed();
   }
+  /** Before it goes out again or into the store. False if somebody settled it. */
+  function renew(request: ReadingRequest): boolean {
+    const there = list().find((one) => sameReading(one.request, request));
+    if (there) write({ ...there, trying: now() });
+    return !!there;
+  }
+  /**
+   * It went out and got no answer. Somebody can have settled it meanwhile, and then it
+   * stays settled.
+   */
+  function failed(id: string, request: ReadingRequest, tablet = false): void {
+    if (list().some((one) => sameReading(one.request, request)))
+      put(id, request, tablet);
+  }
   return {
     list,
+    renew,
+    failed,
+    /** What a manager decides. False while it may still arrive: then it has to wait. */
+    settle(id: string): boolean {
+      const { trying } = list().find((one) => one.id === id) ?? {};
+      const since = now() - (trying ?? -Infinity);
+      if (since >= 0 && since <= TRYING) return false;
+      drop([id]);
+      return true;
+    },
     overdue,
     /** Whether closing this page would lose one. It tries once more to write it down. */
     onlyHere: (): boolean => {
@@ -259,16 +291,6 @@ export function createUnsaved(options: UnsavedOptions) {
     },
     /** It has no answer, so it is sent again. */
     put,
-    /**
-     * It went out and got no answer. Somebody can have settled it meanwhile, and then it
-     * stays settled. False in that case.
-     */
-    failed(id: string, request: ReadingRequest, tablet = false): boolean {
-      if (!list().some((one) => sameReading(one.request, request)))
-        return false;
-      put(id, request, tablet);
-      return true;
-    },
     /** The server or the store of this tablet has it now, perhaps under another key. */
     settled(request: ReadingRequest): void {
       drop(
@@ -326,12 +348,13 @@ export function mountUnsaved(
   });
   const { el, mark, button } = work;
   work.add("unsaved");
+  let wait = "";
   function render(): void {
     if (work.closed()) return;
     const found = unsaved.overdue();
     const blind = !unsaved.list().length && unsaved.waits();
     root.hidden = !found.length && !blind;
-    work.part("unsaved", [found, blind], (card) => {
+    work.part("unsaved", [found, blind, wait], (card) => {
       card.className = root.hidden ? "" : "dc-work-card";
       if (blind) {
         const text =
@@ -374,7 +397,18 @@ export function mountUnsaved(
               "This meter was read again and entered. Go on without this one",
               "settle-unsaved",
               one.id,
-              () => unsaved.forget(one.id),
+              () => {
+                wait = unsaved.settle(one.id) ? "" : one.id;
+                render();
+              },
+            ),
+          );
+        if (wait === one.id)
+          row.appendChild(
+            el(
+              "p",
+              "dc-work-note dc-work-bad",
+              "It is just being sent once more, so it may still arrive. Try again in half a minute.",
             ),
           );
         rows.appendChild(row);

@@ -552,3 +552,46 @@ test("one that a manager settled never comes back with a late answer", async () 
     offline.useUnsaved(undefined);
   }
 });
+
+test("nobody settles one while it goes out or waits for the store", async () => {
+  const { page, state } = browser();
+  const { signal } = new AbortController();
+  const there = page(undefined, "manager");
+  const settled: boolean[] = [];
+  const here = page(async () => {
+    settled.push(there.settle("a"));
+    throw failure(0);
+  });
+  offline.useUnsaved(here);
+  offline.useTablet({
+    save: async (
+      _key: string,
+      _body: unknown,
+      _seen: unknown,
+      _until: unknown,
+      still: () => boolean,
+    ) => {
+      // It waits for its turn, and is asked for once more then.
+      state.time += 60_000;
+      const found = [still(), there.settle("a")];
+      there.forget("a");
+      assert.deepEqual([...found, still()], [true, false, false]);
+      throw failure(409);
+    },
+  } as never);
+  try {
+    const send = () => Promise.reject(new Error("timeout"));
+    await assert.rejects(offline.sendOrSave("a", body, send, signal));
+    assert.equal(page().list().length, 0);
+    offline.useTablet(undefined);
+    // The same goes for a repeat. Once it failed, it can be settled.
+    await assert.rejects(offline.sendOrSave("a", body, send, signal));
+    await here.send(true);
+    assert.deepEqual(settled, [false]);
+    assert.equal(there.settle("a"), true);
+    assert.equal(page().list().length, 0);
+  } finally {
+    offline.useTablet(undefined);
+    offline.useUnsaved(undefined);
+  }
+});
