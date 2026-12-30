@@ -1,6 +1,7 @@
 import { createWork } from "../shell/work.js";
 import { above, createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
+import { couldNotSave, savedAfterAll } from "./offline.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
 
@@ -45,6 +46,9 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
+  // The last one that could not be saved. The same reading keeps its key, because it is
+  // also sent on its own.
+  let failed: { key: string; content: string } | null = null;
   // Whether or not the last reading could be saved.
   let unsafe = "";
   const typed = createTyped(now, () =>
@@ -70,17 +74,27 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     text: string,
     saved: () => void,
   ): void =>
-    void work.submit(name, async (key) => {
+    void work.submit(name, async (fresh) => {
+      const content = JSON.stringify(body);
+      const key = failed?.content === content ? failed.key : fresh;
       let stored: boolean;
       try {
         stored = await tablet.save(key, body);
       } catch (error) {
+        if (body.kind === "reading") failed = { key, content };
+        couldNotSave(key, body);
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
         if (code === "use_after_end" || code === "store_unread") throw error;
         throw { status: 409, detail: { code: "storage" } };
       }
-      if (!stored) throw { status: 409, detail: { code: "not_set_up" } };
+      if (!stored) {
+        if (body.kind === "reading") failed = { key, content };
+        couldNotSave(key, body);
+        throw { status: 409, detail: { code: "not_set_up" } };
+      }
+      if (body.kind === "reading") failed = null;
+      savedAfterAll(key, body);
       saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });

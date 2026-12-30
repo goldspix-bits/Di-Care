@@ -57,10 +57,7 @@ const local = (moment: string): string => {
 
 async function open(
   own: (body: OwnBody) => Promise<unknown>,
-  found: { copy: unknown; time: number; full?: boolean } = {
-    copy: COPY,
-    time: NOW,
-  },
+  found: { copy: unknown; time: number } = { copy: COPY, time: NOW },
 ) {
   let device: Device | null = null;
   let rows: Row[] = [];
@@ -75,7 +72,6 @@ async function open(
       device = { ...device!, enrolled: true };
     },
     add: async (row) => {
-      if (found.full) throw new Error("QuotaExceededError");
       rows.push({ ...row, sequence: ++last, status: null, reason: null });
     },
     rows: async () => rows.map((row) => ({ ...row })),
@@ -683,49 +679,50 @@ test("a time that came twice needs a choice, and one that never came is refused"
   }
 });
 
-test("a reading that could not be saved stops starts until it is", async () => {
-  const { useTablet, readingsWait, sendReadingsFirst, sendOrSave } =
-    await import("./offline.ts");
-  const found = { copy: COPY, time: NOW, full: true };
-  const { tablet, sent } = await open(async () => ({}), found);
-  const unsafe = {
-    kind: "reading" as const,
-    request: { ...reading.request, value: "80" },
-  };
-  useTablet(tablet);
+test("a reading that could not be stored keeps its key, and stops starts", async () => {
+  const { createUnsaved } = await import("./unsaved.ts");
+  const offline = await import("./offline.ts");
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const list = createUnsaved({
+    name: "one",
+    me: "avery",
+    storage: () => {
+      throw new Error("SecurityError");
+    },
+    send: async () => ({}),
+    changed: () => undefined,
+  });
+  offline.useUnsaved(list);
   try {
-    await assert.rejects(tablet.save("1", unsafe));
-    assert.equal(tablet.view().unsaved, 1);
-    assert.equal(readingsWait(), true);
-    await assert.rejects(sendReadingsFirst(), {
-      detail: { code: "readings_unsent" },
-    });
-    found.full = false;
-    await sendReadingsFirst();
-    assert.equal(readingsWait(), false);
-    assert.deepEqual(sent, ["reading"]);
-
-    // The same measurement, saved with another key.
-    found.full = true;
-    await assert.rejects(tablet.save("2", unsafe));
-    found.full = false;
-    await tablet.save("3", unsafe);
-    assert.equal(tablet.view().unsaved, 0);
-
-    // The first request itself arrives after all.
-    const signal = new AbortController().signal;
-    const lost = () => Promise.reject(new Error("lost"));
-    found.full = true;
-    await assert.rejects(sendOrSave("4", unsafe, lost, signal));
-    assert.equal(tablet.view().unsaved, 1);
-    await sendOrSave("4", unsafe, async () => ({}), signal);
-    assert.equal(tablet.view().unsaved, 0);
-
-    // Or a manager says that it was dealt with.
-    await assert.rejects(tablet.save("5", unsafe));
-    tablet.forgetUnsaved();
-    assert.equal(tablet.view().unsaved, 0);
+    const keys: string[] = [];
+    let how: "throws" | "no" | "yes" = "throws";
+    tablet.save = async (key) => {
+      keys.push(key);
+      if (how === "throws") throw new Error("QuotaExceededError");
+      return how === "yes";
+    };
+    const page = screen(tablet, ALL);
+    page.fill("outage-meter", "meter-1");
+    page.fill("outage-value", "80");
+    await page.click("[data-outage-reading]");
+    assert.equal(list.list().length, 1);
+    // A manager stopped the tablet meanwhile.
+    how = "no";
+    await page.click("[data-outage-reading]");
+    assert.equal(list.list().length, 1);
+    how = "yes";
+    await page.click("[data-outage-reading]");
+    assert.equal(list.list().length, 0);
+    assert.equal(keys.length, 3);
+    assert.equal(new Set(keys).size, 1);
+    // The next one is another reading.
+    page.fill("outage-value", "80");
+    await page.click("[data-outage-reading]");
+    assert.equal(new Set(keys).size, 2);
   } finally {
-    useTablet(undefined);
+    offline.useUnsaved(undefined);
   }
 });

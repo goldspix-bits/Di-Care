@@ -480,6 +480,24 @@ def _content(event: DeviceEvent) -> tuple[str, datetime, dict[str, Any]]:
     return found[0], _moment(event), found[1]
 
 
+def _done(conn: Connection, event: DeviceEvent) -> Row[Any] | None:
+    """What this very event did already, whoever sent it and on whatever way."""
+    body = event.body
+    target = (
+        body.session_id
+        if isinstance(body, UseEvent)
+        else body.request.meter_id
+        if isinstance(body, ReadingEvent)
+        else body.loop_id
+    )
+    done = conn.execute(
+        _EFFECTS[body.kind], {"event": event.event_id, "target": target}
+    ).one_or_none()
+    # Something else under the same number is not this event.
+    same = done is not None and read_saved(conn, event.event_id) == _content(event)
+    return done if same else None
+
+
 def _settle(
     access: Access,
     binding: Binding,
@@ -489,23 +507,12 @@ def _settle(
 ) -> Row[Any]:
     """Note the outcome once. An effect that somebody saved outranks a refusal."""
     status, reason = outcome
-    body = event.body
-    target = (
-        body.session_id
-        if isinstance(body, UseEvent)
-        else body.request.meter_id
-        if isinstance(body, ReadingEvent)
-        else body.loop_id
-    )
     place = {"device": device_id, "sequence": event.sequence}
     with scoped_transaction(access.engine, binding.scope) as conn:
         # Waits for another try that is just saving its effect.
         conn.execute(_WAITING, place)
-        done = conn.execute(
-            _EFFECTS[body.kind], {"event": event.event_id, "target": target}
-        ).one_or_none()
-        # Something else under the same number is not this event.
-        if done is not None and read_saved(conn, event.event_id) == _content(event):
+        done = _done(conn, event)
+        if done is not None:
             status, reason = done.decision, done.reason
         conn.execute(_SETTLE, dict(**place, status=status, reason=reason))
         return conn.execute(_SAVED, place).one()
@@ -543,6 +550,11 @@ def sync(
             # Whoever is named only now cannot release it either.
             if _run(access, subject, binding, device_id, event)[0] != "accepted":
                 status, reason = "retry", None
+        if status == "quarantined" and isinstance(event.body, ReadingEvent):
+            # Its first request can have arrived, and only the answer was lost.
+            with scoped_transaction(access.engine, binding.scope) as conn:
+                if _done(conn, event) is not None:
+                    status, reason = "accepted", None
         if status == "received":
             if (
                 isinstance(event.body, HoldEvent)

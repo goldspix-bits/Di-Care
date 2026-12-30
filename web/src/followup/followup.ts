@@ -109,6 +109,8 @@ export function mountFollowUps(
     });
     Object.assign(end, { resolution: "done", reason: "" });
     choices = [];
+    // A list that was asked for before belongs to what was entered before.
+    dateTurn += 1;
     // What is entered next is still for what stands there, until the new state does.
     entered = detail && seenIn(detail.follow);
   }
@@ -218,7 +220,6 @@ export function mountFollowUps(
       incident_id: follow.incident_id,
       follow_up_id: follow.follow_up_id,
     };
-    dateTurn += 1;
     clearEntries();
     entered = null;
     work.forget("detail");

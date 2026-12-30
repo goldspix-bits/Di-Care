@@ -5,6 +5,7 @@ import {
   enterFromPaper,
   finishSession,
   readReceipt,
+  recordReading,
   syncDevice,
   type Context,
   type WorkingCopy,
@@ -14,19 +15,20 @@ import {
   lookIntoStore,
   storeUnread,
   tabletChanged,
-  unsavedReadings,
   useTablet,
+  useUnsaved,
   watchReadings,
 } from "./offline.js";
 import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
+import { createUnsaved, mountUnsaved } from "./unsaved.js";
 
 const EVERY = 5_000;
 
 export function mountTabletFromShell(
-  root: HTMLElement,
+  place: HTMLElement,
   options: {
     context: Context;
     csrf: () => string;
@@ -49,6 +51,49 @@ export function mountTabletFromShell(
   const watches = can("station.read") || can("loop.read");
   const patient = () => AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
 
+  const name = `${context.operator_id}/${context.site_id}/${context.entity_id ?? "site"}`;
+  const alarmRoot = document.createElement("div");
+  // Everything else, which can also be only a text.
+  const root = document.createElement("div");
+  place.replaceChildren(alarmRoot, root);
+  let alarm: ReturnType<typeof mountUnsaved> | undefined;
+  // It works without the store, because the store can be what failed.
+  if ((saves || watches || can("reading.record")) && me) {
+    const unsaved = createUnsaved({
+      name,
+      me,
+      storage: () => window.localStorage,
+      send: (key, body) =>
+        recordReading({ key, body, csrf: csrf(), signal: patient() }),
+      changed: () => {
+        alarm?.render();
+        tabletChanged();
+      },
+    });
+    alarm = mountUnsaved(alarmRoot, {
+      unsaved,
+      me,
+      canSettle: can("device.enrol"),
+    });
+    useUnsaved(unsaved);
+    const again = (hurry = false): void => {
+      if (can("reading.record")) void unsaved.send(hurry);
+    };
+    const timer = window.setInterval(() => again(), EVERY);
+    signal.addEventListener("abort", () => window.clearInterval(timer));
+    window.addEventListener("online", () => again(true), { signal });
+    // Another page of this browser put one there or settled it.
+    window.addEventListener(
+      "storage",
+      () => {
+        alarm?.render();
+        tabletChanged();
+      },
+      { signal },
+    );
+    again(true);
+  }
+
   async function open(): Promise<void> {
     if (!canStore()) {
       if (can("device.enrol"))
@@ -56,15 +101,12 @@ export function mountTabletFromShell(
           "This address cannot save entries offline. Use paper if the connection is lost.";
       return;
     }
-    const shelf = await openShelf(
-      `di-care/${context.operator_id}/${context.site_id}/${context.entity_id ?? "site"}`,
-    );
+    const shelf = await openShelf(`di-care/${name}`);
     if (signal.aborted) {
       shelf.close();
       return;
     }
     const store = createTablet({
-      unsaved: unsavedReadings,
       shelf,
       me,
       outage: options.outage,
@@ -197,11 +239,13 @@ export function mountTabletFromShell(
   return () => {
     controller.abort();
     useTablet(undefined);
+    useUnsaved(undefined);
     watchReadings(undefined);
     storeUnread(false);
+    alarm?.close();
     strip?.close();
     outage?.close();
     tablet?.close();
-    root.replaceChildren();
+    place.replaceChildren();
   };
 }

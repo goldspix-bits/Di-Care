@@ -89,11 +89,15 @@ _DIALYZERS = text(f"""
     WHERE r.patient IS NULL OR b.sessions IS NOT NULL
     GROUP BY 1, 2, 3, 4, 6
 """)
-# Something that was set aside stopped counting since then.
+# Something that was set aside, or a lot, stopped counting since then.
 _EXPIRED = text("""
     SELECT EXISTS (SELECT FROM public.stock_reservation
                    WHERE cancel_event_id IS NULL AND expires_at > :since
                      AND expires_at <= clock_timestamp())
+        -- A lot also expires, when a new day begins at the centre.
+        OR EXISTS (SELECT FROM public.site
+                   WHERE (CAST(:since AS timestamptz) AT TIME ZONE timezone)::date
+                         <> (clock_timestamp() AT TIME ZONE timezone)::date)
 """)
 _RESERVED = text("""
     SELECT s.id AS reservation_id, s.lot_id, i.code AS item_code, i.base_unit,

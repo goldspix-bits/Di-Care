@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
-from app.identity.scope import Scope
+from app.identity.scope import Scope, scoped_transaction
 from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import (
     CancelRequest,
@@ -23,7 +23,7 @@ from app.stock.availability.service import (
 )
 from app.stock.catalogue.service import Catalogue
 from app.stock.planning.contracts import DayPlan
-from app.stock.planning.service import read_plan, read_set_aside
+from app.stock.planning.service import _expired, read_plan, read_set_aside
 from tools.ci.services.identity import PRIMARY, SITE, denied
 
 HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
@@ -203,6 +203,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert ready() == 5
     for target in away:
         cancel_reservation(*who, uuid4(), target, CancelRequest(cancelled_at=now()))
+
+    # A plan is read again if a day began at the centre while it was read.
+    with scoped_transaction(runtime, nurse.scope) as conn:
+        moment: datetime = conn.exec_driver_sql("SELECT clock_timestamp()").scalar_one()
+        assert _expired(conn, moment) is False
+        assert _expired(conn, moment - timedelta(days=1)) is True
 
     outsider = Binding(
         subject=nurse.subject, role="capture",

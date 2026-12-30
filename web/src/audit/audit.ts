@@ -104,6 +104,7 @@ export function mountAudit(
       shown = null;
       trouble = "One of the times is not clear. See the note beside it.";
       render();
+      work.excuse("search");
       return;
     }
     if (from) asked.since = from;

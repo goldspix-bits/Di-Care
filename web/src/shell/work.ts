@@ -58,6 +58,10 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   const sent = new Map<string, Sent>();
   const said = new Map<string, { ok: boolean; text: string }>();
 
+  // Dates and times that were half typed when their part was drawn again.
+  const halves = new Set<string>();
+  const names = new WeakMap<Element, string>();
+
   // The drawing helpers.
   function el<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -110,13 +114,26 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     if (options.changed)
       node.addEventListener("change", options.changed, { signal });
     label.appendChild(node);
+    if (node.type === "date" || timed) {
+      names.set(node, name);
+      node.addEventListener("input", () => halves.delete(name), { signal });
+    }
+    const unfinished = () => node.validity?.badInput || halves.has(name);
+    if (node.type === "date" && halves.has(name))
+      label.appendChild(
+        el(
+          "span",
+          "dc-work-small",
+          "This date was not complete, so it does not count.",
+        ),
+      );
     if (timed) {
       const zone = el("span", "dc-work-small");
       const twice = el("span");
       // Half a time has no value, so it must not look like one.
       const show = (): void => {
         const none = node.value && !momentsOf(node.value).length;
-        zone.textContent = node.validity?.badInput
+        zone.textContent = unfinished()
           ? "This time is not complete, so it does not count."
           : none
             ? "The clocks went forward, so this time did not exist. Enter another one."
@@ -277,6 +294,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     if (drawn.get(name) === signature) return;
     drawn.set(name, signature);
     const [card, focusKept] = found;
+    for (const field of halfIn(card)) halves.add(field);
     focusKept(() => {
       card.replaceChildren();
       build(card);
@@ -285,13 +303,23 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
 
   /**
    * Whether a date or a time of this part is only half typed. The browser gives an empty
-   * value for it and no event, so the form alone cannot tell it from none.
+   * value for it and no event, so the form alone cannot tell it from none. Drawing the
+   * part again empties the field, so that is remembered until somebody was told.
    */
   function half(name: string): boolean {
     const [card] = parts.get(name) ?? [view];
-    return Array.from(card.querySelectorAll("input")).some(
-      (node) => node.validity?.badInput && /^date/.test(node.type),
-    );
+    return halfIn(card).length > 0;
+  }
+  const halfIn = (card: HTMLElement): string[] =>
+    Array.from(card.querySelectorAll("input"))
+      .filter((node) => /^date/.test(node.type))
+      .map((node) => [node, names.get(node) ?? ""] as const)
+      .filter(([node, field]) => node.validity?.badInput || halves.has(field))
+      .map(([, field]) => field);
+  /** Somebody was told, and the note stands beside the field. */
+  function excuse(name: string): void {
+    const [card] = parts.get(name) ?? [view];
+    for (const field of halfIn(card)) halves.delete(field);
   }
 
   // Doing.
@@ -301,11 +329,13 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   ): Promise<void> {
     const known = sent.get(name);
     if (known && !known.lost) return;
-    if (!known && half(name))
-      return invalid(
+    if (!known && half(name)) {
+      invalid(
         name,
         "A date or a time was not complete, so it does not count. Look at it again.",
       );
+      return excuse(name);
+    }
     const job = known ?? { key: nextKey(), run, lost: false };
     job.lost = false;
     sent.set(name, job);
@@ -393,6 +423,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     choice,
     moment: momentOf,
     half,
+    excuse,
     ownerFields,
     pick,
     part,

@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
+from app.centre.readings.contracts import ReadingRequest
+from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.jobs.service import LostLease, finish_job, take_job
 from app.sessions.contracts import StartRequest
@@ -422,6 +424,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
     listed = {d.device_id: d for d in list_devices(*boss).devices}
     assert listed[LOST].quarantined == 1
     answered([(1, "accepted", None)], send(LOST, done))
+    # Its first request arrived before the device was revoked, and the answer was lost.
+    arrived = event(3, reading())
+    record_reading(
+        *who, arrived["event_id"], ReadingRequest(**arrived["body"]["request"])
+    )
+    before = counts()
+    for _ in range(2):
+        answered([(3, "accepted", None)], send(LOST, arrived))
+    grew(before, sync_result=1)
+    # Another value under that number is not this reading.
+    changed = event(4, reading())
+    record_reading(
+        *who, changed["event_id"], ReadingRequest(**changed["body"]["request"])
+    )
+    other_value = {**changed["body"]["request"], "value": "77"}
+    changed = {**changed, "body": {"kind": "reading", "request": other_value}}
+    answered([(4, "quarantined", "device_revoked")], send(LOST, changed))
     assert read_serial(*who, "SYNC-2").uses == 0
     refused("unknown_device", lambda: send(uuid4(), event(1, reading())))
 

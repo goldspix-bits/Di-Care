@@ -200,7 +200,6 @@ function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
       send: note("send"),
       dismiss: note("dismiss"),
       forgetUnreadable: note("forget"),
-      forgetUnsaved: note("forgetUnsaved") as never,
       view: () => ({
         enrolled: true,
         reached: true,
@@ -1865,13 +1864,18 @@ test("nothing is saved or ended while what was learned cannot be read", async ()
 });
 
 test("a reading that had arrived counts, whatever is said about its copy", async () => {
-  const { tablet, known } = await setup(
-    verdict("quarantined", "device_revoked"),
-  );
+  // The server compares them, and says so for the one that it has.
+  const { tablet } = await setup((events) => ({
+    results: events.map(({ sequence, event_id }) => ({
+      sequence,
+      event_id,
+      status: event_id === "a" ? "accepted" : "quarantined",
+      reason: event_id === "a" ? null : "device_revoked",
+    })),
+  }));
   await tablet.refresh();
   await tablet.save("a", reading());
   await tablet.save("b", reading());
-  known.add("a");
   await tablet.send(true);
   const left = tablet.view().attention;
   assert.deepEqual(
@@ -1900,12 +1904,18 @@ test("a start waits for a reading that another window is just saving", async () 
   await saving;
 });
 
-test("the strip shows a reading that could not be saved", () => {
-  for (const canSetUp of [false, true]) {
-    const { at, calls } = shown({ unsaved: 1 }, canSetUp);
-    assert.match(at('[data-tablet="unsaved"]')!.textContent, /no session/i);
-    assert.equal(at("[data-forget-unsaved]") !== null, canSetUp);
-    at("[data-forget-unsaved]")?.click();
-    assert.deepEqual(calls, canSetUp ? ["forgetUnsaved/"] : []);
+test("only the server says that it has this very reading", async () => {
+  for (const [status, reason, left] of [
+    ["conflict", "event_conflict", 1],
+    ["quarantined", "command_conflict", 1],
+    ["accepted", null, 0],
+  ] as const) {
+    const { tablet, known } = await setup(verdict(status, reason));
+    // Something has this number there.
+    known.add("a");
+    await tablet.save("a", reading());
+    await tablet.send(true);
+    assert.equal(tablet.view().attention.length, left, String(reason));
+    assert.equal(tablet.view().uncounted, left);
   }
 });

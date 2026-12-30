@@ -98,21 +98,6 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
             () => void tablet.forgetUnreadable(),
           ),
         );
-      if (view.unsaved)
-        say(
-          "unsaved",
-          "A water reading could not be saved on this tablet, and the server may not have it. No session starts and no loop is released from this tablet until it is saved. Keep this page open, because it tries again. If the value was above the limit, follow the procedure for unsafe water now.",
-          true,
-        );
-      if (view.unsaved && options.canSetUp)
-        card.appendChild(
-          button(
-            "The meter was read again and entered. Go on without this reading",
-            "forget-unsaved",
-            "true",
-            () => tablet.forgetUnsaved(),
-          ),
-        );
       if (!view.enrolled) {
         say(
           "absent",
