@@ -84,7 +84,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 put(name, body),
             )
     before = facts()
-    assert status(admin, OPERATOR) == {("file", "one"): 1, ("file", "open"): 5}
+    assert status(admin, OPERATOR) == {("file", "one"): 1, ("file", ""): 5}
     assert any(MARKER in body for body in stored().values())
 
     # A file that is not what was kept stops everything before it is sealed.
