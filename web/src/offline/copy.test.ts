@@ -322,26 +322,35 @@ test("scanning without a connection is offered to those who scan", () => {
     assert.ok(!page.text().includes("PAT-7"));
 });
 
+async function settledUse(status: string, reason: string | null) {
+  const { tablet, seen, store } = await setup(verdict(status, reason));
+  await tablet.refresh();
+  await tablet.save("a", use());
+  assert.equal(tablet.copy()!.serials[0]!.in_use, true);
+  await tablet.send(true);
+  const has = (some: typeof tablet) =>
+    some.copy()!.serials.some((one) => one.serial === "SERIAL-9");
+  assert.equal(has(tablet), false);
+  // Also for whoever opens the tablet next.
+  const next = await setup(undefined, { store });
+  assert.equal(has(next.tablet), false);
+  seen.time += 600_000;
+  await tablet.refresh(true);
+  assert.equal(has(tablet), true);
+  return tablet;
+}
+
+test("a dialyzer is free again once its entry did not count", async () => {
+  // The next list says so, and nothing before it.
+  const tablet = await settledUse("contested", "serial_in_use");
+  assert.equal(
+    tablet.copy()!.serials.find((one) => one.serial === "SERIAL-9")!.in_use,
+    false,
+  );
+});
+
 test("a dialyzer whose use was settled needs a new list before another one", async () => {
-  for (const [status, reason] of [
-    ["contested", "serial_in_use"],
-    ["accepted", null],
-  ] as const) {
-    const { tablet, seen, store } = await setup(verdict(status, reason));
-    await tablet.refresh();
-    await tablet.save("a", use());
-    assert.equal(tablet.copy()!.serials[0]!.in_use, true);
-    await tablet.send(true);
-    const has = (some: typeof tablet) =>
-      some.copy()!.serials.some((one) => one.serial === "SERIAL-9");
-    assert.equal(has(tablet), false);
-    // Also for whoever opens the tablet next.
-    const next = await setup(undefined, { store });
-    assert.equal(has(next.tablet), false);
-    seen.time += 600_000;
-    await tablet.refresh(true);
-    assert.equal(has(tablet), true);
-  }
+  await settledUse("accepted", null);
 });
 
 test("what the server says about a dialyzer corrects the list", async () => {
