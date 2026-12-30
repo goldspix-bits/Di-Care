@@ -25,12 +25,12 @@ TABLES = (
     "release_evidence",
 )
 
-# The command of a device that became this hold. A number alone proves nothing: a
-# refused command, or one from another centre, can carry the same one.
+# The command of a device that became this hold. A number alone proves nothing: one from
+# another centre can carry the same. Its status does not matter. If two people sent it at
+# once, one of them was told of a conflict, and the hold stood.
 FROM_DEVICE = """(s.operator_id, s.site_id, s.event_id)
         = ({hold}.operator_id, {hold}.site_id, {hold}.id)
     AND s.entity_id IS NOT DISTINCT FROM {hold}.entity_id
-    AND s.status IN ('received', 'accepted')
     AND s.body ->> 'kind' = 'hold' AND s.body ->> 'loop_id' = {hold}.loop_id::text"""
 
 

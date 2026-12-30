@@ -63,25 +63,26 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     reason: "",
   };
 
-  // `saved` empties the form. Until then, what was entered stays on the screen.
+  // `ended` empties the form if it was stored. Until then, what was entered stays there.
   const keep = (
     name: string,
     body: EntryBody,
     text: string,
-    saved: () => void,
+    ended: (stored: boolean) => void,
   ): void =>
     void work.submit(name, async (key) => {
-      let stored: boolean;
+      let stored = false;
       try {
         stored = await tablet.save(key, body);
       } catch (error) {
+        ended(false);
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
         if (code === "use_after_end" || code === "store_unread") throw error;
         throw { status: 409, detail: { code: "storage" } };
       }
+      ended(stored);
       if (!stored) throw { status: 409, detail: { code: "not_set_up" } };
-      saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });
   const nameOf = (one: { kind: string; unit: string; meter_id: string }) =>
@@ -104,24 +105,20 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       meter.maximum != null && above(value, meter.maximum)
         ? `${nameOf(meter)}: ${value} ${meter.unit} is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
         : "";
+    const request = {
+      meter_id: meter.meter_id,
+      value,
+      unit: meter.unit,
+      ...typed.of(value),
+    };
+    const saved = typed.saving();
     keep(
       "outage-reading",
-      {
-        kind: "reading",
-        request: {
-          meter_id: meter.meter_id,
-          value,
-          unit: meter.unit,
-          ...typed.of(value),
-        },
-      },
+      { kind: "reading", request },
       `Reading ${value} ${meter.unit} of ${nameOf(meter)}.`,
-      () => {
+      (stored) => {
         // The next one can be there already.
-        if (reading.meter !== meter.meter_id || reading.value.trim() !== value)
-          return;
-        reading.value = "";
-        typed.note("");
+        if (saved(stored)) reading.value = "";
       },
     );
   }
@@ -152,8 +149,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         },
       },
       `End of ${session.source_booking_id}.`,
-      () => {
-        if (JSON.stringify(finish) === was)
+      (stored) => {
+        if (stored && JSON.stringify(finish) === was)
           finish.session = finish.at = finish.reason = "";
       },
     );
@@ -196,8 +193,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       "outage-paper",
       body,
       `Treatment of ${booked.source_booking_id}. Keep the sheet, because a manager compares it.`,
-      () => {
-        if (JSON.stringify(paper) !== was) return;
+      (stored) => {
+        if (!stored || JSON.stringify(paper) !== was) return;
         Object.assign(paper, {
           session: "",
           sheet: "",
@@ -254,7 +251,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
               (one): Choice => [one.meter_id, nameOf(one)],
             ),
           ],
-          (value) => (reading.meter = value),
+          (value) => {
+            reading.meter = value;
+            typed.note(reading.value);
+          },
         ),
       );
       card.appendChild(

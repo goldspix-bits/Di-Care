@@ -19,6 +19,8 @@ type Entry = { captured_at: string; known_holds?: string[] };
  */
 export function createTyped(now: () => number, holds: () => string[]) {
   const first = new Map<string, Entry>();
+  let edits = 0;
+  let pending = false;
   const key = (value: string): string =>
     parts(value)?.join(".") ?? value.trim();
   const entry = (): Entry => {
@@ -29,9 +31,28 @@ export function createTyped(now: () => number, holds: () => string[]) {
     };
   };
   return {
+    /** Call it for every change of the form, with the value that stands in it then. */
     note(value: string): void {
-      if (!value.trim()) first.clear();
-      else if (!first.has(key(value))) first.set(key(value), entry());
+      edits += 1;
+      // What is entered while another one is being saved is a new reading.
+      if (!value.trim() || pending) first.clear();
+      pending = false;
+      if (value.trim() && !first.has(key(value)))
+        first.set(key(value), entry());
+    },
+    /**
+     * Call it when a save begins, and its result when the save ends. That says whether
+     * the form still holds what was stored, so that it can be emptied.
+     */
+    saving(): (stored: boolean) => boolean {
+      const mine = (edits += 1);
+      pending = true;
+      return (stored) => {
+        if (edits !== mine) return false;
+        pending = false;
+        if (stored) first.clear();
+        return stored;
+      };
     },
     of: (value: string): Entry =>
       first.get(key(value)) ?? [...first.values()][0] ?? entry(),

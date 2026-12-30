@@ -209,13 +209,13 @@ test("without an answer everything waits, in its order", async () => {
   assert.equal(tablet.view().reached, false);
 });
 
-function screen(tablet: Tablet, actions: string[]) {
+function screen(tablet: Tablet, actions: string[], now = () => NOW) {
   const { page, root } = createPage();
   const view = mountOutage(root, {
     tablet,
     can: (action) => actions.includes(action),
     me: "avery",
-    now: () => NOW,
+    now,
   });
   const at = (selector: string) =>
     page.querySelector(selector) as FakeElement | null;
@@ -331,12 +331,67 @@ test("a second value waits until the first one is saved", async () => {
   assert.match(page.text(), /above the limit of 50 ppm/);
 });
 
+test("the same value entered during a save is a reading of its own", async () => {
+  const [meter] = COPY.meters;
+  const found = {
+    copy: { ...COPY, meters: [meter, { ...meter, meter_id: "meter-2" }] },
+    time: NOW,
+  };
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  }, found);
+  await tablet.save("0", reading);
+  const { save } = tablet;
+  const bodies: { meter_id: string; captured_at: string }[] = [];
+  let finish = (): void => undefined;
+  tablet.save = async (key, body) => {
+    if (body.kind === "reading") bodies.push(body.request);
+    await new Promise<void>((resolve) => (finish = resolve));
+    return save(key, body);
+  };
+  const page = screen(tablet, ALL, () => found.time);
+  const field = () => page.at("[data-field-outage-value]")!;
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "9");
+  await page.click("[data-outage-reading]");
+  found.time += 60_000;
+  // The same meter once more, with the same number.
+  page.fill("outage-value", "");
+  page.fill("outage-value", "9");
+  finish();
+  for (let n = 0; n < 200 && !page.text().includes("Reading 9 ppm of"); n++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(field().value, "9");
+  await page.click("[data-outage-reading]");
+  found.time += 60_000;
+  // Another meter, and the number is typed over the old one.
+  page.fill("outage-meter", "meter-2");
+  page.fill("outage-value", "9");
+  finish();
+  const busy = () =>
+    (page.at("[data-outage-reading]") as unknown as { disabled: boolean })
+      .disabled;
+  for (let n = 0; n < 200 && busy(); n++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  await page.click("[data-outage-reading]");
+  assert.deepEqual(
+    bodies.map((one) => [one.meter_id, Date.parse(one.captured_at) - NOW]),
+    [
+      ["meter-1", 0],
+      ["meter-1", 60_000],
+      ["meter-2", 120_000],
+    ],
+  );
+  finish();
+});
+
 test("a value that could not be saved stays, with its warning", async () => {
   const { tablet } = await open(async () => {
     throw { status: 503 };
   });
   await tablet.save("0", reading);
-  const page = screen(tablet, ALL);
+  let time = NOW;
+  const page = screen(tablet, ALL, () => time);
   tablet.save = async () => {
     throw new Error("QuotaExceededError");
   };
@@ -346,6 +401,17 @@ test("a value that could not be saved stays, with its warning", async () => {
   assert.match(page.text(), /could not save it/);
   assert.match(page.text(), /80 ppm is above the limit of 50 ppm/);
   assert.equal(page.at("[data-field-outage-value]")!.value, "80");
+  // Typing it once more after that does not make it a newer reading.
+  let again: string | undefined;
+  const failed = tablet.save;
+  tablet.save = async (key, body) => {
+    if (body.kind === "reading") again = body.request.captured_at;
+    return failed(key, body);
+  };
+  time += 60_000;
+  page.fill("outage-value", "80.0");
+  await page.click("[data-outage-reading]");
+  assert.equal(again, new Date(NOW).toISOString());
   page.fill("outage-session", "run-1");
   page.fill("outage-ended", "2026-12-24T11:45:00Z");
   await page.click("[data-outage-finish]");

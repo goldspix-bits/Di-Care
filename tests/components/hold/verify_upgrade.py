@@ -24,10 +24,12 @@ def verify(
     """`admin` is a database of revision 0048."""
     hold, sent, device, loop = uuid4(), uuid4(), uuid4(), uuid4()
     untouched, release, other_release, sender_of = (uuid4() for _ in range(4))
-    # Three direct holds. A command of a device had the same number each time, but was
-    # refused, came from another centre, or was no hold.
-    refused, elsewhere, reading = (uuid4() for _ in range(3))
-    direct = [refused, elsewhere, reading]
+    # Two direct holds. A command of a device had the same number each time, but came from
+    # another centre, or was no hold.
+    elsewhere, reading = uuid4(), uuid4()
+    direct = [elsewhere, reading]
+    # Two people sent this one at once, so the command was refused, and the hold stood.
+    refused = uuid4()
     with admin.begin() as conn:
         run = conn.exec_driver_sql
         run("SET LOCAL session_replication_role = replica")
@@ -38,7 +40,7 @@ def verify(
         # The one who was covered read the meter, and somebody else sent it later.
         # The one who covered also sent a hold that names no reader at all.
         for key, sender in (
-            (hold, sender_of), (sent, COVER.principal_id), *((k, uuid4()) for k in direct),
+            (hold, sender_of), (sent, COVER.principal_id), (refused, sender_of), *((k, uuid4()) for k in direct),
         ):  # fmt: skip
             run(
                 """INSERT INTO loop_hold (operator_id, site_id, entity_id, id, loop_id,
@@ -119,6 +121,12 @@ def verify(
             ).one()
             assert row.recorded_by == COVER.principal_id
             assert AVERY in row.recorded_for, row
+            assert (
+                conn.exec_driver_sql(
+                    "SELECT recorded_by FROM loop_hold WHERE id = %s", (refused,)
+                ).scalar_one()
+                == COVER.principal_id
+            )
             covered = "SELECT %s = ANY (recorded_for) FROM loop_hold WHERE id = %s"
             assert conn.exec_driver_sql(covered, (AVERY, sent)).scalar_one()
             assert (
@@ -173,7 +181,7 @@ def verify(
             ):  # fmt: skip
                 conn.exec_driver_sql(
                     f"DELETE FROM {table} WHERE {column} = ANY (%s)",
-                    ([hold, sent, sender_of, *direct],),
+                    ([hold, sent, refused, sender_of, *direct],),
                 )
             conn.exec_driver_sql(
                 "DELETE FROM release_evidence WHERE id = ANY (%s)",
