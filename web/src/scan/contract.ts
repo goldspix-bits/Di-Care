@@ -120,7 +120,7 @@ function describe(err: unknown): StockError {
   if ((err as NotKept | null)?.notKept)
     return {
       message:
-        "Nobody answered, and it was not saved on this tablet: another window recorded a dialyzer for this treatment, the treatment ended before this time, something in it can have expired, or this dialyzer was used or changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
+        "Nobody answered, and it was not saved on this tablet: another window recorded a dialyzer for this treatment, this time is before the start or after the end of the treatment, something in it can have expired, or this dialyzer was used or changed since you looked it up. The request may still have arrived. Send it again once there is a connection, and write it on paper until then.",
       retryable: "same_key",
       code: null,
       hardStop: false,

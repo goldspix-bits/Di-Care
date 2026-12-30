@@ -76,10 +76,17 @@ export type Correction = {
   view: WorkingCopy["serials"][number] | null;
   at: number;
 };
+export type Told = {
+  session_id: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+};
 export type KeptCopy = WorkingCopy & {
   corrected?: Correction[];
   // Treatments whose dialyzer is on record since the copy.
   used?: { session_id: string; at: number }[];
+  // What the server said about the times of treatments.
+  told?: (Told & { at: number })[];
   // There is no list yet, only corrections for the one that comes.
   none?: true;
   // The turn of the last change, and of the list itself. Each change has a higher one.

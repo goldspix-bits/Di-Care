@@ -1879,6 +1879,7 @@ export type RunningSession = {
   patient_ref: string;
   patient_id: string;
   station_id: string | null;
+  started_at?: string | null;
 };
 export type SchemeFile = {
   import_id: string;

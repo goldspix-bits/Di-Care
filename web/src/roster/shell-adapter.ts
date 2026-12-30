@@ -12,13 +12,16 @@ import {
   startSession,
 } from "../generated/client.js";
 import {
+  markHere,
   readingsWait,
   sendReadingsFirst,
+  timesOf,
+  told,
   watchTablet,
 } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
-import { unansweredOf } from "../shell/unanswered.js";
+import { judged, unansweredOf } from "../shell/unanswered.js";
 import {
   mountRoster,
   type OpenedDraft,
@@ -94,13 +97,17 @@ export function mountRosterFromShell(
         body,
         signal: within(30),
       }),
-    readRoster: ({ service_date, cursor, limit }) =>
-      readRoster({
+    readRoster: async ({ service_date, cursor, limit }) => {
+      const asked = markHere();
+      const page = await readRoster({
         service_date,
         cursor,
         limit,
         signal: within(15),
-      }),
+      });
+      await told(page.sessions, asked);
+      return page;
+    },
     readStations: () => readStations({ signal: within(15) }),
     readHistory: (input) =>
       readBookingHistory({ ...input, signal: within(15) }),
@@ -116,15 +123,27 @@ export function mountRosterFromShell(
         signal: within(30),
       });
     },
-    finish: ({ session_id, key, version, body }) =>
-      finishSession({
-        session_id,
-        key,
-        version,
-        csrf: getCsrf(),
-        body,
-        signal: within(30),
-      }),
+    finish: async ({ session_id, key, version, body }) => {
+      try {
+        const found = await finishSession({
+          session_id,
+          key,
+          version,
+          csrf: getCsrf(),
+          body,
+          signal: within(30),
+        });
+        await told([found.session]);
+        return found;
+      } catch (error) {
+        // It can have ended there. The next answer about it says so, or not.
+        if (!judged(error)) {
+          const started_at = timesOf(session_id).start;
+          await told([{ session_id, started_at, ended_at: body.occurred_at }]);
+        }
+        throw error;
+      }
+    },
     closeUndelivered: ({ booking_id, key, version, body }) =>
       recordUndelivered({
         booking_id,

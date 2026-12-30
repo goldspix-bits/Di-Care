@@ -1,6 +1,6 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type { Tablet } from "./tablet.ts";
-import type { EntryBody, Looked } from "./types.ts";
+import type { EntryBody, Looked, Told } from "./types.ts";
 
 /** Nobody answered, and this tablet knows something newer about the dialyzer. */
 export class NotKept extends Error {
@@ -78,6 +78,12 @@ export async function recorded(
 ): Promise<void> {
   await tablet?.recorded(session_id, uses).catch(() => {});
 }
+/** The server said when treatments began or ended, on any screen. */
+export async function told(sessions: Told[], asked?: number): Promise<void> {
+  await tablet?.told(sessions, asked).catch(() => {});
+}
+export const timesOf = (session_id: string) =>
+  tablet?.timesOf(session_id) ?? { start: null, end: null };
 export const patientOf = (session_id: string): string | null =>
   tablet?.patientOf(session_id) ?? null;
 export const dayOf = (moment: string): string | null =>

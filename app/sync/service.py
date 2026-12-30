@@ -56,7 +56,10 @@ _RUNNING = text("""
                AS source_booking_id,
            r.payload->>'service_date' AS service_date,
            r.payload->>'patient_ref' AS patient_ref, s.patient_ref AS patient_id,
-           s.station_id, s.operator_id, s.batch_id, s.line
+           s.station_id, s.operator_id, s.batch_id, s.line,
+           (SELECT e.observed_at FROM public.session_event e
+            WHERE (e.operator_id, e.session_id) = (s.operator_id, s.id)
+              AND e.kind = 'started') AS started_at
     FROM public.care_session s
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
          = (s.operator_id, s.batch_id, s.line)

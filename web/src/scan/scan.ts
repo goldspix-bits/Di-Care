@@ -1042,6 +1042,18 @@ export function mountScan(
       return;
     }
     const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
+    const { start, end } = operations.timesOf?.(state.sessionId) ?? {};
+    const outside =
+      start && Date.parse(occurredAt) < Date.parse(start)
+        ? "This time is before the treatment began"
+        : end && Date.parse(occurredAt) > Date.parse(end)
+          ? "This time is after the treatment ended"
+          : null;
+    if (!retry && outside) {
+      state.lastError = `${outside}. Enter when the dialyzer was used.`;
+      render();
+      return;
+    }
     // Without the zone of the centre, only the earliest day of any zone is sure.
     const day =
       operations.dayOf?.(occurredAt) ??

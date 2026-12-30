@@ -24,6 +24,7 @@ import {
   savedHere,
   sendOrSave,
   takenHere,
+  timesOf,
   waitsFor,
   watchTablet,
   type SavedHere,
@@ -49,6 +50,12 @@ export type ShellScanOperations = {
 
 // How each dialyzer was when somebody here looked it up, also before leaving the screen.
 const looks = new Map<string, Looked>();
+// A repeat belongs to the look from before its first try, whoever looked since.
+const firstLooks = new Map<string, Looked | undefined>();
+function firstLook(key: string, serial: string): Looked | undefined {
+  if (!firstLooks.has(key)) firstLooks.set(key, lookOf(serial));
+  return firstLooks.get(key);
+}
 const lookOf = (serial: string) => looks.get(serial.trim().toUpperCase());
 
 /** None of them is free any more, unless a newer list says so. */
@@ -148,7 +155,7 @@ export function mountScanFromShell(
             recordUse({ session_id, key, version, csrf, body, signal }),
           controller.signal,
           undefined,
-          lookOf(body.serial),
+          firstLook(key, body.serial),
           until,
         ),
       );
@@ -169,6 +176,7 @@ export function mountScanFromShell(
     watchHere: watchTablet,
     dayOf,
     patientOf,
+    timesOf,
     readUse: async ({ session_id }) => {
       const use = await readUse({ session_id, signal: within(15) });
       await onRecord(session_id, use);

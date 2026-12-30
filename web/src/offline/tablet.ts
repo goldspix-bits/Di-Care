@@ -13,6 +13,7 @@ import type {
   Shelf,
   SyncBody,
   TabletView,
+  Told,
 } from "./types.ts";
 
 const MOST = 50; // As the server allows in one request.
@@ -142,6 +143,8 @@ export function createTablet(options: TabletOptions) {
   let over = new Set<string>();
   // When they ended.
   let ends = new Map<string, string>();
+  // When those from paper began.
+  let starts = new Map<string, string>();
   // The same, or the server refused that end.
   let perhapsOver = new Set<string>();
 
@@ -229,6 +232,7 @@ export function createTablet(options: TabletOptions) {
       taken_at: new Date(now()).toISOString(),
       corrected: kept?.corrected ?? [],
       used: kept?.used ?? [],
+      told: kept?.told ?? [],
       ...(kept?.kept_at && { kept_at: kept.kept_at }),
     });
     await copyTurn(async () => {
@@ -305,6 +309,53 @@ export function createTablet(options: TabletOptions) {
       };
     });
   }
+  /** The server said when they began or ended. `asked` is the mark from before. */
+  async function told(sessions: Told[], asked = mark()): Promise<void> {
+    if (!copies || !device) return;
+    const news = () =>
+      sessions.filter(({ session_id, started_at, ended_at }) => {
+        const known = toldOf(session_id);
+        if (known && known.at > asked && !ended_at) return false;
+        return (
+          (started_at ?? null) !== (known?.started_at ?? null) ||
+          (ended_at ?? null) !== (known?.ended_at ?? null)
+        );
+      });
+    if (!news().length) return;
+    await amend((from, turn) => {
+      const all = news();
+      const other = ({ session_id }: Told) =>
+        all.every((one) => one.session_id !== session_id);
+      const added = all.map(({ session_id, started_at, ended_at }) => ({
+        session_id,
+        started_at,
+        ended_at,
+        at: turn,
+      }));
+      return { ...from, told: [...(from.told ?? []).filter(other), ...added] };
+    });
+    if (!closed) changed();
+  }
+  const toldOf = (session_id: string) =>
+    kept?.told?.find((one) => one.session_id === session_id);
+  /** As this tablet knows them. Of two ends, nobody knows which one counts. */
+  function timesOf(session_id: string): {
+    start: string | null;
+    end: string | null;
+  } {
+    const known = toldOf(session_id);
+    const listed = [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].find(
+      (one) => one.session_id === session_id,
+    );
+    const end = [ends.get(session_id), known?.ended_at]
+      .flatMap((one) => one ?? [])
+      .sort((one, other) => Date.parse(one) - Date.parse(other))[0];
+    const start =
+      known?.started_at ?? listed?.started_at ?? starts.get(session_id);
+    return { start: start ?? null, end: end ?? null };
+  }
+  const isOver = (session_id: string): boolean =>
+    over.has(session_id) || !!toldOf(session_id)?.ended_at;
   const hasUse = (session_id: string): boolean =>
     [...(kept?.used ?? []), ...(copy?.scanned ?? [])].some(
       (one) => one.session_id === session_id,
@@ -337,7 +388,10 @@ export function createTablet(options: TabletOptions) {
     const refusedEnds = new Set<string>();
     const times = new Map<string, string>();
     // Of two ends, nobody knows yet which one the server takes.
+    const began = new Map<string, string>();
     const endOf = (body: OwnBody): void => {
+      if (body.kind === "paper")
+        began.set(body.session_id, body.request.started_at);
       const at =
         body.kind === "paper"
           ? body.request.ended_at
@@ -384,6 +438,7 @@ export function createTablet(options: TabletOptions) {
         if (settled === null) endOf(body);
       }
     ends = times;
+    starts = began;
     perhapsOver = new Set([...ended, ...refusedEnds]);
     unreadable = lost;
     if (!closed) changed();
@@ -406,7 +461,9 @@ export function createTablet(options: TabletOptions) {
       if (entries.every((entry) => entry.event_id !== event_id)) {
         if (waitsFor(body.session_id) || hasUse(body.session_id))
           throw refusal("use_already_recorded");
-        const end = ends.get(body.session_id);
+        const { start, end } = timesOf(body.session_id);
+        if (start && Date.parse(body.request.occurred_at) < Date.parse(start))
+          throw refusal("reversed_times");
         if (end && Date.parse(body.request.occurred_at) > Date.parse(end))
           throw refusal("after_session_end");
         // Without the zone of the centre, it can be the next day there already.
@@ -439,6 +496,20 @@ export function createTablet(options: TabletOptions) {
 
   const mine = () => entries.filter((entry) => entry.recorded_by === me);
   const due = () => mine().filter((entry) => entry.status === null);
+  // The server refuses a use for good if its treatment did not arrive yet, and only
+  // whoever entered that can send it.
+  const ready = () =>
+    due().filter(
+      ({ body }) =>
+        body.kind !== "use" ||
+        !entries.some(
+          (other) =>
+            other.recorded_by !== me &&
+            other.status === null &&
+            other.body.kind === "paper" &&
+            other.body.session_id === body.session_id,
+        ),
+    );
 
   // A first request may have arrived although no answer did.
   async function arrived(entry: Seen): Promise<boolean> {
@@ -526,7 +597,7 @@ export function createTablet(options: TabletOptions) {
     await load();
     const tried = new Set<string>();
     for (;;) {
-      const batch = due()
+      const batch = ready()
         .filter((entry) => !tried.has(entry.event_id))
         .slice(0, MOST);
       if (!batch.length || closed) return;
@@ -611,10 +682,17 @@ export function createTablet(options: TabletOptions) {
             const there = found.serials.find((s) => same(s.serial, serial));
             return alike(there ?? null, view) ? one : { ...one, view: null };
           });
+          const lists = (id: string) =>
+            [found.sessions, found.scanned, found.booked].some((list) =>
+              list?.some((one) => one.session_id === id),
+            );
           const turn = nextTurn();
           const next = {
             ...correct(found, stops),
             used: (kept?.used ?? []).filter(late),
+            told: (kept?.told ?? []).filter(
+              (one) => now() - one.at < COPY_LIVES || lists(one.session_id),
+            ),
             kept_at: turn,
             turn,
           };
@@ -743,7 +821,11 @@ export function createTablet(options: TabletOptions) {
     changedHere,
     endedHere: (session_id: string): boolean =>
       // What cannot be read can be the end of any treatment.
-      unreadable.length > 0 || perhapsOver.has(session_id),
+      unreadable.length > 0 ||
+      perhapsOver.has(session_id) ||
+      isOver(session_id),
+    timesOf,
+    told,
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {
@@ -778,10 +860,10 @@ export function createTablet(options: TabletOptions) {
           ({ session_id }) => !waitsFor(session_id) && !hasUse(session_id),
         ),
         booked: (copy?.booked ?? []).filter(
-          ({ session_id }) => !over.has(session_id),
+          ({ session_id }) => !isOver(session_id),
         ),
         open: [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].filter(
-          ({ session_id }) => !over.has(session_id),
+          ({ session_id }) => !isOver(session_id),
         ),
         stations: copy?.stations ?? [],
         meters: copy?.meters ?? [],

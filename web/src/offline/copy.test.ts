@@ -1210,3 +1210,108 @@ test("whose treatment it is comes from the copy", async () => {
   assert.equal(tablet.patientOf("session-2"), "patient-2");
   assert.equal(tablet.patientOf("session-3"), null);
 });
+
+const BOOKED = {
+  ...COPY.sessions[0]!,
+  session_id: "booked-1",
+  shift_code: "S1",
+};
+const paper = (): EntryBody =>
+  ({
+    kind: "paper",
+    session_id: "booked-1",
+    request: {
+      paper_ref: "P-1",
+      station_id: "station-1",
+      started_at: "2026-12-24T07:00:00Z",
+      ended_at: "2026-12-24T09:00:00Z",
+      outcome: "completed",
+    },
+  }) as EntryBody;
+const usedAt = (session_id: string, occurred_at: string): EntryBody => {
+  const body = use() as Extract<EntryBody, { kind: "use" }>;
+  return { ...body, session_id, request: { ...body.request, occurred_at } };
+};
+
+test("a use before the start of its treatment is not saved", async () => {
+  const early = { detail: { code: "reversed_times", fields: ["serial"] } };
+  const { tablet, seen } = await setup();
+  seen.copy = () => ({
+    ...COPY,
+    booked: [BOOKED],
+    sessions: [{ ...COPY.sessions[0], started_at: "2026-12-24T07:30:00Z" }],
+  });
+  await tablet.refresh();
+  await tablet.save("paper", paper());
+  const before = usedAt("booked-1", "2026-12-24T06:45:00Z");
+  await assert.rejects(tablet.save("a", before), early);
+  assert.deepEqual(tablet.timesOf("booked-1"), {
+    start: "2026-12-24T07:00:00Z",
+    end: "2026-12-24T09:00:00Z",
+  });
+  const running = usedAt("session-1", "2026-12-24T07:15:00Z");
+  await assert.rejects(tablet.save("a", running), early);
+  assert.equal(await tablet.save("a", use()), true);
+});
+
+test("a use waits until the treatment that somebody else entered was sent", async () => {
+  const store = memory();
+  const alice = await setup(undefined, { store, me: "alice" });
+  alice.seen.copy = () => ({ ...COPY, booked: [BOOKED] });
+  await alice.tablet.refresh();
+  await alice.tablet.save("paper", paper());
+  const bob = await setup(undefined, { store, me: "bob" });
+  await bob.tablet.save("a", usedAt("booked-1", "2026-12-24T07:15:00Z"));
+  await bob.tablet.save("b", {
+    ...use("SERIAL-10"),
+    session_id: "session-2",
+  } as EntryBody);
+  await bob.tablet.send(true);
+  assert.deepEqual(
+    bob.seen.sent.flat().map(({ event_id }) => event_id),
+    ["b"],
+  );
+  assert.equal(bob.tablet.view().waiting.length, 1);
+  await store.shelf.settle("paper", "accepted", new Date(START).toISOString());
+  await bob.tablet.send(true);
+  assert.deepEqual(
+    bob.seen.sent.flat().map(({ event_id }) => event_id),
+    ["b", "a"],
+  );
+});
+
+test("what the server said about a treatment is known without it", async () => {
+  const { tablet, seen, store } = await setup();
+  await tablet.refresh();
+  const told = {
+    session_id: "session-1",
+    started_at: "2026-12-24T07:00:00Z",
+    ended_at: null as string | null,
+  };
+  await tablet.told([told]);
+  assert.equal(tablet.endedHere("session-1"), false);
+  const { copy } = store.held;
+  await tablet.told([told]);
+  assert.equal(store.held.copy, copy, "nothing new was written");
+  const at = tablet.mark();
+  await tablet.told([{ ...told, ended_at: "2026-12-24T07:30:00Z" }]);
+  // A slow answer from before the end does not open it again.
+  await tablet.told([told], at);
+  const next = await setup(undefined, { store });
+  for (const one of [tablet, next.tablet]) {
+    assert.equal(one.endedHere("session-1"), true);
+    assert.deepEqual(
+      one.view().open!.map(({ session_id }) => session_id),
+      ["session-2"],
+    );
+    await assert.rejects(one.save("a", use()), {
+      detail: { code: "after_session_end", fields: ["serial"] },
+    });
+  }
+  // A list from before can still come, and later lists do not have it any more.
+  await tablet.refresh(true);
+  assert.equal(tablet.endedHere("session-1"), true);
+  seen.copy = () => ({ ...COPY, sessions: COPY.sessions.slice(1) });
+  await tablet.refresh(true);
+  await assert.rejects(tablet.save("a", use()), { status: 409 });
+});

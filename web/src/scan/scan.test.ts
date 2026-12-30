@@ -1792,3 +1792,26 @@ test("a dialyzer of another patient is refused without the server", async () => 
     if (stopped) assert.match(page.textContent, /belongs to another patient/);
   }
 });
+
+test("a time outside of the treatment is not sent", async () => {
+  const { find, scan, type, page, sent } = setup({
+    timesOf: () => ({
+      start: "2026-11-29T08:00:00Z",
+      end: "2026-11-29T12:00:00Z",
+    }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  for (const [day, words] of [
+    ["28", /before the treatment began/],
+    ["30", /after the treatment ended/],
+  ] as const) {
+    type("data-scan-used-at", `2026-11-${day}T10:00`);
+    find("data-scan-submit").click();
+    await settle();
+    assert.match(page.textContent, words);
+  }
+  assert.equal(sent.length, 0);
+});

@@ -13096,6 +13096,19 @@
             "title": "Source Booking Id",
             "type": "string"
           },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "No dialyzer was used before",
+            "title": "Started At"
+          },
           "station_id": {
             "anyOf": [
               {

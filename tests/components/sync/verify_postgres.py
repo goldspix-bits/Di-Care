@@ -352,6 +352,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     mine = {s.source_booking_id: s for s in copy.sessions if s.service_date == DAY}
     assert {"Y3", "Y4"} <= set(mine) and "Y2" not in mine, set(mine)
     assert (mine["Y3"].session_id, mine["Y3"].patient_ref) == (sessions["Y3"], "Y")
+    assert mine["Y3"].started_at is not None and mine["Y3"].started_at < copy.taken_at
     assert LOTS[TUBING] in {lot.lot_id for lot in copy.lots}
     assert RECIPE in {kit.recipe_id for kit in copy.kits} and copy.complete
     assert sessions["Y2"] in {s.session_id for s in copy.scanned}
