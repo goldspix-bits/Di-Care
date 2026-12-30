@@ -98,7 +98,11 @@ export function mountTabletFromShell(
     const again = (hurry = false): void => {
       if (can("reading.record")) void list.send(hurry);
     };
-    const timer = window.setInterval(() => again(), EVERY);
+    const timer = window.setInterval(() => {
+      again();
+      // One that was under way can have got no answer.
+      alarm?.render();
+    }, EVERY);
     signal.addEventListener("abort", () => window.clearInterval(timer));
     window.addEventListener("online", () => again(true), { signal });
     // Another page of this browser put one there or settled it.

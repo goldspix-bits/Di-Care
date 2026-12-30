@@ -17,7 +17,7 @@ const failure = (status: number, code = "") =>
 
 function browser() {
   const kept = new Map<string, string>();
-  const state = { full: false, blind: false };
+  const state = { full: false, blind: false, time: 0 };
   const size = (map: Map<string, string>) =>
     [...map.values()].reduce((sum, one) => sum + one.length, 0);
   let limit = Infinity;
@@ -50,6 +50,7 @@ function browser() {
       storage: () => place,
       send,
       changed: () => undefined,
+      now: () => state.time,
     });
   return { page, state, kept };
 }
@@ -79,35 +80,6 @@ test("a reading that nobody has stops every page of this browser", async () => {
   }
 });
 
-test("a full storage has kept some room, so every page still knows", () => {
-  const { page, state } = browser();
-  const [here, there] = [page(), page()];
-  assert.equal(here.waits(), false);
-  state.full = true;
-  for (const n of [1, 2, 3]) here.put(`a${n}`, request("80", `meter-${n}`));
-  assert.equal(there.list().length, 3);
-  assert.equal(page().list().length, 3);
-  // Without that room, the next one could be lost. So it is made before anybody starts.
-  state.full = false;
-  for (const { id } of there.list()) there.forget(id);
-  assert.equal(here.waits(), false);
-});
-
-test("a browser that can keep nothing starts nothing", () => {
-  const { page, state } = browser();
-  state.blind = true;
-  const here = page();
-  assert.equal(here.waits(), true);
-  here.put("a", request());
-  assert.equal(here.list().length, 1);
-  // It is written down as soon as that is possible.
-  state.blind = false;
-  assert.equal(here.waits(), true);
-  assert.deepEqual(page().list()[0]!.request, request());
-  here.forget("a");
-  assert.equal(here.waits(), false);
-});
-
 test("one measurement stands there once, and is settled under any key", () => {
   const { page } = browser();
   const here = page();
@@ -120,7 +92,7 @@ test("one measurement stands there once, and is settled under any key", () => {
     here.list().map((one) => one.id),
     ["a", "c"],
   );
-  here.settled("z", request());
+  here.settled(request());
   assert.deepEqual(
     here.list().map((one) => one.id),
     ["c"],
@@ -318,40 +290,96 @@ test("a reading that the store refuses is not forgotten", async () => {
     offline.useUnsaved(undefined);
   }
 });
-
-test("a browser without room sends no reading that it could lose", async () => {
+test("a reading is written down before it goes out", async () => {
   const { page, state } = browser();
+  const [here, there] = [page(), page()];
   const { signal } = new AbortController();
-  let sent = 0;
-  const send = async () => ({ sent: ++sent });
-  // Full before the first page opened, so there never was any room.
-  state.full = true;
-  offline.useUnsaved(page());
+  offline.useUnsaved(here);
+  let answer: () => void = () => undefined;
   try {
-    await assert.rejects(offline.sendOrSave("a", body, send, signal), {
-      detail: { code: "no_room" },
-    });
-    assert.equal(sent, 0);
-    assert.equal(offline.readingsWait(), true);
-    state.full = false;
-    await offline.sendOrSave("a", body, send, signal);
-    assert.equal(sent, 1);
-    assert.equal(offline.readingsWait(), false);
+    const sending = offline.sendOrSave(
+      "a",
+      body,
+      async () => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return {};
+      },
+      signal,
+    );
+    await settle();
+    // Nobody has it yet, whatever happens to this page. But it can still be answered.
+    assert.equal(there.waits(), true);
+    assert.deepEqual(there.overdue(), []);
+    await there.send(true);
+    assert.equal(there.list().length, 1);
+    state.time = 16_000;
+    assert.equal(page().overdue().length, 1);
+    answer();
+    await sending;
+    assert.equal(there.waits(), false);
   } finally {
     offline.useUnsaved(undefined);
   }
 });
 
-test("the room that is kept is enough for this very reading", () => {
+test("a browser without room for a reading does not send it", async () => {
   const { page, state } = browser();
-  const here = page();
-  const long = {
-    ...request(),
-    known_holds: Array.from({ length: 1000 }, (_, n) => `hold-${n}`.padEnd(36)),
-  };
-  assert.equal(here.ready(long), true);
+  const { signal } = new AbortController();
+  let sent = 0;
+  const send = async () => ({ sent: ++sent });
+  offline.useUnsaved(page());
+  const no = { detail: { code: "no_room" } };
+  try {
+    for (const how of ["full", "blind"] as const) {
+      state[how] = true;
+      await assert.rejects(offline.sendOrSave("a", body, send, signal), no);
+      assert.equal(offline.readingsWait(), false);
+      state[how] = false;
+    }
+    assert.equal(sent, 0);
+    await offline.sendOrSave("a", body, send, signal);
+    assert.equal(sent, 1);
+  } finally {
+    offline.useUnsaved(undefined);
+  }
+});
+
+test("two readings of one moment each have their own place", () => {
+  const { page, state } = browser();
+  const [here, there] = [page(), page()];
+  assert.equal(here.begin("a", request()), true);
   state.full = true;
-  here.put("a", long);
+  // There is no room for the second one, so it does not go out.
+  assert.equal(there.begin("b", request("80", "meter-2")), false);
+  // A repeat needs none, and another reading cannot take the number.
+  assert.equal(there.begin("a", request("80.0")), true);
+  assert.equal(there.begin("a", request("90")), false);
   assert.equal(page().list().length, 1);
-  assert.equal(here.ready(long), false);
+});
+
+test("what nobody judged stays, and a first refusal does not", async () => {
+  const { page } = browser();
+  const here = page();
+  const { signal } = new AbortController();
+  offline.useUnsaved(here);
+  const say = (status: number) =>
+    offline.sendOrSave(
+      "a",
+      body,
+      () => Promise.reject(failure(status)),
+      signal,
+    );
+  try {
+    await assert.rejects(say(403));
+    assert.equal(here.list().length, 0);
+    await assert.rejects(say(429));
+    assert.equal(here.overdue().length, 1);
+    // Its first request can have arrived.
+    await assert.rejects(say(403));
+    assert.equal(here.list().length, 1);
+    await assert.rejects(say(422));
+    assert.equal(here.list().length, 0);
+  } finally {
+    offline.useUnsaved(undefined);
+  }
 });

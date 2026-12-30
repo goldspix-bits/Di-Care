@@ -99,8 +99,12 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         }
         return { status: 409, detail: { code } };
       };
-      // Neither store may have it in the end, and then this page can be closed.
-      if (reading && options.unsaved && !options.unsaved.ready(reading))
+      // The store of this tablet can fail, and then this page can be closed.
+      if (
+        body.kind === "reading" &&
+        options.unsaved &&
+        !options.unsaved.begin(key, body.request, true)
+      )
         throw { status: 409, detail: { code: "no_room" } };
       let stored: boolean;
       try {
@@ -110,6 +114,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
         if (code === "entry_refused") {
           failed = failed.filter((one) => one.key !== key);
+          if (body.kind === "reading") options.unsaved?.settled(body.request);
           // Entered once more, the same reading would only have another number.
           saved();
         }
@@ -124,7 +129,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       if (!stored) throw notKept("not_set_up");
       if (body.kind === "reading") {
         failed = failed.filter((one) => one.key !== key);
-        options.unsaved?.settled(key, body.request);
+        options.unsaved?.settled(body.request);
       }
       saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;

@@ -141,14 +141,14 @@ export async function sendOrSave<T extends object>(
   // The person may change while this waits.
   const store = tablet;
   const list = body.kind === "reading" ? unsaved : undefined;
-  // Its answer can get lost, and then this page can be closed. So it does not go out.
-  if (body.kind === "reading" && list && !list.ready(body.request))
+  const before = list?.waits() && list.list().some((one) => one.id === key);
+  // This page can be closed before the answer comes. So it is written down first.
+  if (body.kind === "reading" && list && !list.begin(key, body.request))
     throw Object.assign(new Error("No room for a reading"), {
       status: 409,
       detail: { code: "no_room" },
     });
-  const settled = () =>
-    body.kind === "reading" && list?.settled(key, body.request);
+  const settled = () => body.kind === "reading" && list?.settled(body.request);
   try {
     const answer = await send(
       AbortSignal.any([signal, AbortSignal.timeout(patience)]),
@@ -161,8 +161,15 @@ export async function sendOrSave<T extends object>(
       detail?: { code?: unknown } | null;
     };
     // Another page changed the sign-in, so nobody has judged it, as with an ended one.
-    const nobody = status === 401 || detail?.code === "session_changed";
-    if (typeof status === "number" && status < 500 && !nobody) throw error;
+    const nobody =
+      [401, 408, 425, 429].includes(status as number) ||
+      detail?.code === "session_changed" ||
+      // An earlier try can have arrived, before this person lost the right to it.
+      (status === 403 && !!before);
+    if (typeof status === "number" && status < 500 && !nobody) {
+      settled();
+      throw error;
+    }
     let kept = false;
     try {
       kept = (await store?.save(key, body, seen, until)) ?? false;

@@ -15,6 +15,8 @@ export type Unsaved = {
   request: ReadingRequest | null;
   // It was entered for this tablet, and only as one of its entries may it go out.
   tablet?: true;
+  // When its request went out. Not there once that has no answer.
+  at?: number;
   // Why the server did not take it. Then only a person can settle it.
   refused?: string;
 };
@@ -35,9 +37,8 @@ export type UnsavedOptions = {
 export type UnsavedList = ReturnType<typeof createUnsaved>;
 
 const AGAIN = 15_000;
-// Room that is given up for a reading when the storage is full.
-const SPARE = "di-care-unsaved-spare";
-const ROOM = 20_000;
+// Longer than a request may take. Until then, its own page takes care of it.
+const UNDER_WAY = 15_000;
 /** One measurement, whatever the spelling of its value. */
 export const sameReading = (
   one: ReadingRequest | null,
@@ -53,20 +54,25 @@ export function createUnsaved(options: UnsavedOptions) {
   const { me, changed } = options;
   const now = options.now ?? Date.now;
   const start = `di-care-unsaved/${options.name}/`;
-  // What the storage refused as well. Only this page knows of it.
-  const memory = new Map<string, Unsaved>();
   let next = 0;
   let sending: Promise<void> | null = null;
 
   function read(id: string, text: string | null): Unsaved {
     try {
-      const { me: author, request, refused, tablet } = JSON.parse(text ?? "");
+      const {
+        me: author,
+        request,
+        refused,
+        tablet,
+        at,
+      } = JSON.parse(text ?? "");
       if (typeof author === "string" && request?.meter_id)
         return {
           id,
           me: author,
           request,
           ...(tablet && { tablet }),
+          ...(typeof at === "number" && { at }),
           ...(refused && { refused }),
         };
     } catch {
@@ -75,43 +81,29 @@ export function createUnsaved(options: UnsavedOptions) {
     return { id, me: "", request: null };
   }
   function list(): Unsaved[] {
-    const found = new Map(memory);
+    const found: Unsaved[] = [];
     try {
       const place = options.storage();
       for (let n = 0; n < place.length; n++) {
         const key = place.key(n);
         if (!key?.startsWith(start)) continue;
         const id = key.slice(start.length);
-        found.set(id, read(id, place.getItem(key)));
+        found.push(read(id, place.getItem(key)));
       }
     } catch {
-      // This browser keeps nothing, so only this page knows.
+      // This browser keeps nothing, and then no reading goes out.
     }
-    return [...found.values()];
+    return found;
   }
-  function write(one: Unsaved): void {
-    memory.set(one.id, one);
-    prepared();
-  }
-  /**
-   * Whether this browser could keep one more reading. If not, one that is lost here
-   * could not stop another page, so nothing may start at all.
-   */
-  function prepared(room = ROOM): boolean {
+  /** What no page is just sending. The clock of this tablet can be set back. */
+  const overdue = (): Unsaved[] =>
+    list().filter(
+      ({ at }) => at === undefined || now() < at || now() - at > UNDER_WAY,
+    );
+  /** Whether it is written down, so that every page knows, also after this one. */
+  function write({ id, ...rest }: Unsaved): boolean {
     try {
-      const place = options.storage();
-      for (const [id, { id: _, ...rest }] of memory) {
-        const text = JSON.stringify(rest);
-        try {
-          place.setItem(start + id, text);
-        } catch {
-          place.removeItem(SPARE);
-          place.setItem(start + id, text);
-        }
-        memory.delete(id);
-      }
-      if ((place.getItem(SPARE) ?? "").length < room)
-        place.setItem(SPARE, "-".repeat(room));
+      options.storage().setItem(start + id, JSON.stringify(rest));
       return true;
     } catch {
       return false;
@@ -120,7 +112,6 @@ export function createUnsaved(options: UnsavedOptions) {
   function drop(ids: string[]): void {
     if (!ids.length) return;
     for (const id of ids) {
-      memory.delete(id);
       try {
         options.storage().removeItem(start + id);
       } catch {
@@ -131,7 +122,7 @@ export function createUnsaved(options: UnsavedOptions) {
   }
 
   async function sendMine(): Promise<void> {
-    for (const one of list()) {
+    for (const one of overdue()) {
       const { id, request } = one;
       if (one.me !== me || one.refused || !request) continue;
       // Somebody can have settled it while another one was sent.
@@ -157,24 +148,38 @@ export function createUnsaved(options: UnsavedOptions) {
   }
   return {
     list,
-    /** Whether a reading that does not arrive would be kept. Ask before it goes out. */
-    ready: (request: ReadingRequest): boolean =>
-      prepared(Math.max(ROOM, 2 * JSON.stringify(request).length)),
-    /** Whether one is open, or could get lost. */
-    waits: (): boolean => !prepared() || list().length > 0,
+    overdue,
+    waits: (): boolean => list().length > 0,
+    /**
+     * Before a reading goes out. Without this, nobody would know of it if this page is
+     * closed. False if there is no room: then it may not go out.
+     */
+    begin(id: string, request: ReadingRequest, tablet = false): boolean {
+      const all = list();
+      if (all.some((one) => sameReading(one.request, request))) return true;
+      if (all.some((one) => one.id === id)) return false;
+      const kept = write({
+        id,
+        me,
+        request,
+        at: now(),
+        ...(tablet && { tablet }),
+      });
+      if (kept) changed();
+      return kept;
+    },
+    /** It has no answer, so it is sent again. */
     put(id: string, request: ReadingRequest, tablet = false): void {
-      if (
-        list().some((one) => one.id === id || sameReading(one.request, request))
-      )
-        return;
-      write({ id, me, request, ...(tablet && { tablet }) });
+      const there = list().find((one) => sameReading(one.request, request));
+      if (there && there.at === undefined) return;
+      write({ id: there?.id ?? id, me, request, ...(tablet && { tablet }) });
       changed();
     },
     /** The server or the store of this tablet has it now, perhaps under another key. */
-    settled(id: string, request: ReadingRequest): void {
+    settled(request: ReadingRequest): void {
       drop(
         list()
-          .filter((one) => one.id === id || sameReading(one.request, request))
+          .filter((one) => sameReading(one.request, request))
           .map((one) => one.id),
       );
     },
@@ -211,19 +216,10 @@ export function mountUnsaved(
   work.add("unsaved");
   function render(): void {
     if (work.closed()) return;
-    const found = unsaved.list();
-    const blind = !found.length && unsaved.waits();
-    root.hidden = !found.length && !blind;
-    work.part("unsaved", [found, blind], (card) => {
+    const found = unsaved.overdue();
+    root.hidden = !found.length;
+    work.part("unsaved", found, (card) => {
       card.className = root.hidden ? "" : "dc-work-card";
-      if (blind) {
-        const text =
-          "This browser has no room to keep a water reading that does not arrive. No session starts and no loop is released here. Free some storage or use another tablet.";
-        const alert = el("p", "dc-work-note dc-work-bad", text);
-        alert.setAttribute("role", "alert");
-        mark(alert, "unsaved-blind");
-        card.appendChild(alert);
-      }
       if (!found.length) return;
       const note = el(
         "p",
