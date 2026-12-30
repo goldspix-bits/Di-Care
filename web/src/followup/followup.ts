@@ -109,7 +109,8 @@ export function mountFollowUps(
     });
     Object.assign(end, { resolution: "done", reason: "" });
     choices = [];
-    entered = null;
+    // What is entered next is still for what stands there, until the new state does.
+    entered = detail && seenIn(detail.follow);
   }
   const untouched = (): boolean =>
     Object.values(next).every((value) => !value) &&
@@ -219,6 +220,7 @@ export function mountFollowUps(
     };
     dateTurn += 1;
     clearEntries();
+    entered = null;
     work.forget("detail");
     void loadDetail();
   }
@@ -228,7 +230,7 @@ export function mountFollowUps(
     const action = toCode(incident.action);
     if (picked.size === 0)
       return invalid("lost", "Choose at least one session.");
-    const due_at = moment("due-incident", incident.due);
+    const due_at = moment(incident.due);
     if (!reason || !action || !incident.owner || !due_at)
       return invalid(
         "lost",
@@ -255,7 +257,7 @@ export function mountFollowUps(
 
   function savePlan(follow: FollowUp): void {
     const action = toCode(next.action);
-    const due_at = moment("due-next", next.due);
+    const due_at = moment(next.due);
     if (!action || !next.owner || !due_at)
       return invalid("detail", "Enter the next step, an owner and a due time.");
     const body = {

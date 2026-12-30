@@ -1,5 +1,5 @@
 import type { WorkingCopy } from "../generated/client.ts";
-import type { Tablet } from "./tablet.ts";
+import type { Tablet, Unsaved } from "./tablet.ts";
 import type { EntryBody, Looked, Told } from "./types.ts";
 
 /** Nobody answered, and this tablet knows something newer about the dialyzer. */
@@ -9,6 +9,9 @@ export class NotKept extends Error {
 export type SavedHere = { saved_here: true };
 export const savedHere = (value: object): value is SavedHere =>
   "saved_here" in value;
+
+/** Readings that no storage has. They stay here when somebody else signs in. */
+export const unsavedReadings = new Map<string, Unsaved>();
 
 // The tablet's store while a site is selected. Entries belong to whoever opened it.
 let tablet: Tablet | undefined;
@@ -134,7 +137,11 @@ export async function sendOrSave<T extends object>(
   // The person may change while this waits.
   const store = tablet;
   try {
-    return await send(AbortSignal.any([signal, AbortSignal.timeout(patience)]));
+    const answer = await send(
+      AbortSignal.any([signal, AbortSignal.timeout(patience)]),
+    );
+    store?.forgetUnsaved?.(key);
+    return answer;
   } catch (error) {
     const { status } = (error ?? {}) as { status?: unknown };
     if (typeof status === "number" && status < 500 && status !== 401)
@@ -215,6 +222,7 @@ export function readingsWait(): boolean {
     view.otherReadings > 0 ||
     view.unreadable > 0 ||
     (view.uncounted ?? 0) > 0 ||
+    (view.unsaved ?? 0) > 0 ||
     view.waiting.some((entry) => entry.body.kind === "reading")
   );
 }

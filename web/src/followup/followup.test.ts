@@ -467,3 +467,47 @@ test("a decision for a session that has changed since is not sent", async () => 
   await click("save-end");
   assert.equal(sent[0]!.body.session_state, "missed");
 });
+
+test("a decision begun before the answer to a saved step is not sent for a newer one", async () => {
+  let answer: (() => void) | null = null;
+  let now = follow("A");
+  let slow = false;
+  const { at, click, type } = setup({
+    readIncident: () =>
+      slow
+        ? new Promise((resolve) => {
+            answer = () => resolve({ follow_ups: [now] });
+          })
+        : Promise.resolve({ follow_ups: [now] }),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("next-action", "Call again");
+  await click("owner-me", "next");
+  await type("due-next", DUE);
+  slow = true;
+  await click("save-plan");
+  // The one from before still stands there.
+  await type("end-reason", "Family agreed");
+  now = follow("A", { ...PROPOSED, revision: 3 });
+  answer!();
+  await settle();
+  assert.match(at("follow-changed")!.textContent, /changed/);
+  assert.equal(at("save-end")!.disabled, true);
+});
+
+test("half a date never confirms the old proposal", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [follow("A", PROPOSED)] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  Object.assign(at("field-next-date")!, { validity: { badInput: true } });
+  await click("save-end");
+  assert.equal(sent.length, 0);
+  assert.match(at("refused", "detail")!.textContent, /not complete/);
+});

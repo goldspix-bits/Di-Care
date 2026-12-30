@@ -34,8 +34,16 @@ type Seen = {
   // The kit of the saved handover, whatever was chosen here since.
   savedKit: string | null;
 };
-// The whole number of a meter, as somebody types it.
-const METER = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** The whole number of a meter in its one spelling, or nothing. */
+function meterOf(typed: string): string {
+  // The server takes one without hyphens, in braces or as a URN too.
+  const digits = typed
+    .toLowerCase()
+    .replace(/^urn:uuid:/, "")
+    .replace(/[{}-]/g, "");
+  const parts = /^(.{8})(.{4})(.{4})(.{4})(.{12})$/.exec(digits);
+  return parts && /^[0-9a-f]+$/.test(digits) ? parts.slice(1).join("-") : "";
+}
 
 export function mountCentre(
   root: HTMLElement,
@@ -710,8 +718,7 @@ export function mountCentre(
   }
 
   // Without names its number is typed, and a part of a number is no meter yet.
-  const chosenMeter = (): string =>
-    METER.test(reading.meter) ? reading.meter.toLowerCase() : "";
+  const chosenMeter = (): string => meterOf(reading.meter);
   function drawReading(): void {
     if (!can("reading.record")) return;
     const busy = waiting("reading");
@@ -756,11 +763,16 @@ export function mountCentre(
       invalid("reading", "Enter the meter, its value and the unit.");
       return;
     }
+    const meter_id = chosenMeter();
+    if (!meter_id) {
+      invalid("reading", "Enter the whole number of the meter.");
+      return;
+    }
     const body = {
-      meter_id: reading.meter,
+      meter_id,
       value: reading.value,
       unit: reading.unit,
-      ...typed.of(reading.value, chosenMeter()),
+      ...typed.of(reading.value, meter_id),
     };
     void submit("reading", async (key) => {
       let saved;
@@ -876,7 +888,7 @@ export function mountCentre(
   }
   function saveFault(): void {
     const reason = toCode(fault.reason);
-    const due_at = moment("due-fault", fault.due);
+    const due_at = moment(fault.due);
     if (!fault.asset || !reason || !fault.owner || !due_at) {
       invalid(
         "faults",
@@ -1274,7 +1286,7 @@ export function mountCentre(
     const tasks = [];
     for (const gap of lacking) {
       const held = mine.owners.get(gap);
-      const due_at = held ? moment(`due-${gap}`, held.due) : null;
+      const due_at = held ? moment(held.due) : null;
       if (!held?.owner || !due_at) {
         invalid(
           "shift",

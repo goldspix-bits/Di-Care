@@ -129,7 +129,7 @@ test("a typed time is one moment, or the form asks which", () => {
       field.dispatchEvent({ type: "input" });
     };
     const which = () => page.querySelector("[data-field-which-ended]");
-    const moment = () => work.moment("ended", typed);
+    const moment = () => work.moment(typed);
     assert.equal(moment(), null);
     enter("2026-07-01T10:00");
     assert.equal(moment(), "2026-07-01T14:00:00.000Z");
@@ -159,4 +159,31 @@ test("a typed time is one moment, or the form asks which", () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+test("half a date or time is never sent as none", async () => {
+  const { root, page } = createPage();
+  let sent = 0;
+  const draw = () =>
+    work.part("card", null, (card) => {
+      work.result(card, "card");
+      card.appendChild(work.input("On", "on", "", () => {}, { type: "date" }));
+    });
+  const work = createWork(root, {
+    render: draw,
+    look: async () => {},
+    refusals: {},
+    me: "me",
+  });
+  work.add("card");
+  draw();
+  const run = async () => `${++sent}`;
+  Object.assign(page.querySelector("[data-field-on]")!, {
+    validity: { badInput: true },
+  });
+  await work.submit("card", run);
+  assert.equal(sent, 0);
+  assert.match(page.textContent, /not complete/);
+  await work.submit("card", run);
+  assert.equal(sent, 1);
 });

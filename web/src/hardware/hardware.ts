@@ -122,7 +122,7 @@ export function mountHardware(
     });
   }
   function report(): void {
-    const when = work.moment("fault-at", fault.at);
+    const when = work.moment(fault.at);
     const diagnosis = toCode(fault.diagnosis);
     if (!fault.tag || !when || !diagnosis) {
       work.invalid(
@@ -150,7 +150,7 @@ export function mountHardware(
   };
   function replace(one: HardwareCase): void {
     const { tag, courier, eta } = parcel(one.case_id);
-    const due = work.moment(`eta-${one.asset_tag.toLowerCase()}`, eta);
+    const due = work.moment(eta);
     if (!tag || !courier.trim() || !due) {
       work.invalid(
         "cases",

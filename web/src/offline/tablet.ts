@@ -37,7 +37,15 @@ const STOPPED = [403, 404, 409];
 // A manager stopped it. That is final.
 const REVOKED = "device_revoked";
 
+/** A reading that did not fit into the storage of this tablet. */
+export type Unsaved = {
+  me: string;
+  device_id: string;
+  body: Extract<EntryBody, { kind: "reading" }>;
+};
 export type TabletOptions = {
+  // Outlives the sign-in, so that the next person on this page is stopped as well.
+  unsaved?: Map<string, Unsaved>;
   shelf: Shelf;
   server: Server;
   copies?: Copies;
@@ -115,6 +123,11 @@ const refusal = (code: string, field = "serial"): Error =>
 export const same = (one: string, other: string): boolean =>
   one.trim().toUpperCase() === other.trim().toUpperCase();
 
+const sameReading = (one: Unsaved["body"], other: Unsaved["body"]): boolean =>
+  one.request.meter_id === other.request.meter_id &&
+  one.request.value === other.request.value &&
+  one.request.captured_at === other.request.captured_at;
+
 /**
  * Entries that this tablet keeps until the server has settled them.
  *
@@ -135,6 +148,9 @@ export function createTablet(options: TabletOptions) {
   let device: Device | null = null;
   let entries: Seen[] = [];
   let unreadable: string[] = [];
+  const unsaved = options.unsaved ?? new Map<string, Unsaved>();
+  const unsavedHere = () =>
+    [...unsaved].filter(([, one]) => one.device_id === device?.device_id);
   let looks = 0;
   let shown = 0;
   let reached = !options.outage;
@@ -610,8 +626,21 @@ export function createTablet(options: TabletOptions) {
   ): Promise<boolean> {
     if (!device?.enrolled || device.stopped) return false;
     // Another window that asks what waits, before a start or a release, waits for this.
-    if (body.kind === "reading")
-      return copyTurn(() => add(event_id, body, true));
+    if (body.kind === "reading") {
+      const { device_id } = device;
+      const keep = () => copyTurn(() => add(event_id, body, true));
+      const stored = await keep().catch((error: unknown) => {
+        unsaved.set(event_id, { me, device_id, body });
+        if (!closed) changed();
+        throw error;
+      });
+      // Also if it was entered once more, for the same moment.
+      if (stored)
+        for (const [id, { body: other }] of unsaved)
+          if (id === event_id || sameReading(other, body)) unsaved.delete(id);
+      if (!closed) changed();
+      return stored;
+    }
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
       return copyTurn(async () => {
@@ -843,12 +872,23 @@ export function createTablet(options: TabletOptions) {
     }
   }
 
+  /** What did not fit before can fit now. */
+  async function storeUnsaved(): Promise<void> {
+    for (const [event_id, { me: author, body }] of unsavedHere())
+      if (author === me) await save(event_id, body).catch(() => {});
+  }
   /** Sends what is due. `hurry` does not wait for the next attempt. */
   function send(hurry = false): Promise<void> {
     if (sending) return sending;
-    if (!device?.enrolled || !due().length || (!hurry && now() < next))
+    const some = due().length || unsavedHere().length;
+    if (!device?.enrolled || !some || (!hurry && now() < next))
       return Promise.resolve();
     sending = alone(`di-care-send-${device.device_id}`, async () => {
+      await storeUnsaved();
+      if (!due().length) {
+        next = now() + FIRST_WAIT;
+        return;
+      }
       try {
         await sendAll();
         reached = true;
@@ -1066,6 +1106,13 @@ export function createTablet(options: TabletOptions) {
       for (const event_id of unreadable) await shelf.remove(event_id);
       await load();
     },
+    /** All of them, or the one that arrived after all. */
+    forgetUnsaved: (event_id?: string): void => {
+      if (event_id === undefined)
+        unsavedHere().forEach(([id]) => unsaved.delete(id));
+      else if (!unsaved.delete(event_id)) return;
+      if (!closed) changed();
+    },
     refresh,
     mark,
     learn,
@@ -1110,6 +1157,7 @@ export function createTablet(options: TabletOptions) {
         others: others.length,
         otherReadings: others.filter((e) => e.body.kind === "reading").length,
         unreadable: unreadable.length,
+        unsaved: unsavedHere().length,
         uncounted: entries.filter(
           ({ body, status: settled }) =>
             body.kind === "reading" &&

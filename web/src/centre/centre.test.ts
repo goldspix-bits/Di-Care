@@ -250,7 +250,7 @@ test("a reading is saved only when the server says so", async () => {
     recordReading: () => answer.promise,
   });
   await settle();
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "0.4");
   type("unit", "mg/L");
   await click("save-reading");
@@ -276,7 +276,7 @@ test("a lost answer repeats the same reading with its first time", async () => {
     },
   });
   await settle();
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "0.4");
   type("unit", "ppm");
   await click("save-reading");
@@ -324,13 +324,13 @@ test("a refused reading can be corrected and is a new request", async () => {
 test("looking again keeps what is typed and where the keyboard is", async () => {
   const { at, type, pass } = setup();
   await settle();
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   const field = at("field-meter")!;
   field.focus();
   await pass(10);
   assert.equal(at("field-meter"), field);
   assert.equal(field.ownerDocument.activeElement, field);
-  assert.equal(field.value, "meter-1");
+  assert.equal(field.value, "11111111-1111-4111-8111-111111111111");
 });
 
 test("a gap without an owner stops the handover", async () => {
@@ -772,7 +772,7 @@ async function takesBack(answer: () => Promise<unknown>) {
   });
   await settle();
   assert.ok(at("start", "allowed"));
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "900");
   type("unit", "ppm");
   await click("save-reading");
@@ -1188,7 +1188,7 @@ test("a reading on its way stops a start until its answer is known", async () =>
     recordReading: () => answer.promise,
   });
   await settle();
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "900");
   type("unit", "ppm");
   await click("save-reading");
@@ -1204,7 +1204,7 @@ test("a reading without an answer may have stopped the loop already", async () =
     recordReading: async () => ({ saved_here: true }),
   });
   await settle();
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "900");
   type("unit", "ppm");
   await click("save-reading");
@@ -1223,7 +1223,7 @@ test("no loop shows released while a reading has not reached the server", async 
   });
   await settle();
   assert.ok(at("loop", "loop-1/released"));
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "900");
   type("unit", "ppm");
   await click("save-reading");
@@ -1885,7 +1885,7 @@ test("a reading names the stops that were known when its value was typed", async
   });
   await settle();
   const fill = (value: string) => {
-    type("meter", "meter-1");
+    type("meter", "11111111-1111-4111-8111-111111111111");
     type("value", value);
     type("unit", "ppm");
   };
@@ -1919,7 +1919,7 @@ test("a reading names no stop that nobody told it", async () => {
     },
   });
   await settle();
-  type("meter", "meter-1");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "0.4");
   type("unit", "ppm");
   await click("save-reading");
@@ -1999,10 +1999,11 @@ test("a meter whose number is typed letter by letter keeps the value", async () 
   await click("save-reading");
   await settle();
   assert.equal(bodies.length, 1);
-  // A part of the next number, also if it was sent by mistake, changes nothing yet.
+  // A part of the next number changes nothing yet, and is not sent.
   letters(TWO.slice(0, 20));
   await click("save-reading");
   await settle();
+  assert.equal(bodies.length, 1);
   assert.equal(at("field-value")?.value, "9");
   letters(TWO);
   assert.equal(at("field-value")?.value, "");
@@ -2011,4 +2012,71 @@ test("a meter whose number is typed letter by letter keeps the value", async () 
   await settle();
   const one = Date.parse(bodies[0]!.captured_at);
   assert.equal(Date.parse(bodies.at(-1)!.captured_at) - one, 60_000);
+});
+
+test("the number of a meter counts in every spelling, and only as a whole", async () => {
+  const bodies: { meter_id: string }[] = [];
+  const { click, type, at } = setup({
+    recordReading: async ({ body }: { body: (typeof bodies)[number] }) => {
+      bodies.push(body);
+      return { review: null, held: false };
+    },
+  });
+  await settle();
+  type("meter", ONE);
+  type("value", "9");
+  type("unit", "ppm");
+  type("meter", ONE.toUpperCase());
+  assert.equal(at("field-value")?.value, "9");
+  type("meter", TWO.replaceAll("-", ""));
+  assert.equal(at("field-value")?.value, "");
+  type("value", "8");
+  type("meter", TWO.slice(0, 30));
+  await click("save-reading");
+  assert.equal(bodies.length, 0);
+  assert.match(at("refused", "reading")!.textContent, /whole number/);
+  type("meter", `{${TWO.toUpperCase()}}`);
+  assert.equal(at("field-value")?.value, "8");
+  await click("save-reading");
+  assert.deepEqual(
+    bodies.map((body) => body.meter_id),
+    [TWO],
+  );
+});
+
+test("a time that came twice is chosen for its own shift only", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const sent: { body: { tasks: { due_at: string }[] } }[] = [];
+    const { click, type } = setup({
+      readShift: async ({ shift_code }: { shift_code: string }) =>
+        shift({ shift_code, gaps: ["kits_short"] }),
+      recordShiftCheck: async (input: (typeof sent)[number]) => {
+        sent.push(input);
+        return { shift: shift() };
+      },
+    });
+    await settle();
+    const due = "due-kits_short";
+    const enter = async (moment: string) => {
+      type("present", "3");
+      type("needed", "3");
+      await settle();
+      await click("owner-me", "kits_short");
+      type(due, "2026-11-01T01:30");
+      type(`which-${due}`, moment);
+    };
+    await enter("2026-11-01T05:30:00.000Z");
+    type("shift", "PM");
+    await settle();
+    await enter("2026-11-01T06:30:00.000Z");
+    type("shift", "AM");
+    await settle();
+    await click("save-shift");
+    assert.equal(sent[0]!.body.tasks[0]!.due_at, "2026-11-01T05:30:00.000Z");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

@@ -95,9 +95,9 @@ export function mountAudit(
       return;
     }
     const asked: AuditQuery = {};
-    const from = work.moment("since", since);
-    const to = work.moment("until", until);
-    if ((since && !from) || (until && !to)) {
+    const from = work.moment(since);
+    const to = work.moment(until);
+    if ((since && !from) || (until && !to) || work.half("search")) {
       latest++;
       waiting = false;
       rows = [];

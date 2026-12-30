@@ -3,7 +3,14 @@ import { named, people } from "./names.js";
 import { judged, sessionEnded } from "./unanswered.js";
 import { fromCode, refusal, toCode, tooLong } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
-import { momentsOf, tabletZone, typedZone } from "./zone.js";
+import {
+  chosenMoment,
+  momentOf,
+  momentsOf,
+  tabletZone,
+  typedPart,
+  typedZone,
+} from "./zone.js";
 
 // One command. It keeps its key and its content until an answer settles it.
 type Sent = {
@@ -50,8 +57,6 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   let disposed = false;
   const sent = new Map<string, Sent>();
   const said = new Map<string, { ok: boolean; text: string }>();
-  // For a typed time that came twice, the moment that somebody chose.
-  const which = new Map<string, string>();
 
   // The drawing helpers.
   function el<K extends keyof HTMLElementTagNameMap>(
@@ -97,14 +102,15 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     const label = el("label", "dc-work-field", text);
     const node = el("input");
     node.type = options.type ?? "text";
-    node.value = value;
+    const timed = node.type === "datetime-local";
+    node.value = timed ? typedPart(value) : value;
     node.disabled = options.disabled ?? false;
     mark(node, `field-${name}`);
     node.addEventListener("input", () => keep(node.value), { signal });
     if (options.changed)
       node.addEventListener("change", options.changed, { signal });
     label.appendChild(node);
-    if (node.type === "datetime-local") {
+    if (timed) {
       const zone = el("span", "dc-work-small");
       const twice = el("span");
       // Half a time has no value, so it must not look like one.
@@ -124,7 +130,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
           choice(
             "The clocks went back, so this time came twice.",
             `which-${name}`,
-            which.get(name) ?? "",
+            typedPart(value) === node.value ? chosenMoment(value) : "",
             [
               ["", "Choose which one it was"],
               ...moments.map((one, n): [string, string] => [
@@ -132,7 +138,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
                 `${n ? "After" : "Before"} the clocks went back (${tabletZone(one)})`,
               ]),
             ],
-            (value) => which.set(name, value),
+            (one) => keep(one ? `${node.value}|${one}` : node.value),
             node.disabled,
           ),
         );
@@ -144,7 +150,8 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
       node.addEventListener(
         "input",
         () => {
-          which.delete(name);
+          // What was chosen for the time from before says nothing about this one.
+          value = "";
           ask();
         },
         { signal },
@@ -167,15 +174,6 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
       label.appendChild(hint);
     }
     return label;
-  }
-  /**
-   * The moment of a typed time. Null if there is none, if it never came because the
-   * clocks went forward, or if it came twice and nobody chose which one it was.
-   */
-  function moment(name: string, typed: string): string | null {
-    const all = momentsOf(typed).map((one) => one.toISOString());
-    const one = all.length === 1 ? all[0]! : (which.get(name) ?? "");
-    return all.includes(one) ? one : null;
   }
   function choice(
     text: string,
@@ -285,6 +283,17 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     });
   }
 
+  /**
+   * Whether a date or a time of this part is only half typed. The browser gives an empty
+   * value for it and no event, so the form alone cannot tell it from none.
+   */
+  function half(name: string): boolean {
+    const [card] = parts.get(name) ?? [view];
+    return Array.from(card.querySelectorAll("input")).some(
+      (node) => node.validity?.badInput && /^date/.test(node.type),
+    );
+  }
+
   // Doing.
   async function submit(
     name: string,
@@ -292,6 +301,11 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   ): Promise<void> {
     const known = sent.get(name);
     if (known && !known.lost) return;
+    if (!known && half(name))
+      return invalid(
+        name,
+        "A date or a time was not complete, so it does not count. Look at it again.",
+      );
     const job = known ?? { key: nextKey(), run, lost: false };
     job.lost = false;
     sent.set(name, job);
@@ -377,7 +391,8 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     button,
     input,
     choice,
-    moment,
+    moment: momentOf,
+    half,
     ownerFields,
     pick,
     part,

@@ -57,7 +57,10 @@ const local = (moment: string): string => {
 
 async function open(
   own: (body: OwnBody) => Promise<unknown>,
-  found: { copy: unknown; time: number } = { copy: COPY, time: NOW },
+  found: { copy: unknown; time: number; full?: boolean } = {
+    copy: COPY,
+    time: NOW,
+  },
 ) {
   let device: Device | null = null;
   let rows: Row[] = [];
@@ -72,6 +75,7 @@ async function open(
       device = { ...device!, enrolled: true };
     },
     add: async (row) => {
+      if (found.full) throw new Error("QuotaExceededError");
       rows.push({ ...row, sequence: ++last, status: null, reason: null });
     },
     rows: async () => rows.map((row) => ({ ...row })),
@@ -676,5 +680,52 @@ test("a time that came twice needs a choice, and one that never came is refused"
   } finally {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
+  }
+});
+
+test("a reading that could not be saved stops starts until it is", async () => {
+  const { useTablet, readingsWait, sendReadingsFirst, sendOrSave } =
+    await import("./offline.ts");
+  const found = { copy: COPY, time: NOW, full: true };
+  const { tablet, sent } = await open(async () => ({}), found);
+  const unsafe = {
+    kind: "reading" as const,
+    request: { ...reading.request, value: "80" },
+  };
+  useTablet(tablet);
+  try {
+    await assert.rejects(tablet.save("1", unsafe));
+    assert.equal(tablet.view().unsaved, 1);
+    assert.equal(readingsWait(), true);
+    await assert.rejects(sendReadingsFirst(), {
+      detail: { code: "readings_unsent" },
+    });
+    found.full = false;
+    await sendReadingsFirst();
+    assert.equal(readingsWait(), false);
+    assert.deepEqual(sent, ["reading"]);
+
+    // The same measurement, saved with another key.
+    found.full = true;
+    await assert.rejects(tablet.save("2", unsafe));
+    found.full = false;
+    await tablet.save("3", unsafe);
+    assert.equal(tablet.view().unsaved, 0);
+
+    // The first request itself arrives after all.
+    const signal = new AbortController().signal;
+    const lost = () => Promise.reject(new Error("lost"));
+    found.full = true;
+    await assert.rejects(sendOrSave("4", unsafe, lost, signal));
+    assert.equal(tablet.view().unsaved, 1);
+    await sendOrSave("4", unsafe, async () => ({}), signal);
+    assert.equal(tablet.view().unsaved, 0);
+
+    // Or a manager says that it was dealt with.
+    await assert.rejects(tablet.save("5", unsafe));
+    tablet.forgetUnsaved();
+    assert.equal(tablet.view().unsaved, 0);
+  } finally {
+    useTablet(undefined);
   }
 });

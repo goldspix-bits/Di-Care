@@ -14,6 +14,7 @@ import {
   lookIntoStore,
   storeUnread,
   tabletChanged,
+  unsavedReadings,
   useTablet,
   watchReadings,
 } from "./offline.js";
@@ -63,6 +64,7 @@ export function mountTabletFromShell(
       return;
     }
     const store = createTablet({
+      unsaved: unsavedReadings,
       shelf,
       me,
       outage: options.outage,

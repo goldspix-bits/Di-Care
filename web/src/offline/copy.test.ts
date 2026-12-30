@@ -200,6 +200,7 @@ function shown(view: Partial<TabletView>, canSetUp = false, scans = false) {
       send: note("send"),
       dismiss: note("dismiss"),
       forgetUnreadable: note("forget"),
+      forgetUnsaved: note("forgetUnsaved") as never,
       view: () => ({
         enrolled: true,
         reached: true,
@@ -1897,4 +1898,14 @@ test("a start waits for a reading that another window is just saving", async () 
   await two.tablet.load();
   assert.equal(two.tablet.view().waiting.length, 1);
   await saving;
+});
+
+test("the strip shows a reading that could not be saved", () => {
+  for (const canSetUp of [false, true]) {
+    const { at, calls } = shown({ unsaved: 1 }, canSetUp);
+    assert.match(at('[data-tablet="unsaved"]')!.textContent, /no session/i);
+    assert.equal(at("[data-forget-unsaved]") !== null, canSetUp);
+    at("[data-forget-unsaved]")?.click();
+    assert.deepEqual(calls, canSetUp ? ["forgetUnsaved/"] : []);
+  }
 });

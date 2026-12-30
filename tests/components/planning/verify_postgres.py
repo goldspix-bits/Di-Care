@@ -183,6 +183,26 @@ def verify(admin: Engine, runtime: Engine) -> None:
     cancel_reservation(*who, uuid4(), later, CancelRequest(cancelled_at=now()))
     # One session needs one dialyzer, whatever number of labels its patient has.
     assert ready() == 4
+    # Three patients have a label in one lot that has two units left. The first of them
+    # has another one elsewhere, so nobody is short.
+    with admin.connect() as conn:
+        everybody: list[UUID] = list(
+            conn.exec_driver_sql(
+                "SELECT DISTINCT patient_ref FROM care_session WHERE id = ANY(%s)",
+                ([one.session_id for one in read_roster(*who, DAY).sessions],),
+            ).scalars()
+        )
+    assert len(everybody) == 3
+    crowded = more("CROWD", "3")
+    for n, one in enumerate(everybody):
+        label(f"CROWD-{n}", crowded, one)
+    away = [
+        aside_for_later(lot, quantity, uuid4())
+        for lot, quantity in ((shared[0], "2"), (crowded[0], "1"))
+    ]
+    assert ready() == 5
+    for target in away:
+        cancel_reservation(*who, uuid4(), target, CancelRequest(cancelled_at=now()))
 
     outsider = Binding(
         subject=nurse.subject, role="capture",
