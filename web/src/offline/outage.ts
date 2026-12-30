@@ -63,26 +63,25 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     reason: "",
   };
 
-  // `ended` empties the form if it was stored. Until then, what was entered stays there.
+  // `saved` empties the form. Until then it is locked, and keeps what was entered.
   const keep = (
     name: string,
     body: EntryBody,
     text: string,
-    ended: (stored: boolean) => void,
+    saved: () => void,
   ): void =>
     void work.submit(name, async (key) => {
-      let stored = false;
+      let stored: boolean;
       try {
         stored = await tablet.save(key, body);
       } catch (error) {
-        ended(false);
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
         if (code === "use_after_end" || code === "store_unread") throw error;
         throw { status: 409, detail: { code: "storage" } };
       }
-      ended(stored);
       if (!stored) throw { status: 409, detail: { code: "not_set_up" } };
+      saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });
   const nameOf = (one: { kind: string; unit: string; meter_id: string }) =>
@@ -111,14 +110,13 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       unit: meter.unit,
       ...typed.of(value),
     };
-    const saved = typed.saving();
     keep(
       "outage-reading",
       { kind: "reading", request },
       `Reading ${value} ${meter.unit} of ${nameOf(meter)}.`,
-      (stored) => {
-        // The next one can be there already.
-        if (saved(stored)) reading.value = "";
+      () => {
+        reading.value = "";
+        typed.note("");
       },
     );
   }
@@ -135,7 +133,6 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       );
       return;
     }
-    const was = JSON.stringify(finish);
     keep(
       "outage-finish",
       {
@@ -149,9 +146,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         },
       },
       `End of ${session.source_booking_id}.`,
-      (stored) => {
-        if (stored && JSON.stringify(finish) === was)
-          finish.session = finish.at = finish.reason = "";
+      () => {
+        finish.session = finish.at = finish.reason = "";
       },
     );
   }
@@ -188,13 +184,11 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         reason: short ? reason : null,
       },
     };
-    const was = JSON.stringify(paper);
     keep(
       "outage-paper",
       body,
       `Treatment of ${booked.source_booking_id}. Keep the sheet, because a manager compares it.`,
-      (stored) => {
-        if (!stored || JSON.stringify(paper) !== was) return;
+      () => {
         Object.assign(paper, {
           session: "",
           sheet: "",
@@ -213,6 +207,12 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   ];
   const when = { type: "datetime-local" };
 
+  const lock = (card: HTMLElement, name: string): void => {
+    for (const kind of ["input", "select"] as const)
+      card.querySelectorAll(kind).forEach((node) => {
+        node.disabled = work.busy(name);
+      });
+  };
   function render(): void {
     if (work.closed()) return;
     const view = tablet.view();
@@ -251,10 +251,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
               (one): Choice => [one.meter_id, nameOf(one)],
             ),
           ],
-          (value) => {
-            reading.meter = value;
-            typed.note(reading.value);
-          },
+          (value) => (reading.meter = value),
         ),
       );
       card.appendChild(
@@ -272,6 +269,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           work.busy("outage-reading"),
         ),
       );
+      lock(card, "outage-reading");
     });
     part("outage-finish", [shown, shown && view.open], (card) => {
       if (!shown) return;
@@ -334,6 +332,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           work.busy("outage-finish"),
         ),
       );
+      lock(card, "outage-finish");
     });
     part(
       "outage-paper",
@@ -416,6 +415,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
             work.busy("outage-paper"),
           ),
         );
+        lock(card, "outage-paper");
       },
     );
   }

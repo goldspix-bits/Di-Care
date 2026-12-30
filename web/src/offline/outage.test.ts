@@ -287,7 +287,7 @@ test("the outage screen records work, and offers no start", async () => {
   assert.deepEqual(tablet.view().open, []);
 });
 
-test("a second value waits until the first one is saved", async () => {
+test("a form is locked until what it holds is saved", async () => {
   const { tablet } = await open(async () => {
     throw { status: 503 };
   });
@@ -299,90 +299,40 @@ test("a second value waits until the first one is saved", async () => {
     return save(...given);
   };
   const page = screen(tablet, ALL);
+  const locked = (name: string) =>
+    (page.at(`[data-field-${name}]`) as unknown as { disabled: boolean })
+      .disabled;
+  const until = async (text: string) => {
+    for (let n = 0; n < 200 && !page.text().includes(text); n++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  };
   const enter = async (value: string) => {
     page.fill("outage-meter", "meter-1");
     page.fill("outage-value", value);
     await page.click("[data-outage-reading]");
   };
   await enter("9");
-  const button = page.at("[data-outage-reading]") as unknown as {
-    disabled: boolean;
-  };
-  assert.equal(button.disabled, true);
-  // The same value of another meter is another reading, too.
-  page.fill("outage-meter", "meter-2");
-  page.fill("outage-value", "9");
+  // So nobody can enter the next reading into the one that is being saved.
+  assert.ok(locked("outage-meter") && locked("outage-value"));
+  assert.ok(!locked("outage-session") && !locked("paper-sheet"));
+  await page.click("[data-outage-reading]");
+  assert.equal(saves.length, 1);
   saves[0]!();
-  for (let n = 0; n < 200 && !page.text().includes("Reading 9 ppm of"); n++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(page.at("[data-field-outage-value]")!.value, "9");
-  await enter("8");
+  await until("Reading 9 ppm of");
+  assert.ok(!locked("outage-meter") && !locked("outage-value"));
+  assert.equal(page.at("[data-field-outage-value]")!.value, "");
   await enter("80");
   assert.equal(saves.length, 2);
-  assert.equal(page.at("[data-field-outage-value]")!.value, "80");
   saves[1]!();
-  for (let n = 0; n < 200 && !page.text().includes("Reading 8 ppm of"); n++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  await page.click("[data-outage-reading]");
-  assert.equal(saves.length, 3);
-  saves[2]!();
-  for (let n = 0; n < 200 && !page.text().includes("Reading 80 ppm of"); n++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await until("Reading 80 ppm of");
   assert.match(page.text(), /above the limit of 50 ppm/);
-});
-
-test("the same value entered during a save is a reading of its own", async () => {
-  const [meter] = COPY.meters;
-  const found = {
-    copy: { ...COPY, meters: [meter, { ...meter, meter_id: "meter-2" }] },
-    time: NOW,
-  };
-  const { tablet } = await open(async () => {
-    throw { status: 503 };
-  }, found);
-  await tablet.save("0", reading);
-  const { save } = tablet;
-  const bodies: { meter_id: string; captured_at: string }[] = [];
-  let finish = (): void => undefined;
-  tablet.save = async (key, body) => {
-    if (body.kind === "reading") bodies.push(body.request);
-    await new Promise<void>((resolve) => (finish = resolve));
-    return save(key, body);
-  };
-  const page = screen(tablet, ALL, () => found.time);
-  const field = () => page.at("[data-field-outage-value]")!;
-  page.fill("outage-meter", "meter-1");
-  page.fill("outage-value", "9");
-  await page.click("[data-outage-reading]");
-  found.time += 60_000;
-  // The same meter once more, with the same number.
-  page.fill("outage-value", "");
-  page.fill("outage-value", "9");
-  finish();
-  for (let n = 0; n < 200 && !page.text().includes("Reading 9 ppm of"); n++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(field().value, "9");
-  await page.click("[data-outage-reading]");
-  found.time += 60_000;
-  // Another meter, and the number is typed over the old one.
-  page.fill("outage-meter", "meter-2");
-  page.fill("outage-value", "9");
-  finish();
-  const busy = () =>
-    (page.at("[data-outage-reading]") as unknown as { disabled: boolean })
-      .disabled;
-  for (let n = 0; n < 200 && busy(); n++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  await page.click("[data-outage-reading]");
-  assert.deepEqual(
-    bodies.map((one) => [one.meter_id, Date.parse(one.captured_at) - NOW]),
-    [
-      ["meter-1", 0],
-      ["meter-1", 60_000],
-      ["meter-2", 120_000],
-    ],
-  );
-  finish();
+  page.fill("outage-session", "run-1");
+  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  await page.click("[data-outage-finish]");
+  assert.ok(locked("outage-session") && locked("outage-ended"));
+  saves[2]!();
+  await until("End of B-1");
+  assert.equal(page.at("[data-field-outage-session]")!.value, "");
 });
 
 test("a value that could not be saved stays, with its warning", async () => {

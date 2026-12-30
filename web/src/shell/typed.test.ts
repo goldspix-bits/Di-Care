@@ -83,26 +83,3 @@ test("a value is compared with its limit exactly", () => {
   assert.equal(above("50.0", "50"), false);
   assert.equal(above("0", "0.00"), false);
 });
-
-test("whatever is entered while a value is being saved is another reading", () => {
-  const { typed, later } = setup();
-  typed.note("9");
-  const first = typed.of("9");
-  const saved = typed.saving();
-  later();
-  // The same number, for another meter or once more.
-  typed.note("9");
-  const second = typed.of("9");
-  assert.notDeepEqual(second, first);
-  assert.equal(saved(true), false);
-  assert.deepEqual(typed.of("9"), second);
-  // One that could not be saved is still the same reading.
-  const failed = typed.saving();
-  assert.equal(failed(false), false);
-  later();
-  typed.note("9");
-  assert.deepEqual(typed.of("9"), second);
-  const done = typed.saving();
-  assert.equal(done(true), true);
-  assert.notDeepEqual(typed.of("9"), second);
-});
