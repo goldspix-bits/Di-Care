@@ -39,13 +39,19 @@ export type ScanOperations = {
   serial?: string;
   // `copied` says that they come from the copy on this tablet, so they can be old.
   readKits: () => Promise<KitList & { copied?: boolean }>;
-  readSerial: (input: { serial: string }) => Promise<SerialView>;
-  findLots: (input: { code: string }) => Promise<LotList>;
+  readSerial: (input: {
+    serial: string;
+  }) => Promise<SerialView & { copied?: boolean }>;
+  findLots: (input: {
+    code: string;
+  }) => Promise<LotList & { copied?: boolean }>;
   recordUse: (input: {
     session_id: string;
     key: string;
     version: number;
     body: UseRequest;
+    // The last day on which everything in it may be used, if anything expires.
+    until: string | null;
   }) => Promise<UseResult | SavedHere>;
   // Records the next dialyzer of a session. It needs the connection.
   replaceDialyzer?: (input: {
@@ -56,6 +62,21 @@ export type ScanOperations = {
   }) => Promise<UseResult>;
   // True while a use of this session waits on this tablet.
   waitsHere?: (session_id: string) => boolean;
+  // True once the end of this session was entered on this tablet.
+  endedHere?: (session_id: string) => boolean;
+  // True while a use of another session with this dialyzer waits on this tablet.
+  takenHere?: (serial: string, session_id: string) => boolean;
+  // True if the server said something else about it since this screen looked it up.
+  changedHere?: (serial: string) => boolean;
+  // When it began and ended, as far as this tablet knows.
+  timesOf?: (session_id: string) => {
+    start: string | null;
+    end: string | null;
+  };
+  // Whose session it is, or null if nobody here knows.
+  patientOf?: (session_id: string) => string | null;
+  // The day at the centre, or null if nobody here knows its zone.
+  dayOf?: (moment: string) => string | null;
   watchHere?: (act: () => void) => () => void;
   readUse: (input: { session_id: string }) => Promise<UseView>;
   readReceipt: (input: { key: string }) => Promise<CommandReceipt>;

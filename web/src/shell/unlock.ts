@@ -3,6 +3,8 @@ import { createWork } from "./work.js";
 export type Person = { id: string; name: string };
 export type UnlockOperations = {
   people: Person[];
+  // Somebody chose a name, so a code can stand in the field from now on.
+  begun?: () => void;
   unlock: (person: string, code: string) => Promise<void>;
 };
 const CODE = /^[0-9]{6}$/;
@@ -72,6 +74,7 @@ export function mountUnlock(
             () => {
               chosen = person;
               code = "";
+              operations.begun?.();
               work.forget("unlock");
               render();
             },

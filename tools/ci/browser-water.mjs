@@ -44,6 +44,8 @@ await run(async () => {
   await read("60");
   await nurse.at("hold", loop).waitFor();
   await nurse.at("hold", loop).getByText("patient SYN-W1, booking WAT-1").waitFor();
+  // The next reading only counts for a release some minutes later.
+  await control("/water/wait");
   await read("12");
   await nurse.at("check", "tds/read").waitFor();
   await nurse.at("start", "blocked").waitFor();

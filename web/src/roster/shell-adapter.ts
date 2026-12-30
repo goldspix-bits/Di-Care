@@ -12,13 +12,16 @@ import {
   startSession,
 } from "../generated/client.js";
 import {
+  endRefused,
   readingsWait,
+  reserveEnd,
   sendReadingsFirst,
+  told,
   watchTablet,
 } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
-import { unansweredOf } from "../shell/unanswered.js";
+import { judged, unansweredOf } from "../shell/unanswered.js";
 import {
   mountRoster,
   type OpenedDraft,
@@ -94,20 +97,23 @@ export function mountRosterFromShell(
         body,
         signal: within(30),
       }),
-    readRoster: ({ service_date, cursor, limit }) =>
-      readRoster({
+    readRoster: async ({ service_date, cursor, limit }) => {
+      const page = await readRoster({
         service_date,
         cursor,
         limit,
         signal: within(15),
-      }),
+      });
+      await told(page.sessions);
+      return page;
+    },
     readStations: () => readStations({ signal: within(15) }),
     readHistory: (input) =>
       readBookingHistory({ ...input, signal: within(15) }),
     checkDialyzer: (input) => checkDialyzer({ ...input, signal: within(15) }),
     start: async ({ session_id, key, version, body }) => {
       await sendReadingsFirst();
-      return startSession({
+      const found = await startSession({
         session_id,
         key,
         version,
@@ -115,16 +121,25 @@ export function mountRosterFromShell(
         body,
         signal: within(30),
       });
+      await told([found.session]);
+      return found;
     },
-    finish: ({ session_id, key, version, body }) =>
-      finishSession({
+    finish: async ({ session_id, key, version, body }) => {
+      await reserveEnd(session_id, body.occurred_at, key);
+      const found = await finishSession({
         session_id,
         key,
         version,
         csrf: getCsrf(),
         body,
         signal: within(30),
-      }),
+      }).catch(async (error: unknown) => {
+        if (judged(error)) await endRefused(session_id, key);
+        throw error;
+      });
+      await told([found.session]);
+      return found;
+    },
     closeUndelivered: ({ booking_id, key, version, body }) =>
       recordUndelivered({
         booking_id,

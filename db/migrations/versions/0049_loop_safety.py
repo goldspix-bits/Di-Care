@@ -105,6 +105,8 @@ def downgrade() -> None:
             op.execute(found[0].replace("CREATE", "CREATE OR REPLACE", 1))
     op.execute(_rules("FORCE"))
     op.execute("""
+        DROP TRIGGER end_lease ON public.sync_device;
+        DROP FUNCTION public.end_writer_lease();
         DROP TRIGGER hold_cover ON public.loop_hold;
         DROP FUNCTION public.name_hold_cover();
         DROP FUNCTION public.name_hold_reader(uuid, uuid);
