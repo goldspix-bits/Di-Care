@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 import type { Tablet } from "./tablet.ts";
+import type { UnsavedList } from "./unsaved.ts";
 import type { Device, OwnBody, Row, Shelf, TabletView } from "./types.ts";
 
 const { createTablet } = await import("./tablet.ts");
@@ -217,13 +218,19 @@ test("without an answer everything waits, in its order", async () => {
   assert.equal(tablet.view().reached, false);
 });
 
-function screen(tablet: Tablet, actions: string[], now = () => NOW) {
+function screen(
+  tablet: Tablet,
+  actions: string[],
+  now = () => NOW,
+  unsaved?: UnsavedList,
+) {
   const { page, root } = createPage();
   const view = mountOutage(root, {
     tablet,
     can: (action) => actions.includes(action),
     me: "avery",
     now,
+    unsaved,
   });
   const at = (selector: string) =>
     page.querySelector(selector) as FakeElement | null;
@@ -681,7 +688,6 @@ test("a time that came twice needs a choice, and one that never came is refused"
 
 test("a reading that could not be stored keeps its key, and stops starts", async () => {
   const { createUnsaved } = await import("./unsaved.ts");
-  const offline = await import("./offline.ts");
   const { tablet } = await open(async () => {
     throw { status: 503 };
   });
@@ -695,34 +701,33 @@ test("a reading that could not be stored keeps its key, and stops starts", async
     send: async () => ({}),
     changed: () => undefined,
   });
-  offline.useUnsaved(list);
-  try {
-    const keys: string[] = [];
-    let how: "throws" | "no" | "yes" = "throws";
-    tablet.save = async (key) => {
-      keys.push(key);
-      if (how === "throws") throw new Error("QuotaExceededError");
-      return how === "yes";
-    };
-    const page = screen(tablet, ALL);
-    page.fill("outage-meter", "meter-1");
-    page.fill("outage-value", "80");
-    await page.click("[data-outage-reading]");
-    assert.equal(list.list().length, 1);
-    // A manager stopped the tablet meanwhile.
-    how = "no";
-    await page.click("[data-outage-reading]");
-    assert.equal(list.list().length, 1);
-    how = "yes";
-    await page.click("[data-outage-reading]");
-    assert.equal(list.list().length, 0);
-    assert.equal(keys.length, 3);
-    assert.equal(new Set(keys).size, 1);
-    // The next one is another reading.
-    page.fill("outage-value", "80");
-    await page.click("[data-outage-reading]");
-    assert.equal(new Set(keys).size, 2);
-  } finally {
-    offline.useUnsaved(undefined);
-  }
+  const keys: string[] = [];
+  const values: string[] = [];
+  let how: "throws" | "no" | "yes" = "throws";
+  tablet.save = async (key, body) => {
+    keys.push(key);
+    if (body.kind === "reading") values.push(body.request.value);
+    if (how === "throws") throw new Error("QuotaExceededError");
+    return how === "yes";
+  };
+  const page = screen(tablet, ALL, undefined, list);
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.equal(list.list().length, 1);
+  // Another spelling is still the same measurement. A manager stopped the tablet.
+  how = "no";
+  page.fill("outage-value", "80.0");
+  await page.click("[data-outage-reading]");
+  assert.equal(list.list().length, 1);
+  how = "yes";
+  await page.click("[data-outage-reading]");
+  assert.equal(list.list().length, 0);
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 1);
+  assert.deepEqual(values, ["80", "80", "80"]);
+  // The next one is another reading.
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.equal(new Set(keys).size, 2);
 });

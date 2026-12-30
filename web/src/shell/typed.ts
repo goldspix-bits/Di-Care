@@ -10,6 +10,10 @@ export function above(value: string, limit: string): boolean {
   if (one[0].length !== other[0].length) return one[0].length > other[0].length;
   return one[0] === other[0] ? one[1] > other[1] : one[0] > other[0];
 }
+/** The same number, in whatever spelling. */
+export const sameNumber = (one: string, other: string): boolean =>
+  one === other ||
+  (parts(one) !== null && parts(one)?.join(".") === parts(other)?.join("."));
 type Entry = { captured_at: string; known_holds?: string[] };
 
 /**

@@ -1,5 +1,6 @@
 import type { ReadingRequest } from "../generated/client.ts";
 import { createWork } from "../shell/work.js";
+import { sameNumber } from "../shell/typed.js";
 import { fromCode } from "../shell/words.js";
 
 /**
@@ -12,6 +13,8 @@ export type Unsaved = {
   me: string;
   // Null if this browser cannot read what it kept.
   request: ReadingRequest | null;
+  // It was entered for this tablet, and only as one of its entries may it go out.
+  tablet?: true;
   // Why the server did not take it. Then only a person can settle it.
   refused?: string;
 };
@@ -25,17 +28,24 @@ export type UnsavedOptions = {
   me: string;
   // Every page of this browser sees it, and it is not the store that was full.
   storage: () => Place;
-  send: (id: string, request: ReadingRequest) => Promise<unknown>;
+  send: (one: Unsaved & { request: ReadingRequest }) => Promise<unknown>;
   changed: () => void;
   now?: () => number;
 };
 export type UnsavedList = ReturnType<typeof createUnsaved>;
 
 const AGAIN = 15_000;
-const same = (one: ReadingRequest | null, other: ReadingRequest): boolean =>
+// Room that is given up for a reading when the storage is full.
+const SPARE = "di-care-unsaved-spare";
+const ROOM = 20_000;
+/** One measurement, whatever the spelling of its value. */
+export const sameReading = (
+  one: ReadingRequest | null,
+  other: ReadingRequest,
+): boolean =>
   one !== null &&
   one.meter_id === other.meter_id &&
-  one.value === other.value &&
+  sameNumber(one.value, other.value) &&
   one.captured_at === other.captured_at;
 
 /** While one of these is open, no session starts and no loop is released here. */
@@ -50,9 +60,15 @@ export function createUnsaved(options: UnsavedOptions) {
 
   function read(id: string, text: string | null): Unsaved {
     try {
-      const { me: author, request, refused } = JSON.parse(text ?? "");
+      const { me: author, request, refused, tablet } = JSON.parse(text ?? "");
       if (typeof author === "string" && request?.meter_id)
-        return { id, me: author, request, ...(refused && { refused }) };
+        return {
+          id,
+          me: author,
+          request,
+          ...(tablet && { tablet }),
+          ...(refused && { refused }),
+        };
     } catch {
       // It still stands for a reading.
     }
@@ -74,12 +90,30 @@ export function createUnsaved(options: UnsavedOptions) {
     return [...found.values()];
   }
   function write(one: Unsaved): void {
-    const { id, ...rest } = one;
+    memory.set(one.id, one);
+    prepared();
+  }
+  /**
+   * Whether this browser could keep one more reading. If not, one that is lost here
+   * could not stop another page, so nothing may start at all.
+   */
+  function prepared(): boolean {
     try {
-      options.storage().setItem(start + id, JSON.stringify(rest));
-      memory.delete(id);
+      const place = options.storage();
+      for (const [id, { id: _, ...rest }] of memory) {
+        const text = JSON.stringify(rest);
+        try {
+          place.setItem(start + id, text);
+        } catch {
+          place.removeItem(SPARE);
+          place.setItem(start + id, text);
+        }
+        memory.delete(id);
+      }
+      if (place.getItem(SPARE) === null) place.setItem(SPARE, "-".repeat(ROOM));
+      return true;
     } catch {
-      memory.set(id, one);
+      return false;
     }
   }
   function drop(ids: string[]): void {
@@ -96,41 +130,45 @@ export function createUnsaved(options: UnsavedOptions) {
   }
 
   async function sendMine(): Promise<void> {
-    for (const { id, request } of list().filter(
-      (one) => one.me === me && !one.refused,
-    )) {
-      if (!request) continue;
+    for (const one of list()) {
+      const { id, request } = one;
+      if (one.me !== me || one.refused || !request) continue;
       try {
-        await options.send(id, request);
+        await options.send({ ...one, request });
         drop([id]);
       } catch (error) {
         const { status, detail } = (error ?? {}) as {
           status?: unknown;
           detail?: { code?: unknown };
         };
-        // Nobody judged it.
-        if (![404, 409, 422].includes(status as number)) return;
         const code = typeof detail?.code === "string" ? detail.code : "unknown";
+        // Nobody judged it.
+        if (![404, 409, 422].includes(status as number)) continue;
+        if (code === "session_changed") return;
         // Another page can have settled it meanwhile.
-        if (list().some((one) => one.id === id))
-          write({ id, me, request, refused: code });
+        if (list().some((other) => other.id === id))
+          write({ ...one, refused: code });
         changed();
       }
     }
   }
   return {
     list,
-    put(id: string, request: ReadingRequest): void {
-      if (list().some((one) => one.id === id || same(one.request, request)))
+    /** Whether one is open, or could get lost. */
+    waits: (): boolean => !prepared() || list().length > 0,
+    put(id: string, request: ReadingRequest, tablet = false): void {
+      if (
+        list().some((one) => one.id === id || sameReading(one.request, request))
+      )
         return;
-      write({ id, me, request });
+      write({ id, me, request, ...(tablet && { tablet }) });
       changed();
     },
     /** The server or the store of this tablet has it now, perhaps under another key. */
     settled(id: string, request: ReadingRequest): void {
       drop(
         list()
-          .filter((one) => one.id === id || same(one.request, request))
+          .filter((one) => one.id === id || sameReading(one.request, request))
           .map((one) => one.id),
       );
     },
@@ -148,7 +186,13 @@ export function createUnsaved(options: UnsavedOptions) {
 /** Names each one, so that nobody settles another by mistake. */
 export function mountUnsaved(
   root: HTMLElement,
-  options: { unsaved: UnsavedList; me: string; canSettle: boolean },
+  options: {
+    unsaved: UnsavedList;
+    me: string;
+    // A manager. Only who may see a reading can say that its meter was read again.
+    canSettle: boolean;
+    canSee: boolean;
+  },
 ) {
   const { unsaved, me } = options;
   const work = createWork(root, {
@@ -162,9 +206,18 @@ export function mountUnsaved(
   function render(): void {
     if (work.closed()) return;
     const found = unsaved.list();
-    root.hidden = !found.length;
-    work.part("unsaved", found, (card) => {
-      card.className = found.length ? "dc-work-card" : "";
+    const blind = !found.length && unsaved.waits();
+    root.hidden = !found.length && !blind;
+    work.part("unsaved", [found, blind], (card) => {
+      card.className = root.hidden ? "" : "dc-work-card";
+      if (blind) {
+        const text =
+          "This browser has no room to keep a water reading that does not arrive. No session starts and no loop is released here. Free some storage or use another tablet.";
+        const alert = el("p", "dc-work-note dc-work-bad", text);
+        alert.setAttribute("role", "alert");
+        mark(alert, "unsaved-blind");
+        card.appendChild(alert);
+      }
       if (!found.length) return;
       const note = el(
         "p",
@@ -177,16 +230,20 @@ export function mountUnsaved(
       const rows = el("ul", "dc-work-list");
       for (const one of found) {
         const { request } = one;
-        const what = request
-          ? `Meter ${request.meter_id}: ${request.value} ${request.unit}, read ${new Date(request.captured_at).toLocaleString()}.`
-          : "A reading that cannot be shown. Read every meter again.";
-        const why = one.refused
-          ? ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
-          : "";
+        const seen = options.canSee || one.me === me;
+        const what = !seen
+          ? "A water reading that somebody else entered."
+          : request
+            ? `Meter ${request.meter_id}: ${request.value} ${request.unit}, read ${new Date(request.captured_at).toLocaleString()}.`
+            : "A reading that cannot be shown. Read every meter again.";
+        const why =
+          one.refused && seen
+            ? ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
+            : "";
         const row = el("li", "dc-work-item", what + why);
         mark(row, "unsaved", one.id);
         // Its author has seen why it was refused. Anything else needs a manager.
-        if (options.canSettle || (one.refused && one.me === me))
+        if ((options.canSettle && seen) || (one.refused && one.me === me))
           row.appendChild(
             button(
               "This meter was read again and entered. Go on without this one",

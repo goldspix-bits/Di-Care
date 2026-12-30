@@ -30,8 +30,6 @@ const MOST_KEPT = 1000;
 const TAKEN = "accepted";
 // The server refused it, and its author has seen that. Somebody else can have ended it.
 const SEEN = "seen";
-// It went out once, so the server can have decided about it.
-const SENT = "sent";
 // The server does not know this tablet, or not any more, or not for this person.
 const STOPPED = [403, 404, 409];
 // A manager stopped it. That is final.
@@ -355,7 +353,9 @@ export function createTablet(options: TabletOptions) {
     } catch {
       // No list is better than one that calls a used dialyzer available. It can also be
       // deleted while the storage is full.
-      await copies.keepCopy(null).catch(() => {});
+      // Nor may one count that is on its way to another window.
+      copyDue = 0;
+      await copies.forget().catch(() => {});
     }
     const turn = nextTurn();
     missed.push({ change, turn });
@@ -699,11 +699,12 @@ export function createTablet(options: TabletOptions) {
         ),
     );
 
+  // Whether a receipt says enough about this entry.
+  const byReceipt = (entry: Seen): boolean =>
+    server.compares ? !synced(entry) : entry.body.kind !== "reading";
   // A first request may have arrived although no answer did.
   async function arrived(entry: Seen): Promise<boolean> {
-    return (
-      entry.body.kind !== "reading" && (await server.known(entry.event_id))
-    );
+    return server.known(entry.event_id);
   }
   async function settle(
     entry: Seen,
@@ -712,11 +713,13 @@ export function createTablet(options: TabletOptions) {
   ): Promise<void> {
     // Whatever was decided, the copy does not know it.
     if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
-    // It can have arrived before it was saved here, as another command. For a reading the
-    // server compares the content itself, and says accepted only if it has this one.
+    // It can have arrived before it was saved here, as another command. For a reading or
+    // a use the server compares the content itself, and says accepted only for this one.
     const has =
       result === "accepted" ||
-      (reason === "command_conflict" && (await arrived(entry)));
+      (byReceipt(entry) &&
+        reason === "command_conflict" &&
+        (await arrived(entry)));
     if (entry.body.kind === "use" && (has || reason === "use_already_recorded"))
       await recorded(entry.body.session_id);
     if (has) await taken(entry);
@@ -745,9 +748,6 @@ export function createTablet(options: TabletOptions) {
     const sequences = new Map(
       (await shelf.rows()).map((row) => [row.event_id, row.sequence]),
     );
-    for (const { event_id, body, reason } of batch)
-      if (body.kind === "use" && reason !== SENT)
-        await shelf.settle(event_id, null, SENT);
     const { results } = await server
       .sync(
         device!.device_id,
@@ -813,11 +813,9 @@ export function createTablet(options: TabletOptions) {
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
-        // A receipt does not say whether the use counted. Only a repeat does.
-        const repeat =
-          entry.body.kind === "use" &&
-          (entry.reason === SENT || !entry.counted);
-        if (!repeat && (await arrived(entry)))
+        // A receipt says only that something has this number. For these the server
+        // compares the content.
+        if (byReceipt(entry) && (await arrived(entry)))
           await settle(entry, "accepted", null);
         else left.push(entry);
       }

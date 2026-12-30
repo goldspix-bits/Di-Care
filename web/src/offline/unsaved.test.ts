@@ -17,7 +17,10 @@ const failure = (status: number, code = "") =>
 
 function browser() {
   const kept = new Map<string, string>();
-  const state = { full: false };
+  const state = { full: false, blind: false };
+  const size = (map: Map<string, string>) =>
+    [...map.values()].reduce((sum, one) => sum + one.length, 0);
+  let limit = Infinity;
   const place = {
     get length() {
       return kept.size;
@@ -25,13 +28,19 @@ function browser() {
     key: (n: number) => [...kept.keys()][n] ?? null,
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => {
-      if (state.full) throw new Error("QuotaExceededError");
+      if (state.blind) throw new Error("SecurityError");
+      // Full means that nothing fits on top of what is there.
+      if (state.full && limit === Infinity) limit = size(kept);
+      if (!state.full) limit = Infinity;
+      const next = new Map(kept).set(key, value);
+      if (size(next) > limit) throw new Error("QuotaExceededError");
       kept.set(key, value);
     },
     removeItem: (key: string) => void kept.delete(key),
   };
   const page = (
-    send: (id: string) => Promise<unknown> = () => Promise.reject(failure(0)),
+    send: (one: { id: string; tablet?: true }) => Promise<unknown> = () =>
+      Promise.reject(failure(0)),
     me = "avery",
     name = "one",
   ) =>
@@ -70,14 +79,33 @@ test("a reading that nobody has stops every page of this browser", async () => {
   }
 });
 
-test("without any storage, this page still knows", () => {
+test("a full storage has kept some room, so every page still knows", () => {
   const { page, state } = browser();
+  const [here, there] = [page(), page()];
+  assert.equal(here.waits(), false);
   state.full = true;
+  for (const n of [1, 2, 3]) here.put(`a${n}`, request("80", `meter-${n}`));
+  assert.equal(there.list().length, 3);
+  assert.equal(page().list().length, 3);
+  // Without that room, the next one could be lost. So it is made before anybody starts.
+  state.full = false;
+  for (const { id } of there.list()) there.forget(id);
+  assert.equal(here.waits(), false);
+});
+
+test("a browser that can keep nothing starts nothing", () => {
+  const { page, state } = browser();
+  state.blind = true;
   const here = page();
+  assert.equal(here.waits(), true);
   here.put("a", request());
   assert.equal(here.list().length, 1);
-  here.settled("a", request());
-  assert.equal(here.list().length, 0);
+  // It is written down as soon as that is possible.
+  state.blind = false;
+  assert.equal(here.waits(), true);
+  assert.equal(page().list().length, 1);
+  here.forget("a");
+  assert.equal(here.waits(), false);
 });
 
 test("one measurement stands there once, and is settled under any key", () => {
@@ -85,6 +113,8 @@ test("one measurement stands there once, and is settled under any key", () => {
   const here = page();
   here.put("a", request());
   here.put("b", request());
+  // Another spelling of the same number.
+  here.put("d", request("080.0"));
   here.put("c", request("80", "meter-2"));
   assert.deepEqual(
     here.list().map((one) => one.id),
@@ -101,7 +131,7 @@ test("its author sends it under its first key, before a start", async () => {
   const { page } = browser();
   const sent: string[] = [];
   let answers = false;
-  const send = async (id: string) => {
+  const send = async ({ id }: { id: string }) => {
     if (!answers) throw failure(503);
     sent.push(id);
   };
@@ -166,7 +196,12 @@ test("an online reading without an answer stops, set up or not", async () => {
       await offline.sendOrSave("a", body, async () => ({}), signal);
       assert.equal(offline.readingsWait(), false, String(saves));
     }
-    // An answer is an answer, and other entries are not readings.
+    // The sign-in changed on another page, so nobody judged it.
+    const left = () => Promise.reject(failure(409, "session_changed"));
+    await assert.rejects(offline.sendOrSave("a", body, left, signal));
+    assert.equal(offline.readingsWait(), true);
+    here.forget("a");
+    // An answer is an answer.
     const no = () => Promise.reject(failure(422, "wrong_unit"));
     await assert.rejects(offline.sendOrSave("a", body, no, signal));
     assert.equal(here.list().length, 0);
@@ -185,7 +220,9 @@ test("each one is named, and settled by a manager or the author of a refused one
     here.put("b", request("90", "meter-2"));
     const dom = createPage();
     const root = dom.root as unknown as HTMLElement;
-    const alarm = mountUnsaved(root, { unsaved: here, me: "avery", canSettle });
+    const canSee = true;
+    const mine = { unsaved: here, me: "avery", canSettle, canSee };
+    const alarm = mountUnsaved(root, mine);
     const find = (selector: string) =>
       (dom.root as unknown as FakeElement).querySelector(selector);
     assert.match(find('[data-unsaved="a"]')!.textContent, /meter-1: 80 ppm/);
@@ -204,4 +241,40 @@ test("each one is named, and settled by a manager or the author of a refused one
     assert.equal(find("[data-unsaved-note]"), null);
     alarm.close();
   }
+});
+
+test("who may not see readings hears only that one waits", () => {
+  const { page } = browser();
+  page().put("a", request());
+  const dom = createPage();
+  mountUnsaved(dom.root as unknown as HTMLElement, {
+    unsaved: page(undefined, "blair"),
+    me: "blair",
+    canSettle: true,
+    canSee: false,
+  });
+  const { textContent } = dom.page.querySelector("[data-unsaved]")!;
+  assert.equal(textContent, "A water reading that somebody else entered.");
+  // Nobody can say which meter to read again without seeing it.
+  assert.equal(dom.page.querySelector("[data-settle-unsaved]"), null);
+});
+
+test("one from a tablet says so, and one from a stopped tablet is not sent", async () => {
+  const { page } = browser();
+  const sent: unknown[] = [];
+  const here = page(async (one) => {
+    sent.push([one.id, one.tablet ?? false]);
+    if (one.tablet) throw failure(409, "device_revoked");
+  });
+  here.put("a", request(), true);
+  here.put("b", request("80", "meter-2"));
+  await here.send(true);
+  assert.deepEqual(sent, [
+    ["a", true],
+    ["b", false],
+  ]);
+  assert.deepEqual(
+    here.list().map((one) => [one.id, one.refused]),
+    [["a", "device_revoked"]],
+  );
 });

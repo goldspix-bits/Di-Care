@@ -16,14 +16,6 @@ let unsaved: UnsavedList | undefined;
 export function useUnsaved(value: UnsavedList | undefined): void {
   unsaved = value;
 }
-/** Nobody has this reading, so it stops starts and releases until it is settled. */
-export function couldNotSave(key: string, body: EntryBody): void {
-  if (body.kind === "reading") unsaved?.put(key, body.request);
-}
-/** The store of this tablet has it, and sends it. */
-export function savedAfterAll(key: string, body: EntryBody): void {
-  if (body.kind === "reading") unsaved?.settled(key, body.request);
-}
 
 // The tablet's store while a site is selected. Entries belong to whoever opened it.
 let tablet: Tablet | undefined;
@@ -158,9 +150,13 @@ export async function sendOrSave<T extends object>(
     settled();
     return answer;
   } catch (error) {
-    const { status } = (error ?? {}) as { status?: unknown };
-    if (typeof status === "number" && status < 500 && status !== 401)
-      throw error;
+    const { status, detail } = (error ?? {}) as {
+      status?: unknown;
+      detail?: { code?: unknown } | null;
+    };
+    // Another page changed the sign-in, so nobody has judged it, as with an ended one.
+    const nobody = status === 401 || detail?.code === "session_changed";
+    if (typeof status === "number" && status < 500 && !nobody) throw error;
     let kept = false;
     try {
       kept = (await store?.save(key, body, seen, until)) ?? false;
@@ -235,7 +231,7 @@ async function readStore(overtaken: () => boolean): Promise<void> {
 
 /** True while this tablet may have a reading that the server lacks, whoever took it. */
 export function readingsWait(): boolean {
-  if (unread || unsaved?.list().length) return true;
+  if (unread || unsaved?.waits()) return true;
   const view = (tablet ?? watched)?.view();
   if (!view) return false;
   return (

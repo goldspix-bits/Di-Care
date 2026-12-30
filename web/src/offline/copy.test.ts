@@ -162,6 +162,7 @@ async function setup(
         seen.sent.push(events);
         return (await answer(events)) as never;
       },
+      compares: true,
       own: async (key) => void seen.own.push(key),
       known: async (key) => known.has(key),
       enrol: async (device) => {
@@ -1598,10 +1599,8 @@ test("an end that was sent outlives the list, whatever the clock says", async ()
 });
 
 test("a use that arrived online after all is on record", async () => {
-  const { tablet, known } = await setup((events) => {
-    known.add("a");
-    return verdict("quarantined", "command_conflict")(events);
-  });
+  // The server knows that the first request was this very use.
+  const { tablet } = await setup(verdict("accepted", null));
   await tablet.refresh();
   await tablet.save("a", use());
   await tablet.send(true);
@@ -1918,4 +1917,40 @@ test("only the server says that it has this very reading", async () => {
     assert.equal(tablet.view().attention.length, left, String(reason));
     assert.equal(tablet.view().uncounted, left);
   }
+});
+
+test("a receipt alone never says that a use counted", async () => {
+  const { tablet, known, seen } = await setup(
+    verdict("quarantined", "command_conflict"),
+  );
+  // Something else has this number there.
+  known.add("a");
+  await tablet.save("a", use());
+  await tablet.send(true);
+  assert.equal(seen.sent.length, 1);
+  assert.equal(tablet.view().attention[0]?.reason, "command_conflict");
+});
+
+test("a list on its way never brings back what a full tablet learned", async () => {
+  const here = await setup();
+  await here.tablet.refresh();
+  const there = await setup(undefined, { store: here.store });
+  let answer: (copy: unknown) => void = () => undefined;
+  there.seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = there.tablet.refresh(true);
+  await tick();
+  const { keepFacts } = here.store.copies;
+  here.store.copies.keepFacts = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  await here.tablet.learn("SERIAL-9", null);
+  // Now there is room again, and the answer from before comes.
+  here.store.copies.keepFacts = keepFacts;
+  answer(COPY);
+  await asked;
+  assert.equal(
+    there.tablet.copy()?.serials.some((one) => one.serial === "SERIAL-9") ??
+      false,
+    false,
+  );
 });

@@ -8,6 +8,7 @@ import {
   recordReading,
   syncDevice,
   type Context,
+  type ReadingRequest,
   type WorkingCopy,
 } from "../generated/client.js";
 import {
@@ -17,13 +18,14 @@ import {
   tabletChanged,
   useTablet,
   useUnsaved,
+  watchTablet,
   watchReadings,
 } from "./offline.js";
 import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
-import { createUnsaved, mountUnsaved } from "./unsaved.js";
+import { createUnsaved, mountUnsaved, type UnsavedList } from "./unsaved.js";
 
 const EVERY = 5_000;
 
@@ -57,40 +59,49 @@ export function mountTabletFromShell(
   const root = document.createElement("div");
   place.replaceChildren(alarmRoot, root);
   let alarm: ReturnType<typeof mountUnsaved> | undefined;
+  let unsaved: UnsavedList | undefined;
+  // One from this tablet goes out through it, so that a stopped tablet proves nothing.
+  const throughTablet = async (id: string, request: ReadingRequest) => {
+    if (await tablet?.save(id, { kind: "reading", request })) return;
+    throw tablet?.view().stopped
+      ? { status: 409, detail: { code: "device_revoked" } }
+      : new Error("This tablet cannot store it yet");
+  };
   // It works without the store, because the store can be what failed.
   if ((saves || watches || can("reading.record")) && me) {
-    const unsaved = createUnsaved({
+    const list = createUnsaved({
       name,
       me,
       storage: () => window.localStorage,
-      send: (key, body) =>
-        recordReading({ key, body, csrf: csrf(), signal: patient() }),
-      changed: () => {
-        alarm?.render();
-        tabletChanged();
-      },
+      send: ({ id, request, tablet: here }) =>
+        here
+          ? throughTablet(id, request)
+          : recordReading({
+              key: id,
+              body: request,
+              csrf: csrf(),
+              signal: patient(),
+            }),
+      changed: tabletChanged,
     });
     alarm = mountUnsaved(alarmRoot, {
-      unsaved,
+      unsaved: list,
       me,
       canSettle: can("device.enrol"),
+      canSee: can("loop.read"),
     });
-    useUnsaved(unsaved);
+    unsaved = list;
+    useUnsaved(list);
+    const unwatch = watchTablet(() => alarm?.render());
+    signal.addEventListener("abort", unwatch);
     const again = (hurry = false): void => {
-      if (can("reading.record")) void unsaved.send(hurry);
+      if (can("reading.record")) void list.send(hurry);
     };
     const timer = window.setInterval(() => again(), EVERY);
     signal.addEventListener("abort", () => window.clearInterval(timer));
     window.addEventListener("online", () => again(true), { signal });
     // Another page of this browser put one there or settled it.
-    window.addEventListener(
-      "storage",
-      () => {
-        alarm?.render();
-        tabletChanged();
-      },
-      { signal },
-    );
+    window.addEventListener("storage", () => tabletChanged(), { signal });
     again(true);
   }
 
@@ -139,6 +150,7 @@ export function mountTabletFromShell(
           ),
       },
       server: {
+        compares: true,
         sync: async (device_id, events) =>
           syncDevice({
             device_id,
@@ -210,7 +222,7 @@ export function mountTabletFromShell(
     const outageRoot = document.createElement("div");
     root.replaceChildren(stripRoot, outageRoot);
     if (can("device.sync"))
-      outage = mountOutage(outageRoot, { tablet: store, can, me });
+      outage = mountOutage(outageRoot, { tablet: store, can, me, unsaved });
     strip = mountStrip(stripRoot, {
       tablet: store,
       canSetUp: can("device.enrol"),

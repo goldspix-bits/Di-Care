@@ -374,6 +374,15 @@ def _receive(
         if device is None:
             raise Refused(404, "unknown_device")
         reason = _doubt(conn, binding, event, device.revoked_at is not None)
+        # Its first request can have arrived, and only the answer was lost. Then this
+        # copy of it takes the outcome of that one, whatever is doubtful about the copy.
+        if (
+            reason is not None
+            and event.recorded_by == scope.principal_id
+            and not isinstance(event.body, HoldEvent)
+            and _done(conn, event) is not None
+        ):
+            reason = None
         conn.execute(
             _SAVE,
             dict(
@@ -480,7 +489,7 @@ def _content(event: DeviceEvent) -> tuple[str, datetime, dict[str, Any]]:
     return found[0], _moment(event), found[1]
 
 
-def _done(conn: Connection, event: DeviceEvent) -> Row[Any] | None:
+def _done(conn: Connection, event: DeviceEvent) -> tuple[str, str | None] | None:
     """What this very event did already, whoever sent it and on whatever way."""
     body = event.body
     target = (
@@ -493,9 +502,17 @@ def _done(conn: Connection, event: DeviceEvent) -> Row[Any] | None:
     done = conn.execute(
         _EFFECTS[body.kind], {"event": event.event_id, "target": target}
     ).one_or_none()
+    saved = read_saved(conn, event.event_id)
+    kind, at, content = _content(event)
     # Something else under the same number is not this event.
-    same = done is not None and read_saved(conn, event.event_id) == _content(event)
-    return done if same else None
+    if done is not None and saved == (kind, at, content):
+        return done.decision, done.reason
+    if isinstance(body, UseEvent) and saved is not None:
+        # A use that was recorded online also names the version of its session.
+        online = {k: v for k, v in saved[2].items() if k != "version"}
+        if (saved[0], saved[1], online) == ("session.use_recorded", at, content):
+            return "accepted", None
+    return None
 
 
 def _settle(
@@ -513,7 +530,7 @@ def _settle(
         conn.execute(_WAITING, place)
         done = _done(conn, event)
         if done is not None:
-            status, reason = done.decision, done.reason
+            status, reason = done
         conn.execute(_SETTLE, dict(**place, status=status, reason=reason))
         return conn.execute(_SAVED, place).one()
 
@@ -550,11 +567,6 @@ def sync(
             # Whoever is named only now cannot release it either.
             if _run(access, subject, binding, device_id, event)[0] != "accepted":
                 status, reason = "retry", None
-        if status == "quarantined" and isinstance(event.body, ReadingEvent):
-            # Its first request can have arrived, and only the answer was lost.
-            with scoped_transaction(access.engine, binding.scope) as conn:
-                if _done(conn, event) is not None:
-                    status, reason = "accepted", None
         if status == "received":
             if (
                 isinstance(event.body, HoldEvent)

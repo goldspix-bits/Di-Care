@@ -1,15 +1,18 @@
 import { createWork } from "../shell/work.js";
 import { above, createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
-import { couldNotSave, savedAfterAll } from "./offline.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
+import { sameReading, type UnsavedList } from "./unsaved.js";
 
 export type OutageOptions = {
   tablet: Tablet;
   can: (action: string) => boolean;
   me: string;
   now?: () => number;
+  // For a reading that the tablet cannot store. It belongs to this person and centre,
+  // also if the screen was locked before the storage answered.
+  unsaved?: UnsavedList;
   createIdempotencyKey?: () => string;
 };
 type Choice = [string, string];
@@ -48,7 +51,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   const reading = { meter: "", value: "" };
   // The last one that could not be saved. The same reading keeps its key, because it is
   // also sent on its own.
-  let failed: { key: string; content: string } | null = null;
+  let failed: { key: string; body: EntryBody } | null = null;
   // Whether or not the last reading could be saved.
   let unsafe = "";
   const typed = createTyped(now, () =>
@@ -70,31 +73,39 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   // `saved` empties the form. Until then it is locked, and keeps what was entered.
   const keep = (
     name: string,
-    body: EntryBody,
+    given: EntryBody,
     text: string,
     saved: () => void,
   ): void =>
     void work.submit(name, async (fresh) => {
-      const content = JSON.stringify(body);
-      const key = failed?.content === content ? failed.key : fresh;
+      const reading = given.kind === "reading" ? given.request : null;
+      const again =
+        reading &&
+        failed?.body.kind === "reading" &&
+        sameReading(failed.body.request, reading);
+      // Exactly as it was, because the server compares the content under a key.
+      const { key, body } = again ? failed! : { key: fresh, body: given };
+      const notKept = (code: string) => {
+        if (body.kind === "reading") {
+          failed = { key, body };
+          options.unsaved?.put(key, body.request, true);
+        }
+        return { status: 409, detail: { code } };
+      };
       let stored: boolean;
       try {
         stored = await tablet.save(key, body);
       } catch (error) {
-        if (body.kind === "reading") failed = { key, content };
-        couldNotSave(key, body);
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
         if (code === "use_after_end" || code === "store_unread") throw error;
-        throw { status: 409, detail: { code: "storage" } };
+        throw notKept("storage");
       }
-      if (!stored) {
-        if (body.kind === "reading") failed = { key, content };
-        couldNotSave(key, body);
-        throw { status: 409, detail: { code: "not_set_up" } };
+      if (!stored) throw notKept("not_set_up");
+      if (body.kind === "reading") {
+        failed = null;
+        options.unsaved?.settled(key, body.request);
       }
-      if (body.kind === "reading") failed = null;
-      savedAfterAll(key, body);
       saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });

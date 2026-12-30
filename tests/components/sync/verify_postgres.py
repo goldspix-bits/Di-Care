@@ -21,7 +21,8 @@ from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster, start_session
 from app.stock.catalogue.service import Catalogue
 from app.stock.conflicts.service import read_disputes
-from app.stock.issue.service import read_serial
+from app.stock.issue.contracts import UseRequest
+from app.stock.issue.service import read_serial, record_use
 from app.sync.contracts import (
     DeviceRequest,
     EventResult,
@@ -432,6 +433,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
     before = counts()
     for _ in range(2):
         answered([(3, "accepted", None)], send(LOST, arrived))
+    grew(before, sync_result=1)
+    assert 3 not in {
+        q.sequence for q in read_quarantine(*boss).events if q.device_id == LOST
+    }
+    # So did a use that was recorded online.
+    online = event(5, use("sync-3", sessions["Y4"]))
+    given = UseRequest(**online["body"]["request"])
+    record_use(*who, online["event_id"], sessions["Y4"], 2, given)
+    before = counts()
+    for _ in range(2):
+        answered([(5, "accepted", None)], send(LOST, online))
     grew(before, sync_result=1)
     # Another value under that number is not this reading.
     changed = event(4, reading())
