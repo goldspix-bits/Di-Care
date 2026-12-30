@@ -40,6 +40,8 @@ const AGAIN = 15_000;
 // Room that is given up for a reading when the storage is full.
 const SPARE = "di-care-unsaved-spare";
 const ROOM = 20_000;
+// Only a small entry may use it, so that every open form still finds room for a mark.
+const SMALL = 1_000;
 // Changes each time that one leaves this list, perhaps for the store of the tablet.
 const MOVES = "di-care-unsaved-moves";
 // Longer than a request may take. Until then, its own page takes care of it.
@@ -117,7 +119,12 @@ export function createUnsaved(options: UnsavedOptions) {
       try {
         place.setItem(start + id, text);
       } catch {
-        place.removeItem(SPARE);
+        if (text.length > SMALL) return false;
+        const spare = place.getItem(SPARE) ?? "";
+        place.setItem(
+          SPARE,
+          spare.slice(start.length + id.length + text.length),
+        );
         place.setItem(start + id, text);
       }
       memory.delete(id);
@@ -134,7 +141,14 @@ export function createUnsaved(options: UnsavedOptions) {
       const place = options.storage();
       // A note that is there can always be changed for one of the same length.
       if (place.getItem(MOVES) === null) place.setItem(MOVES, note());
-      if (place.getItem(SPARE) === null) place.setItem(SPARE, "-".repeat(ROOM));
+      const left = place.getItem(SPARE)?.length ?? 0;
+      if (left < ROOM)
+        try {
+          place.setItem(SPARE, "-".repeat(ROOM));
+        } catch {
+          // Enough for the forms that are open now. No other one opens below that.
+          return kept && left >= ROOM / 2;
+        }
       return kept;
     } catch {
       return false;
