@@ -392,6 +392,17 @@
             "title": "Adjustment Id",
             "type": "string"
           },
+          "base_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Unit"
+          },
           "case_id": {
             "format": "uuid",
             "title": "Case Id",
@@ -400,6 +411,19 @@
           "cause": {
             "title": "Cause",
             "type": "string"
+          },
+          "count_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The count that found the difference",
+            "title": "Count Id"
           },
           "decision": {
             "anyOf": [
@@ -418,6 +442,28 @@
           "evidence_ref": {
             "title": "Evidence Ref",
             "type": "string"
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Code"
+          },
+          "lot_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Code"
           },
           "lot_id": {
             "format": "uuid",
@@ -2292,6 +2338,12 @@
             "title": "Site Id",
             "type": "string"
           },
+          "superseded": {
+            "default": false,
+            "description": "A later revision exists that the caller did not get. The figures of this one are out of date, so they are empty.",
+            "title": "Superseded",
+            "type": "boolean"
+          },
           "values": {
             "items": {
               "$ref": "#/components/schemas/MetricValue"
@@ -2500,6 +2552,18 @@
             "title": "Decision",
             "type": "string"
           },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of that dialyzer it was based on.",
+            "title": "Expected Version"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -2530,6 +2594,18 @@
             "format": "uuid",
             "title": "Recorded By",
             "type": "string"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The dialyzer that this report names. It can be another one than the disputed one, if both were reported for the same session.",
+            "title": "Serial"
           },
           "session_id": {
             "format": "uuid",
@@ -2798,11 +2874,37 @@
             "title": "Holds",
             "type": "array"
           },
+          "last_contact": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`contact_at` of the answer before. Only with it can a report renew the lease, because nothing else says how old the report is",
+            "title": "Last Contact"
+          },
           "pending": {
             "exclusiveMaximum": 2147483648.0,
             "minimum": 0.0,
             "title": "Pending",
             "type": "integer"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The secret of the designated device. Never stored or logged",
+            "title": "Proof"
           },
           "sequence": {
             "exclusiveMaximum": 9.223372036854776e+18,
@@ -2827,6 +2929,18 @@
             "format": "date-time",
             "title": "Checked At",
             "type": "string"
+          },
+          "contact_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact At"
           },
           "lease_until": {
             "format": "date-time",
@@ -2922,6 +3036,19 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "last_hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest hold of its loop. A reading names it",
+            "title": "Last Hold Id"
           },
           "loop_id": {
             "anyOf": [
@@ -3384,6 +3511,40 @@
         "title": "DecisionRequest",
         "type": "object"
       },
+      "DeviceCentre": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "operator_id": {
+            "format": "uuid",
+            "title": "Operator Id",
+            "type": "string"
+          },
+          "site_id": {
+            "format": "uuid",
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operator_id",
+          "site_id",
+          "entity_id"
+        ],
+        "title": "DeviceCentre",
+        "type": "object"
+      },
       "DeviceEvent": {
         "additionalProperties": false,
         "description": "`event_id` was made on the device and never changes. A release is no event.",
@@ -3472,6 +3633,19 @@
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
+          },
+          "proof_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHA-256 of the secret that the device sends with its events.",
+            "title": "Proof Hash"
           }
         },
         "required": [
@@ -5968,6 +6142,30 @@
         "additionalProperties": false,
         "description": "A reading that a device already judged to be over the limit it held.\n\nThe server accepts the hold without judging the reading again. A normal\nreading is no reason to send one, and never closes one.",
         "properties": {
+          "also_recorded_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Somebody else whom the device names as the reader. Neither can release the hold",
+            "title": "Also Recorded By"
+          },
+          "centre": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceCentre"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the device belongs"
+          },
           "device_id": {
             "format": "uuid",
             "title": "Device Id",
@@ -5992,6 +6190,19 @@
             "pattern": "^[A-Za-z0-9._-]{1,64}$",
             "title": "Policy Version",
             "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who read the meter",
+            "title": "Recorded By"
           },
           "unit": {
             "pattern": "^[A-Za-z0-9%/._-]{1,16}$",
@@ -6899,6 +7110,19 @@
             "title": "Holds",
             "type": "array"
           },
+          "last_hold_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest hold, also if it was closed. A reading names it",
+            "title": "Last Hold Id"
+          },
           "loop_id": {
             "format": "uuid",
             "title": "Loop Id",
@@ -6928,6 +7152,19 @@
             ],
             "title": "Readiness",
             "type": "string"
+          },
+          "ready_for_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds until a released loop needs a new release, contact or reading",
+            "title": "Ready For Seconds"
           },
           "running": {
             "anyOf": [
@@ -11124,6 +11361,17 @@
             "title": "Captured At",
             "type": "string"
           },
+          "known_holds": {
+            "default": [],
+            "description": "`last_hold_id` of the loops that the device knew when this was entered. Only a reading that names the last hold of its loop can soon release it, because the clock of a device can be wrong",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Known Holds",
+            "type": "array"
+          },
           "meter_id": {
             "format": "uuid",
             "title": "Meter Id",
@@ -11683,6 +11931,20 @@
             "title": "Reason",
             "type": "string"
           },
+          "replaces": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last dialyzer on record when somebody chose to replace it",
+            "title": "Replaces"
+          },
           "serial": {
             "maxLength": 200,
             "pattern": "^[A-Z0-9][A-Z0-9_.-]*$",
@@ -11953,6 +12215,17 @@
             "format": "date-time",
             "title": "Resolved At",
             "type": "string"
+          },
+          "session_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/State"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The state of the original session that the person saw. If it is another one by now, nothing is saved. Without it, a follow-up ends only if the session was not lost after its last step."
           }
         },
         "required": [
@@ -12859,6 +13132,19 @@
           "source_booking_id": {
             "title": "Source Booking Id",
             "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "No dialyzer was used before",
+            "title": "Started At"
           },
           "station_id": {
             "anyOf": [
@@ -14283,6 +14569,19 @@
             "title": "Missing Readings",
             "type": "array"
           },
+          "newer_recipe_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest revision of the kit, if `recipe_id` is an older one",
+            "title": "Newer Recipe Id"
+          },
           "recipe_id": {
             "anyOf": [
               {
@@ -14664,7 +14963,20 @@
       },
       "StationList": {
         "additionalProperties": false,
+        "description": "`service_date` is the day it is now at the centre.",
         "properties": {
+          "service_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Date"
+          },
           "stations": {
             "items": {
               "$ref": "#/components/schemas/StationView"
@@ -14706,6 +15018,19 @@
             ],
             "title": "Readiness",
             "type": "string"
+          },
+          "ready_for_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds until a released loop needs a new release, contact or reading",
+            "title": "Ready For Seconds"
           },
           "station_id": {
             "format": "uuid",
@@ -14771,6 +15096,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "replacement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookedSession"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The booking that this step named."
           },
           "revision": {
             "title": "Revision",
@@ -15319,6 +15655,20 @@
             "minItems": 1,
             "title": "Events",
             "type": "array"
+          },
+          "proof": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The secret of this device. Its SHA-256 was registered at enrolment, or is registered now by the first one that sends it.",
+            "title": "Proof"
           }
         },
         "required": [
@@ -16723,6 +17073,18 @@
             "format": "date-time",
             "title": "Taken At",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the day changes for an expiry date",
+            "title": "Timezone"
           }
         },
         "required": [
@@ -26856,6 +27218,51 @@
         ]
       }
     },
+    "/api/v1/stock-adjustments/reversible": {
+      "get": {
+        "operationId": "listReversible",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdjustmentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401",
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403",
+            "description": "Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404",
+            "description": "Not Found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409",
+            "description": "Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422",
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503",
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Reversible",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/v1/stock-adjustments/{adjustment_id}/decision": {
       "post": {
         "operationId": "decideAdjustment",
@@ -28371,9 +28778,9 @@
     "exercises": "1.0.0",
     "expenses": "1.0.0",
     "followup": "1.0.0",
-    "handover": "1.0.0",
+    "handover": "1.1.0",
     "hardware": "1.0.0",
-    "loops": "1.0.0",
+    "loops": "1.1.0",
     "metrics": "1.0.0",
     "monthly": "1.0.0",
     "names": "1.0.0",
@@ -28391,9 +28798,9 @@
     "receiving": "1.0.0",
     "reuse": "1.0.0",
     "scheme": "1.0.0",
-    "sessions": "1.2.0",
+    "sessions": "1.3.0",
     "shipments": "1.0.0",
-    "stock": "1.2.0",
+    "stock": "1.3.0",
     "summaries": "1.1.0",
     "sync": "1.1.0",
     "usage": "1.0.0",

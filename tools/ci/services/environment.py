@@ -186,6 +186,28 @@ def main() -> None:
         guard_checks = (
             ROOT / "tests/components/start-guard/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        truth_checks = (ROOT / "tests/components/counts/verify_truth.py").read_text(
+            encoding="utf-8"
+        )
+        hold_upgrade = (ROOT / "tests/components/hold/verify_upgrade.py").read_text(
+            encoding="utf-8"
+        )
+        count_upgrade = (ROOT / "tests/components/counts/verify_upgrade.py").read_text(
+            encoding="utf-8"
+        )
+        fact_checks = (ROOT / "tests/components/recovery/verify_facts.py").read_text(
+            encoding="utf-8"
+        )
+        recorded = (ROOT / "tools/recovery/compare.py").read_text(encoding="utf-8")
+        access_checks = (ROOT / "tests/components/sync/verify_truth.py").read_text(
+            encoding="utf-8"
+        )
+        finance_checks = (
+            ROOT / "tests/components/comparison/verify_truth.py"
+        ).read_text(encoding="utf-8")
+        safety_checks = (ROOT / "tests/components/hold/verify_safety.py").read_text(
+            encoding="utf-8"
+        )
         event_checks = (ROOT / "tests/components/events/verify_postgres.py").read_text(
             encoding="utf-8"
         )
@@ -373,6 +395,26 @@ evidence = {{"__name__": "evidence_check"}}
 exec(compile({evidence_checks!r}, "evidence_postgres.py", "exec"), evidence)
 audits = {{"__name__": "audit_check"}}
 exec(compile({audit_checks!r}, "audit_postgres.py", "exec"), audits)
+truth = {{"__name__": "truth_check"}}
+exec(compile({truth_checks!r}, "truth_postgres.py", "exec"), truth)
+compared = types.ModuleType("tools.recovery.compare")
+sys.modules[compared.__name__] = compared
+exec(compile({recorded!r}, "compare.py", "exec"), compared.__dict__)
+hold_before = {{"__name__": "hold_upgrade"}}
+exec(compile({hold_upgrade!r}, "hold_upgrade.py", "exec"), hold_before)
+counts_before = {{"__name__": "count_upgrade"}}
+exec(compile({count_upgrade!r}, "count_upgrade.py", "exec"), counts_before)
+backed_up = {{"__name__": "backup_check"}}
+exec(compile({fact_checks!r}, "backup_postgres.py", "exec"), backed_up)
+access_again = {{"__name__": "access_again_check"}}
+exec(compile({access_checks!r}, "access_postgres.py", "exec"), access_again)
+double = types.ModuleType("tests.doubles.receiver")
+sys.modules[double.__name__] = double
+exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
+finance = {{"__name__": "finance_check"}}
+exec(compile({finance_checks!r}, "finance_postgres.py", "exec"), finance)
+safety = {{"__name__": "safety_check"}}
+exec(compile({safety_checks!r}, "safety_postgres.py", "exec"), safety)
 people = {{"__name__": "people_check"}}
 exec(compile({people_checks!r}, "people_postgres.py", "exec"), people)
 places = {{"__name__": "place_check"}}
@@ -425,9 +467,6 @@ replay = {{"__name__": "replay_check"}}
 exec(compile({replay_checks!r}, "replay_postgres.py", "exec"), replay)
 decisions = {{"__name__": "decision_check"}}
 exec(compile({decision_checks!r}, "decision_postgres.py", "exec"), decisions)
-double = types.ModuleType("tests.doubles.receiver")
-sys.modules[double.__name__] = double
-exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
 expenses = {{"__name__": "expense_check"}}
 exec(compile({expense_checks!r}, "expense_postgres.py", "exec"), expenses)
 followup = {{"__name__": "followup_check"}}
@@ -609,6 +648,9 @@ command.downgrade(cfg, "0014")
 command.upgrade(cfg, "0015")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application calls this since 0049. Before that, no hold had room for a name.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE FUNCTION public.name_hold_reader(uuid, uuid) RETURNS void LANGUAGE sql AS ''")
 hold["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -678,6 +720,9 @@ command.downgrade(cfg, "0018")
 command.upgrade(cfg, "0019")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application reads this since 0050. Before that, nothing was ever absent.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE VIEW public.lot_stock WITH (security_invoker = true) AS SELECT *, 0::numeric AS absent FROM public.lot_availability; GRANT SELECT ON public.lot_stock TO scope_reader")
 shifts["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -695,6 +740,9 @@ command.downgrade(cfg, "0019")
 command.upgrade(cfg, "0020")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application asks this since 0052. Before that, no device had a proof.
+with admin.begin() as conn:
+    conn.exec_driver_sql("CREATE FUNCTION public.device_proven(uuid, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'")
 replay["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -765,6 +813,11 @@ command.downgrade(cfg, "0023")
 command.upgrade(cfg, "0025")
 assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+# The application asks this since 0051.
+with admin.begin() as conn:
+    later = open("db/migrations/comparison/0051.sql", encoding="utf-8").read()
+    start = later.index("CREATE FUNCTION public.digest_superseded")
+    conn.exec_driver_sql(later[start:later.index("$$;", start) + 3])
 digests["verify"](admin, runtime)
 reconcile["verify"](admin, runtime)
 recompute["verify"](admin, runtime)
@@ -1040,6 +1093,66 @@ except Exception as error:
     assert "Totals of a month exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased the totals of a month")
+moved = ledger()
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.name_hold_reader(uuid, uuid)")
+hold_before["verify"](admin, lambda: command.upgrade(cfg, "0049"), lambda: command.downgrade(cfg, "0048"))
+command.downgrade(cfg, "0048")
+command.upgrade(cfg, "0049")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+safety["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0048")
+except Exception as error:
+    assert "Holds name more people" in str(error), error
+else:
+    raise AssertionError("Downgrade erased who recorded a hold")
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP VIEW public.lot_stock")
+moved = ledger()
+counts_before["verify"](admin, lambda: command.upgrade(cfg, "0050"), lambda: command.downgrade(cfg, "0049"))
+command.upgrade(cfg, "0050")
+command.downgrade(cfg, "0049")
+command.upgrade(cfg, "0050")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+with admin.begin() as conn:
+    conn.exec_driver_sql("GRANT SELECT ON public.lot_stock TO scope_reader")
+truth["verify"](admin, runtime)
+runtime.dispose()
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.digest_superseded(date, integer)")
+moved = ledger()
+command.upgrade(cfg, "0051")
+command.downgrade(cfg, "0050")
+command.upgrade(cfg, "0051")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+with admin.begin() as conn:
+    conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.digest_superseded(date, integer) TO scope_reader")
+finance["verify"](admin, runtime)
+runtime.dispose()
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.device_proven(uuid, text)")
+moved = ledger()
+command.upgrade(cfg, "0052")
+command.downgrade(cfg, "0051")
+command.upgrade(cfg, "0052")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+with admin.begin() as conn:
+    conn.exec_driver_sql("GRANT EXECUTE ON FUNCTION public.device_proven(uuid, text), public.account_assignments(text, text) TO scope_reader")
+access_again["verify"](admin, runtime)
+backed_up["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0051")
+except Exception as error:
+    assert "Devices have a proof" in str(error), error
+else:
+    raise AssertionError("Downgrade erased the proof of a device")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

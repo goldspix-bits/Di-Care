@@ -31,15 +31,26 @@ export function plain(value: string): string {
   return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
 }
 
-/** Reasons are short codes, so "Pump leaks" becomes pump_leaks. */
-export function toCode(text: string): string {
+// The longest code that the server keeps.
+const LONGEST = 64;
+
+function codeOf(text: string): string {
   const words = text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+/, "");
-  return (/^[0-9]/.test(words) ? `nr_${words}` : words)
-    .slice(0, 64)
-    .replace(/_+$/, "");
+    .replace(/^_+|_+$/g, "");
+  return /^[0-9]/.test(words) ? `nr_${words}` : words;
+}
+/** By how many characters a text is too long to be saved. */
+export const tooLong = (text: string): number =>
+  Math.max(0, codeOf(text).length - LONGEST);
+
+/**
+ * Reasons are short codes, so "Pump leaks" becomes pump_leaks.
+ * A longer text gives none, because its end could be what matters.
+ */
+export function toCode(text: string): string {
+  return tooLong(text) ? "" : codeOf(text);
 }
 export function fromCode(code: string): string {
   const text = code.replace(/_/g, " ");

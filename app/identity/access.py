@@ -1,6 +1,6 @@
 """Who may do what. Bindings come from the server file, or from the database."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import UUID
 
@@ -309,17 +309,20 @@ class Access:
     def held(self, subject: str) -> tuple[Binding, ...]:
         """Every binding of this account. Nothing is kept, so an end counts at once."""
         if not self.from_database:
-            return tuple(b for b in self.bindings if b.subject == subject)
+            found = tuple(b for b in self.bindings if b.subject == subject)
+            if self.policy_model is None:
+                return found
+            return tuple(self._bound(b.subject, b.role, b.scope) for b in found)
         with self.engine.connect() as conn:
             rows = conn.execute(
                 text("SELECT * FROM public.account_assignments(:issuer, :subject)"),
                 {"issuer": self.issuer, "subject": subject},
             ).all()
         return tuple(
-            Binding(
-                subject=subject,
-                role=row.relation,
-                scope=Scope(
+            self._bound(
+                subject,
+                row.relation,
+                Scope(
                     operator_id=row.operator_id,
                     principal_id=row.principal_id,
                     site_id=row.site_id,
@@ -329,6 +332,11 @@ class Access:
             )
             for row in rows
         )
+
+    def _bound(self, subject: str, role: str, scope: Scope) -> Binding:
+        """Every later transaction of this binding also needs this role and model."""
+        scope = replace(scope, relation=role, policy_model=self.policy_model)
+        return Binding(subject=subject, role=role, scope=scope)
 
     def read(self, subject: str, binding: Binding, action: str) -> str:
         if binding.subject != subject or binding not in self.held(subject):

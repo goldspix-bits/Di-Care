@@ -281,7 +281,7 @@ export function mountWarehouse(
           "label-reason",
           why,
           (value) => (why = value),
-          { disabled: printing },
+          { disabled: printing, code: true },
         ),
       );
       card.appendChild(
@@ -319,6 +319,7 @@ export function mountWarehouse(
         card.appendChild(
           work.input(shown, name, draft[key], (value) => (draft[key] = value), {
             disabled: busy,
+            code: key === "reason",
           }),
         );
       text("Supplier", "return-supplier", "supplier");

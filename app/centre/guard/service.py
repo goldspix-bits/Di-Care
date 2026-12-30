@@ -79,6 +79,21 @@ class LoopState:
             return "released"
         return "stale"
 
+    def seconds_left(
+        self, readiness: Readiness, now: datetime, ends_at: datetime | None
+    ) -> int | None:
+        """How long a released loop stays so without anything new."""
+        if (
+            readiness != "released"
+            or not self.release_until
+            or not self.confirmed_until
+        ):
+            return None
+        end = min(
+            self.release_until, self.confirmed_until, ends_at or self.release_until
+        )
+        return max(0, int((end - now).total_seconds()))
+
     def require_current(self, request: Start, now: datetime) -> None:
         readiness = self.readiness(now)
         if readiness != "released":
@@ -101,6 +116,7 @@ class Station:
     loop_version: int
     readiness: Readiness
     out_of_service: bool = False
+    ready_for_seconds: int | None = None
 
 
 _LOCK = text("""
@@ -191,6 +207,7 @@ def stations(
     binding: Binding,
     blocks: Callable[[Connection], Mapping[UUID, Readiness]] | None = None,
     faulty: Callable[[Connection], Container[UUID]] | None = None,
+    ends: Callable[[Connection], Mapping[UUID, datetime]] | None = None,
 ) -> list[Station]:
     """Describe readiness for display. Only a guarded start can rely on it."""
     access.read(subject, binding, "station.read")
@@ -206,6 +223,8 @@ def stations(
             """)
         ).mappings()
         found = rows.all()
+        # First, because what ends in between has to be seen as a reason.
+        until = {} if ends is None else ends(conn)
         blocked = {} if blocks is None else blocks(conn)
         out: Container[UUID] = () if faulty is None else faulty(conn)
         result = []
@@ -217,7 +236,14 @@ def stations(
             state = LoopState(**facts)
             readiness = combine(state.readiness(now), blocked.get(loop))
             result.append(
-                Station(station, loop, state.version, readiness, station in out)
+                Station(
+                    station,
+                    loop,
+                    state.version,
+                    readiness,
+                    station in out,
+                    state.seconds_left(readiness, now, until.get(loop)),
+                )
             )
         return result
 

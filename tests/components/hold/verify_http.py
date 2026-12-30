@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ A, B, SITE, X, LOOP, OTHER_LOOP, WRITER = (
 )
 FIRST = {"operator_id": A, "site_id": SITE, "entity_id": X}
 SECOND = {**FIRST, "operator_id": B}
+SECRET = "ab" * 32
 
 
 def exercise(
@@ -30,7 +32,8 @@ def exercise(
         )
 
     def contact(**change: Any) -> httpx.Response:
-        report = {"device_id": WRITER, "sequence": 101, "pending": 0, **change}
+        report = {"device_id": WRITER, "sequence": 101, "pending": 0, "proof": SECRET}
+        report.update(change)
         return client.post(f"/api/v1/loops/{LOOP}/contact", json=report)
 
     def shown() -> dict[str, str]:
@@ -58,6 +61,12 @@ def exercise(
     assert (again.status_code, again.json()) == (200, saved.json())
     assert shown() == {**before, OTHER_LOOP: "held"}
     # Contact, even with an empty queue, leaves the hold in place.
+    assert contact().json()["code"] == "writer_not_proven"
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE writer_contact SET proof_hash=%s WHERE device_id=%s",
+            (sha256(SECRET.encode()).hexdigest(), WRITER),
+        )
     answer = contact(holds=[key])
     assert answer.status_code == 200, answer.text
     assert (answer.json()["readiness"], answer.json()["released"]) == ("held", [])

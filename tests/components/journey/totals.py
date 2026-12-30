@@ -110,12 +110,24 @@ def verify_care(admin: Engine, day: date) -> None:
         # Every accepted command has one receipt, one audit row and one outbox row.
         # Refused commands leave no observation behind.
         found = rows(
-            """SELECT (SELECT count(*) FROM observation) AS accepted,
-                      (SELECT count(*) FROM command_receipt),
-                      (SELECT count(*) FROM event_outbox)"""
+            """SELECT o.event_type, r.receipts, a.audits, x.sent FROM observation o
+               CROSS JOIN LATERAL (SELECT count(*) AS receipts,
+                       min(c.command_key::text)::uuid AS key FROM command_receipt c
+                   WHERE (c.operator_id, c.event_id) = (o.operator_id, o.event_id)) r
+               CROSS JOIN LATERAL (SELECT count(*) AS audits FROM event_audit e
+                   WHERE (e.operator_id, e.site_id, e.actor_id, e.command_key)
+                         = (o.operator_id, o.site_id, o.actor_id, r.key)
+                     AND (e.action, e.decision) = ('submit', 'accepted')) a
+               CROSS JOIN LATERAL (SELECT count(*) AS sent FROM event_outbox b
+                   WHERE (b.operator_id, b.event_id) = (o.operator_id, o.event_id)) x"""
         )
-        accepted, receipts, sent = found[0]
-        assert accepted == receipts == sent > 0, found
+        assert found and all(row[1:] == (1, 1, 1) for row in found), found
+        assert rows(
+            """SELECT (SELECT count(*) FROM command_receipt),
+                      (SELECT count(*) FROM event_outbox),
+                      (SELECT count(*) FROM event_audit
+                       WHERE (action, decision) = ('submit', 'accepted'))"""
+        ) == [(len(found),) * 3]
         # Nothing was stored for the other operator or in another scope.
         for table in (
             "observation", "import_batch", "external_booking", "care_session",

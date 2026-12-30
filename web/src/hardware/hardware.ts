@@ -88,8 +88,6 @@ export function mountHardware(
   if (can("hardware.register")) work.add("register", "dc-work-card");
   const at = (): string =>
     new Date((operations.now ?? Date.now)()).toISOString();
-  const time = (value: string): string | null =>
-    Number.isNaN(Date.parse(value)) ? null : new Date(value).toISOString();
 
   async function look(): Promise<void> {
     const mine = ++latest;
@@ -124,7 +122,7 @@ export function mountHardware(
     });
   }
   function report(): void {
-    const when = time(fault.at);
+    const when = work.moment(fault.at);
     const diagnosis = toCode(fault.diagnosis);
     if (!fault.tag || !when || !diagnosis) {
       work.invalid(
@@ -152,7 +150,7 @@ export function mountHardware(
   };
   function replace(one: HardwareCase): void {
     const { tag, courier, eta } = parcel(one.case_id);
-    const due = time(eta);
+    const due = work.moment(eta);
     if (!tag || !courier.trim() || !due) {
       work.invalid(
         "cases",
@@ -410,7 +408,7 @@ export function mountHardware(
           "fault-diagnosis",
           fault.diagnosis,
           (value) => (fault.diagnosis = value),
-          { disabled: reporting },
+          { disabled: reporting, code: true },
         ),
       );
       card.appendChild(

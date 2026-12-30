@@ -17,6 +17,6 @@ Tries to start sessions while a water loop is held, unknown or out of reach, and
 | The other loop has a release | A session starts | Accepted |
 | After the authorised release | A session starts | Accepted |
 
-Set `DI_CARE_BROWSER_SCREENSHOT` to a file path to get `release-witness.md` next to it. The checklist names the evidence and stays **pending** until a clinical lead has watched the steps and signed it. No automated run can do that.
+Set `DI_CARE_BROWSER_SCREENSHOT` to a file path to get `release-witness.md` next to it. A later run adds a number to the name and never replaces one that is there. The checklist names the evidence and stays **pending** until a clinical lead has watched the steps and signed it. No automated run can do that.
 
 **Known gaps:** the release in this drill gets its second factor from the test itself. `tests/components/grants` proves the same release with the real one. A tablet that keeps a hold through a restart is covered by `tests/components/sync/verify_device.py`.

@@ -30,6 +30,8 @@ Each lot has one status. The first that applies wins, so nothing is taken off tw
 
 - A reservation stops counting when it expires or is cancelled. If `source_ref` is a session, it also stops when the session has its recorded use, or was cancelled or missed.
 - Two people cannot reserve the same unit. The database locks the lot and checks again.
+- The newest count is the one that was counted last, whenever it arrived. If it found less than the records say, but too little for a review, the missing units are not usable.
+- A unit whose label is held is on hand, but not usable.
 - Reservations and holds do not stop a recorded use. The record shows what happened.
 - Sent goods leave the sender's stock at once. They count at the other end only when received.
 - The receiver names its own lot, with the same item code, unit, lot code and expiry. Each transfer is received once. If less arrives, `missing` shows the difference.

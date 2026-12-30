@@ -270,12 +270,14 @@ test("rebooked needs the booking that replaces the original", async () => {
     replacement: booked("NEW", "draft"),
   });
   await click("refresh");
+  await click("follow-keep");
   await click("save-end");
   assert.deepEqual(sent[0]!.body, {
     resolved_at: "2026-12-10T08:00:00.000Z",
     previous_revision: 2,
     resolution: "rebooked",
     reason: "family_agreed",
+    session_state: "missed",
     replacement_session_id: "s-NEW",
   });
   // Nothing more can be done with it, but it stays readable.
@@ -381,4 +383,172 @@ test("a closed view ignores late answers", async () => {
   resolve({ follow_ups: [], unassigned: [], more: false });
   await settle();
   assert.equal(page.textContent, "");
+});
+
+const PROPOSED = {
+  state: "proposed",
+  proposed_on: "2026-12-14",
+  replacement: booked("MON", "draft"),
+};
+
+test("a new date without a booking never confirms the old proposal", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [follow("A", PROPOSED)] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("next-date", "2026-12-15");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  await click("save-end");
+  assert.equal(sent.length, 0);
+  assert.match(at("refused", "detail")!.textContent, /Choose the booking/);
+  // Without another date, the proposal itself can be confirmed.
+  await type("next-date", "");
+  await click("save-end");
+  assert.equal(sent[0]!.body.replacement_session_id, "s-MON");
+});
+
+test("opening the same follow-up again shows what will be sent", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "not_needed");
+  await click("follow", "A");
+  const chosen = at("field-end-resolution")!
+    .querySelectorAll("option")
+    .find((one: FakeElement) => (one as { selected?: boolean }).selected);
+  assert.equal(chosen?.value, "not_needed");
+  await type("end-reason", "Moved away");
+  await click("save-end");
+  assert.equal(sent[0]!.body.resolution, "not_needed");
+});
+
+test("a decision made before somebody else's change is not sent for it", async () => {
+  let now = follow("A");
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [now] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  now = follow("A", { ...PROPOSED, revision: 2 });
+  await click("refresh");
+  assert.match(at("follow-changed")!.textContent, /changed/);
+  assert.equal(at("save-end")!.disabled, true);
+  await click("follow-keep");
+  await click("save-end");
+  assert.equal(sent[0]!.body.previous_revision, 2);
+});
+
+test("a decision for a session that has changed since is not sent", async () => {
+  let now = follow("A", { session: booked("A", "draft") });
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [now] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-reason", "Family agreed");
+  now = follow("A", { session: booked("A") });
+  await click("refresh");
+  assert.match(at("follow-changed")!.textContent, /changed/);
+  assert.equal(at("save-end")!.disabled, true);
+  await click("follow-keep");
+  await click("save-end");
+  assert.equal(sent[0]!.body.session_state, "missed");
+});
+
+test("a decision begun before the answer to a saved step is not sent for a newer one", async () => {
+  let answer: (() => void) | null = null;
+  let now = follow("A");
+  let slow = false;
+  const { at, click, type } = setup({
+    readIncident: () =>
+      slow
+        ? new Promise((resolve) => {
+            answer = () => resolve({ follow_ups: [now] });
+          })
+        : Promise.resolve({ follow_ups: [now] }),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("next-action", "Call again");
+  await click("owner-me", "next");
+  await type("due-next", DUE);
+  slow = true;
+  await click("save-plan");
+  // The one from before still stands there.
+  await type("end-reason", "Family agreed");
+  now = follow("A", { ...PROPOSED, revision: 3 });
+  answer!();
+  await settle();
+  assert.match(at("follow-changed")!.textContent, /changed/);
+  assert.equal(at("save-end")!.disabled, true);
+});
+
+test("half a date never confirms the old proposal", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  const { at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [follow("A", PROPOSED)] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  Object.assign(at("field-next-date")!, { validity: { badInput: true } });
+  await click("save-end");
+  assert.equal(sent.length, 0);
+  assert.match(at("refused", "detail")!.textContent, /not complete/);
+});
+
+test("half a date is remembered when the form is drawn again", async () => {
+  const sent: { body: Record<string, unknown> }[] = [];
+  let now = follow("A", PROPOSED);
+  const { page, at, click, type } = setup({
+    readIncident: async () => ({ follow_ups: [now] }),
+    resolveFollowUp: async (input: (typeof sent)[number]) => sent.push(input),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("end-resolution", "rebooked");
+  await type("end-reason", "Family agreed");
+  Object.assign(at("field-next-date")!, { validity: { badInput: true } });
+  now = follow("A", { ...PROPOSED, revision: 2 });
+  await click("refresh");
+  await click("follow-keep");
+  assert.match(page.textContent, /date was not complete/);
+  await click("save-end");
+  assert.equal(sent.length, 0);
+  assert.match(at("refused", "detail")!.textContent, /not complete/);
+});
+
+test("a slow list of bookings never offers another date's after a save", async () => {
+  const answers: ((page: unknown) => void)[] = [];
+  const { at, click, type } = setup({
+    readRoster: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  await settle();
+  await click("follow", "A");
+  await type("next-date", "2026-12-15");
+  await type("next-action", "Call again");
+  await click("owner-me", "next");
+  await type("due-next", DUE);
+  await click("save-plan");
+  answers[0]!({
+    sessions: [{ ...booked("TUE", "draft"), patient_ref: "P1" }],
+    next_cursor: null,
+  });
+  await settle();
+  assert.equal(at("field-next-session"), null);
 });

@@ -4,7 +4,6 @@ import type { Tablet } from "./tablet.ts";
 import type { EntryBody, Seen, TabletView } from "./types.ts";
 
 const REASONS: Record<string, string> = {
-  device_revoked: "a manager had stopped this tablet",
   no_cover: "you did not have this role here at that time",
   clock_ahead: "the clock of this tablet was ahead",
   other_person: "somebody else was signed in",
@@ -30,8 +29,12 @@ export function outcome({ status, reason }: Seen): string {
     return "Received. It contradicts another entry, so a review is open.";
   if (status === "refused")
     return `The server refused it (${fromCode(reason || "unknown").toLowerCase()}). Check the session, and enter it again if it is still missing.`;
+  if (status === "quarantined" && reason === "device_revoked")
+    return "It came after a manager had stopped this tablet, so this copy does not count. It can have arrived before that. Look on another device first. Enter it there only if it is missing.";
   if (status === "quarantined")
     return `Received, but it does not count, because ${REASONS[reason ?? ""] ?? `it was refused (${fromCode(reason || "unknown").toLowerCase()})`}. Tell your manager.`;
+  if (status === "stopped")
+    return "A manager stopped this tablet, so nobody here knows whether it arrived. Look on another device first. Enter it there only if it is missing.";
   return "The server could not keep it. Write it down and enter it again.";
 }
 
@@ -80,6 +83,21 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
         card.appendChild(node);
       };
       work.result(card, "tablet");
+      if (view.unreadable)
+        say(
+          "unreadable",
+          `${view.unreadable} saved on this tablet cannot be read. Tell your manager. Check your paper notes. A water reading can be among them, so no session starts and no loop is released from this tablet.`,
+          true,
+        );
+      if (view.unreadable && options.canSetUp)
+        card.appendChild(
+          button(
+            "All meters were read again and the paper notes entered. Remove what cannot be read",
+            "forget-unreadable",
+            "true",
+            () => void tablet.forgetUnreadable(),
+          ),
+        );
       if (!view.enrolled) {
         say(
           "absent",
@@ -101,6 +119,12 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
           );
         return;
       }
+      if (view.stopped)
+        say(
+          "stopped",
+          "A manager stopped this tablet. It saves nothing new, and what it still sends does not count. Work on another tablet or on paper.",
+          true,
+        );
       if (level === 2)
         say(
           "very-late",
@@ -119,12 +143,6 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
           `This tablet has only ${Math.floor(view.free / 1024 / 1024)} MB left. Nothing is deleted, but new entries may not fit. Use paper, and call the regional duty lead.`,
           true,
         );
-      if (view.unreadable)
-        say(
-          "unreadable",
-          `${view.unreadable} saved on this tablet cannot be read. Tell your manager. Check your paper notes.`,
-          true,
-        );
       if (view.refused)
         say(
           "refused",
@@ -134,7 +152,7 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
       if (waiting.length) {
         say(
           "waiting",
-          `${waiting.length} saved on this tablet only. Nobody else can see ${waiting.length === 1 ? "it" : "them"} yet. ${view.reached ? "Sending." : "No connection."} Stay signed in until it is sent.`,
+          `${waiting.length} saved on this tablet only, as far as it knows. The server may not have ${waiting.length === 1 ? "it" : "them"} yet. ${view.reached ? "Sending." : "No connection."} Stay signed in until it is sent.`,
           true,
         );
         const list = el("ul", "dc-work-list");
@@ -181,6 +199,14 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
         mark(item, "attention", entry.event_id);
         item.appendChild(el("strong", undefined, describe(entry.body)));
         item.appendChild(el("p", undefined, outcome(entry)));
+        if (entry.body.kind === "reading" && entry.status !== "contested")
+          item.appendChild(
+            el(
+              "p",
+              undefined,
+              "Read the meter again first. Until you have dealt with this, no session starts and no loop is released from this tablet.",
+            ),
+          );
         item.appendChild(
           button(
             "I have dealt with this",

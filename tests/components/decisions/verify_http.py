@@ -63,6 +63,8 @@ def exercise(
     listed = client.get(LISTED, params={"case_id": case})
     assert listed.headers["cache-control"] == "no-store"
     assert listed.json()["adjustments"] == [adjustment]
+    # Under another operator, neither the lists nor a known number shows it.
     choose("blair", {**FIRST, "operator_id": B})
-    assert client.get(LISTED).json() == {"adjustments": []}
+    for path in ("", "/reversible", f"?case_id={case}"):
+        assert client.get(LISTED + path).json() == {"adjustments": []}, path
     print("Verified stock adjustment requests over HTTP.")

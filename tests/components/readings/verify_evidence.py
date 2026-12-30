@@ -8,7 +8,7 @@ from sqlalchemy import Engine
 from app.centre.guard.service import stations
 from app.centre.readings.contracts import LoopView, ReadingRequest
 from app.centre.readings.service import read_loop, record_reading
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.identity.access import Access, Binding, FixedRoles
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
@@ -97,6 +97,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
         listed = stations(access, nurse.subject, nurse, blocks)
         return {s.readiness for s in listed if s.loop_id == LOOP} | {view().readiness}
 
+    def left() -> int | None:
+        """Seconds until a start needs something new. Both pages say the same."""
+        listed = stations(access, nurse.subject, nurse, blocks, ends=ends)
+        (station,) = (s.ready_for_seconds for s in listed if s.loop_id == LOOP)
+        loop = view().ready_for_seconds
+        assert (station is None) == (loop is None)
+        assert station is None or loop is not None and abs(station - loop) <= 1
+        return loop
+
     def goes() -> None:
         assert shown() == {"released"}
         begin()
@@ -112,8 +121,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     # The release is valid during all of this. Without a policy nothing is judged.
     goes()
+    seconds = left()
+    assert seconds is not None and 3_000 < seconds <= 3_600
     policy(1, ("tds", "50"), ("chlorine", "0.1"))
     stops()
+    assert left() is None
     read("12")
     stops()
     read("0", CHLORINE)
@@ -123,6 +135,30 @@ def verify(admin: Engine, runtime: Engine) -> None:
     stops()
     read("12", ago=29)
     goes()
+    seconds = left()
+    assert seconds is not None and 0 < seconds <= 60
+    # A device that was never heard says nothing, and no start can rely on it.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            """INSERT INTO writer_contact (operator_id,site_id,entity_id,loop_id,
+                   device_id) VALUES (%s,%s,%s,%s,%s)""",
+            (*OWNER, LOOP, uuid4()),
+        )
+    assert shown() == {"unknown"} and left() is None
+    # It is heard, and for ten seconds more. The database itself sets this time.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE writer_contact DISABLE TRIGGER USER")
+        conn.exec_driver_sql(
+            """UPDATE writer_contact SET sequence=1, last_seen_at=now(),
+                   lease_until=now()+interval '10 seconds' WHERE loop_id=%s""",
+            (LOOP,),
+        )
+        conn.exec_driver_sql("ALTER TABLE writer_contact ENABLE TRIGGER USER")
+    assert shown() == {"released"}
+    seconds = left()
+    assert seconds is not None and 0 <= seconds <= 10
+    with admin.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM writer_contact WHERE loop_id = %s", (LOOP,))
     # An unusable reading stops starts, whatever its number is.
     for value, unit, ago in (("5000", "mg/l", 0), ("1", "ppm", -30)):
         read(value, unit=unit, ago=ago)

@@ -161,7 +161,7 @@ uv run --frozen --project ../.. --directory ../.. python -m tools.recovery resto
     --file deploy/install/di-care.dcb --output deploy/install/restored
 ```
 
-4. Go on only if it reports that everything matches. Copy `restored/care.json` to `config/care.json`, and put the patient keys back:
+4. Go on only if it reports that everything matches. Copy `restored/care.json` to `config/care.json`, run `chmod 644 config/care.json` so that the application can read it, and put the patient keys back:
 
 ```
 docker compose run --rm --no-deps -v ./patient-keys.json:/from.json:ro --entrypoint sh setup \

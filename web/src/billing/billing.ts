@@ -178,8 +178,7 @@ export function mountBilling(
   const nowIso = operations.now ?? (() => new Date().toISOString());
   const focusKept = keepFocus(root);
   let disposed = false;
-  let listTurn = 0;
-  let detailTurn = 0;
+  let turns = 0;
 
   const state: BillingState = {
     filter: "",
@@ -231,63 +230,110 @@ export function mountBilling(
     return node;
   }
 
-  async function loadReviews(): Promise<void> {
-    const turn = ++listTurn;
-    state.loading = true;
-    state.listError = null;
-    render();
-    try {
+  /** One page is one moment. Several are, if a second look finds the same. */
+  async function readReviews(): Promise<NonNullable<BillingState["loaded"]>> {
+    let before = "";
+    for (let look = 0; look < 4; look++) {
       const reviews = new Map<string, Review>();
       let counts: Record<string, number> = {};
       let cursor: string | null = null;
+      let pages = 0;
       do {
         const page = await operations.readBillingReviews({
           state: state.filter || null,
           cursor,
           limit: 100,
         });
-        if (disposed || turn !== listTurn) return;
         counts = page.counts;
-        for (const review of page.reviews)
-          reviews.set(review.session_id, review);
+        pages += 1;
+        for (const one of page.reviews) reviews.set(one.session_id, one);
         cursor = page.next_cursor;
-      } while (cursor);
-      state.loaded = { counts, reviews: [...reviews.values()] };
-    } catch (error) {
-      if (disposed || turn !== listTurn) return;
-      state.loaded = null;
-      state.listError = formatBillingError(error).message;
+      } while (cursor && !disposed);
+      const found = { counts, reviews: [...reviews.values()] };
+      const now = JSON.stringify(found);
+      if (pages === 1 || now === before || disposed) return found;
+      before = now;
     }
+    throw { status: 409, detail: { code: "changed_while_read" } };
+  }
+
+  /** True if the queue and the open booking show two different moments. */
+  function apart(
+    loaded: BillingState["loaded"] = state.loaded,
+    detail: BillingState["detail"] = state.detail,
+  ): boolean {
+    const open = detail?.review;
+    const row = loaded?.reviews.find(
+      (one) => one.session_id === open?.session_id,
+    );
+    if (!loaded || !open) return false;
+    // A state can change at midnight, without a new comparison.
+    if (row) return row.revision !== open.revision || row.state !== open.state;
+    // It is not in the queue. Would it be, if both came from one moment?
+    return state.filter
+      ? open.state === state.filter
+      : open.state !== "matched";
+  }
+
+  /**
+   * Reads the queue and the open booking, and shows both answers at once. Until
+   * then, both stay as they were, so they never show two different moments.
+   */
+  async function reload(again = 2): Promise<void> {
+    const turn = ++turns;
+    state.loading = true;
+    state.listError = null;
+    render();
+    const [list, detail] = await Promise.allSettled([
+      readReviews(),
+      state.selected
+        ? operations.readBillingReview({ session_id: state.selected })
+        : null,
+    ]);
+    if (disposed || turn !== turns) return;
+    const wrong = (answer: PromiseSettledResult<unknown>): string | null =>
+      answer.status === "rejected"
+        ? formatBillingError(answer.reason).message
+        : null;
+    const loaded = list.status === "fulfilled" ? list.value : null;
+    const open = detail.status === "fulfilled" ? detail.value : null;
+    // A comparison may have been saved between the two answers. What is on screen
+    // stays until both fit.
+    if (again && apart(loaded, open)) return reload(again - 1);
+    state.loaded = loaded;
+    state.listError = wrong(list);
+    state.detail = open;
+    state.detailError = wrong(detail);
     state.loading = false;
+    if (apart()) {
+      state.detail = null;
+      state.detailError =
+        "This booking changed while it was read. Refresh, and open it again.";
+    }
     render();
   }
 
   async function loadDetail(session: string): Promise<void> {
-    const turn = ++detailTurn;
-    // The same booking stays readable while it is read again. Another never does.
     if (state.detail?.review.session_id !== session) state.detail = null;
     state.selected = session;
     state.detailError = null;
+    // The queue may be on its way with a newer result, so both are read together.
+    if (state.loading) return reload();
+    const turn = ++turns;
     render();
     try {
       const detail = await operations.readBillingReview({
         session_id: session,
       });
-      if (disposed || turn !== detailTurn) return;
+      if (disposed || turn !== turns) return;
+      if (apart(state.loaded, detail)) return reload();
       state.detail = detail;
     } catch (error) {
-      if (disposed || turn !== detailTurn) return;
+      if (disposed || turn !== turns) return;
       state.detail = null;
       state.detailError = formatBillingError(error).message;
     }
     render();
-  }
-
-  async function reload(): Promise<void> {
-    await Promise.all([
-      loadReviews(),
-      state.selected ? loadDetail(state.selected) : undefined,
-    ]);
   }
 
   async function compare(): Promise<void> {
@@ -330,7 +376,9 @@ export function mountBilling(
             review.invoice.amount_minor,
             review.invoice.currency,
           )
-        : "No invoice",
+        : review.reasons.includes("multiple_invoices")
+          ? "Several invoices"
+          : "No invoice",
     ];
   }
 
@@ -367,7 +415,7 @@ export function mountBilling(
       () => {
         state.filter = filter.value as ReviewStateFilter;
         state.loaded = null;
-        void loadReviews();
+        void reload();
       },
       { signal },
     );
@@ -377,6 +425,16 @@ export function mountBilling(
       button("Refresh", "billing-refresh", () => void reload()),
     );
     card.appendChild(controls);
+    if (state.loading && (state.loaded || state.detail)) {
+      const node = el(
+        "p",
+        "dc-bil-banner dc-bil-banner-info",
+        "Reading again. What you see is from before.",
+      );
+      node.setAttribute("role", "status");
+      node.setAttribute("data-billing-reading", "true");
+      card.appendChild(node);
+    }
 
     if (!state.loaded) {
       if (state.loading) {
@@ -522,7 +580,13 @@ export function mountBilling(
       facts.appendChild(el("dd", undefined, value));
     };
     fact("Booked for", review.booked_date);
-    fact("Delivered on", review.delivered_on ?? "Not delivered");
+    fact(
+      "Delivered on",
+      review.delivered_on ??
+        (review.reasons.includes("not_finished")
+          ? "Not finished yet"
+          : "Not delivered"),
+    );
     fact("Dialyzer", review.ownership ?? "Unknown");
     fact("Expected code", review.expected_code ?? "Unknown");
     fact("Expected amount", expected);
@@ -536,6 +600,8 @@ export function mountBilling(
       review.expected_amount_minor !== null &&
       known.currency !== null &&
       known.currency === review.expected_currency &&
+      Number.isSafeInteger(known.amount_minor) &&
+      Number.isSafeInteger(review.expected_amount_minor) &&
       known.amount_minor !== review.expected_amount_minor
     ) {
       const text = el(
@@ -607,7 +673,7 @@ export function mountBilling(
     });
   }
 
-  void loadReviews();
+  void reload();
 
   return () => {
     if (disposed) return;

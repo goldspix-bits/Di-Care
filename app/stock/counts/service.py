@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from app.events.moment import before_adding
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused, require_time
@@ -49,7 +50,8 @@ class Counted:
 
 
 # A movement counts from when it happened. A receipt has no separate event time.
-_HAPPENED = "coalesce(o.occurred_at, m.created_at)"
+# A clock can run ahead. What is recorded has happened.
+_HAPPENED = "least(o.occurred_at, m.created_at)"
 _MOVEMENTS = text(f"""
     SELECT m.id, m.lot_id, m.qty_signed
     FROM public.stock_movement m
@@ -128,18 +130,21 @@ def _write_count(
     request: CountRequest,
     policy: VariancePolicy | None,
 ) -> None:
+    before_adding(conn, scope)
     # Counts in one scope take turns, so each sees the cases of those before it.
     conn.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"count:{scope.operator_id}:{scope.site_id}:{scope.entity_id}"},
     )
     recorded = conn.execute(
-        text("""SELECT clock_timestamp() AS now, business_date AS day
+        text("""SELECT clock_timestamp() AS now, received_at, business_date AS day
             FROM public.observation WHERE event_id = :event"""),
         {"event": key},
     ).one()
     day: date = recorded.day
-    require_time(request.counted_at, recorded.now, None)
+    require_time(request.counted_at, recorded.now, None, "counted_at")
+    # A clock can run ahead. Without this, the next count would look older than this one.
+    cutoff = min(request.counted_at, recorded.received_at)
     lots = [line.lot_id for line in request.lines]
     known = {
         (row.id, row.item_id)
@@ -153,10 +158,19 @@ def _write_count(
             raise Refused(422, "unknown_lot", (f"lines.{index}",))
         if policy and line.unit_cost and line.unit_cost.currency != policy.currency:
             raise Refused(422, "currency_mismatch", (f"lines.{index}.unit_cost",))
+    # A correction of these lots is either known here, or sees this count.
+    for lot in sorted(lots):
+        conn.execute(
+            text("SELECT public.lock_stock_lot(:operator, :site, :entity, :lot)"),
+            dict(
+                operator=scope.operator_id,
+                site=scope.site_id,
+                entity=str(scope.entity_id or "site"),
+                lot=lot,
+            ),
+        )
     # One statement decides membership. Everything below uses its rows.
-    members = conn.execute(
-        _MOVEMENTS, {"lots": lots, "cutoff": request.counted_at}
-    ).all()
+    members = conn.execute(_MOVEMENTS, {"lots": lots, "cutoff": cutoff}).all()
     expected = dict.fromkeys(lots, Decimal(0))
     for row in members:
         expected[row.lot_id] += row.qty_signed
@@ -172,7 +186,7 @@ def _write_count(
         _ADD_SNAPSHOT,
         dict(
             **base,
-            cutoff=request.counted_at,
+            cutoff=cutoff,
             source=sha256(
                 "\n".join(str(row.id) for row in members).encode()
             ).hexdigest(),
@@ -183,9 +197,17 @@ def _write_count(
     conn.execute(_ADD_MEMBERS, dict(**base, members=[row.id for row in members]))
     history: dict[UUID, list[Prior]] = {}
     for row in conn.execute(
-        text("""SELECT item_id, business_date, confirmed_cause FROM public.variance_case
-            WHERE item_id = ANY(:items) AND business_date BETWEEN :first AND :day"""),
+        # What was counted later on the same day is no history of this count.
+        text("""SELECT v.item_id, v.business_date, v.confirmed_cause
+            FROM public.variance_case v
+            JOIN public.count_line l ON (l.operator_id, l.site_id, l.entity_key, l.id)
+                 = (v.operator_id, v.site_id, v.entity_key, v.line_id)
+            JOIN public.count_snapshot s ON (s.operator_id, s.site_id, s.entity_key, s.id)
+                 = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id)
+            WHERE v.item_id = ANY(:items) AND v.business_date BETWEEN :first AND :day
+              AND s.cutoff <= :cutoff"""),
         {
+            "cutoff": cutoff,
             "items": [line.item_id for line in request.lines],
             "first": day - timedelta(days=REPEAT_DAYS),
             "day": day,
@@ -389,6 +411,27 @@ def _case(row: Any) -> VarianceCase:
     )
 
 
+# A newer count of the lot carries what is still missing. The case of an older one can
+# never be corrected any more, so it is history and no open work. The newest counts are
+# worked out once. Looked up for each case, a long history took too long.
+def _newest(until: str = "") -> str:
+    return f"""
+        SELECT DISTINCT ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+               l.operator_id, l.site_id, l.entity_key, l.id
+        FROM public.count_line l
+        CROSS JOIN LATERAL (SELECT s.cutoff FROM public.count_snapshot s
+            WHERE (s.operator_id, s.site_id, s.entity_key, s.id)
+                  = (l.operator_id, l.site_id, l.entity_key, l.snapshot_id) LIMIT 1) s
+        {until}
+        ORDER BY l.operator_id, l.site_id, l.entity_key, l.lot_id,
+                 s.cutoff DESC, l.created_at DESC, l.id DESC"""
+
+
+# A comparison with a list, which stays quick when the database expects a single row.
+_LATEST = """((c.operator_id, c.site_id, c.entity_key, c.line_id) IN (
+    SELECT n.operator_id, n.site_id, n.entity_key, n.id FROM newest n)) IS TRUE"""
+
+
 def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
     """Every case open at that time, on the caller's scoped transaction.
 
@@ -398,9 +441,11 @@ def cases_at(conn: Connection, cutoff: datetime) -> list[VarianceCase]:
         _case(row)
         for row in conn.execute(
             text(
-                f"""WITH chosen AS MATERIALIZED (
+                f"""WITH newest AS MATERIALIZED (
+                    {_newest("WHERE l.created_at <= :cutoff")}
+                    ), chosen AS MATERIALIZED (
                     SELECT c.* FROM public.variance_case c
-                    WHERE c.created_at <= :cutoff AND coalesce((
+                    WHERE c.created_at <= :cutoff AND {_LATEST} AND coalesce((
                         SELECT a.reverses_id IS NOT NULL
                         FROM public.adjustment_decision d
                         JOIN public.adjustment a
@@ -441,14 +486,17 @@ def read_cases(
             conn.execute(
                 text(
                     """
-                    WITH chosen AS MATERIALIZED (
+                    WITH newest AS MATERIALIZED ("""
+                    + _newest()
+                    + """), chosen AS MATERIALIZED (
                     SELECT c.* FROM public.variance_case c
-                    WHERE c.state = 'open'"""
+                    WHERE c.state = 'open' AND """
+                    + _LATEST
                     + after
                     + f""" ORDER BY c.due_at, c.id LIMIT :limit
                     ), page AS ({_DETAILS})
-                    SELECT (SELECT count(*) FROM public.variance_case
-                            WHERE state = 'open') AS total, page.*
+                    SELECT (SELECT count(*) FROM public.variance_case c
+                            WHERE c.state = 'open' AND {_LATEST}) AS total, page.*
                     FROM (SELECT) AS one LEFT JOIN page ON true
                     ORDER BY page.due_at, page.id"""
                 ),

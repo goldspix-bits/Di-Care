@@ -26,6 +26,10 @@ LABELS: dict[Reason, str] = {
 }
 
 
+def _exact(row: dict[str, Any]) -> str:
+    return json.dumps(row, sort_keys=True)
+
+
 def _rows(lines: Iterable[str], key: str) -> list[dict[str, Any]]:
     """Each row once. Two versions of one row conflict."""
     found: dict[str, dict[str, Any]] = {}
@@ -34,7 +38,8 @@ def _rows(lines: Iterable[str], key: str) -> list[dict[str, Any]]:
             row = json.loads(line)
             if not isinstance(row, dict) or not isinstance(row[key], str):
                 raise ValueError("Expected an object with a key")
-            if found.setdefault(row[key], row) != row:
+            # As text, because Python takes 1, 1.0 and true for the same.
+            if _exact(found.setdefault(row[key], row)) != _exact(row):
                 raise ValueError("Two versions of one row conflict")
     return list(found.values())
 
@@ -49,15 +54,28 @@ def _whole(row: dict[str, Any], name: str) -> int:
 def _check_movements(
     counts: list[dict[str, Any]], bookings: list[dict[str, Any]]
 ) -> None:
-    """The bookings are a second source for what was issued on each day."""
+    """The bookings are a second source for what was issued on each day.
+
+    They name no item, so only one item of a site can explain what they used.
+    """
     used: Counter[tuple[str, date]] = Counter()
     issued: Counter[tuple[str, date]] = Counter()
+    kits: dict[str, str] = {}
     for row in bookings:
         used[row["site"], date.fromisoformat(row["date"])] += _whole(row, "kit_units")
     for row in counts:
         issued[row["site"], date.fromisoformat(row["date"])] += _whole(row, "issued")
+        if row["issued"] and kits.setdefault(row["site"], row["item"]) != row["item"]:
+            raise ValueError("Two items of a site were issued")
     if used.keys() - issued.keys():
         raise ValueError("A day with bookings has no count")
+    counted = {
+        (row["site"], date.fromisoformat(row["date"]))
+        for row in counts
+        if kits.get(row["site"]) in (None, row["item"])
+    }
+    if used.keys() - counted:
+        raise ValueError("A day with bookings has no count of the kit")
     if any(issued[day] != used[day] for day in issued):
         raise ValueError("Issued stock differs from the bookings")
 
@@ -90,7 +108,7 @@ def replay(
                 row["cause"],
                 day,
             )
-            if line.delta and not isinstance(line.cause, str):
+            if line.delta and not (isinstance(line.cause, str) and line.cause.strip()):
                 raise ValueError("A difference has no cause")
             earlier = history.setdefault(shelf, [])
             results.append(

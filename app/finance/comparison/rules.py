@@ -75,10 +75,12 @@ def compare(
     expected: Expected | None,
     invoices: Sequence[Invoice],
 ) -> Outcome:
+    # Neither of several is shown, so whoever reads this has to hear of them.
+    several: tuple[Reason, ...] = ("multiple_invoices",) if len(invoices) > 1 else ()
     if session.care == "undelivered":
-        return Outcome("mismatch", ("not_delivered",), (), None)
+        return Outcome("mismatch", ("not_delivered", *several), (), None)
     if session.care == "open" or session.day is None:
-        return Outcome("unavailable", ("not_finished",), (), None)
+        return Outcome("unavailable", ("not_finished", *several), (), None)
     notes: tuple[Note, ...] = ("booking_date",) if booked != session.day else ()
     if session.replaced:
         notes += ("dialyzer_replaced",)
@@ -95,8 +97,8 @@ def compare(
     if not invoices:
         state: State = "unavailable" if due is None else "pending"
         return Outcome(state, tuple(missing), notes, due)
-    if len(invoices) > 1:
-        return Outcome("unavailable", (*missing, "multiple_invoices"), notes, due)
+    if several:
+        return Outcome("unavailable", (*missing, *several), notes, due)
     (invoice,) = invoices
     if invoice.ownership is None:
         missing.append("missing_invoice_ownership")
@@ -111,8 +113,10 @@ def compare(
     if invoice.currency is None:
         missing.append("missing_currency")
     if expected is not None and expected.amount_minor is not None:
-        if invoice.currency not in (None, expected.currency):
-            # Amounts in two currencies say nothing about each other.
+        # Amounts say nothing about each other, unless the currency is the same.
+        if invoice.currency is None:
+            pass
+        elif invoice.currency != expected.currency:
             different.append("invoice_currency")
         elif invoice.amount_minor not in (None, expected.amount_minor):
             different.append("invoice_amount")

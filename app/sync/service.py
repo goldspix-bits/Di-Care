@@ -17,14 +17,15 @@ from sqlalchemy import Connection, Row, text
 from sqlalchemy.exc import DataError, IntegrityError
 
 from app.centre.readings.service import record_reading
-from app.centre.writer.service import record_hold
-from app.events.service import CommandDenied
+from app.centre.writer.service import hold_content, of_centre, record_hold, same_hold
+from app.events.service import CommandDenied, read_saved
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
+from app.sessions.contracts import CommandReceipt
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 from app.stock.availability.service import exact
-from app.stock.conflicts.service import submit_claim
+from app.stock.conflicts.service import claim_content, submit_claim
 from app.stock.issue.service import load_kits, load_lots, load_serials
 from app.sync.contracts import (
     CopiedBooking,
@@ -55,7 +56,10 @@ _RUNNING = text("""
                AS source_booking_id,
            r.payload->>'service_date' AS service_date,
            r.payload->>'patient_ref' AS patient_ref, s.patient_ref AS patient_id,
-           s.station_id, s.operator_id, s.batch_id, s.line
+           s.station_id, s.operator_id, s.batch_id, s.line,
+           (SELECT e.observed_at FROM public.session_event e
+            WHERE (e.operator_id, e.session_id) = (s.operator_id, s.id)
+              AND e.kind = 'started') AS started_at
     FROM public.care_session s
     JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
          = (s.operator_id, s.batch_id, s.line)
@@ -82,7 +86,11 @@ _BOOKED = text("""
              r.payload->>'source_booking_id' COLLATE "C", s.id LIMIT :limit
 """)
 _COPIED_METERS = text("""
-    SELECT m.id AS meter_id, m.kind, m.unit, m.loop_id, c.maximum
+    SELECT m.id AS meter_id, m.kind, m.unit, m.loop_id, c.maximum,
+           (SELECT h.id FROM public.loop_hold h
+            WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id)
+                  = (m.operator_id, m.site_id, m.entity_key, m.loop_id)
+            ORDER BY h.opened_at DESC, h.id DESC LIMIT 1) AS last_hold_id
     FROM public.asset_meter m
     LEFT JOIN LATERAL (
         SELECT p.revision FROM public.loop_policy p
@@ -111,12 +119,16 @@ _DEVICES = text("""
     ORDER BY d.revoked_at IS NOT NULL, o.received_at DESC, d.device_id LIMIT :limit
 """)
 _DEVICE = "SELECT revoked_at FROM public.sync_device WHERE device_id = :device"
+_ARRIVED = text("SELECT received_at FROM public.observation WHERE event_id = :event")
 _ENROL = text("""
     INSERT INTO public.sync_device
         (operator_id, site_id, entity_id, device_id, key_ref, enrolled_event_id, actor_id)
     VALUES (:operator, :site, :entity, :device, :key_ref, :event, :actor)
     ON CONFLICT DO NOTHING
 """)
+# The database keeps it with the device.
+_PROOF = text("SELECT set_config('care.device_proof_hash', :hash, true)")
+_PROVEN = text("SELECT public.device_proven(:device, :proof)")
 _REVOKE = text("""
     UPDATE public.sync_device
     SET revoked_at = clock_timestamp(), revoked_event_id = :event
@@ -137,14 +149,34 @@ _SAVE = text("""
     ON CONFLICT DO NOTHING
 """)
 _SAVED = text("""
-    SELECT body_hash, recorded_by, status, reason FROM public.sync_result
+    SELECT event_id, body, body_hash, recorded_by, status, reason
+    FROM public.sync_result
     WHERE device_id = :device AND sequence = :sequence
+""")
+_WAITING = text("""
+    SELECT s.status, d.revoked_at FROM public.sync_result s
+    JOIN public.sync_device d
+      ON (d.operator_id, d.device_id) = (s.operator_id, s.device_id)
+    WHERE s.device_id = :device AND s.sequence = :sequence
+    FOR UPDATE OF s FOR SHARE OF d
 """)
 _SETTLE = text("""
     UPDATE public.sync_result
     SET status = :status, reason = :reason, settled_at = clock_timestamp()
     WHERE device_id = :device AND sequence = :sequence AND status = 'received'
 """)
+# What one event did, whoever carried it out.
+_EFFECTS = {
+    "use": text("""
+        SELECT decision, reason FROM public.serial_claim
+        WHERE event_id = :event AND session_id = :target"""),
+    "reading": text("""
+        SELECT 'accepted' AS decision, NULL AS reason FROM public.asset_reading
+        WHERE id = :event AND meter_id = :target"""),
+    "hold": text("""
+        SELECT 'accepted' AS decision, NULL AS reason FROM public.loop_hold
+        WHERE id = :event AND loop_id = :target"""),
+}
 _QUARANTINED = text("""
     SELECT device_id, sequence, event_id, body ->> 'kind' AS kind, recorded_by,
            occurred_at, received_at, reason
@@ -181,6 +213,7 @@ def _change(
     def write(conn: Connection) -> None:
         given = {"device": device_id, "event": key}
         if isinstance(request, DeviceRequest):
+            conn.execute(_PROOF, {"hash": request.proof_hash or ""})
             added = conn.execute(
                 _ENROL,
                 dict(
@@ -210,7 +243,10 @@ def _change(
         key,
         event_type,
         request.occurred_at,
-        {"device_id": str(device_id), **request.model_dump(mode="json")},
+        {
+            "device_id": str(device_id),
+            **request.model_dump(mode="json", exclude_none=True),
+        },
         write,
     )
     result = DeviceResult(receipt=to_receipt(receipt), device_id=device_id)
@@ -226,7 +262,30 @@ def enrol_device(
     request: DeviceRequest,
 ) -> Changed:
     access.read(subject, binding, "device.enrol")
-    return _change(access, subject, binding, key, device_id, "device.enrolled", request)
+    if request.proof_hash is None:
+        # Only a device from before this rule can be without one.
+        raise Refused(422, "proof_required", ("proof_hash",))
+    try:
+        return _change(
+            access, subject, binding, key, device_id, "device.enrolled", request
+        )
+    except Refused as refusal:
+        if refusal.code != "command_conflict":
+            raise
+        # The answer was lost before devices had a proof. The same request, with one, is
+        # that enrolment. The proof is registered with the first look, as for others.
+        content = request.model_dump(mode="json", exclude={"proof_hash"})
+        with scoped_transaction(access.engine, binding.scope) as conn:
+            saved = read_saved(conn, key)
+            if saved != (
+                "device.enrolled",
+                request.occurred_at,
+                {"device_id": str(device_id), **content},
+            ):
+                raise
+            at = conn.scalar(_ARRIVED, {"event": key})
+        receipt = CommandReceipt(event_id=key, accepted_at=at)
+        return Changed(DeviceResult(receipt=receipt, device_id=device_id), False)
 
 
 def revoke_device(
@@ -267,6 +326,40 @@ def _doubt(
     return None if times.covered else "no_cover"
 
 
+def _names_more(
+    row: Row[Any], event: DeviceEvent, body: dict[str, Any], binding: Binding
+) -> bool:
+    """A hold can name another reader when it is sent again, or its centre at last."""
+    return (
+        isinstance(event.body, HoldEvent)
+        and of_centre(event.body.request, binding.scope)
+        and row.event_id == event.event_id
+        and row.body["kind"] == "hold"
+        and row.body["loop_id"] == body["loop_id"]
+        and same_hold(row.body["request"], body["request"])
+    )
+
+
+def _stored(row: Row[Any], event: DeviceEvent) -> DeviceEvent:
+    """What was saved first. Only a hold can differ, see `same_hold`."""
+    if not isinstance(event.body, HoldEvent):
+        return event
+    return event.model_copy(
+        update={
+            "recorded_by": row.recorded_by,
+            "body": HoldEvent.model_validate(row.body),
+        }
+    )
+
+
+def _readers(event: DeviceEvent) -> frozenset[UUID]:
+    if not isinstance(event.body, HoldEvent):
+        return frozenset()
+    request = event.body.request
+    names = (event.recorded_by, request.recorded_by, request.also_recorded_by)
+    return frozenset(name for name in names if name is not None)
+
+
 def _receive(
     access: Access, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> Row[Any] | EventResult:
@@ -281,6 +374,15 @@ def _receive(
         if device is None:
             raise Refused(404, "unknown_device")
         reason = _doubt(conn, binding, event, device.revoked_at is not None)
+        # Its first request can have arrived, and only the answer was lost. Then this
+        # copy of it takes the outcome of that one, whatever is doubtful about the copy.
+        if (
+            reason is not None
+            and event.recorded_by == scope.principal_id
+            and not isinstance(event.body, HoldEvent)
+            and _done(conn, event) is not None
+        ):
+            reason = None
         conn.execute(
             _SAVE,
             dict(
@@ -299,7 +401,9 @@ def _receive(
             ),
         )
         row = conn.execute(_SAVED, place).one_or_none()
-    if row is not None and row.body_hash == checksum:
+    if row is not None and (
+        row.body_hash == checksum or _names_more(row, event, content["body"], binding)
+    ):
         return row
     return EventResult(
         sequence=event.sequence,
@@ -309,21 +413,59 @@ def _receive(
     )
 
 
+class _Settled(Exception):
+    """Another try decided about this event first. Nothing was written."""
+
+
+class _Revoked(Exception):
+    """The device was revoked before its event was carried out. Nothing was written."""
+
+
 def _run(
-    access: Access, subject: str, binding: Binding, event: DeviceEvent
+    access: Access,
+    subject: str,
+    binding: Binding,
+    device_id: UUID,
+    event: DeviceEvent,
+    readers: frozenset[UUID] = frozenset(),
 ) -> tuple[str, str | None]:
     """Carry it out under its own identifier, so that a repeat has no second effect."""
     body, key = event.body, event.event_id
+    place = {"device": device_id, "sequence": event.sequence}
+
+    def undecided(conn: Connection) -> None:
+        # Holds the outcome back until this effect is saved or undone.
+        found = conn.execute(_WAITING, place).one()
+        if found.status != "received":
+            raise _Settled
+        if found.revoked_at is not None:
+            raise _Revoked
+
     try:
         if isinstance(body, UseEvent):
             claim = submit_claim(
-                access, subject, binding, key, body.session_id, body.request
+                access, subject, binding, key, body.session_id, body.request, undecided
             ).result
             return claim.decision, claim.reason
         if isinstance(body, ReadingEvent):
-            record_reading(access, subject, binding, key, body.request)
+            record_reading(access, subject, binding, key, body.request, undecided)
         else:
-            record_hold(access, subject, binding, key, body.loop_id, body.request)
+            record_hold(
+                access,
+                subject,
+                binding,
+                key,
+                body.loop_id,
+                body.request,
+                event.recorded_by,
+                undecided,
+                readers,
+            )
+    except _Settled:
+        # The saved outcome counts, and not this one.
+        return "quarantined", "already_settled"
+    except _Revoked:
+        return "quarantined", "device_revoked"
     except Refused as refusal:
         return "quarantined", refusal.code
     except CommandDenied:
@@ -335,16 +477,60 @@ def _run(
     return "accepted", None
 
 
+def _content(event: DeviceEvent) -> tuple[str, datetime, dict[str, Any]]:
+    """The type, time and content that the event leaves when it is carried out."""
+    body = event.body
+    if isinstance(body, UseEvent):
+        found = "session.use_claimed", claim_content(body.session_id, body.request)
+    elif isinstance(body, ReadingEvent):
+        found = "reading.recorded", body.request.model_dump(mode="json")
+    else:
+        found = "loop.held", hold_content(body.loop_id, body.request)
+    return found[0], _moment(event), found[1]
+
+
+def _done(conn: Connection, event: DeviceEvent) -> tuple[str, str | None] | None:
+    """What this very event did already, whoever sent it and on whatever way."""
+    body = event.body
+    target = (
+        body.session_id
+        if isinstance(body, UseEvent)
+        else body.request.meter_id
+        if isinstance(body, ReadingEvent)
+        else body.loop_id
+    )
+    done = conn.execute(
+        _EFFECTS[body.kind], {"event": event.event_id, "target": target}
+    ).one_or_none()
+    saved = read_saved(conn, event.event_id)
+    kind, at, content = _content(event)
+    # Something else under the same number is not this event.
+    if done is not None and saved == (kind, at, content):
+        return done.decision, done.reason
+    if isinstance(body, UseEvent) and saved is not None:
+        # A use that was recorded online also names the version of its session.
+        online = {k: v for k, v in saved[2].items() if k != "version"}
+        if (saved[0], saved[1], online) == ("session.use_recorded", at, content):
+            return "accepted", None
+    return None
+
+
 def _settle(
     access: Access,
     binding: Binding,
     device_id: UUID,
-    sequence: int,
+    event: DeviceEvent,
     outcome: tuple[str, str | None],
 ) -> Row[Any]:
+    """Note the outcome once. An effect that somebody saved outranks a refusal."""
     status, reason = outcome
-    place = {"device": device_id, "sequence": sequence}
+    place = {"device": device_id, "sequence": event.sequence}
     with scoped_transaction(access.engine, binding.scope) as conn:
+        # Waits for another try that is just saving its effect.
+        conn.execute(_WAITING, place)
+        done = _done(conn, event)
+        if done is not None:
+            status, reason = done
         conn.execute(_SETTLE, dict(**place, status=status, reason=reason))
         return conn.execute(_SAVED, place).one()
 
@@ -361,6 +547,15 @@ def sync(
         body = event.body
         if isinstance(body, HoldEvent) and body.request.device_id != device_id:
             raise Refused(422, "other_device", ("device_id",))
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        given = {"device": device_id, "proof": request.proof or ""}
+        proven = conn.scalar(_PROVEN, given)
+        if proven is None:
+            # Nobody enrolled it here. Do not look again, because by then somebody could
+            # have, and nothing would have checked the proof.
+            raise Refused(404, "unknown_device")
+        if not proven or not request.proof:
+            raise Refused(403, "device_not_proven")
     results = []
     for event in request.events:
         row = _receive(access, binding, device_id, event)
@@ -368,13 +563,20 @@ def sync(
             results.append(row)
             continue
         status, reason = row.status, row.reason
+        if status == "accepted" and isinstance(event.body, HoldEvent):
+            # Whoever is named only now cannot release it either.
+            if _run(access, subject, binding, device_id, event)[0] != "accepted":
+                status, reason = "retry", None
         if status == "received":
             if (
                 isinstance(event.body, HoldEvent)
                 or row.recorded_by == binding.scope.principal_id
             ):
-                outcome = _run(access, subject, binding, event)
-                row = _settle(access, binding, device_id, event.sequence, outcome)
+                # If a hold was interrupted, the reader from the first time counts too.
+                first = _stored(row, event)
+                names = _readers(event)
+                outcome = _run(access, subject, binding, device_id, first, names)
+                row = _settle(access, binding, device_id, first, outcome)
                 status, reason = row.status, row.reason
             else:
                 # Only the person who recorded it can finish what was interrupted.
@@ -416,20 +618,33 @@ def _opened(row: Mapping[Any, Any], access: Access) -> dict[str, Any]:
 
 
 def read_copy(
-    access: Access, subject: str, binding: Binding, device_id: UUID
+    access: Access,
+    subject: str,
+    binding: Binding,
+    device_id: UUID,
+    proof: str | None = None,
 ) -> WorkingCopy:
-    """Only a device that still works gets one. A lost one must stop knowing."""
+    """Only a device that still works gets one. A lost one must stop knowing.
+
+    It proves which one it is, because the copy holds the names of patients.
+    """
     for action in ("device.sync", "session.read", "stock.read"):
         access.read(subject, binding, action)
     limit: dict[str, object] = {"limit": MAX_COPY + 1}
     with scoped_transaction(access.engine, binding.scope) as conn:
-        device = conn.execute(text(_DEVICE), {"device": device_id}).one_or_none()
+        # Nobody can revoke it between this look and the names.
+        locked = text(f"{_DEVICE} FOR UPDATE")
+        device = conn.execute(locked, {"device": device_id}).one_or_none()
         if device is None:
             raise Refused(404, "unknown_device")
         if device.revoked_at is not None:
             raise Refused(409, "device_revoked")
+        # A device from before the rule registers its first proof with this look.
+        if not proof or not conn.scalar(_PROVEN, {"device": device_id, "proof": proof}):
+            raise Refused(403, "device_not_proven")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
+        timezone = conn.scalar(text("SELECT timezone FROM public.site"))
         sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()
         serials = load_serials(
             conn,
@@ -452,6 +667,7 @@ def read_copy(
         meters = conn.execute(_COPIED_METERS, limit).mappings().all()
     return WorkingCopy(
         taken_at=taken_at,
+        timezone=timezone,
         sessions=tuple(
             RunningSession(**_opened(row, access)) for row in sessions[:MAX_COPY]
         ),

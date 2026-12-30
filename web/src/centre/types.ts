@@ -21,7 +21,10 @@ export type CentreOperations = {
   can: (action: string) => boolean;
   // The signed-in person, offered as an owner.
   me: string;
-  readStations: () => Promise<{ stations: StationView[] }>;
+  readStations: () => Promise<{
+    stations: StationView[];
+    service_date?: string | null;
+  }>;
   readLoop: (input: { loop_id: string }) => Promise<LoopView>;
   readOutages: () => Promise<{ faults: Fault[] }>;
   readKits: () => Promise<{ kits: KitRecipe[] }>;
@@ -54,6 +57,8 @@ export type CentreOperations = {
   confirm: (action: string, object_ref: string) => Promise<string>;
   // True while this device has a reading that the server does not know.
   readingsWait?: () => boolean;
+  // Calls `act` after each change of what waits here, until the result is called.
+  watchHere?: (act: () => void) => () => void;
   recordShiftCheck: (input: {
     service_date: string;
     shift_code: string;

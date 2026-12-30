@@ -8,30 +8,39 @@ const HAND_GAP = 50;
  * of their own.
  */
 export function watchTyping(now: () => number = () => performance.now()) {
-  let gaps: number[] = [];
   let last: number | null = null;
-  let length = 0;
+  let key: number | null = null;
+  let before = "";
   let byHand = false;
   return {
+    /** A key went down. A busy tablet tells it later, with the time it happened. */
+    pressed(at: number): void {
+      key = at;
+    },
     changed(value: string, inputType = ""): void {
-      const at = now();
-      // A new code replaces the last one.
-      if (value.length <= 1 || length === 0) {
-        gaps = [];
+      const at = key ?? now();
+      key = null;
+      const less = inputType.startsWith("delete");
+      // A new code replaces the last one. What is left of one is still the old one.
+      if (!value || !before || (value.length === 1 && !less)) {
         byHand = false;
+        before = "";
+        last = null;
       }
-      if (inputType === "insertFromPaste" || inputType === "insertFromDrop")
+      // A scanner only adds plain text at the end. Paste, undo and what an on-screen
+      // keyboard composes come from somebody.
+      if (
+        !(less || ["", "insertText"].includes(inputType)) ||
+        !value.startsWith(before)
+      )
         byHand = true;
-      else if (value.length > 0 && value.length < length) byHand = true;
-      else if (last !== null && value.length === length + 1)
-        gaps.push(at - last);
+      // A busy tablet can be slow as well. Then somebody scans the code again.
+      else if (last !== null && value !== before && at - last > HAND_GAP)
+        byHand = true;
       last = at;
-      length = value.length;
+      before = value;
     },
-    byHand(): boolean {
-      const slow = gaps.filter((gap) => gap > HAND_GAP).length;
-      // One slow key can also be a busy tablet.
-      return byHand || (slow > 1 && slow * 2 >= gaps.length);
-    },
+    // Nothing tells whether one character came from a scanner.
+    byHand: (): boolean => byHand || before.length === 1,
   };
 }

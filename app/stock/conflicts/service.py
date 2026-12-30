@@ -5,7 +5,9 @@ the report is not wrong, so it is never thrown away. The database holds the unit
 and groups the claims. No stock moves for a contested claim.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, text
@@ -58,6 +60,7 @@ _DISPUTES = text("""
     SELECT d.id AS dispute_id, d.serial_id, s.serial, d.expected_version,
            s.state = 'DISCARDED' AS discarded,
            d.created_at AS opened_at, c.event_id AS claim_id, c.session_id,
+           u.serial AS claimed_serial, c.expected_version AS claimed_version,
            c.patient_ref AS patient_id, c.decision, c.reason, o.occurred_at,
            o.received_at, c.actor_id AS recorded_by
     FROM public.dispute d
@@ -70,6 +73,9 @@ _DISPUTES = text("""
     JOIN public.serial_claim c
       ON (c.operator_id, c.site_id, c.entity_key, c.event_id)
          = (m.operator_id, m.site_id, m.entity_key, m.claim_id)
+    JOIN public.serial_unit u
+      ON (u.operator_id, u.site_id, u.entity_key, u.id)
+         = (c.operator_id, c.site_id, c.entity_key, c.serial_id)
     JOIN public.observation o
       ON (o.operator_id, o.event_id) = (c.operator_id, c.event_id)
     WHERE d.state = 'open'
@@ -93,6 +99,13 @@ class Claimed:
     created: bool
 
 
+def claim_content(session_id: UUID, request: UseRequest) -> dict[str, Any]:
+    return {
+        "session_id": str(session_id),
+        **request.model_dump(mode="json", exclude={"occurred_at"}),
+    }
+
+
 def submit_claim(
     access: Access,
     subject: str,
@@ -100,11 +113,15 @@ def submit_claim(
     key: UUID,
     session_id: UUID,
     request: UseRequest,
+    before: Callable[[Connection], None] | None = None,
 ) -> Claimed:
+    """`before` runs first in the transaction, and only if nothing was saved yet."""
     access.read(subject, binding, "session.record_use")
     scope = binding.scope
 
     def write(conn: Connection) -> None:
+        if before is not None:
+            before(conn)
         try:
             apply_use(conn, scope, key, session_id, None, request)
         except Refused as refusal:
@@ -132,10 +149,7 @@ def submit_claim(
         key,
         "session.use_claimed",
         request.occurred_at,
-        {
-            "session_id": str(session_id),
-            **request.model_dump(mode="json", exclude={"occurred_at"}),
-        },
+        claim_content(session_id, request),
         write,
     )
     with scoped_transaction(access.engine, scope) as conn:
@@ -161,6 +175,8 @@ def read_disputes(access: Access, subject: str, binding: Binding) -> DisputeList
     found: dict[UUID, tuple[dict[str, object], list[Claim]]] = {}
     for row in rows:
         header = {name: row.pop(name) for name in _HEADER}
+        row["serial"] = row.pop("claimed_serial")
+        row["expected_version"] = row.pop("claimed_version")
         found.setdefault(header["dispute_id"], (header, []))[1].append(
             Claim.model_validate(row)
         )

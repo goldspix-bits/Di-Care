@@ -2,6 +2,7 @@ import {
   decideAdjustment,
   findLots,
   listAdjustments,
+  listReversible,
   readCount,
   readVarianceCases,
   recordCount,
@@ -27,6 +28,7 @@ export function mountCountsFromShell(
     readCount: (input) => readCount({ ...input, signal }),
     readVarianceCases: (input) => readVarianceCases({ ...input, signal }),
     listAdjustments: (input) => listAdjustments({ ...input, signal }),
+    listReversible: () => listReversible({ signal }),
     requestAdjustment: (input) =>
       requestAdjustment({ ...input, csrf: csrf(), signal }),
     requestReversal: (input) =>

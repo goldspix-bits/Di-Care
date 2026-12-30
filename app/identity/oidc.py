@@ -21,7 +21,7 @@ from app.finance.scheme.policy import SchemeIntake
 from app.identity.access import Binding, PolicyUnavailable
 from app.identity.relationships import Relationships
 from app.identity.trust import trusted
-from app.stock.counts.rules import VariancePolicy
+from app.stock.counts.rules import CentreVariance
 
 
 class InvalidLogin(Exception):
@@ -46,7 +46,7 @@ class Settings(BaseModel):
     assignments: Literal["file", "database"] = "file"
     bindings: tuple[Binding, ...] = ()
     local_demo: bool = False
-    variance: VariancePolicy | None = None
+    variance: tuple[CentreVariance, ...] = ()
     billing: tuple[BillingTerm, ...] = ()
     expenses: ExpensePolicy | None = None
     scheme: SchemeIntake | None = None
@@ -60,6 +60,9 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def check_deployment(self) -> "Settings":
+        centres = [(v.operator_id, v.site_id, v.entity_id) for v in self.variance]
+        if len(set(centres)) != len(centres):
+            raise ValueError("A centre has two entries in `variance`")
         origin, issuer = urlsplit(self.origin), urlsplit(self.issuer)
         if self.free_gemini and not (self.local_demo and self.assist == "stand_in"):
             raise ValueError("The free tier is only for the local demonstration")

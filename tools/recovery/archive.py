@@ -77,7 +77,14 @@ def write_archive(path: Path, key: bytes, entries: Mapping[str, IO[bytes]]) -> N
         raise ArchiveError("The backup file already exists")
     part = path.with_name(path.name + ".part")
     try:
-        with part.open("xb") as file:
+        file = part.open("xb")
+    except FileExistsError as exc:
+        # It belongs to somebody else, so it stays.
+        raise ArchiveError(
+            f"Another backup writes {part.name}, or left it behind"
+        ) from exc
+    try:
+        with file:
             file.write(header)
             for number, (block, last) in enumerate(_blocks(_plain(entries))):
                 nonce = prefix + number.to_bytes(4, "big")

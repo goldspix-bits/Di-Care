@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tools.ci.services.witness import checklist
+from tools.ci.services.witness import checklist, keep
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -100,7 +100,7 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/digest/")
                 self.reply(200, json.dumps(getattr(weekly, step)()))
                 return
-            if self.path in ("/offline/prepare", "/offline/verify"):
+            if self.path in ("/offline/prepare", "/offline/swap", "/offline/verify"):
                 step = self.path.removeprefix("/offline/")
                 self.reply(200, json.dumps(getattr(tablets, step)()))
                 return
@@ -108,7 +108,8 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/follow/")
                 self.reply(200, json.dumps(getattr(follow, step)()))
                 return
-            if self.path in ("/water/prepare", "/water/start", "/water/verify"):
+            if self.path in ("/water/prepare", "/water/start", "/water/wait",
+                             "/water/verify"):
                 step = self.path.removeprefix("/water/")
                 self.reply(200, json.dumps(getattr(loops, step)()))
                 return
@@ -398,9 +399,7 @@ def main() -> None:
             )
             signed_later = checklist(evidence, revision.strip())
             if screenshot := os.getenv("DI_CARE_BROWSER_SCREENSHOT"):
-                Path(screenshot).with_name("release-witness.md").write_text(
-                    signed_later, encoding="utf-8"
-                )
+                keep(Path(screenshot).parent, signed_later)
                 shutil.copy(Path(folder) / "shell-workspace.png", screenshot)
                 for name in (
                     "shift-scan.png",

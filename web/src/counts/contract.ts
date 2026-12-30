@@ -1,4 +1,5 @@
 import type { Adjustment, VarianceCase } from "../generated/client.ts";
+import { amountText } from "../shell/amount.js";
 
 export const REASONS: Record<VarianceCase["reasons"][number], string> = {
   quantity: "The difference is large",
@@ -42,6 +43,7 @@ export function toAmount(
 ): string {
   if (minor === null || !currency) return "unknown value";
   const [whole = "0", rest = ""] = minor.split(".");
-  const digits = whole.padStart(3, "0");
-  return `${digits.slice(0, -2)}.${digits.slice(-2)}${/[1-9]/.test(rest) ? "+" : ""} ${currency}`;
+  // A value can have a part of the smallest unit. A plus says that there is more.
+  const shown = amountText(whole, currency);
+  return /[1-9]/.test(rest) ? shown.replace(" ", "+ ") : shown;
 }

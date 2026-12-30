@@ -44,6 +44,8 @@ await run(async () => {
   await read("60");
   await nurse.at("hold", loop).waitFor();
   await nurse.at("hold", loop).getByText("patient SYN-W1, booking WAT-1").waitFor();
+  // The next reading only counts for a release some minutes later.
+  await control("/water/wait");
   await read("12");
   await nurse.at("check", "tds/read").waitFor();
   await nurse.at("start", "blocked").waitFor();
@@ -54,7 +56,7 @@ await run(async () => {
   const lead = await enter("avery");
   await lead.at("check", "tds/read").waitFor();
   assert.equal(await lead.page.getByText("SYN-W1").count(), 0);
-  await lead.at("field-release-reason").fill("Lab check");
+  await lead.at(`field-release-reason-${loop}`).fill("Lab check");
   const [popup] = await Promise.all([
     lead.page.waitForEvent("popup"),
     lead.at("release", loop).click(),

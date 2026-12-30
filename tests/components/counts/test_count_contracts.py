@@ -28,6 +28,8 @@ def test_an_empty_shelf_and_unknown_cost_are_valid_facts() -> None:
         {"observed": 1},
         {"observed": "1.0000001"},
         {"unit_cost": {"minor": -1, "currency": "INR"}},
+        # A browser would have rounded it before it was sent.
+        {"unit_cost": {"minor": 2**53, "currency": "INR"}},
         {"unit_cost": {"minor": "1", "currency": "INR"}},
         {"unit_cost": {"minor": 1.5, "currency": "INR"}},
         {"unit_cost": {"minor": 1}},

@@ -1,6 +1,7 @@
 """Record who read what, before the answer leaves the service."""
 
-from typing import Literal
+from collections.abc import Iterable, Mapping
+from typing import Any, Literal, get_args
 
 from sqlalchemy import Engine, text
 
@@ -20,6 +21,24 @@ def judge(status: int) -> Decision | None:
     if status == 200:
         return "allowed"
     return "denied" if status in (403, 404) else None
+
+
+def identifiers(fields: Iterable[Any], given: Mapping[str, Any]) -> str:
+    """The records in an address, as the service itself writes them.
+
+    `fields` are the path parameters of the route. One that takes any text can hold a
+    name by mistake, and this table never forgets, so its value is left out.
+    """
+    found = []
+    for field in fields:
+        value, errors = field.validate(given.get(field.alias), {}, loc=())
+        limits = (*field.field_info.metadata, *get_args(field.field_info.annotation))
+        free = isinstance(value, str) and not any(
+            getattr(limit, "pattern", None) for limit in limits
+        )
+        if not errors and not free:
+            found.append(str(value))
+    return "/".join(found)
 
 
 def record(

@@ -54,9 +54,13 @@ Retries, receipts and headers work as described in `app/sessions/README.md`. A c
 | `value` | `value` |
 | `repeat` | `repeat_cause`. The history gives the cause of every difference as known, so each earlier difference counts, also one that opened no case |
 
-Each opening quantity must equal the count before it, every day with bookings needs a count, and the kits issued must equal the `kit_units` of the bookings. A missing line, two versions of a line or any other unclear row stops the whole run.
+Each opening quantity must equal the count before it, every day with bookings needs a count, and the kits issued must equal the `kit_units` of the bookings. The bookings do not name the kit, so only one item of a site may have issues. Every difference needs a cause. A missing line, two versions of a line or any other unclear row stops the whole run.
 
 ## Database
+
+`variance` in the settings is a list. Each entry names one centre with `operator_id`, `site_id` and `entity_id`, and what that centre approved: `value_threshold_minor`, `currency` and `review_days`. It never applies to another centre.
+
+Since migration 0050, nothing can join a count after it was saved, and a newer count of a lot replaces the open case of an older one.
 
 Apply migration 0011. In addition to the grants for the stock ledger, give the runtime login SELECT and INSERT on `count_snapshot`, `snapshot_movement`, `count_line`, `variance_case` and `variance_reason`.
 

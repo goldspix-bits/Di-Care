@@ -869,6 +869,17 @@ def _decode_cursor(cursor: str) -> tuple[str, UUID]:
         raise Refused(422, "invalid_cursor", ("cursor",)) from exc
 
 
+def centre_day(access: Access, subject: str, binding: Binding) -> date:
+    """A device may be set to another time zone, or to a wrong one."""
+    access.read(subject, binding, "station.read")
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        today: date = conn.execute(
+            text("""SELECT timezone(s.timezone, clock_timestamp())::date
+                    FROM public.site s""")
+        ).scalar_one()
+    return today
+
+
 def read_roster(
     access: Access,
     subject: str,

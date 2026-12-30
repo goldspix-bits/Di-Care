@@ -101,6 +101,11 @@ class CentreWeek(Model):
     definition_version: int | None
     values: tuple[MetricValue, ...]
     queue: Queue | None
+    superseded: bool = Field(
+        default=False,
+        description="A later revision exists that the caller did not get. The figures"
+        " of this one are out of date, so they are empty.",
+    )
 
 
 class PooledValue(Model):

@@ -68,6 +68,16 @@ class ResolveRequest(Model):
     resolution: Resolution
     reason: Reason
     replacement_session_id: UUID | None = None
+    session_state: Annotated[
+        State | None,
+        Field(
+            description="The state of the original session that the person saw. "
+            "If it is another one by now, nothing is saved. Without it, a follow-up "
+            "ends only if the session was not lost after its last step.",
+            # So that a request from before keeps its exact content.
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class BookedSession(Model):
@@ -108,6 +118,9 @@ class Step(Model):
     action: str
     reason: str | None
     proposed_on: date | None
+    replacement: Annotated[
+        BookedSession | None, Field(description="The booking that this step named.")
+    ] = None
     decided_by: UUID
     decided_at: datetime
 

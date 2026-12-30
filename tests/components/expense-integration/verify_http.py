@@ -27,6 +27,12 @@ TOUCHED = {
 }  # fmt: skip
 
 
+QUEUED = [
+    ("finance.expense_decided", "sessions", 2),
+    ("finance.expense_requested", "sessions", 2),
+]
+
+
 class Ledger:
     """Keeps one line for each key. `steps` says how it treats the next requests.
 
@@ -174,6 +180,10 @@ def main(
     clerk, approver = seed(admin, seeds)
     sync()
     before = contents(admin)
+    with admin.connect() as conn:
+        earlier: list[Any] = list(
+            conn.exec_driver_sql("SELECT DISTINCT event_id FROM event_outbox").scalars()
+        )
     people = settings.model_copy(
         update={
             "bindings": (clerk, approver),
@@ -324,6 +334,15 @@ def main(
     original, reversal = ledger.journal
     assert [line["amount_minor"] for line in ledger.journal] == [AMOUNT, -AMOUNT]
     assert (original["reverses"], reversal["reverses"]) == (None, original["key"])
+    # What the ledger sorts and matches by, compared with what was typed in.
+    assert [
+        {name: line[name] for name in ("kind", "source_ref", "category", "currency")}
+        for line in ledger.journal
+    ] == [
+        dict(kind=kind, source_ref="DRILL-1", category="maintenance", currency="INR")
+        for kind in ("expense", "reversal")
+    ]
+    assert [line["evidence_ref"] for line in ledger.journal] == ["bill/1", "bill/2"]
     tries = [(line["key"], line["content"]) for line in ledger.journal]
     assert ledger.requests == [("/lines", *t) for t in tries for _ in range(2)]
     with admin.connect() as conn:
@@ -339,6 +358,17 @@ def main(
     assert [tuple(row) for row in kept] == [
         (line["key"], "accepted", line["ref"]) for line in ledger.journal
     ]
+    # Each request and decision left its own event for the one known reader, and
+    # nothing asks anybody else to pay or to claim.
+    with admin.connect() as conn:
+        queued = conn.exec_driver_sql(
+            """SELECT b.event_type, o.destination, count(*) FROM event_outbox o
+               JOIN observation b ON (b.operator_id, b.event_id)
+                    = (o.operator_id, o.event_id)
+               WHERE o.event_id <> ALL(%s) GROUP BY 1, 2 ORDER BY 1, 2""",
+            (earlier,),
+        ).all()
+    assert [tuple(row) for row in queued] == QUEUED, queued
     # No stock, claim, invoice or session changed.
     after = contents(admin)
     assert moved > 0 and before.keys() == after.keys()

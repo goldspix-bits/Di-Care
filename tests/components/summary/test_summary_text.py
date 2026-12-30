@@ -72,7 +72,7 @@ def run(numerator: int | None = 3, denominator: int | None = 4, **change: Any) -
     )
 
 
-NO_BILLING = BillingFacts((), 0)
+NO_BILLING = BillingFacts((), frozenset())
 
 
 def review(number: int, state: str, **change: Any) -> Review:
@@ -108,13 +108,21 @@ def test_billing_counts_the_week_and_lists_what_needs_review() -> None:
         # Never delivered, so the booked day decides.
         review(6, "mismatch", delivered_on=None, reasons=("not_delivered",)),
         review(7, "matched", **old),
+        # Compared before the care, which ended since. Then it was not compared.
+        review(8, "unavailable", delivered_on=None, reasons=("not_finished",)),
     )
-    found = build("S", "UTC", run(), [], BillingFacts(reviews, 2)).billing
+    missing = frozenset({UUID(int=508), UUID(int=600)})
+    found = build("S", "UTC", run(), [], BillingFacts(reviews, missing)).billing
     assert found.week.model_dump() == dict(
         matched=2, pending=1, overdue=0, mismatch=2, unavailable=0
     )
-    assert (found.outstanding, found.not_compared) == (3, 2)
-    assert [i.source_booking_id for i in found.items] == ["BOOK-2", "BOOK-4", "BOOK-6"]
+    assert (found.outstanding, found.not_compared) == (4, 2)
+    assert [i.source_booking_id for i in found.items] == [
+        "BOOK-2",
+        "BOOK-4",
+        "BOOK-6",
+        "BOOK-8",
+    ]
     assert found.last_compared == CUTOFF
 
 
@@ -125,7 +133,9 @@ def test_billing_is_written_out_with_amounts_and_unknowns() -> None:
         review(3, "overdue", expected_amount_minor=None, expected_currency=None),
         review(4, "mismatch", delivered_on=None, reasons=("not_delivered",)),
     )
-    shown = text(build("S", "UTC", run(), [], BillingFacts(reviews, 1)))
+    shown = text(
+        build("S", "UTC", run(), [], BillingFacts(reviews, frozenset({UUID(int=600)})))
+    )
     for expected in (
         "Billing for sessions in this week",
         "Matched: 1",
@@ -160,6 +170,11 @@ def test_totals_never_mix_currencies_and_unknown_costs_are_counted() -> None:
         Exposure(currency="INR", minor="720000.5"),
         Exposure(currency="USD", minor="5"),
     )
+    # As many digits as a count and its cost can have.
+    most = "99999999999998999900000000000001"
+    assert exposures([case(1, exposure_minor=most)])[0].minor == most
+    large = build("S", "UTC", run(), [case(1, exposure_minor=most)], NO_BILLING)
+    assert "INR 999,999,999,999,989,999,000,000,000,000.01" in text(large)
     found = build("SITE-1", "Asia/Kolkata", run(), cases, NO_BILLING)
     assert (found.outstanding, found.opened_in_week, found.past_due) == (4, 4, 4)
     assert found.without_cost == 1

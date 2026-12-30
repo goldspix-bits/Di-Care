@@ -9,11 +9,17 @@ from pydantic import AwareDatetime, Field, StringConstraints
 from app.centre.guard.service import Readiness
 from app.sessions.contracts import CommandReceipt, Model, Quantity
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 PolicyVersion = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
 Kind = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 Unit = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9%/._-]{1,16}$")]
+
+
+class DeviceCentre(Model):
+    operator_id: UUID
+    site_id: UUID
+    entity_id: UUID | None
 
 
 class HoldRequest(Model):
@@ -30,6 +36,23 @@ class HoldRequest(Model):
     value: Quantity
     unit: Unit
     limit: Quantity
+    # Left out when missing, so that a hold from before keeps its exact content.
+    centre: Annotated[
+        DeviceCentre | None,
+        Field(description="Where the device belongs", exclude_if=lambda v: v is None),
+    ] = None
+    recorded_by: Annotated[
+        UUID | None,
+        Field(description="Who read the meter", exclude_if=lambda v: v is None),
+    ] = None
+    also_recorded_by: Annotated[
+        UUID | None,
+        Field(
+            description="Somebody else whom the device names as the reader. Neither"
+            " can release the hold",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class HoldResult(Model):
@@ -49,6 +72,21 @@ class ContactRequest(Model):
     sequence: Annotated[int, Field(strict=True, gt=0, lt=2**63)]
     pending: Annotated[int, Field(strict=True, ge=0, lt=2**31)]
     holds: Annotated[tuple[UUID, ...], Field(max_length=50)] = ()
+    last_contact: Annotated[
+        AwareDatetime | None,
+        Field(
+            description="`contact_at` of the answer before. Only with it can a report"
+            " renew the lease, because nothing else says how old the report is"
+        ),
+    ] = None
+    proof: Annotated[
+        str | None,
+        Field(
+            description="The secret of the designated device. Never stored or logged",
+            pattern=r"^[0-9a-f]{64}$",
+            repr=False,
+        ),
+    ] = None
 
 
 class ContactResult(Model):
@@ -60,3 +98,4 @@ class ContactResult(Model):
     checked_at: datetime
     lease_until: datetime
     released: tuple[UUID, ...]
+    contact_at: datetime | None = None

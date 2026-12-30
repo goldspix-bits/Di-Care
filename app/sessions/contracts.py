@@ -20,7 +20,7 @@ from app.centre.guard.service import Readiness
 from app.finance.contracts.pricing import ServiceDisposition
 from app.sessions.lifecycle import State
 
-CONTRACT_VERSION = "1.2.0"
+CONTRACT_VERSION = "1.3.0"
 
 # Reasons are codes, so free text about a patient cannot enter the event record.
 Reason = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
@@ -179,7 +179,19 @@ class StationView(Model):
     loop_version: int
     readiness: Readiness
     out_of_service: bool = False
+    ready_for_seconds: Annotated[
+        int | None,
+        Field(
+            ge=0,
+            description="Seconds until a released loop needs a new release, contact"
+            " or reading",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class StationList(Model):
+    """`service_date` is the day it is now at the centre."""
+
     stations: tuple[StationView, ...]
+    service_date: date | None = None

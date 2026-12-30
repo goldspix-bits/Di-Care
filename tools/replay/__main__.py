@@ -24,11 +24,15 @@ INPUTS = ("bookings.jsonl", "rates.jsonl", "stock.jsonl")
 Results = dict[str, list[dict[str, Any]]]
 
 
+class Refusal(ValueError):
+    """Its message is ours and holds nothing from the input."""
+
+
 def _read(source: Path) -> dict[str, bytes]:
     if not source.is_dir() or sorted(p.name for p in source.iterdir()) != sorted(
         INPUTS
     ):
-        raise ValueError("The input folder must hold only the three input files")
+        raise Refusal("The input folder must hold only the three input files")
     return {name: (source / name).read_bytes() for name in INPUTS}
 
 
@@ -101,7 +105,7 @@ def _describe(report: dict[str, Any], weeks: Sequence[dict[str, Any]]) -> list[L
 
 def drive(source: Path, output: Path, threshold: int) -> dict[str, Any]:
     if output.exists():
-        raise ValueError("The output folder already exists")
+        raise Refusal("The output folder already exists")
     data = _read(source)
     results = _replay(data, threshold)
     files = {
@@ -142,9 +146,9 @@ def main() -> int:
     try:
         report = drive(given.source, given.output, given.value_threshold_inr)
     except (ValueError, OSError, RecursionError) as error:
-        # A row can hold a reference to a person, so never repeat it here.
-        unclear = isinstance(error, json.JSONDecodeError | UnicodeError)
-        print(f"No result: {'unclear input' if unclear else error}", file=sys.stderr)
+        # Other messages can repeat a value, and a row can refer to a person.
+        known = error if isinstance(error, Refusal) else "unclear input"
+        print(f"No result: {known}", file=sys.stderr)
         return 1
     print(json.dumps(report["totals"]))
     return 0

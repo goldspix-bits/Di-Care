@@ -86,7 +86,9 @@ _ADD_REPLACEMENT = text("""
     RETURNING id
 """)
 _LAST_USE = text("""
-    SELECT u.id, u.serial_id, o.occurred_at FROM public.serial_use u
+    SELECT u.id, u.serial_id, s.serial, o.occurred_at FROM public.serial_use u
+    JOIN public.serial_unit s ON (s.operator_id, s.site_id, s.entity_key, s.id)
+        = (u.operator_id, u.site_id, u.entity_key, u.serial_id)
     JOIN public.observation o ON (o.operator_id, o.event_id) = (u.operator_id, u.event_id)
     WHERE u.session_id = :session ORDER BY u.created_at DESC LIMIT 1
 """)
@@ -152,10 +154,11 @@ def apply_use(
     state = State(session.state)
     if state is State.DRAFT:
         raise Refused(409, "session_not_started", retry="after_refresh")
+    facts = conn.execute(_FACTS, {"session": session_id, "event": key}).one()
+    # First, because a report from the future is no evidence of anything.
+    require_time(request.occurred_at, facts.now, facts.started_at)
     if state in (State.CANCELLED, State.MISSED):
         raise Refused(409, "session_not_delivered")
-    facts = conn.execute(_FACTS, {"session": session_id, "event": key}).one()
-    require_time(request.occurred_at, facts.now, facts.started_at)
     if facts.ended_at is not None and request.occurred_at > facts.ended_at:
         raise Refused(422, "after_session_end", ("occurred_at",))
     last = None
@@ -163,6 +166,9 @@ def apply_use(
         last = conn.execute(_LAST_USE, {"session": session_id}).one_or_none()
         if last is None:
             raise Refused(409, "use_not_recorded", retry="after_refresh")
+        if request.replaces is not None and request.replaces != last.serial:
+            # The reason was given for another dialyzer.
+            raise Refused(409, "dialyzer_changed", retry="after_refresh")
         if request.occurred_at < last.occurred_at:
             raise Refused(422, "before_recorded_use", ("occurred_at",))
     elif facts.recorded:

@@ -50,7 +50,7 @@ const tablet = async (name) => {
     await at("field-value").fill(value);
     await at("field-unit").fill("ppm");
     await at("save-reading").click();
-    await at("saved", "reading").getByText("Saved on this tablet only").waitFor();
+    await at("saved", "reading").getByText("Saved on this tablet, because no answer came").waitFor();
   };
   // Everything that needs the server happens before the connection is lost.
   const scan = async (booking, serial) => {
@@ -64,15 +64,25 @@ const tablet = async (name) => {
     await context.setOffline(true);
     await at("scan-offline", booking).click();
     await page.getByRole("heading", { name: `Scan for ${booking}, patient SYN-` }).waitFor();
-    await fill(serial);
+    await fill(serial, true);
   };
-  const fill = async (serial) => {
+  const fill = async (serial, offline = false) => {
     await at("scan-recipe-select").locator("option").first().waitFor({ state: "attached" });
     await at("scan-serial-input").fill(serial);
     await page.keyboard.press("Enter");
     await at("scan-serial-view", serial.toUpperCase()).waitFor();
     await at("scan-lot-input").fill("LOT-OFF-TUBING");
     await page.keyboard.press("Enter");
+    await at("scan-lot-match").waitFor();
+    // Without a connection, somebody says which item it is.
+    if (offline) {
+      assert.equal(await at("scan-lot-match").inputValue(), "");
+      assert.equal(await at("scan-add-component").isDisabled(), true);
+      assert.doesNotMatch(await at("scan-serial-view").innerText(), /AVAILABLE/);
+    }
+    await at("scan-lot-match").selectOption(
+      await at("scan-lot-match").locator('option:not([value=""])').first().getAttribute("value"),
+    );
     await at("scan-component-qty").fill("1");
     await at("scan-add-component").click();
     await page.getByRole("button", { name: /lot LOT-OFF-TUBING$/ }).waitFor();
@@ -107,11 +117,48 @@ try {
   await one.signIn("blair");
   await one.says("ready");
 
+  // Another page of this browser hears of each change to the store.
+  const beside = await one.context.newPage();
+  await beside.goto(HOME, { waitUntil: "networkidle" });
+  await beside.evaluate(async () => {
+    const [{ name }] = (await indexedDB.databases()).filter((d) => d.name.startsWith("di-care/"));
+    globalThis.pages = new BroadcastChannel(name);
+    globalThis.heard = new Promise((resolve) => (globalThis.pages.onmessage = resolve));
+  });
+
   // A reading above the limit, without a connection.
   await one.context.setOffline(true);
   await one.read("60");
   await one.says("waiting");
   await one.at("tablet", "waiting").getByText("No connection.").waitFor();
+  // And this page hears of what another one changes.
+  const change = (back) =>
+    beside.evaluate(async (back) => {
+      await Promise.race([
+        globalThis.heard,
+        new Promise((_, no) => setTimeout(() => no(new Error("No page told of a change")), 10000)),
+      ]);
+      const { pages } = globalThis;
+      const answer = (request) =>
+        new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const db = await answer(indexedDB.open(pages.name));
+      const store = db.transaction("entries", "readwrite").objectStore("entries");
+      if (back) await answer(store.add(globalThis.row));
+      else {
+        [globalThis.row] = await answer(store.getAll());
+        await answer(store.delete(globalThis.row.sequence));
+      }
+      db.close();
+      pages.postMessage(null);
+    }, back);
+  await change(false);
+  await one.at("tablet", "ready").waitFor({ timeout: 4000 });
+  await change(true);
+  await one.at("tablet", "waiting").waitFor({ timeout: 4000 });
+  await beside.close();
   await one.page.screenshot({ path: "/browser/shift-offline.png", fullPage: true });
   const kept = await stored(one.page);
   assert.equal(kept.extractable, false);
@@ -125,6 +172,18 @@ try {
   session.send("Browser.crash").catch(() => {});
   await died;
   one = await tablet("one");
+  // Whoever releases the water saves nothing here, but must not trust it either.
+  await control("/offline/swap");
+  await one.signIn("avery");
+  await one.tab("Centre");
+  await one.at("start", "blocked").first().waitFor();
+  assert.equal(await one.at("start", "allowed").count(), 0);
+  await one.page.getByText("A water reading may wait on this tablet").first().waitFor();
+  assert.equal(await one.page.locator('[data-loop$="/released"]').count(), 0);
+  assert.equal(await one.at("release").isDisabled(), true);
+  assert.equal(await one.at("tablet").count(), 0);
+  assert.ok(!(await one.page.locator("body").innerText()).includes(drill.meter));
+  await control("/offline/swap");
   await one.signIn("avery");
   await one.at("tablet", "others").getByText("1 from other people").waitFor();
   assert.ok(!(await one.page.locator("body").innerText()).includes(drill.meter));
@@ -143,10 +202,21 @@ try {
   const { copy } = await stored(one.page);
   assert.ok(copy.length > 500 && !copy.includes("SYN-O"));
   await one.scanInOutage("OFF-1", "syn-off-1");
+  // Another patient in between, and the opened supplies are still there.
+  for (const booking of ["OFF-3", "OFF-1"]) {
+    await one.at("scan-offline", booking).click();
+    await one.page.getByRole("heading", { name: `Scan for ${booking}, patient SYN-` }).waitFor();
+  }
+  await one.page.getByRole("button", { name: /lot LOT-OFF-TUBING$/ }).waitFor();
+  await one.at("scan-serial-input").fill("syn-off-1");
+  await one.page.keyboard.press("Enter");
+  await one.at("scan-serial-view", "SYN-OFF-1").waitFor();
   await two.scan("OFF-2", "SYN-OFF-1");
   for (const { context, page, at, tab } of [one, two]) {
     await context.setOffline(true);
     await at("scan-submit").click();
+    // Its kits come from the copy, so somebody says what was opened.
+    if (page === one.page) await at("scan-copied-right").click();
     await at("scan-saved-here").waitFor();
     assert.equal(await at("scan-submit").isDisabled(), true);
     await tab("Centre");
@@ -191,10 +261,12 @@ try {
   assert.equal(await two.at("scan-saved-here").count(), 0);
   await two.says("ready");
   server = JSON.parse(await control("/offline/verify"));
+  // It asks with the same number, and the server finds what it has. Nothing counts twice.
   assert.equal(server.uses, 2);
   assert.deepEqual(server.results.slice(1).map((row) => row.slice(0, 2)), [
     ["use", "accepted"],
     ["use", "contested"],
+    ["use", "accepted"],
   ]);
 
   // A stopped tablet keeps nothing secret from its author, and changes nothing.
@@ -226,7 +298,7 @@ try {
     return copy === undefined;
   });
   await two.context.setOffline(true);
-  await two.says("no-copy");
+  await two.says("stopped");
   await desk.getByRole("button", { name: "Look again" }).click();
   await desktop("kept", "reading/device_revoked").waitFor();
   await desk.screenshot({ path: "/browser/tablets.png", fullPage: true });

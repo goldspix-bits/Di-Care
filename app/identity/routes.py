@@ -28,7 +28,7 @@ from app.centre.outages.routes import outage_router
 from app.centre.outages.service import faulty
 from app.centre.readings.routes import reading_router
 from app.centre.writer.routes import loop_router
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.events import reads
 from app.finance.comparison.routes import comparison_router
 from app.finance.expenses.routes import expense_router
@@ -288,6 +288,18 @@ def create_identity_app(
             raise PermissionError
         return session
 
+    def shown(request: Request) -> Session:
+        """The session, unless the page that asks shows an earlier one.
+
+        All tabs of a browser share one session. A tab that names what it shows never
+        gets the data of another person or place under its old heading.
+        """
+        session = sessions.current(token(request))
+        view = request.headers.get("x-session-view")
+        if view is not None and view != session.csrf:
+            raise Refused(409, "session_changed")
+        return session
+
     def selected(session: Session) -> tuple[str, Binding]:
         if session.binding is None:
             raise PermissionError
@@ -296,7 +308,7 @@ def create_identity_app(
     app.add_exception_handler(Refused, refused)
 
     def reader(request: Request) -> tuple[str, Binding]:
-        found = selected(sessions.current(token(request)))
+        found = selected(shown(request))
         # Whoever reads through this is recorded below.
         request.state.reader = found[1]
         return found
@@ -305,7 +317,7 @@ def create_identity_app(
         return selected(authenticated_post(request))
 
     app.include_router(
-        session_router(access, reader, writer, LedgerStock(), blocks, faulty)
+        session_router(access, reader, writer, LedgerStock(), blocks, faulty, ends)
     )
     app.include_router(loop_router(access, writer))
     app.include_router(reading_router(access, reader, writer))
@@ -377,7 +389,7 @@ def create_identity_app(
                 engine,
                 binding,
                 route.operation_id or route.name,
-                "/".join(map(str, request.path_params.values())),
+                reads.identifiers(route.dependant.path_params, request.path_params),
                 decision,
             )
 
@@ -459,6 +471,11 @@ def create_identity_app(
             proof = issue_proof(
                 conn, binding.scope, started.action, started.object_ref, evidence
             )
+            # Everything above may have waited. A session that ended gets no proof.
+            if sessions.current(token(request)) is not session:
+                raise InvalidLogin
+        if sessions.current(token(request)) is not session:
+            raise InvalidLogin
         expires = proof.expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
         return {"proof_id": str(proof.proof_id), "expires_at": expires}
 
@@ -477,7 +494,7 @@ def create_identity_app(
 
     @app.get("/api/v1/me/contexts")
     def contexts(request: Request) -> list[Selection]:
-        session = sessions.current(token(request))
+        session = shown(request)
         choices = access.contexts(session.identity.subject)
         sessions.current(token(request))
         return choices
@@ -485,7 +502,7 @@ def create_identity_app(
     @app.get("/api/v1/me/places")
     def places(request: Request) -> tuple[NamedPlace, ...]:
         """The names of the contexts. Without them, a person can still choose by ID."""
-        session = sessions.current(token(request))
+        session = shown(request)
         subject = session.identity.subject
         found = named_places(access, subject, access.contexts(subject))
         sessions.current(token(request))
@@ -493,7 +510,7 @@ def create_identity_app(
 
     @app.get("/api/v1/me")
     def profile(request: Request) -> dict[str, object]:
-        session = sessions.current(token(request))
+        session = shown(request)
         choices = access.contexts(session.identity.subject)
         binding = session.binding
         if binding is not None and binding.selection not in choices:
@@ -538,7 +555,7 @@ def create_identity_app(
         operator_id: UUID,
         entity_id: UUID | None = None,
     ) -> dict[str, str]:
-        session = sessions.current(token(request))
+        session = shown(request)
         expected = Selection(
             operator_id=operator_id, site_id=site_id, entity_id=entity_id
         )

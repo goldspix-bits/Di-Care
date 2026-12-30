@@ -44,6 +44,15 @@ class DeviceEvent(Model):
 
 class SyncRequest(Model):
     events: Annotated[tuple[DeviceEvent, ...], Field(min_length=1, max_length=50)]
+    proof: Annotated[
+        str | None,
+        Field(
+            min_length=32,
+            max_length=128,
+            description="The secret of this device. Its SHA-256 was registered at "
+            "enrolment, or is registered now by the first one that sends it.",
+        ),
+    ] = None
 
     @model_validator(mode="after")
     def keep_the_order(self) -> "SyncRequest":
@@ -71,6 +80,13 @@ class DeviceRequest(Model):
 
     occurred_at: AwareDatetime
     key_ref: Annotated[str, Field(pattern=r"^[A-Za-z0-9/_.:-]{1,128}$")]
+    proof_hash: Annotated[
+        str | None,
+        Field(
+            pattern=r"^[0-9a-f]{64}$",
+            description="SHA-256 of the secret that the device sends with its events.",
+        ),
+    ] = None
 
 
 class RevokeRequest(Model):
@@ -113,6 +129,13 @@ class RunningSession(Model):
     patient_ref: str
     patient_id: UUID
     station_id: UUID | None
+    started_at: Annotated[
+        datetime | None,
+        Field(
+            description="No dialyzer was used before",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class CopiedBooking(Model):
@@ -134,6 +157,13 @@ class CopiedMeter(Model):
     unit: str
     loop_id: UUID | None
     maximum: Quantity | None
+    last_hold_id: Annotated[
+        UUID | None,
+        Field(
+            description="The newest hold of its loop. A reading names it",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class WorkingCopy(Model):
@@ -155,6 +185,13 @@ class WorkingCopy(Model):
     meters: tuple[CopiedMeter, ...] = ()
     # Running, with a dialyzer on record. Only their end is missing.
     scanned: tuple[RunningSession, ...] = ()
+    timezone: Annotated[
+        str | None,
+        Field(
+            description="Where the day changes for an expiry date",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class DeviceView(Model):

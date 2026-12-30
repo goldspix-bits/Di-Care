@@ -70,16 +70,34 @@ await run(async () => {
   // The nurse's page and a direct link show the same end. Another site shows none.
   await nurse.at("refresh").click();
   await nurse.at("case-count", "0/0").waitFor();
-  const link = await checker.page.evaluate(async () => {
-    const { adjustments } = await (await fetch("/api/v1/stock-adjustments")).json();
-    return adjustments.length;
-  });
-  assert.equal(link, 0);
+  const ask = (page, path) =>
+    page.evaluate(async (url) => {
+      const answer = await fetch(url);
+      return { status: answer.status, body: await answer.json() };
+    }, `/api/v1/${path}`);
+  assert.equal((await ask(checker.page, "stock-adjustments")).body.adjustments.length, 0);
+  // Whoever comes back later still finds the correction.
+  const [posted] = (await ask(nurse.page, "stock-adjustments/reversible")).body.adjustments;
+  assert.equal(posted.lot_code, lot);
+  const links = [
+    [`counts/${posted.count_id}`, (found) => found.status === 200],
+    [
+      `stock-adjustments?case_id=${posted.case_id}`,
+      (found) => found.body.adjustments.length === 1,
+    ],
+  ];
+  for (const [path, shown] of links) assert.ok(shown(await ask(nurse.page, path)), path);
+  await nurse.at("case", posted.case_id).click();
+  await nurse.at("ask", "reversal").waitFor();
   await nurse.page.getByRole("button", { name: "Change site" }).click();
   assert.equal(await nurse.at("evidence").count(), 0);
   await nurse.page.getByRole("button", { name: /Operator 0+-0+-0+-0+-0+2 / }).click();
   await nurse.page.getByRole("button", { name: "Stock", exact: true }).click();
   await nurse.at("case-count", "0/0").waitFor();
+  // The same links show nothing from the other site.
+  assert.equal(await nurse.at("case").count(), 0);
+  assert.equal((await ask(nurse.page, links[0][0])).status, 404);
+  assert.deepEqual((await ask(nurse.page, links[1][0])).body, { adjustments: [] });
 
   await control("/stock/verify");
   console.log("Corrected one count with an independent decision and a real second factor.");

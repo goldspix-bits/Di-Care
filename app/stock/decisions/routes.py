@@ -105,4 +105,16 @@ def decision_router(access: Access, reader: Caller, writer: Caller) -> APIRouter
         response.headers["cache-control"] = "no-store"
         return found
 
+    @router.get(
+        "/stock-adjustments/reversible",
+        operation_id="listReversible",
+        response_model=AdjustmentList,
+    )
+    def reversible(request: Request, response: Response) -> AdjustmentList:
+        subject, binding = reader(request)
+        found = service.read_adjustments(access, subject, binding, reversible=True)
+        reader(request)
+        response.headers["cache-control"] = "no-store"
+        return found
+
     return router

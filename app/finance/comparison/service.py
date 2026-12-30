@@ -15,6 +15,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from app.events.moment import before_adding
 from app.finance.comparison.contracts import (
     CompareRequest,
     CompareResult,
@@ -68,6 +69,7 @@ def _require_entity(scope: Scope) -> None:
 
 def _lock(conn: Connection, scope: Scope) -> None:
     """Billing writes in one entity take turns, before any session lock."""
+    before_adding(conn, scope)
     conn.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
         {"key": f"billing:{scope.operator_id}:{scope.site_id}:{scope.entity_id}"},
@@ -374,7 +376,8 @@ def _compare_one(
         reasons=list(outcome.reasons),
         notes=list(outcome.notes),
     )
-    if price is not None and row.disposed_rate is None:
+    # The session shows the rate that its comparison used, also after a correction.
+    if price is not None and row.disposed_rate != price.rate_revision:
         add_disposition(
             conn,
             scope,
@@ -396,19 +399,25 @@ def _compare_one(
     )
 
 
-def _review_sql(moment: str, kept: str = "") -> str:
+def _review_sql(
+    moment: str,
+    kept: str = "",
+    zone: str = "w.timezone",
+    day: str = "c.delivered_on",
+    several: str = "false",
+) -> str:
     """The latest comparison of each session, with overdue worked out for a moment."""
     return f"""
-    SELECT DISTINCT ON (c.session_id) c.*,
+    SELECT DISTINCT ON (c.session_id) c.*, {day} AS care_day,
            r.payload->>'source_booking_id' AS source_booking_id,
            r.payload->>'booked_service' AS booked_service,
            r.payload->>'payer_code' AS payer_code,
            (r.payload->>'service_date')::date AS booked_date,
            CASE WHEN c.state = 'pending'
-                     AND timezone(w.timezone, {moment})::date > c.due_on
+                     AND timezone({zone}, {moment})::date > c.due_on
                 THEN 'overdue' ELSE c.state END AS shown,
            p.amount_minor AS expected_amount_minor, p.currency AS expected_currency,
-           to_jsonb(f) AS invoice
+           to_jsonb(f) AS invoice, {several} AS several
     FROM public.comparison_case c
     JOIN public.care_session s ON (s.operator_id, s.site_id, s.entity_key, s.id)
          = (c.operator_id, c.site_id, c.entity_key, c.session_id)
@@ -424,20 +433,39 @@ def _review_sql(moment: str, kept: str = "") -> str:
 """
 
 
-_REVIEW = _review_sql("statement_timestamp()")
+# An earlier comparison did not always say so. The figures of a past day stay as they were.
+_REVIEW = _review_sql(
+    "statement_timestamp()",
+    several="""c.invoice_fact IS NULL AND 1 < (
+           SELECT count(DISTINCT (n.source, n.line_ref)) FROM public.invoice_fact n
+           WHERE (n.operator_id, n.site_id, n.entity_key, n.session_id)
+                 = (c.operator_id, c.site_id, c.entity_key, c.session_id))""",
+)
 _REVIEW_THEN = _review_sql(
-    "CAST(:cutoff AS timestamptz)", "WHERE c.created_at <= :cutoff"
+    "CAST(:cutoff AS timestamptz)",
+    "WHERE c.created_at <= :cutoff",
+    "coalesce(CAST(:zone AS text), w.timezone)",
+    # The same day as in the figures, also if the time zone was corrected since.
+    """CASE WHEN c.delivered_on IS NOT NULL THEN coalesce((
+           SELECT timezone(CAST(:zone AS text), e.observed_at)::date
+           FROM public.session_event e
+           WHERE (e.operator_id, e.site_id, e.entity_key, e.session_id)
+                 = (c.operator_id, c.site_id, c.entity_key, c.session_id)
+             AND e.kind = 'started'), c.delivered_on) END""",
 )
 
 
-def reviews_at(conn: Connection, cutoff: datetime) -> list[Review]:
+def reviews_at(
+    conn: Connection, cutoff: datetime, zone: str | None = None
+) -> list[Review]:
     """Every review as it stood then, on the caller's scoped transaction.
 
+    `zone` is the time zone that the site had then. Without it, the one of now counts.
     The caller authorizes. This gives no access to the billing routes.
     """
     rows = conn.execute(
         text(f"SELECT * FROM ({_REVIEW_THEN}) c ORDER BY c.booked_date, c.session_id"),
-        {"cutoff": cutoff},
+        {"cutoff": cutoff, "zone": zone},
     )
     return [_review(row) for row in rows]
 
@@ -454,17 +482,18 @@ def _reviews(conn: Connection, where: str, **params: object) -> list[Review]:
 
 
 def _review(row: Any) -> Review:
+    unnamed = row.several and "multiple_invoices" not in row.reasons
     return Review(
         session_id=row.session_id,
         source_booking_id=row.source_booking_id,
         booked_service=row.booked_service,
         payer_code=row.payer_code,
         booked_date=row.booked_date,
-        delivered_on=row.delivered_on,
+        delivered_on=row.care_day,
         ownership=row.ownership,
         revision=row.revision,
         state=row.shown,
-        reasons=tuple(row.reasons),
+        reasons=(*row.reasons, *(("multiple_invoices",) if unnamed else ())),
         notes=tuple(note for note in row.notes if note == "booking_date"),
         dialyzer_replaced="dialyzer_replaced" in row.notes,
         due_on=row.due_on,

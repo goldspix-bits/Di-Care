@@ -189,7 +189,7 @@ def main(
             browser(identity) as nurse,
             browser(identity) as lead,
         ):
-            release_journey(identity, nurse, lead)
+            release_journey(identity, nurse, lead, admin)
         if more is not None:
             more(admin, runtime, settings, sync)
         assert operator_sync() == "Relationships match the assignments.\n"
@@ -434,7 +434,7 @@ def release_people(identity: dict[str, Any], admin: Engine) -> tuple[Any, Any]:
 
 
 def release_journey(
-    identity: dict[str, Any], nurse: httpx.Client, lead: httpx.Client
+    identity: dict[str, Any], nurse: httpx.Client, lead: httpx.Client, admin: Engine
 ) -> None:
     context = {**identity["PRIMARY"], "entity_id": identity["Y"]}
     for page, name in ((nurse, "blair"), (lead, "avery")):
@@ -453,7 +453,13 @@ def release_journey(
 
     def read(value: str) -> dict[str, Any]:
         moment = datetime.now(UTC).isoformat()
-        body = {"meter_id": TDS, "value": value, "unit": "ppm", "captured_at": moment}
+        # The nurse would also need the patients here, and this role has no grant for them.
+        last = lead.get(f"/api/v1/loops/{LOOP}").json().get("last_hold_id")
+        body: dict[str, Any] = {
+            "meter_id": TDS, "value": value, "unit": "ppm", "captured_at": moment,
+        }  # fmt: skip
+        if last:
+            body["known_holds"] = [last]
         answer = send(nurse, "readings", body)
         assert answer.status_code == 201, answer.text
         return dict(answer.json())
@@ -466,6 +472,14 @@ def release_journey(
     # A loop that nobody released yet is unknown. A high reading holds it.
     assert state(nurse) == "unknown"
     assert read("61")["held"] is True and state(nurse) == "held"
+    # As if it was read some minutes ago, because the next one has to be later.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE loop_hold SET opened_at=opened_at-interval '3 minutes'"
+            " WHERE loop_id=%s",
+            (LOOP,),
+        )
     good = read("12")
     assert (good["held"], good["review"], state(lead)) == (False, None, "held")
     view = lead.get(f"/api/v1/loops/{LOOP}").json()
@@ -482,7 +496,9 @@ def release_journey(
     # Reading and deciding stay apart, in both directions.
     assert send(nurse, path, decision).status_code == 403
     assert nurse.post(STEP_UP, json=ask).status_code == 403
-    assert send(lead, "readings", {}).status_code in (403, 422)
+    moment = datetime.now(UTC).isoformat()
+    valid = {"meter_id": TDS, "value": "12", "unit": "ppm", "captured_at": moment}
+    assert send(lead, "readings", valid).status_code == 403
     refusal = send(lead, path, decision)
     assert (refusal.status_code, refusal.json()["code"]) == (403, "step_up_required")
     location = lead.post(STEP_UP, json=ask).json()["location"]

@@ -71,6 +71,11 @@ def test_a_missing_invoice_fact_is_unknown_and_not_agreement(
     assert (found.state, found.reasons) == ("unavailable", (reason,))
 
 
+def test_an_amount_without_its_currency_differs_from_nothing() -> None:
+    found = outcome(SESSION, TERMS, replace(BILL, amount_minor=3_000, currency=None))
+    assert (found.state, found.reasons) == ("unavailable", ("missing_currency",))
+
+
 def test_a_known_difference_outranks_a_missing_fact_and_keeps_both() -> None:
     bill = replace(BILL, amount_minor=None, code="OTHER")
     found = outcome(SESSION, TERMS, bill)
@@ -136,3 +141,13 @@ def test_care_that_was_not_delivered_must_not_be_billed() -> None:
 def test_two_invoices_for_one_session_are_never_chosen_between() -> None:
     found = outcome(SESSION, TERMS, BILL, BILL)
     assert (found.state, found.reasons) == ("unavailable", ("multiple_invoices",))
+
+
+def test_several_invoices_are_named_whatever_became_of_the_session() -> None:
+    for care, reason in (
+        ("undelivered", "not_delivered"),
+        ("open", "not_finished"),
+    ):
+        session = Delivered(care, None, None)  # type: ignore[arg-type]
+        found = compare(session, DAY, None, (BILL, BILL))
+        assert found.reasons == (reason, "multiple_invoices")

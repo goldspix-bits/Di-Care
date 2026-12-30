@@ -199,6 +199,11 @@ test("another day is another request", async () => {
 test("a corrected line shows both revisions and the new result", async () => {
   let corrected = false;
   const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: corrected ? [] : [review("A")],
+      next_cursor: null,
+    }),
     readBillingReview: async () =>
       corrected
         ? detail(
@@ -315,4 +320,215 @@ test("a closed view ignores answers that come later", async () => {
   slow.resolve(detail(review("A")));
   await settle();
   assert.equal(page.textContent, "");
+});
+
+test("two invoices are never called none", async () => {
+  const both = review("A", { invoice: null, reasons: ["multiple_invoices"] });
+  const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: { unavailable: 1 },
+      reviews: [both],
+      next_cursor: null,
+    }),
+    readBillingReview: async () => detail(both),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  for (const part of ["review-session-id", "billing-drawer"]) {
+    assert.match(at(part)!.textContent, /Several invoices/);
+    assert.doesNotMatch(at(part)!.textContent, /No invoice/);
+  }
+});
+
+test("a session that still runs is not called undelivered", async () => {
+  const { at, click } = setup({
+    readBillingReview: async () =>
+      detail(review("A", { delivered_on: null, reasons: ["not_finished"] })),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  assert.match(at("billing-drawer")!.textContent, /Not finished yet/);
+  assert.doesNotMatch(at("billing-drawer")!.textContent, /Not delivered/);
+});
+
+test("a refresh shows the queue and the booking of one moment", async () => {
+  const list = later<unknown>();
+  let again = false;
+  const fixed = review("A", {
+    state: "matched",
+    reasons: [],
+    invoice: invoice(2, 250000),
+  });
+  const page = (found: Review) => ({
+    counts: {},
+    reviews: [found],
+    next_cursor: null,
+  });
+  const { at, click } = setup({
+    readBillingReviews: () =>
+      again ? list.promise : Promise.resolve(page(review("A"))),
+    readBillingReview: async () => detail(again ? fixed : review("A")),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  again = true;
+  await click("billing-refresh");
+  // The booking has its answer, but the queue has not.
+  assert.ok(at("review-state", "mismatch"));
+  assert.match(at("billing-reading")!.textContent, /from before/);
+  list.resolve(page(fixed));
+  await settle();
+  assert.ok(at("review-state", "matched"));
+  assert.match(at("review-session-id", "A")!.textContent, /Agrees/);
+  assert.equal(at("billing-reading"), null);
+});
+
+test("two results of one booking are never shown beside each other", async () => {
+  const old = review("A");
+  const fixed = review("A", { state: "matched", reasons: [], revision: 9 });
+  const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: [old],
+      next_cursor: null,
+    }),
+    readBillingReview: async () => detail(fixed),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  await click("billing-refresh");
+  assert.equal(at("review-state", "matched"), null);
+  assert.match(at("billing-drawer")!.textContent, /changed while/);
+});
+
+test("an amount that this browser cannot hold gives no difference", async () => {
+  const { at, click } = setup({
+    readBillingReview: async () =>
+      detail(
+        review("A", {
+          expected_amount_minor: 2 ** 53,
+          invoice: invoice(1, 2 ** 53 + 2),
+        }),
+      ),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  assert.match(at("billing-drawer")!.textContent, /too large to show exactly/);
+  assert.equal(at("billing-difference"), null);
+});
+
+test("a repeated read never shows two results meanwhile", async () => {
+  const slow = later<unknown>();
+  let lists = 0;
+  const old = { counts: {}, reviews: [review("A")], next_cursor: null };
+  const { at, click } = setup({
+    readBillingReviews: () =>
+      ++lists < 3 ? Promise.resolve(old) : slow.promise,
+    readBillingReview: async () =>
+      detail(
+        lists < 2
+          ? review("A")
+          : review("A", { state: "matched", reasons: [], revision: 9 }),
+      ),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  await click("billing-refresh");
+  assert.equal(lists, 3);
+  // Both are still those of the last moment that fitted.
+  assert.equal(at("review-state", "matched"), null);
+  assert.ok(at("review-state", "mismatch"));
+});
+
+test("a booking that left the queue keeps no old difference open", async () => {
+  let lists = 0;
+  let details = 0;
+  const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: ++lists < 2 ? [review("A")] : [],
+      next_cursor: null,
+    }),
+    // The correction is saved just after this booking was read again.
+    readBillingReview: async () =>
+      detail(
+        ++details < 3
+          ? review("A")
+          : review("A", { state: "matched", reasons: [], revision: 9 }),
+      ),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  await click("billing-refresh");
+  assert.equal(details, 3);
+  assert.equal(at("review-state", "mismatch"), null);
+});
+
+test("opening a booking never shows it beside its older result", async () => {
+  const slow = later<unknown>();
+  let lists = 0;
+  const { at, click } = setup({
+    readBillingReviews: () =>
+      ++lists === 1
+        ? Promise.resolve({
+            counts: {},
+            reviews: [review("A")],
+            next_cursor: null,
+          })
+        : slow.promise,
+    readBillingReview: async () =>
+      detail(review("A", { state: "unavailable", revision: 9 })),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  assert.equal(lists, 2);
+  assert.equal(at("review-state", "unavailable"), null);
+});
+
+test("a day that ends between two reads is read again", async () => {
+  let lists = 0;
+  const { at, click } = setup({
+    readBillingReviews: async () => ({
+      counts: {},
+      reviews: [review("A", { state: ++lists < 2 ? "pending" : "overdue" })],
+      next_cursor: null,
+    }),
+    readBillingReview: async () => detail(review("A", { state: "overdue" })),
+  });
+  await settle();
+  await click("review-session-id", "A");
+  assert.equal(lists, 2);
+  assert.equal(at("review-state", "pending"), null);
+});
+
+test("pages from two moments are read again", async () => {
+  let reads = 0;
+  // A is corrected and B gets a difference after the first page. The totals agree.
+  const { page } = setup({
+    readBillingReviews: async ({ cursor }: { cursor: string | null }) => {
+      const first = ++reads === 1;
+      const counts = { mismatch: 2, matched: 1 };
+      return cursor
+        ? { counts, reviews: [review("C")], next_cursor: null }
+        : { counts, reviews: [review(first ? "A" : "B")], next_cursor: "next" };
+    },
+  });
+  await settle();
+  assert.equal(reads, 6);
+  assert.doesNotMatch(page.textContent, /BOOK-A/);
+  assert.match(page.textContent, /BOOK-B/);
+  assert.match(page.textContent, /BOOK-C/);
+});
+
+test("a queue that never stands still says so", async () => {
+  let reads = 0;
+  const { page } = setup({
+    readBillingReviews: async ({ cursor }: { cursor: string | null }) => ({
+      counts: {},
+      reviews: [review(`N${++reads}`)],
+      next_cursor: cursor ? null : "next",
+    }),
+  });
+  await settle();
+  assert.match(page.textContent, /changed while it was read/);
 });

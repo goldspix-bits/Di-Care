@@ -7,7 +7,7 @@ from sqlalchemy import Connection, text
 from app.finance.comparison.service import reviews_at
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
-from app.reporting.metrics.service import find_run
+from app.reporting.metrics.service import ZONE, find_run
 from app.reporting.summary.contracts import Summary, SummaryResult
 from app.reporting.summary.pdf import render
 from app.reporting.summary.text import BillingFacts, build, describe, digest
@@ -16,15 +16,22 @@ from app.stock.counts.service import cases_at
 
 # The run already lists the week's delivered sessions.
 _NOT_COMPARED = text("""
-    SELECT count(*) FROM public.metric_member m
+    SELECT m.session_id FROM public.metric_member m
     JOIN public.metric_run r ON (r.operator_id, r.site_id, r.entity_key, r.id)
          = (m.operator_id, m.site_id, m.entity_key, m.run_id)
     WHERE m.run_id = :run AND m.metric_code = 'verified_coverage'
-      AND NOT EXISTS (
-          SELECT FROM public.comparison_case c
-          WHERE (c.operator_id, c.site_id, c.entity_key, c.session_id)
-                = (m.operator_id, m.site_id, m.entity_key, m.session_id)
-            AND c.created_at <= r.cutoff)
+      -- One from before the end of the care says nothing about the care.
+      AND (SELECT c.delivered_on FROM public.comparison_case c
+           WHERE (c.operator_id, c.site_id, c.entity_key, c.session_id)
+                 = (m.operator_id, m.site_id, m.entity_key, m.session_id)
+             AND c.created_at <= r.cutoff
+           ORDER BY c.revision DESC LIMIT 1) IS NULL
+""")
+_SITE = text(f"""
+    SELECT w.local_key, {ZONE} AS timezone
+    FROM public.metric_run r
+    JOIN public.site w ON (w.operator_id, w.id) = (r.operator_id, r.site_id)
+    WHERE r.id = :run
 """)
 
 
@@ -33,10 +40,10 @@ def load_summary(conn: Connection, run_id: UUID) -> Summary | None:
     run = find_run(conn, run_id)
     if run is None:
         return None
-    site = conn.execute(text("SELECT local_key, timezone FROM public.site")).one()
+    site = conn.execute(_SITE, {"run": run_id}).one()
+    reviews = tuple(reviews_at(conn, run.cutoff, site.timezone))
     billing = BillingFacts(
-        tuple(reviews_at(conn, run.cutoff)),
-        conn.execute(_NOT_COMPARED, {"run": run_id}).scalar_one(),
+        reviews, frozenset(conn.scalars(_NOT_COMPARED, {"run": run_id}))
     )
     cases = cases_at(conn, run.cutoff)
     return build(site.local_key, site.timezone, run, cases, billing)

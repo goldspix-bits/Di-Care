@@ -106,3 +106,24 @@ def test_a_failed_backup_leaves_no_file(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         write_archive(tmp_path / "backup.dcb", KEY, {"a": Broken()})
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_second_writer_leaves_the_first_one_alone(tmp_path: Path) -> None:
+    path = tmp_path / "backup.dcb"
+
+    class Overlapping(io.BytesIO):
+        """While it is read, another backup starts for the same destination."""
+
+        started = False
+
+        def read(self, size: int | None = -1, /) -> bytes:
+            if not self.started:
+                self.started = True
+                with pytest.raises(ArchiveError, match="Another backup"):
+                    write_archive(path, KEY, {"a": io.BytesIO(b"second")})
+                assert (tmp_path / "backup.dcb.part").exists()
+            return super().read(size)
+
+    write_archive(path, KEY, {"a": Overlapping(b"first")})
+    read_archive(path, KEY, tmp_path / "out")
+    assert (tmp_path / "out" / "a").read_bytes() == b"first"

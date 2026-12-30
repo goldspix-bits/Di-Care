@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
+from app.centre.readings.contracts import ReadingRequest
+from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.jobs.service import LostLease, finish_job, take_job
 from app.sessions.contracts import StartRequest
@@ -19,7 +21,8 @@ from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster, start_session
 from app.stock.catalogue.service import Catalogue
 from app.stock.conflicts.service import read_disputes
-from app.stock.issue.service import read_serial
+from app.stock.issue.contracts import UseRequest
+from app.stock.issue.service import read_serial, record_use
 from app.sync.contracts import (
     DeviceRequest,
     EventResult,
@@ -42,6 +45,7 @@ LOOP, STATION, RECIPE, METER = (UUID(int=100_000 + n) for n in range(1, 5))
 DIALYZER, TUBING = (UUID(int=100_010 + n) for n in (0, 1))
 LOTS = {DIALYZER: UUID(int=100_020), TUBING: UUID(int=100_021)}
 ONE, TWO, LOST = (UUID(int=100_030 + n) for n in range(3))
+SECRET = "a" * 64
 TABLES = (
     "serial_use", "stock_movement", "serial_claim", "dispute", "asset_reading",
     "loop_hold", "observation", "command_receipt", "sync_result",
@@ -69,7 +73,8 @@ def seed(admin: Engine, runtime: Engine) -> None:
             GRANT SELECT, INSERT, UPDATE (fence, lease_until, attempt, finished_at)
                 ON public.job_lease TO scope_reader;
             GRANT EXECUTE ON FUNCTION public.covered_at(timestamptz) TO scope_reader;
-            GRANT SELECT, INSERT ON public.loop_hold TO scope_reader
+            GRANT SELECT, INSERT ON public.loop_hold TO scope_reader;
+            GRANT EXECUTE ON FUNCTION public.name_hold_reader(uuid, uuid) TO scope_reader
         """)
         run(
             """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
@@ -173,7 +178,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def send(
         device: UUID, *events: dict[str, Any], by: Binding = avery
     ) -> tuple[EventResult, ...]:
-        request = SyncRequest.model_validate({"events": events})
+        request = SyncRequest.model_validate({"proof": "s" * 64, "events": events})
         return sync(access, by.subject, by, device, request).results
 
     def said(results: tuple[EventResult, ...]) -> list[tuple[int, str, str | None]]:
@@ -200,7 +205,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         )  # fmt: skip
 
     # Only a manager enrols devices. The raw key never reaches the server.
-    enrol = DeviceRequest(occurred_at=now(), key_ref="safe/device-one")
+    enrol = DeviceRequest(
+        occurred_at=now(), key_ref="safe/device-one", proof_hash="b" * 64
+    )
     try:
         enrol_device(*who, uuid4(), ONE, enrol)
     except PermissionError:
@@ -329,8 +336,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ),
     )  # fmt: skip
     before = counts()
-    answered([(11, "accepted", None)], send(ONE, event(11, hold)))
+    first = event(11, hold)
+    answered([(11, "accepted", None)], send(ONE, first))
     grew(before, loop_hold=1, observation=1, command_receipt=1, sync_result=1)
+    # Another reader makes no other hold, and a release has to know every name.
+    before = counts()
+    named = {**hold["request"], "also_recorded_by": COVER.principal_id}
+    again = {**first, "body": {**hold, "request": named}}
+    for _ in range(2):
+        answered([(11, "accepted", None)], send(ONE, again))
+    grew(before)
+    # Any other change is another event.
+    other = {**first, "body": {**hold, "request": {**named, "value": "90"}}}
+    answered([(11, "conflict", "sequence_conflict")], send(ONE, other))
+    answered(
+        [(11, "conflict", "sequence_conflict")],
+        send(ONE, {**again, "event_id": uuid4()}),
+    )
     # Whoever is signed in by now, a hold counts. It can only stop a loop.
     old = {**hold, "request": {**hold["request"], "observed_at": early}}
     answered([(12, "accepted", None)], send(ONE, event(12, old), by=blair))
@@ -343,16 +365,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
     stop = RevokeRequest(occurred_at=now(), reason="lost")
     key = uuid4()
     # Until then it may hold what a scan needs, and nothing that cannot be used.
-    copy = read_copy(*who, LOST)
+    copy = read_copy(*who, LOST, SECRET)
     known = {serial.serial for serial in copy.serials}
     assert "SYNC-2" in known and "SYNC-1" not in known, known
     mine = {s.source_booking_id: s for s in copy.sessions if s.service_date == DAY}
     assert {"Y3", "Y4"} <= set(mine) and "Y2" not in mine, set(mine)
     assert (mine["Y3"].session_id, mine["Y3"].patient_ref) == (sessions["Y3"], "Y")
+    assert mine["Y3"].started_at is not None and mine["Y3"].started_at < copy.taken_at
     assert LOTS[TUBING] in {lot.lot_id for lot in copy.lots}
     assert RECIPE in {kit.recipe_id for kit in copy.kits} and copy.complete
     assert sessions["Y2"] in {s.session_id for s in copy.scanned}
     assert STATION in copy.stations
+    with admin.connect() as conn:
+        zone: str = conn.exec_driver_sql(
+            "SELECT timezone FROM site WHERE operator_id=%s AND id=%s",
+            (PRIMARY.operator_id, PRIMARY.site_id),
+        ).scalar_one()
+    assert copy.timezone == zone
     assert METER in {meter.meter_id for meter in copy.meters}
     assert not {b.session_id for b in copy.booked} & {
         s.session_id for s in copy.sessions
@@ -362,14 +391,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
         conn.exec_driver_sql(
             "UPDATE stock_lot SET expiry='2020-01-01' WHERE id=%s", (LOTS[TUBING],)
         )
-    assert LOTS[TUBING] not in {lot.lot_id for lot in read_copy(*who, LOST).lots}
+    assert LOTS[TUBING] not in {
+        lot.lot_id for lot in read_copy(*who, LOST, SECRET).lots
+    }
     with admin.begin() as conn:
         conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
         conn.exec_driver_sql(
             "UPDATE stock_lot SET expiry='2099-01-01' WHERE id=%s", (LOTS[TUBING],)
         )
-    refused("unknown_device", lambda: read_copy(*who, uuid4()))
-    for denied in (lambda: read_copy(*boss, LOST), lambda: list_devices(*who)):
+    refused("unknown_device", lambda: read_copy(*who, uuid4(), SECRET))
+    for denied in (lambda: read_copy(*boss, LOST, SECRET), lambda: list_devices(*who)):
         try:
             denied()
         except PermissionError:
@@ -379,7 +410,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     revoke_device(*boss, key, LOST, stop)
     revoke_device(*boss, key, LOST, stop)
     refused("already_revoked", lambda: revoke_device(*boss, uuid4(), LOST, stop))
-    refused("device_revoked", lambda: read_copy(*who, LOST))
+    refused("device_revoked", lambda: read_copy(*who, LOST, SECRET))
     listed = {d.device_id: d for d in list_devices(*boss).devices}
     assert listed[LOST].revoked_at and not listed[ONE].revoked_at
     assert listed[LOST].enrolled_by == PRIMARY.principal_id
@@ -394,6 +425,34 @@ def verify(admin: Engine, runtime: Engine) -> None:
     listed = {d.device_id: d for d in list_devices(*boss).devices}
     assert listed[LOST].quarantined == 1
     answered([(1, "accepted", None)], send(LOST, done))
+    # Its first request arrived before the device was revoked, and the answer was lost.
+    arrived = event(3, reading())
+    record_reading(
+        *who, arrived["event_id"], ReadingRequest(**arrived["body"]["request"])
+    )
+    before = counts()
+    for _ in range(2):
+        answered([(3, "accepted", None)], send(LOST, arrived))
+    grew(before, sync_result=1)
+    assert 3 not in {
+        q.sequence for q in read_quarantine(*boss).events if q.device_id == LOST
+    }
+    # So did a use that was recorded online.
+    online = event(5, use("sync-3", sessions["Y4"]))
+    given = UseRequest(**online["body"]["request"])
+    record_use(*who, online["event_id"], sessions["Y4"], 2, given)
+    before = counts()
+    for _ in range(2):
+        answered([(5, "accepted", None)], send(LOST, online))
+    grew(before, sync_result=1)
+    # Another value under that number is not this reading.
+    changed = event(4, reading())
+    record_reading(
+        *who, changed["event_id"], ReadingRequest(**changed["body"]["request"])
+    )
+    other_value = {**changed["body"]["request"], "value": "77"}
+    changed = {**changed, "body": {"kind": "reading", "request": other_value}}
+    answered([(4, "quarantined", "device_revoked")], send(LOST, changed))
     assert read_serial(*who, "SYNC-2").uses == 0
     refused("unknown_device", lambda: send(uuid4(), event(1, reading())))
 

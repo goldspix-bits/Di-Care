@@ -300,7 +300,32 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert was_open(counted) and not was_open(corrected)
     refused("already_requested", lambda: ask(case))
 
+    # Whoever comes back later still finds what can be taken back, and what it is.
+    def reversible() -> list[UUID]:
+        found = read_adjustments(access, casey.subject, casey, reversible=True)
+        return [one.adjustment_id for one in found.adjustments]
+
+    assert first in reversible()
+    [shown] = read_adjustments(access, casey.subject, casey, case).adjustments
+    with admin.connect() as conn:
+        named = conn.exec_driver_sql(f"""SELECT t.lot_code, i.code, i.base_unit,
+            (SELECT l.snapshot_id FROM count_line l JOIN variance_case c
+             ON c.line_id = l.id WHERE c.id = '{case}')
+            FROM stock_lot t JOIN stock_item i ON i.id = t.item_id
+            WHERE t.id = '{LOTS[0]}'""").one()
+    assert tuple(named) == (
+        shown.lot_code,
+        shown.item_code,
+        shown.base_unit,
+        shown.count_id,
+    )
+
     # A correction of the correction is a new movement, once.
+    sent_back = undo(first)
+    assert first not in reversible()
+    assert decide(sent_back, "return").state == "returned"
+    # A returned reversal can be asked for again.
+    assert first in reversible()
     before = counts()
     back = undo(first)
     refused("already_requested", lambda: undo(first))
@@ -309,6 +334,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert (reversed_.delta, reversed_.reverses_id) == ("12", first)
     refused("not_reversible", lambda: undo(first))
     refused("not_reversible", lambda: undo(back))
+    assert not {first, back} & set(reversible())
     grew(before, adjustment=1, adjustment_decision=1, movement_link=1,
          stock_movement=1, observation=2, command_receipt=2, event_outbox=2)  # fmt: skip
     holds(LOTS[0], "unknown", "140")
@@ -316,7 +342,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert [was_open(t) for t in (counted, corrected, moment())] == [True, False, True]
     # The difference is still there, so it can be asked for again.
     third = ask(case)
-    assert decide(third).revision == 3
+    assert decide(third).revision == 4
     holds(LOTS[0], "usable", "128")
 
     # Returned with a question, asked again, and then rejected.

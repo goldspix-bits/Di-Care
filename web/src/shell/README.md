@@ -8,8 +8,12 @@ Views register with `registerShellViews`. Each `mountRoster(root, operations)` o
 
 `mountCentre`, `mountDigests`, `mountFollowUps`, `mountCounts` and `mountBilling` are optional. Each has its own button for the people who may read it. The Centre button appears for a person who may read water loops or handovers, and the Stock button for one who may read count differences. The Billing button appears for a person who may read billing reviews, and comparing a day again needs its own right.
 
-`work.ts` holds the forms and commands that the work screens share. A command is saved only when the server says so. After a lost answer, only the identical request can follow. `step-up.ts` asks for the second factor in the provider's own window, for one action on one object.
+`work.ts` holds the forms and commands that the work screens share. A command is saved only when the server says so. After a lost answer, only the identical request can follow. The roster and the scan view keep such a command in `unanswered.ts` for the same person at the same centre, also after another patient, another view or a lock, until the page closes. `step-up.ts` asks for the second factor in the provider's own window, for one action on one object.
 
 An address that ends in `#report=<id>` opens that weekly report after the sign-in and the choice of a site. The address gives no access. Switching the user or signing out removes it, and locking keeps it.
 
+All tabs of a browser share one session. When one tab signs in, changes the site or signs out, every other tab clears itself. Each question names the session that its page shows, and the server refuses one from an earlier session with `session_changed`.
+
 The workspace locks after five minutes without a touch, a key or a scan. On a tablet that a manager set up, the care team can choose a 6-digit code. It opens their work again on that tablet only, for 12 hours after their full sign-in. Lock keeps the code, and Sign out removes it. See the [identity guide](../../../app/identity/README.md).
+
+A typed time goes through `moment(entry)` of `work.ts`, not through `new Date`. When the clocks go back, an hour comes twice, and the field asks which one it was. When they go forward, one never comes, and the field says so. In both cases there is no moment until the time is clear. The choice is kept in the entry itself, so it never counts for another one. A date or time that is only half typed stops the save once, because the browser reports it as empty.

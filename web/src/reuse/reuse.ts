@@ -376,7 +376,7 @@ export function mountReuse(
           "discard-reason",
           dropped.reason,
           (value) => (dropped.reason = value),
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
       );
       card.appendChild(button("Discard it", "discard", "true", discard, busy));
@@ -465,7 +465,7 @@ export function mountReuse(
             el(
               "p",
               undefined,
-              `Used ${new Date(claim.occurred_at).toLocaleString()} for patient ${claim.patient_id.slice(0, 8)}, reported ${new Date(claim.received_at).toLocaleString()}. ${claim.decision === "accepted" ? "This was accepted first." : `Not accepted: ${why}.`}`,
+              `${claim.serial && claim.serial !== dispute.serial ? `Reported for ${claim.serial}. ` : ""}Used ${new Date(claim.occurred_at).toLocaleString()} for patient ${claim.patient_id.slice(0, 8)}, reported ${new Date(claim.received_at).toLocaleString()}. ${claim.decision === "accepted" ? "This was accepted first." : `Not accepted: ${why}.`}`,
             ),
           );
         }
@@ -522,7 +522,7 @@ export function mountReuse(
             "decision-reason",
             answer,
             (value) => (answer = value),
-            { disabled: busy },
+            { disabled: busy, code: true },
           ),
         );
       for (const policy of view.policies)
@@ -572,7 +572,7 @@ export function mountReuse(
             `policy-${name}`,
             draft[name],
             (value) => (draft[name] = value),
-            { disabled: busy },
+            { disabled: busy, code: name === "reason" },
           ),
         );
       card.appendChild(button("Ask", "ask", "true", ask, busy));

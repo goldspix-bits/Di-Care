@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.identity.relationships import Relationships, Tuple, connect, plan
 
 MODEL = Path(__file__).with_name("model.json")
+ROUNDS = 5
 
 
 class SyncFailed(RuntimeError):
@@ -37,50 +38,86 @@ def create_store(client: httpx.Client, url: str, name: str) -> Relationships:
 
 
 def synchronize(engine: Engine, client: httpx.Client, settings: Relationships) -> int:
-    """Make the store match the assignments and mark them. Returns those it skipped."""
+    """Make the store match the assignments and mark them. Returns those it skipped.
+
+    No assignment is locked while the service works, so access can end at any time.
+    What changed meanwhile is not marked, and is published in the next round.
+    """
     definitions = json.loads(MODEL.read_text(encoding="utf-8"))["type_definitions"]
     (roles,) = (d["relations"] for d in definitions if d["type"] == "scope")
-    with engine.begin() as conn:
-        conn.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended('policy-sync', 0))")
+    with engine.connect() as alone:
+        # Only one at a time, on a connection that holds nothing else.
+        alone.execute(
+            text("SELECT pg_advisory_lock(hashtextextended('policy-sync', 0))")
         )
-        rows = conn.execute(
-            text("""
-                SELECT b.*, a.revoked_at IS NULL AND a.expires_at > now() AS usable
+        alone.commit()
+        try:
+            for _ in range(ROUNDS):
+                skipped = _publish(engine, client, settings, roles)
+                if skipped is not None:
+                    return skipped
+        finally:
+            alone.execute(
+                text("SELECT pg_advisory_unlock(hashtextextended('policy-sync', 0))")
+            )
+            alone.commit()
+    raise SyncFailed("The assignments keep changing")
+
+
+def _assignments(conn: Connection, lock: str = "") -> list[Any]:
+    return list(
+        conn.execute(
+            text(f"""
+                SELECT b.operator_id, b.assignment_id, b.tuple_user, b.relation,
+                       b.tuple_ref, b.version,
+                       a.revoked_at IS NULL AND a.expires_at > now() AS usable
                 FROM public.policy_binding b
                 JOIN public.assignment a
                   ON (a.operator_id, a.id) = (b.operator_id, b.assignment_id)
-                ORDER BY b.operator_id, b.assignment_id FOR UPDATE OF b""")
-        ).all()
-        if not rows:
-            # More likely the wrong database than a centre without any grant.
-            raise SyncFailed("No assignment found. Nothing was changed")
-        usable = [row for row in rows if row.usable and row.relation in roles]
-        wanted = {(r.tuple_user, r.relation, r.tuple_ref) for r in usable}
-        writes, deletes = plan(wanted, _read(client, settings))
-        # Remove first. A crash then leaves too few relationships, never too many.
-        for kind, changes in (("deletes", deletes), ("writes", writes)):
-            for start in range(0, len(changes), 50):
-                _post(
-                    client,
-                    f"{settings.url}/stores/{settings.store}/write",
-                    {
-                        "authorization_model_id": settings.model,
-                        kind: {
-                            "tuple_keys": [
-                                dict(user=user, relation=relation, object=target)
-                                for user, relation, target in changes[
-                                    start : start + 50
-                                ]
-                            ]
-                        },
+                ORDER BY b.operator_id, b.assignment_id {lock}""")
+        )
+    )
+
+
+def _publish(
+    engine: Engine, client: httpx.Client, settings: Relationships, roles: Any
+) -> int | None:
+    """One round. None means that something changed while the service worked."""
+    with engine.begin() as conn:
+        rows = _assignments(conn)
+    if not rows:
+        # More likely the wrong database than a centre without any grant.
+        raise SyncFailed("No assignment found. Nothing was changed")
+    usable = [row for row in rows if row.usable and row.relation in roles]
+    wanted = {(r.tuple_user, r.relation, r.tuple_ref) for r in usable}
+    writes, deletes = plan(wanted, _read(client, settings))
+    # Remove first. A crash then leaves too few relationships, never too many.
+    for kind, changes in (("deletes", deletes), ("writes", writes)):
+        for start in range(0, len(changes), 50):
+            _post(
+                client,
+                f"{settings.url}/stores/{settings.store}/write",
+                {
+                    "authorization_model_id": settings.model,
+                    kind: {
+                        "tuple_keys": [
+                            dict(user=user, relation=relation, object=target)
+                            for user, relation, target in changes[start : start + 50]
+                        ]
                     },
-                )
-        if _read(client, settings) != wanted:
-            raise SyncFailed("The store does not match the assignments")
-        done = {(row.operator_id, row.assignment_id) for row in usable}
-        for row in rows:
-            _mark(conn, row, settings.model if (row[0], row[1]) in done else None)
+                },
+            )
+    if _read(client, settings) != wanted:
+        raise SyncFailed("The store does not match the assignments")
+    published, given = set(rows), set(usable)
+    with engine.begin() as conn:
+        now = _assignments(conn, "FOR UPDATE OF b")
+        for row in now:
+            # Mark exactly what was published. The rest waits for the next round.
+            if row in published:
+                _mark(conn, row, settings.model if row in given else None)
+    if set(now) != published:
+        return None
     return sum(1 for row in rows if row.usable and row.relation not in roles)
 
 

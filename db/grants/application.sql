@@ -13,11 +13,12 @@ GRANT UPDATE (state, version, station_id, loop_version) ON care_session TO {role
 GRANT SELECT, UPDATE (state, version) ON serial_unit TO {role};
 GRANT SELECT, UPDATE (operator_id) ON centre_loop, centre_station TO {role};
 GRANT SELECT, INSERT ON loop_hold TO {role};
+GRANT EXECUTE ON FUNCTION public.name_hold_reader(uuid, uuid) TO {role};
 GRANT SELECT, UPDATE (sequence, pending) ON writer_contact TO {role};
 GRANT SELECT, INSERT ON asset_reading TO {role};
 GRANT SELECT ON asset_meter, loop_policy, loop_check, release_evidence, release_check TO {role};
 GRANT SELECT, INSERT, UPDATE (return_event_id) ON asset_fault TO {role};
-GRANT SELECT ON lot_availability TO {role};
+GRANT SELECT ON lot_availability, lot_stock TO {role};
 GRANT SELECT, INSERT, UPDATE (cancel_event_id) ON stock_reservation TO {role};
 GRANT SELECT, INSERT, UPDATE (lift_event_id) ON stock_hold TO {role};
 GRANT SELECT, INSERT ON transfer_leg, serial_claim, dispute, dispute_member TO {role};
@@ -25,6 +26,7 @@ GRANT EXECUTE ON FUNCTION public.works_here(uuid) TO {role};
 GRANT SELECT, INSERT ON shift_check TO {role};
 GRANT SELECT, INSERT, UPDATE (closed_event_id, outcome) ON handover_task TO {role};
 GRANT SELECT, INSERT, UPDATE (revoked_at, revoked_event_id) ON sync_device TO {role};
+GRANT EXECUTE ON FUNCTION public.device_proven(uuid, text) TO {role};
 GRANT SELECT, INSERT, UPDATE (status, reason, settled_at) ON sync_result TO {role};
 GRANT SELECT, INSERT, UPDATE (fence, lease_until, attempt, finished_at) ON job_lease TO {role};
 GRANT EXECUTE ON FUNCTION public.covered_at(timestamptz) TO {role};
@@ -52,7 +54,8 @@ GRANT SELECT, INSERT, UPDATE (seen_at) ON device_contact TO {role};
 GRANT EXECUTE ON FUNCTION change_hardware(uuid, text, uuid, jsonb), list_hardware(),
     list_hardware_cases() TO {role};
 GRANT SELECT, INSERT ON digest_revision, digest_source, digest_delivery TO {role};
-GRANT EXECUTE ON FUNCTION public.digest_recipients() TO {role};
+GRANT EXECUTE ON FUNCTION public.digest_recipients(),
+    public.digest_superseded(date, integer) TO {role};
 
 -- Receiving, labels, the first count, transfers and returns.
 GRANT SELECT, INSERT ON stock_item, unit_conversion, goods_receipt, receipt_line,

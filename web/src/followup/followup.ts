@@ -79,7 +79,7 @@ export function mountFollowUps(
     createIdempotencyKey: operations.createIdempotencyKey,
   });
   const { el, mark, button, input, choice, ownerFields, part } = work;
-  const { submit, invalid, result } = work;
+  const { submit, invalid, moment, result } = work;
   const now = operations.now ?? (() => Date.now());
   const iso = (): string => new Date(now()).toISOString();
   const clock = (at: string): string => new Date(at).toLocaleString();
@@ -97,6 +97,31 @@ export function mountFollowUps(
   const incident = { reason: "", action: "", owner: "", due: "" };
   const next = { owner: "", due: "", action: "", date: "", session: "" };
   const end = { resolution: "done", reason: "" };
+  // The state of the follow-up that the entries below were made for.
+  let entered: string | null = null;
+  function clearEntries(): void {
+    Object.assign(next, {
+      owner: "",
+      due: "",
+      action: "",
+      date: "",
+      session: "",
+    });
+    Object.assign(end, { resolution: "done", reason: "" });
+    choices = [];
+    // A list that was asked for before belongs to what was entered before.
+    dateTurn += 1;
+    // What is entered next is still for what stands there, until the new state does.
+    entered = detail && seenIn(detail.follow);
+  }
+  const untouched = (): boolean =>
+    Object.values(next).every((value) => !value) &&
+    end.resolution === "done" &&
+    !end.reason;
+  // The step and the state of the session that somebody saw when they began.
+  const seenIn = (follow: FollowUp): string =>
+    `${follow.revision}/${follow.session.state}`;
+  const changed = (follow: FollowUp): boolean => entered !== seenIn(follow);
 
   const wrong = (error: unknown): string =>
     refusal(error, REFUSALS) ?? "No connection to the server.";
@@ -137,6 +162,7 @@ export function mountFollowUps(
         : null;
       if (work.closed() || turn !== detailTurn) return;
       detail = { follow, patient };
+      if (entered === null || untouched()) entered = seenIn(follow);
     } catch (error) {
       if (work.closed() || turn !== detailTurn) return;
       detail = null;
@@ -185,20 +211,17 @@ export function mountFollowUps(
   }
 
   function show(follow: FollowUp): void {
+    // Opening it again only looks again. What was entered stays.
+    if (opened?.follow_up_id === follow.follow_up_id) {
+      void loadDetail();
+      return;
+    }
     opened = {
       incident_id: follow.incident_id,
       follow_up_id: follow.follow_up_id,
     };
-    dateTurn += 1;
-    choices = [];
-    Object.assign(next, {
-      owner: "",
-      due: "",
-      action: "",
-      date: "",
-      session: "",
-    });
-    Object.assign(end, { resolution: "done", reason: "" });
+    clearEntries();
+    entered = null;
     work.forget("detail");
     void loadDetail();
   }
@@ -208,12 +231,12 @@ export function mountFollowUps(
     const action = toCode(incident.action);
     if (picked.size === 0)
       return invalid("lost", "Choose at least one session.");
-    if (!reason || !action || !incident.owner || !incident.due)
+    const due_at = moment(incident.due);
+    if (!reason || !action || !incident.owner || !due_at)
       return invalid(
         "lost",
         "Enter what happened, the next step, an owner and a due time.",
       );
-    const due_at = new Date(incident.due).toISOString();
     const body = {
       opened_at: iso(),
       reason,
@@ -235,13 +258,14 @@ export function mountFollowUps(
 
   function savePlan(follow: FollowUp): void {
     const action = toCode(next.action);
-    if (!action || !next.owner || !next.due)
+    const due_at = moment(next.due);
+    if (!action || !next.owner || !due_at)
       return invalid("detail", "Enter the next step, an owner and a due time.");
     const body = {
       planned_at: iso(),
       previous_revision: follow.revision,
       owner_id: next.owner,
-      due_at: new Date(next.due).toISOString(),
+      due_at,
       action,
       proposal: next.date
         ? { service_date: next.date, session_id: next.session || null }
@@ -253,6 +277,7 @@ export function mountFollowUps(
         key,
         body,
       });
+      clearEntries();
       return body.proposal
         ? "Saved. The new date is a proposal until the care team confirms it."
         : "Saved. The next step has an owner.";
@@ -261,7 +286,10 @@ export function mountFollowUps(
 
   function saveEnd(follow: FollowUp): void {
     const reason = toCode(end.reason);
-    const replacement = next.session || follow.replacement?.session_id || null;
+    // A new date asks for a booking of that date, never for the old proposal.
+    const replacement = next.date
+      ? next.session || null
+      : (follow.replacement?.session_id ?? null);
     if (!reason) return invalid("detail", "Enter why this follow-up ends.");
     if (end.resolution === "rebooked" && !replacement)
       return invalid(
@@ -273,6 +301,7 @@ export function mountFollowUps(
       previous_revision: follow.revision,
       resolution: end.resolution as ResolveRequest["resolution"],
       reason,
+      session_state: follow.session.state,
       replacement_session_id:
         end.resolution === "rebooked" ? replacement : null,
     };
@@ -282,6 +311,7 @@ export function mountFollowUps(
         key,
         body,
       });
+      clearEntries();
       return "Ended. The original booking and every step stay on record.";
     });
   }
@@ -353,7 +383,7 @@ export function mountFollowUps(
             (value) => {
               incident[name] = value;
             },
-            { disabled: busy },
+            { disabled: busy, code: true },
           ),
         );
       card.appendChild(row);
@@ -408,7 +438,15 @@ export function mountFollowUps(
 
   function drawDetail(): void {
     const busy = work.busy("detail");
-    const shows = [opened, detail, detailProblem, choices, next.session];
+    const shows = [
+      opened,
+      detail,
+      detailProblem,
+      choices,
+      next.session,
+      end,
+      entered,
+    ];
     part("detail", shows, (card) => {
       card.appendChild(el("h2", undefined, "Follow-up"));
       result(card, "detail");
@@ -455,6 +493,20 @@ export function mountFollowUps(
       }
       card.appendChild(steps);
       if (follow.state !== "open" && follow.state !== "proposed") return;
+      const stale = changed(follow);
+      if (stale) {
+        alarm(
+          card,
+          "follow-changed",
+          "Somebody changed this follow-up or its session after you began. Look at the last step before you go on.",
+        );
+        card.appendChild(
+          button("My entries still hold", "follow-keep", "true", () => {
+            entered = seenIn(follow);
+            render();
+          }),
+        );
+      }
 
       if (can("followup.record")) {
         card.appendChild(el("h3", undefined, "Next step"));
@@ -467,7 +519,7 @@ export function mountFollowUps(
             (value) => {
               next.action = value;
             },
-            { disabled: busy },
+            { disabled: busy, code: true },
           ),
         );
         row.appendChild(
@@ -512,7 +564,7 @@ export function mountFollowUps(
             "save-plan",
             "true",
             () => savePlan(follow),
-            busy,
+            busy || stale,
           ),
         );
       }
@@ -548,7 +600,7 @@ export function mountFollowUps(
           (value) => {
             end.reason = value;
           },
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
       );
       card.appendChild(row);
@@ -558,7 +610,7 @@ export function mountFollowUps(
           "save-end",
           "true",
           () => saveEnd(follow),
-          busy,
+          busy || stale,
         ),
       );
     });

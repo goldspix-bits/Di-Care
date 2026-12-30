@@ -81,6 +81,28 @@ def test_the_same_cause_repeats_within_28_days() -> None:
         ([count(5, 100, 99, issued=1)], []),
         ([count(5, 100, 98, issued=2)], [visit("a", 5, 1)]),
         ([count(5, 100, 99, issued=1)], [visit("a", 5, 1, "S2")]),
+        # Another item cannot stand in for the kit, whose count is missing.
+        (
+            [
+                count(5, 100, 99, issued=1),
+                count(6, 50, 49, issued=1, item="LINE", count_id="S1-L"),
+            ],
+            [visit("a", 5, 1), visit("b", 6, 1)],
+        ),
+        (
+            [
+                count(5, 100, 99, issued=1),
+                count(6, 50, 50, item="LINE", count_id="S1-L"),
+            ],
+            [visit("a", 5, 1), visit("b", 6, 0)],
+        ),
+        # Python takes these for equal, in whatever order they come.
+        ([count(5, 1, 1), count(5, 1, True)], []),
+        ([count(5, 1, True), count(5, 1, 1)], []),
+        ([count(5, 1, 1), count(5, 1, 1.0)], []),
+        # Two unknown causes are not the same cause.
+        ([count(5, 100, 99, cause="")], []),
+        ([count(5, 100, 99, cause="  ")], []),
         # Two versions, or two counts for one day.
         ([count(5, 100, 100), count(5, 100, 99)], []),
         ([count(5, 100, 100), count(5, 100, 100, count_id="again")], []),

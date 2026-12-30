@@ -1,5 +1,8 @@
 """The checklist that a clinical lead completes and signs after the release drill."""
 
+from itertools import count
+from pathlib import Path
+
 STEPS = (
     "The station on hold was shown as blocked, and nobody could start on it.",
     "The other water loop could still be used.",
@@ -41,3 +44,16 @@ def checklist(evidence: dict[str, str], revision: str) -> str:
         "Date and signature:",
     ]
     return "\n".join(lines) + "\n"
+
+
+def keep(folder: Path, text: str) -> Path:
+    """Save beside earlier ones. Somebody may have filled in and signed those."""
+    for number in count(1):
+        name = "release-witness" + (f"-{number}" if number > 1 else "") + ".md"
+        try:
+            with (folder / name).open("x", encoding="utf-8", newline="\n") as file:
+                file.write(text)
+        except FileExistsError:
+            continue
+        return folder / name
+    raise AssertionError("There is always another number")

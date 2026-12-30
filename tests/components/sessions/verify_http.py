@@ -251,7 +251,12 @@ Journey = Callable[[Engine, httpx.Client, Login], None]
 
 
 def serve(
-    admin: Engine, url: URL, login: Login, role: str, journeys: tuple[Journey, ...]
+    admin: Engine,
+    url: URL,
+    login: Login,
+    role: str,
+    journeys: tuple[Journey, ...],
+    held_by: str = COVER,
 ) -> None:
     bindings = [
         dict(
@@ -262,7 +267,7 @@ def serve(
         for selection, person, held, grant in (
             (FIRST, AVERY, "capture", GRANT),
             (SECOND, BLAIR, "capture", GRANT),
-            (FIRST, BLAIR, role, COVER),
+            (FIRST, BLAIR, role, held_by),
         )
     ]
     with TemporaryDirectory() as folder:
@@ -274,7 +279,9 @@ def serve(
                     issuer=ISSUER,
                     client_id="di-care-local",
                     local_demo=True,
-                    variance={"value_threshold_minor": 200_000, "currency": "INR"},
+                    variance=[
+                        dict(FIRST, value_threshold_minor=200_000, currency="INR")
+                    ],
                     expenses={"limit_minor": 500_000, "currency": "INR"},
                     billing=[
                         dict(
@@ -343,6 +350,15 @@ def main(
     runtime = url.set(username="sessions_http", password=password)
     serve(admin, runtime, login, "billing", (exercise, *more))
     if managed:
-        serve(admin, runtime, login, "manager", managed)
+        # The database shows some records to a manager only, whatever the service says.
+        # A substitute has the role of the other person, so this is an own assignment.
+        own = str(uuid4())
+        with admin.begin() as conn:
+            conn.exec_driver_sql(
+                """INSERT INTO assignment VALUES (%s,%s,%s,%s,%s,'manager','v1',
+                    now()-interval '1 hour',now()+interval '1 day')""",
+                (A, own, BLAIR, SITE, X),
+            )
+        serve(admin, runtime, login, "manager", managed, own)
     admin.dispose()
     print("Verified the roster and session journey over HTTP with named logins.")

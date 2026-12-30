@@ -270,7 +270,7 @@ export function mountPeople(
           "decision-reason",
           answer,
           (value) => (answer = value),
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
       );
       for (const request of people.requests) {
@@ -368,7 +368,7 @@ export function mountPeople(
           "end-reason",
           leaving,
           (value) => (leaving = value),
-          { disabled: busy },
+          { disabled: busy, code: true },
         ),
         actions,
       );
@@ -529,7 +529,7 @@ export function mountPeople(
           "reason",
           draft.reason,
           (value) => (draft.reason = value),
-          disabled,
+          { ...disabled, code: true },
         ),
         button("Ask for this access", "ask", "true", ask, busy),
       );

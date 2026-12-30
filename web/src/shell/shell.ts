@@ -4,6 +4,7 @@ import {
   apiPost,
   cutOff,
   readNames,
+  showing,
   type Context,
 } from "../generated/client.js";
 import { dress } from "../places/look.js";
@@ -11,12 +12,31 @@ import { keepPage } from "../offline/page.js";
 import { withPeople, type Kept, type Profile } from "../offline/people.js";
 import { openShelf } from "../offline/shelf.js";
 import { keepNames } from "./names.js";
+import { watchTabs } from "./tabs.js";
 import { mountCode, mountUnlock, type Person } from "./unlock.js";
+import { ownerOf } from "./unanswered.js";
 
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Missing application root");
 let csrf = "";
+// Somebody works with what the tablet holds. They have no session, but see names.
+let outage = false;
+/** From now on, this page shows that session, or none. */
+function hold(session: string): void {
+  csrf = session;
+  showing(session, elsewhere);
+}
+// Another tab changed the person or the place, so nothing here is theirs to see.
+// A code that was entered would open the work of whoever was here before.
+function elsewhere(): void {
+  if (!csrf && !outage && entering !== generation) return;
+  forgetLink();
+  signedOut("This browser was used in another tab. Sign in again here.");
+}
+const tabs = watchTabs(elsewhere);
 let generation = 0;
+// The generation in which somebody began to enter a code.
+let entering = -1;
 let pending: AbortController | undefined;
 let contexts: Context[] = [];
 type NamedPlace = Context & {
@@ -60,6 +80,8 @@ export type SelectedSession = {
   version: number;
   service_date: string;
   label: string;
+  // The session is over, so a use needs the time it happened.
+  ended?: boolean;
   // Confirmed from a photo, so it counts as entered by hand.
   serial?: string;
 };
@@ -83,6 +105,7 @@ export type ShellViews = {
       start: Operation;
       outcome: Operation;
       csrf?: () => string;
+      owner?: string;
       selected?: SelectedSession;
       openScan?: (session: SelectedSession) => void;
     },
@@ -93,8 +116,10 @@ export type ShellViews = {
       submit: Operation;
       receipt: Operation;
       csrf?: () => string;
+      owner?: string;
       sessionId?: string;
       sessionVersion?: number;
+      ended?: boolean;
       serial?: string;
     },
   ) => Dispose;
@@ -177,6 +202,7 @@ function clear(): number {
   generation++;
   cutOff(false);
   window.clearInterval(watchTimer);
+  outage = false;
   working = false;
   window.clearTimeout(idleTimer);
   disposeCode?.();
@@ -225,7 +251,7 @@ function signedOut(
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
   const token = clear();
-  csrf = "";
+  hold("");
   contexts = [];
   places = [];
   const main = frame("Care starts here", note);
@@ -241,14 +267,21 @@ function signedOut(
       if (token !== generation || !people.length) return;
       disposeCode = mountUnlock(quick, {
         people,
+        begun: () => (entering = token),
         unlock: async (person, code) => {
           const opened = await apiPost<{ csrf: string; context: Context }>(
             "/api/v1/auth/unlock",
             "",
             JSON.stringify({ person, code }),
           );
-          if (token !== generation) return;
-          csrf = opened.csrf;
+          if (token !== generation) {
+            // Nobody waits for this session any more.
+            unclosed = opened.csrf;
+            await closeEarlier();
+            return;
+          }
+          hold(opened.csrf);
+          tabs.changed();
           void resume(opened.context);
         },
       });
@@ -315,11 +348,14 @@ async function offerOutage(root: HTMLElement): Promise<void> {
       id: person.id,
       name: `${person.name}${place(person)}`,
     })),
+    begun: () => (entering = token),
     unlock: async (id, code) => {
       const person = await withPeople((people) => people.open(id, code));
       if (token !== generation) return;
       if (!person)
         throw Object.assign(new Error("Wrong code"), { status: 401 });
+      // Whoever worked in another tab of this tablet is not the one here now.
+      tabs.changed();
       outageWorkspace(person);
     },
   });
@@ -328,6 +364,7 @@ async function offerOutage(root: HTMLElement): Promise<void> {
 function outageWorkspace(person: Kept): void {
   clear();
   cutOff(true);
+  outage = true;
   working = true;
   stillHere();
   const main = frame("Working without a connection", person.place);
@@ -361,6 +398,7 @@ function outageWorkspace(person: Kept): void {
             submit: unavailable,
             receipt: unavailable,
             csrf: () => "",
+            owner: ownerOf(person.account_id, person.context),
             sessionId: session.session_id,
             sessionVersion: session.version,
           });
@@ -413,7 +451,7 @@ function login(): void {
   window.clearTimeout(expiryTimer);
   expiryTimer = undefined;
   const token = clear();
-  csrf = "";
+  hold("");
   contexts = [];
   places = [];
   const main = frame("Signing in", "Complete sign in in the secure window.");
@@ -436,6 +474,8 @@ function login(): void {
   document.body.append(form);
   form.submit();
   form.remove();
+  // It ends the session that this browser had, also if nobody finishes signing in.
+  tabs.changed();
   const deadline = Date.now() + 120000;
   const timer = window.setInterval(() => {
     if (token !== generation || popup.closed || Date.now() > deadline) {
@@ -462,7 +502,8 @@ function login(): void {
         throw new Error("Invalid callback");
       window.clearInterval(timer);
       popup.close();
-      csrf = value.csrf;
+      hold(value.csrf);
+      tabs.changed();
       void chooseContext(token);
     } catch (error) {
       if (error instanceof DOMException && error.name === "SecurityError")
@@ -527,7 +568,8 @@ function selectScreen(): void {
         )
           .then((result) => {
             if (token !== generation) return;
-            csrf = result.csrf;
+            hold(result.csrf);
+            tabs.changed();
             void workspace(context);
           })
           .catch(() => {
@@ -546,7 +588,10 @@ function selectScreen(): void {
     list.append(element("p", "No sites are assigned to this account."));
   main.append(
     list,
-    button("Sign out", () => logout()),
+    button("Sign out", () => {
+      forgetLink();
+      logout();
+    }),
   );
   const status = element("p", "");
   status.setAttribute("role", "status");
@@ -721,6 +766,7 @@ async function workspace(context: Context): Promise<void> {
           start: unavailable,
           outcome: unavailable,
           csrf: () => (invalid() ? "" : viewCsrf),
+          owner: ownerOf(profile.account_id, context),
           selected,
           openScan:
             profile.actions["session.record_use"] === true
@@ -755,8 +801,10 @@ async function workspace(context: Context): Promise<void> {
           submit: unavailable,
           receipt: unavailable,
           csrf: () => (active && viewGeneration === generation ? viewCsrf : ""),
+          owner: ownerOf(profile.account_id, context),
           sessionId: session.session_id,
           sessionVersion: session.version,
+          ended: session.ended ?? false,
           ...(session.serial ? { serial: session.serial } : {}),
         });
         dispose = () => {
@@ -890,7 +938,7 @@ async function workspace(context: Context): Promise<void> {
     );
   } catch {
     if (token === generation) {
-      csrf = "";
+      hold("");
       signedOut("Your session could not be verified. Sign in again.");
     }
   }
@@ -901,7 +949,7 @@ function logout(note = "Session closed. Sign in to continue."): void {
   expiryTimer = undefined;
   const prior = csrf;
   const token = clear();
-  csrf = "";
+  hold("");
   contexts = [];
   places = [];
   frame("Closing session", "Please wait while your session is closed.");
@@ -911,6 +959,7 @@ function logout(note = "Session closed. Sign in to continue."): void {
   }
   void apiPost<void>("/api/v1/auth/logout", prior)
     .then(() => {
+      tabs.changed();
       if (token === generation) signedOut(note);
     })
     .catch(async (error: unknown) => {

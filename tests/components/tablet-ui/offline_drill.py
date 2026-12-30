@@ -1,7 +1,8 @@
 """A small centre whose tablets lose their connection, for the browser suite.
 
-Avery manages it and Blair is the nurse. Three of four sessions have started. The
-screens do everything else. `verify` reads what the server has in the end.
+Avery manages it and Blair is the nurse. For one step Avery only releases loops.
+Three of four sessions have started. The screens do everything else. `verify` reads
+what the server has in the end.
 """
 
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +23,7 @@ class OfflineDrill:
         self.admin, self.runtime, self.role, self.shift = admin, runtime, role, shift
         self.store = admin.url.set(username=store, password=password)
         self.day = day
+        self.releases = False
         self.owner = (shift["A"], shift["SITE"], ENTITY)
         self.people = (
             (shift["AVERY"], "manager", UUID(int=2_974)),
@@ -125,6 +127,19 @@ class OfflineDrill:
             )
         self.stock()
         return {"entity": str(x), "meter": str(METER)}
+
+    def swap(self) -> dict[str, Any]:
+        """Avery only releases loops, until the next call. A person has one role here."""
+        from app.identity.access import Binding, FixedRoles
+
+        manager, self.releases = self.people[0][2], not self.releases
+
+        def allows(roles: FixedRoles, binding: Binding, action: str) -> bool:
+            swapped = self.releases and binding.scope.assignment_id == manager
+            return roles.permits("release" if swapped else binding.role, action)
+
+        setattr(FixedRoles, "allows", allows)  # noqa: B010
+        return {}
 
     def stock(self) -> None:
         from app.identity.scope import Scope

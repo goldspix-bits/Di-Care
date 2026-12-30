@@ -18,8 +18,17 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
-from tools.demo.build import BILLS, POLICY, TERMS, ZONE, build, cameras, scheme
-from tools.demo.people import BY_LOGIN, ISSUER, ORIGIN, PEOPLE
+from tools.demo.build import (
+    BILLS,
+    OPERATOR,
+    POLICY,
+    TERMS,
+    ZONE,
+    build,
+    cameras,
+    scheme,
+)
+from tools.demo.people import BY_LOGIN, CENTRES, ISSUER, ORIGIN, PEOPLE
 
 ROLE = "demo_app"
 
@@ -75,7 +84,11 @@ def serve() -> None:
             dict(
                 origin=ORIGIN, issuer=ISSUER, client_id="di-care-local",
                 local_demo=True, assignments="database", step_up=dict(acr="mfa"),
-                variance=POLICY.model_dump(mode="json"),
+                variance=[
+                    dict(POLICY.model_dump(mode="json"), operator_id=str(OPERATOR),
+                         site_id=str(centre.id), entity_id=str(centre.entity))
+                    for centre in CENTRES
+                ],
                 billing=[term.model_dump(mode="json") for term in TERMS],
                 expenses=BILLS.model_dump(mode="json"),
                 scheme=scheme().model_dump(mode="json"), assist="stand_in",

@@ -3,8 +3,9 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from hashlib import sha256
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.finance.comparison.contracts import Review
@@ -26,23 +27,27 @@ _METRICS: dict[Metric, str] = {
     "no_recorded_use": "No dialyzer recorded",
 }
 
+# More digits than any sum of these amounts has. The default rounds after 28.
+_EXACT = Context(prec=200)
 _HUNDREDTHS = {"EUR", "GBP", "INR", "USD"}
 
 
 @dataclass(frozen=True)
 class BillingFacts:
-    """Reviews as they stood at the cutoff, and delivered sessions without one."""
+    """Reviews as they stood at the cutoff, and delivered sessions of the week without
+    one. A comparison from before the care ended is none, and does not count twice."""
 
     reviews: tuple[Review, ...]
-    not_compared: int
+    not_compared: frozenset[UUID]
 
 
 def exposures(cases: Iterable[VarianceCase]) -> tuple[Exposure, ...]:
     totals: dict[str, Decimal] = {}
-    for case in cases:
-        if case.exposure_minor is not None and case.currency is not None:
-            amount = Decimal(case.exposure_minor)
-            totals[case.currency] = totals.get(case.currency, Decimal(0)) + amount
+    with localcontext(_EXACT):
+        for case in cases:
+            if case.exposure_minor is not None and case.currency is not None:
+                amount = Decimal(case.exposure_minor)
+                totals[case.currency] = totals.get(case.currency, Decimal(0)) + amount
     return tuple(
         Exposure(currency=currency, minor=format(total, "f"))
         for currency, total in sorted(totals.items())
@@ -55,7 +60,8 @@ def _billing(run: MetricRun, facts: BillingFacts) -> Billing:
     for review in facts.reviews:
         # A session belongs to the day on which care started, as in the metrics.
         day = review.delivered_on or review.booked_date
-        if run.week_start <= day <= run.week_end:
+        fresh = review.session_id not in facts.not_compared
+        if fresh and run.week_start <= day <= run.week_end:
             week[review.state] += 1
         if review.state == "matched" or review.state == "pending":
             continue
@@ -76,7 +82,7 @@ def _billing(run: MetricRun, facts: BillingFacts) -> Billing:
         )
     return Billing(
         week=BillingCounts(**week),
-        not_compared=facts.not_compared,
+        not_compared=len(facts.not_compared),
         outstanding=len(items),
         items=tuple(items),
         last_compared=max((r.compared_at for r in facts.reviews), default=None),
@@ -120,7 +126,8 @@ def _day(value: date) -> str:
 
 def _money(currency: str, minor: str) -> str:
     if currency in _HUNDREDTHS:
-        return f"{currency} {Decimal(minor) / 100:,.2f}"
+        with localcontext(_EXACT):
+            return f"{currency} {Decimal(minor) / 100:,.2f}"
     # Not every currency has two decimals. Do not guess.
     return f"{currency} {minor} in its smallest unit"
 

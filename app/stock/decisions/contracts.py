@@ -65,6 +65,12 @@ class Adjustment(Model):
     requested_at: datetime
     decision: Decision | None
     movement_id: UUID | None
+    count_id: UUID | None = Field(
+        default=None, description="The count that found the difference"
+    )
+    item_code: str | None = None
+    lot_code: str | None = None
+    base_unit: str | None = None
 
 
 class AdjustmentList(Model):

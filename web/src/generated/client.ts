@@ -74,6 +74,10 @@ export type Adjustment = {
   requested_at: string;
   decision: Decision | null;
   movement_id: string | null;
+  count_id?: string | null;
+  item_code?: string | null;
+  lot_code?: string | null;
+  base_unit?: string | null;
 };
 export type AdjustmentList = { adjustments: Array<Adjustment> };
 export type AdjustmentRequest = {
@@ -376,6 +380,7 @@ export type CentreWeek = {
   definition_version: number | null;
   values: Array<MetricValue>;
   queue: Queue | null;
+  superseded?: boolean;
 };
 export type Check = {
   kind: string;
@@ -405,6 +410,8 @@ export type Claim = {
   occurred_at: string;
   received_at: string;
   recorded_by: string;
+  serial?: string | null;
+  expected_version?: number | null;
 };
 export type ClaimResult = {
   receipt: CommandReceipt;
@@ -439,6 +446,8 @@ export type ContactRequest = {
   sequence: number;
   pending: number;
   holds?: Array<string>;
+  last_contact?: string | null;
+  proof?: string | null;
 };
 export type ContactResult = {
   loop_id: string;
@@ -447,6 +456,7 @@ export type ContactResult = {
   checked_at: string;
   lease_until: string;
   released: Array<string>;
+  contact_at?: string | null;
 };
 export type CopiedBooking = {
   session_id: string;
@@ -462,6 +472,7 @@ export type CopiedMeter = {
   unit: string;
   loop_id: string | null;
   maximum: string | null;
+  last_hold_id?: string | null;
 };
 export type CountLine = {
   line_id: string;
@@ -520,6 +531,11 @@ export type DecisionRequest = {
   reason: string;
   proof_id: string;
 };
+export type DeviceCentre = {
+  operator_id: string;
+  site_id: string;
+  entity_id: string | null;
+};
 export type DeviceEvent = {
   sequence: number;
   event_id: string;
@@ -527,7 +543,11 @@ export type DeviceEvent = {
   body: UseEvent | ReadingEvent | HoldEvent;
 };
 export type DeviceList = { devices: Array<DeviceView>; more: boolean };
-export type DeviceRequest = { occurred_at: string; key_ref: string };
+export type DeviceRequest = {
+  occurred_at: string;
+  key_ref: string;
+  proof_hash?: string | null;
+};
 export type DeviceResult = { receipt: CommandReceipt; device_id: string };
 export type DeviceView = {
   device_id: string;
@@ -869,6 +889,9 @@ export type HoldRequest = {
   value: string;
   unit: string;
   limit: string;
+  centre?: DeviceCentre | null;
+  recorded_by?: string | null;
+  also_recorded_by?: string | null;
 };
 export type HoldResult = {
   receipt: CommandReceipt;
@@ -999,6 +1022,8 @@ export type LoopView = {
   holds: Array<OpenHold>;
   checks: Array<Check>;
   running?: Array<OnLoop> | null;
+  ready_for_seconds?: number | null;
+  last_hold_id?: string | null;
 };
 export type LotAt = {
   site_id: string;
@@ -1587,6 +1612,7 @@ export type ReadingRequest = {
   value: string;
   unit: string;
   captured_at: string;
+  known_holds?: Array<string>;
 };
 export type ReadingResult = {
   receipt: CommandReceipt;
@@ -1683,6 +1709,7 @@ export type ReplacementRequest = {
   byo_check?: ByoCheck | null;
   reason: string;
   kit?: Kit | null;
+  replaces?: string | null;
 };
 export type ReplacementSent = {
   recorded_at: string;
@@ -1725,6 +1752,7 @@ export type ResolveRequest = {
   resolution: "rebooked" | "done" | "not_needed";
   reason: string;
   replacement_session_id?: string | null;
+  session_state?: State | null;
 };
 export type Resource = {
   status: "ready" | "short" | "unknown";
@@ -1854,6 +1882,7 @@ export type RunningSession = {
   patient_ref: string;
   patient_id: string;
   station_id: string | null;
+  started_at?: string | null;
 };
 export type SchemeFile = {
   import_id: string;
@@ -2068,6 +2097,7 @@ export type ShiftReadiness = {
     | "readings_missing"
   >;
   tasks: Array<Task>;
+  newer_recipe_id?: string | null;
 };
 export type Shipment = {
   transfer_id: string;
@@ -2116,13 +2146,17 @@ export type State =
   | "shortened"
   | "cancelled"
   | "missed";
-export type StationList = { stations: Array<StationView> };
+export type StationList = {
+  stations: Array<StationView>;
+  service_date?: string | null;
+};
 export type StationView = {
   station_id: string;
   loop_id: string;
   loop_version: number;
   readiness: "released" | "held" | "stale" | "unknown";
   out_of_service?: boolean;
+  ready_for_seconds?: number | null;
 };
 export type Step = {
   revision: number;
@@ -2132,6 +2166,7 @@ export type Step = {
   action: string;
   reason: string | null;
   proposed_on: string | null;
+  replacement?: BookedSession | null;
   decided_by: string;
   decided_at: string;
 };
@@ -2212,7 +2247,7 @@ export type SupplyTrend = {
   weeks: Array<SupplyFigures>;
   months: Array<SupplyFigures>;
 };
-export type SyncRequest = { events: Array<DeviceEvent> };
+export type SyncRequest = { events: Array<DeviceEvent>; proof?: string | null };
 export type SyncResult = { results: Array<EventResult> };
 export type Task = {
   task_id: string;
@@ -2415,6 +2450,7 @@ export type WorkingCopy = {
   stations?: Array<string>;
   meters?: Array<CopiedMeter>;
   scanned?: Array<RunningSession>;
+  timezone?: string | null;
 };
 export type Workload = { open: number; past_due: number };
 export function endAccess(input: {
@@ -4127,6 +4163,14 @@ export function listAdjustments(input: {
     input.signal,
   );
 }
+export function listReversible(input: {
+  signal?: AbortSignal;
+}): Promise<AdjustmentList> {
+  return apiGet<AdjustmentList>(
+    `/api/v1/stock-adjustments/reversible`,
+    input.signal,
+  );
+}
 export function decideAdjustment(input: {
   adjustment_id: string;
   key: string;
@@ -4394,8 +4438,18 @@ async function failure(response: Response): Promise<ApiFailure> {
   const detail: unknown = await response.json().catch(() => null);
   const known =
     typeof detail === "object" && detail !== null && "code" in detail;
+  if (known && detail.code === "session_changed" && view) left();
   return new ApiFailure(response.status, known ? (detail as ApiError) : null);
 }
+// Which session the page shows. Another tab can change it for the whole browser.
+let view = "";
+let left = (): void => {};
+export function showing(session: string, changed = (): void => {}): void {
+  view = session;
+  left = changed;
+}
+const asked = (): Record<string, string> =>
+  view ? { "x-session-view": view } : {};
 function queryString(
   values: Record<string, string | number | boolean | null | undefined>,
 ): string {
@@ -4415,10 +4469,12 @@ function connected(): void {
 export async function apiGet<T>(
   path: string,
   signal?: AbortSignal,
+  headers: Record<string, string> = {},
 ): Promise<T> {
   connected();
   const response = await fetch(path, {
     credentials: "same-origin",
+    headers: { ...headers, ...asked() },
     signal,
     cache: "no-store",
   });
@@ -4429,6 +4485,7 @@ async function apiBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   connected();
   const response = await fetch(path, {
     credentials: "same-origin",
+    headers: asked(),
     signal,
     cache: "no-store",
   });

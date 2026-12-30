@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from devices.hold.store import Answer, Policy, Store, StoreUnavailable
+from devices.hold.store import Answer, Centre, Policy, Store, StoreUnavailable
 
 ROOT = Path(__file__).parents[3]
 KEY, OTHER_KEY = bytes([7]) * 32, bytes([8]) * 32
@@ -110,6 +110,32 @@ def test_only_a_release_named_by_the_server_clears_a_hold(store: Store) -> None:
     assert store.pending(LOOP) == 0 and not may_start(store, answer())
     store.apply_released([first, second])
     assert may_start(store, answer())
+
+
+def test_a_device_belongs_to_one_centre(path: Path, store: Store) -> None:
+    assert store.centre is None
+    first = Centre(UUID(int=1), UUID(int=3), UUID(int=5))
+    store.bind(first)
+    store.bind(first)
+    with pytest.raises(ValueError):
+        store.bind(Centre(UUID(int=1), UUID(int=4), None))
+    proof = store.proof
+    store.close()
+    with Store.open(path, KEY) as reopened:
+        assert (reopened.centre, reopened.proof) == (first, proof)
+        assert len(proof) == 64 and reopened.proof_hash != proof
+        with pytest.raises(Exception, match="cannot"):
+            reopened.connection.execute("UPDATE centre SET site_id = 'x'")
+
+
+def test_what_waits_is_counted_at_one_moment(store: Store) -> None:
+    read(store, "61")
+    store.record(LOOP, "tds", "10", "mS/cm", NOW)
+    asked: list[str] = []
+    store.connection.set_trace_callback(asked.append)
+    assert store.pending(LOOP) == 2
+    # Between two questions another reading could settle one and need the other.
+    assert len(asked) == 1
 
 
 def test_the_file_refuses_to_forget(store: Store) -> None:

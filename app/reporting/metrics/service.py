@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
+from app.events.moment import before_reporting
 from app.identity.access import Access, Binding
 from app.identity.scope import Scope, scoped_transaction
 from app.reporting.metrics.contracts import (
@@ -37,6 +38,8 @@ from app.sessions.lifecycle import Refused, require_time
 from app.sessions.service import run_command, to_receipt
 
 MAX_PAGE = 200
+# Older runs did not keep their time zone.
+ZONE = "coalesce(r.source_watermarks->>'timezone', w.timezone)"
 
 
 @dataclass(frozen=True)
@@ -65,7 +68,10 @@ _FACTS = text("""
     )
     SELECT statement_timestamp() AS cutoff,
            timezone(w.timezone, statement_timestamp())::date AS today,
+           -- The run keeps the calendar that it used. A later correction of the time
+           -- zone moves no session of it to another day.
            jsonb_build_object(
+               'timezone', w.timezone,
                'roster', (SELECT max(received_at) FROM public.import_batch
                           WHERE source <> 'walk_in'),
                'sessions', (SELECT max(created_at) FROM public.session_event
@@ -122,10 +128,18 @@ def run_week(
     return Computed(RunResult(receipt=to_receipt(receipt), run=run), created)
 
 
+def _week_end(first: date) -> date:
+    try:
+        return first + timedelta(days=6)
+    except OverflowError as exc:
+        raise Refused(422, "week_not_started", ("week_start",)) from exc
+
+
 def write_run(conn: Connection, scope: Scope, key: UUID, request: RunRequest) -> None:
     """Inside the command `key`. The caller authorizes."""
     first = request.week_start
-    last = first + timedelta(days=6)
+    last = _week_end(first)
+    before_reporting(conn, scope)
     facts = conn.execute(_FACTS, {"first": first, "last": last}).one()
     require_time(request.occurred_at, facts.cutoff, None)
     if first > facts.today:
@@ -189,7 +203,7 @@ def write_run(conn: Connection, scope: Scope, key: UUID, request: RunRequest) ->
 def _load(conn: Connection, where: str, **params: object) -> MetricRun | None:
     row: Any = conn.execute(
         text(f"""
-            SELECT r.*, timezone(w.timezone, r.cutoff)::date AS cutoff_day,
+            SELECT r.*, timezone({ZONE}, r.cutoff)::date AS cutoff_day,
                    (SELECT json_object_agg(v.metric_code, json_build_object(
                         'metric', v.metric_code, 'numerator', v.numerator,
                         'denominator', v.denominator, 'unknown_reason', v.unknown_reason))
@@ -204,6 +218,7 @@ def _load(conn: Connection, where: str, **params: object) -> MetricRun | None:
     if row is None:
         return None
     end = row.week_start + timedelta(days=6)
+    sources = {k: v for k, v in row.source_watermarks.items() if k != "timezone"}
     return MetricRun(
         run_id=row.id,
         week_start=row.week_start,
@@ -212,7 +227,7 @@ def _load(conn: Connection, where: str, **params: object) -> MetricRun | None:
         cutoff=row.cutoff,
         week_complete=row.cutoff_day > end,
         unresolved_sessions=row.unresolved,
-        sources=Watermarks.model_validate_json(json.dumps(row.source_watermarks)),
+        sources=Watermarks.model_validate_json(json.dumps(sources)),
         values=tuple(MetricValue(**row.found[metric]) for metric in METRICS),
     )
 
@@ -270,15 +285,17 @@ def read_sessions(
         if find_run(conn, run_id) is None:
             raise Refused(404, "not_found")
         rows = conn.execute(
-            text("""
+            text(f"""
                 SELECT m.session_id, m.counted, m.captures,
-                       r.payload->>'source_booking_id' AS source_booking_id,
-                       timezone(w.timezone, e.observed_at)::date AS delivered_on
+                       b.payload->>'source_booking_id' AS source_booking_id,
+                       timezone({ZONE}, e.observed_at)::date AS delivered_on
                 FROM public.metric_member m
+                JOIN public.metric_run r ON (r.operator_id, r.site_id, r.entity_key, r.id)
+                     = (m.operator_id, m.site_id, m.entity_key, m.run_id)
                 JOIN public.care_session s ON (s.operator_id, s.site_id, s.entity_key, s.id)
                      = (m.operator_id, m.site_id, m.entity_key, m.session_id)
                 JOIN public.site w ON (w.operator_id, w.id) = (s.operator_id, s.site_id)
-                JOIN public.import_row r ON (r.operator_id, r.batch_id, r.line)
+                JOIN public.import_row b ON (b.operator_id, b.batch_id, b.line)
                      = (s.operator_id, s.batch_id, s.line)
                 JOIN public.session_event e
                   ON (e.operator_id, e.site_id, e.entity_key, e.session_id)

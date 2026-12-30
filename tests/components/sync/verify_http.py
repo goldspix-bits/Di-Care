@@ -41,10 +41,11 @@ def exercise(
         )
 
     batch = {
+        "proof": "s" * 64,
         "events": [
             sent(1, now, event),
             sent(2, now - timedelta(days=30), uuid4()),
-        ]
+        ],
     }
     client.headers["x-csrf-token"] = login(client, "avery")
     chosen = client.post("/api/v1/me/context", json=HERE)

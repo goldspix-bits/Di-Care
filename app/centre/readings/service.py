@@ -4,6 +4,7 @@ A reading is never a release. A release needs an authorised person who took no
 part in the evidence, a fresh second factor and one good reading for each check.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -23,7 +24,7 @@ from app.centre.readings.contracts import (
     ReleaseRequest,
     ReleaseResult,
 )
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.identity.access import Access, Binding
 from app.identity.proof import use_proof
 from app.identity.scope import scoped_transaction
@@ -47,6 +48,8 @@ _READ = text("""
     VALUES (:operator, :site, :entity, :event, :meter, CAST(:value AS numeric), :unit,
             :captured, :actor)
 """)
+# The database keeps it with the reading, see `judge_reading`.
+_KNOWN = text("SELECT set_config('care.known_holds', :holds, true)")
 _READING = text("""
     SELECT r.review, EXISTS (SELECT FROM public.loop_hold h
                              WHERE (h.operator_id, h.id) = (r.operator_id, r.id)) AS held
@@ -68,6 +71,10 @@ _LOOP = text("""
 _HOLDS = text("""
     SELECT id, policy_version, opened_at FROM public.loop_hold
     WHERE loop_id = :loop AND release_event_id IS NULL ORDER BY opened_at, id
+""")
+_LAST_HOLD = text("""
+    SELECT id FROM public.loop_hold
+    WHERE loop_id = :loop ORDER BY opened_at DESC, id DESC LIMIT 1
 """)
 _CHECKS = text("""
     SELECT c.kind, c.unit, c.maximum, c.max_age_minutes, last.*
@@ -113,19 +120,30 @@ def _plain(value: object) -> str:
 
 
 def record_reading(
-    access: Access, subject: str, binding: Binding, key: UUID, request: ReadingRequest
+    access: Access,
+    subject: str,
+    binding: Binding,
+    key: UUID,
+    request: ReadingRequest,
+    before: Callable[[Connection], None] | None = None,
 ) -> Read:
-    """Keep the reading, whatever it says. Over the limit, it also holds its loop."""
+    """Keep the reading, whatever it says. Over the limit, it also holds its loop.
+
+    `before` runs first in the transaction, and only if nothing was saved yet.
+    """
     access.read(subject, binding, "reading.record")
     scope = binding.scope
 
     def write(conn: Connection) -> None:
+        if before is not None:
+            before(conn)
         known = conn.scalar(
             text("SELECT true FROM public.asset_meter WHERE id = :meter"),
             {"meter": request.meter_id},
         )
         if known is None:
             raise Refused(404, "unknown_meter")
+        conn.execute(_KNOWN, {"holds": ",".join(map(str, request.known_holds))})
         conn.execute(
             _READ,
             dict(
@@ -182,18 +200,24 @@ def read_loop(
             given,
         )
         holds = conn.execute(_HOLDS, given).all()
+        last_hold = conn.scalar(_LAST_HOLD, given)
         checks = conn.execute(_CHECKS, {**given, "revision": revision}).all()
         running = (
             conn.execute(_RUNNING, given).mappings().all() if sees_patients else None
         )
+        # First, because what ends in between has to be seen as a reason.
+        until = ends(conn).get(loop_id)
         blocked = blocks(conn).get(loop_id)
         now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    readiness = combine(state.readiness(now), blocked)
     return LoopView(
         loop_id=loop_id,
         loop_version=state.version,
-        readiness=combine(state.readiness(now), blocked),
+        readiness=readiness,
+        ready_for_seconds=state.seconds_left(readiness, now, until),
         policy_revision=revision,
         checked_at=now,
+        last_hold_id=last_hold,
         holds=tuple(
             OpenHold(
                 hold_id=hold.id,

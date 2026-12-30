@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -25,12 +26,14 @@ from app.centre.handover.contracts import (
     TaskRequest,
 )
 from app.centre.outages.service import faulty
-from app.centre.writer.service import blocks
+from app.centre.writer.service import blocks, ends
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.sessions.lifecycle import Refused
 from app.sessions.service import run_command, to_receipt
 
+# How often a check looks again, if the figures change while it is saved.
+TRIES = 5
 # Sessions that still need a station. One with its recorded use has its kit.
 _SHIFT = """
     SELECT s.id, s.state FROM public.care_session s
@@ -51,37 +54,62 @@ _LOOPS = text("""
            confirmed_version, confirmed_at, confirmed_until
     FROM public.centre_loop WHERE loop_id = ANY(:loops) ORDER BY loop_id
 """)
-_MISSING = text("""
+_MISSING = """
     SELECT c.loop_id, c.kind FROM public.loop_check c
     WHERE c.loop_id = ANY(:loops) AND c.revision = (
         SELECT max(p.revision) FROM public.loop_policy p WHERE p.loop_id = c.loop_id)
       AND NOT coalesce((
         SELECT r.review IS NULL AND r.captured_at
-               > clock_timestamp() - c.max_age_minutes * interval '1 minute'
+               > {clock} - c.max_age_minutes * interval '1 minute'
         FROM public.asset_reading r JOIN public.asset_meter m ON m.id = r.meter_id
         WHERE m.loop_id = c.loop_id AND m.kind = c.kind
         ORDER BY r.received_at DESC LIMIT 1), false)
     ORDER BY c.loop_id, c.kind
-""")
+"""
+MISSING = _MISSING.format(clock="clock_timestamp()")
 _RECIPE = text("""
     SELECT item_id, sum(qty) AS qty FROM public.recipe_component
     WHERE recipe_id = :recipe GROUP BY item_id
 """)
-# What was set aside for a session of this shift is there for this shift.
+_NEWER = text("""
+    SELECT n.id FROM public.kit_recipe k
+    JOIN public.kit_recipe n ON n.code = k.code AND n.revision > k.revision
+    WHERE k.id = :recipe ORDER BY n.revision DESC LIMIT 1
+""")
+_HERE = text("""
+    SELECT owner FROM unnest(CAST(:owners AS uuid[])) owner
+    WHERE public.works_here(owner)
+""")
+_LATER = text("""
+    SELECT now, EXISTS (
+        SELECT FROM public.site s WHERE timezone(s.timezone, now)::date
+            <> timezone(s.timezone, CAST(:now AS timestamptz))::date) AS midnight,
+        EXISTS (
+            SELECT FROM public.stock_reservation r WHERE r.cancel_event_id IS NULL
+              AND r.expires_at > :now AND r.expires_at <= now) AS freed
+    FROM (SELECT clock_timestamp() AS now OFFSET 0) clock
+""")
+# What was set aside for a session of this shift is there for this shift. Only the
+# others are counted, once, because a reservation can end between two looks at it.
 _STOCK = text(f"""
-    SELECT a.item_id, a.status, a.usable, coalesce(o.qty, 0) AS own
-    FROM (SELECT l.*, l.status = 'usable' AND l.expiry < CAST(:on AS date) AS late
-          FROM public.lot_availability l) a
+    SELECT a.item_id, a.status, a.late,
+           greatest(a.on_hand - a.absent - coalesce(o.qty, 0), 0) AS there
+    FROM (SELECT l.*, coalesce(l.expiry < CAST(:on AS date), false) AS late
+          FROM public.lot_stock l) a
     LEFT JOIN LATERAL (
         SELECT sum(r.qty) AS qty FROM public.stock_reservation r
         WHERE r.lot_id = a.lot_id AND r.cancel_event_id IS NULL
-          AND r.expires_at > clock_timestamp()
-          AND r.source_ref IN (
-              SELECT b.id FROM ({_SHIFT}) b
-              WHERE b.state IN ('draft', 'started') AND NOT EXISTS (
-                  SELECT FROM public.serial_use u WHERE u.session_id = b.id))
+          AND r.expires_at > :now
+          AND NOT EXISTS (
+              SELECT FROM public.care_session c
+              WHERE c.id = r.source_ref AND (c.state IN ('cancelled', 'missed')
+                  OR EXISTS (
+                      SELECT FROM public.serial_use u WHERE u.session_id = c.id)))
+          AND NOT EXISTS (
+              SELECT FROM ({_SHIFT}) b
+              WHERE b.id = r.source_ref AND b.state IN ('draft', 'started'))
     ) o ON true
-    WHERE a.item_id = ANY(:items) AND NOT a.late
+    WHERE a.item_id = ANY(:items)
 """)
 _LAST = text("""
     SELECT revision, recipe_id, staff_present, staff_needed FROM public.shift_check
@@ -136,12 +164,13 @@ class Closed:
 
 
 def missing_readings(
-    conn: Connection, loop_ids: Sequence[UUID]
+    conn: Connection, loop_ids: Sequence[UUID], at: datetime | None = None
 ) -> tuple[MissingReading, ...]:
     """Checks without a current reading, on the caller's scoped transaction."""
+    asked = MISSING if at is None else _MISSING.format(clock=":now")
     return tuple(
         MissingReading(loop_id=row.loop_id, kind=row.kind)
-        for row in conn.execute(_MISSING, {"loops": list(loop_ids)})
+        for row in conn.execute(text(asked), {"loops": list(loop_ids), "now": at})
     )
 
 
@@ -152,9 +181,14 @@ def _look(
     recipe_id: UUID | None,
     staff: StaffCount | None,
     fresh: bool,
-) -> ShiftReadiness:
-    """Without `fresh`, the last check supplies the staff and a missing recipe."""
-    given = {"on": day, "day": day.isoformat(), "shift": shift}
+) -> ShiftReadiness | None:
+    """Without `fresh`, the last check supplies the staff and a missing recipe.
+
+    None if something ended by itself during the look, so that it has to begin again.
+    """
+    # Before anything was read. So nothing had ended by then that is not seen.
+    now: datetime = conn.execute(text("SELECT transaction_timestamp()")).scalar_one()
+    given = {"on": day, "day": day.isoformat(), "shift": shift, "now": now}
     last = conn.execute(_LAST, given).one_or_none()
     if last is not None and not fresh:
         recipe_id = recipe_id or last.recipe_id
@@ -165,13 +199,14 @@ def _look(
     out = faulty(conn)
     working = [s for s in conn.execute(_STATIONS).all() if s.station_id not in out]
     loop_ids = sorted({s.loop_id for s in working})
-    blocked = blocks(conn)
-    now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    blocked = blocks(conn, now)
     loops = []
+    ending: list[datetime | None] = []
     for row in conn.execute(_LOOPS, {"loops": loop_ids}).mappings():
         facts = dict(row)
         loop_id = facts.pop("loop_id")
         state = LoopState(**facts)
+        ending += [state.release_until, state.confirmed_until]
         loops.append(
             LoopReadiness(
                 loop_id=loop_id,
@@ -179,19 +214,25 @@ def _look(
                 readiness=combine(state.readiness(now), blocked.get(loop_id)),
             )
         )
-    missing = missing_readings(conn, loop_ids)
+    missing = missing_readings(conn, loop_ids, now)
     recipe: dict[UUID, Decimal] = {}
+    newer: UUID | None = None
     if recipe_id is not None:
-        rows = conn.execute(_RECIPE, {"recipe": recipe_id}).all()
+        newer = conn.scalar(_NEWER, {"recipe": recipe_id})
+        # An older revision says nothing about what a kit needs now.
+        rows = conn.execute(_RECIPE, {"recipe": newer or recipe_id}).all()
         recipe = {row.item_id: row.qty for row in rows}
         if not recipe:
             raise Refused(422, "unknown_recipe", ("recipe_id",))
     stock: dict[UUID, rules.Stock] = {}
     for lot in conn.execute(_STOCK, {**given, "items": list(recipe)}):
         before = stock.get(lot.item_id, rules.Stock(Decimal(0), True))
-        there = lot.usable + lot.own if lot.status == "usable" else Decimal(0)
+        # A lot that expires before the shift is known to be of no use to it.
+        good = lot.status == "usable" and not lot.late
+        there = lot.there if good else Decimal(0)
         stock[lot.item_id] = rules.Stock(
-            before.quantity + there, before.complete and lot.status != "unknown"
+            before.quantity + there,
+            before.complete and (lot.late or lot.status != "unknown"),
         )
     kits, certain = rules.kits(recipe, stock)
     stations = rules.compare(counted.open if known else None, len(working))
@@ -202,6 +243,17 @@ def _look(
         else rules.compare(staff.needed, staff.present)
     )
     bookings = counted.open if known else None
+    # The database judges the age of a reading and of a lot by its own clock.
+    later = conn.execute(_LATER, {"now": now}).one()
+    if (
+        later.midnight
+        or later.freed
+        or any(
+            end is not None and now < end <= later.now
+            for end in (*ending, *ends(conn, now).values())
+        )
+    ):
+        return None
     return ShiftReadiness(
         service_date=day,
         shift_code=shift,
@@ -216,7 +268,29 @@ def _look(
         missing_readings=missing,
         gaps=rules.gaps(bookings, stations, kit, people, loops, missing),
         tasks=tuple(Task(**row) for row in conn.execute(_TASKS, given).mappings()),
+        newer_recipe_id=newer,
     )
+
+
+class _Moved(Exception):
+    """The figures changed before they were saved."""
+
+
+def _see(
+    access: Access,
+    binding: Binding,
+    day: date,
+    shift: str,
+    recipe_id: UUID | None = None,
+    staff: StaffCount | None = None,
+    fresh: bool = False,
+) -> ShiftReadiness:
+    """Every figure belongs to one moment."""
+    while True:
+        with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
+            seen = _look(conn, day, shift, recipe_id, staff, fresh)
+        if seen is not None:
+            return seen
 
 
 def read_shift(
@@ -228,8 +302,7 @@ def read_shift(
     recipe_id: UUID | None,
 ) -> ShiftReadiness:
     access.read(subject, binding, "handover.read")
-    with scoped_transaction(access.engine, binding.scope) as conn:
-        return _look(conn, day, shift, recipe_id, None, fresh=False)
+    return _see(access, binding, day, shift, recipe_id)
 
 
 def _require_valid(
@@ -242,12 +315,18 @@ def _require_valid(
     strange = given - set(seen.gaps)
     if strange or any(t.kind == "gap" and t.subject_ref for t in tasks):
         raise Refused(422, "not_a_gap", tuple(sorted(strange)) or ("tasks",))
-    if any(task.due_at <= seen.as_of for task in tasks):
+    # After the wait for the lock, and not when the figures were read.
+    now = conn.scalar(text("SELECT clock_timestamp()"))
+    if any(task.due_at <= now for task in tasks):
         raise Refused(422, "due_in_past", ("due_at",))
-    for owner in {task.owner_id for task in tasks}:
-        if not conn.scalar(text("SELECT public.works_here(:owner)"), {"owner": owner}):
-            raise Refused(422, "unknown_owner", ("owner_id",))
-    owned = given | {task.reason for task in seen.tasks if task.kind == "gap"}
+    kept = {t.reason: t.owner_id for t in seen.tasks if t.kind == "gap"}
+    owners = {task.owner_id for task in tasks}
+    # All of them at the same time.
+    here = set(conn.scalars(_HERE, {"owners": list(owners | set(kept.values()))}))
+    if owners - here:
+        raise Refused(422, "unknown_owner", ("owner_id",))
+    # Somebody who no longer works here cannot look after a gap.
+    owned = given | {reason for reason, owner in kept.items() if owner in here}
     alone = [gap for gap in seen.gaps if gap not in owned]
     if alone:
         raise Refused(422, "owner_required", tuple(alone))
@@ -265,7 +344,7 @@ def record_check(
     access.read(subject, binding, "handover.record")
     scope = binding.scope
 
-    def write(conn: Connection) -> None:
+    def write(looked: ShiftReadiness, conn: Connection) -> None:
         base: dict[str, Any] = dict(
             operator=scope.operator_id,
             site=scope.site_id,
@@ -277,9 +356,22 @@ def record_check(
         )
         names = {k: str(base[k]) for k in ("operator", "site", "entity", "on", "shift")}
         conn.execute(_LOCK_SHIFT, names)
-        seen = _look(conn, day, shift, request.recipe_id, request.staff, fresh=True)
-        if seen.revision != request.previous_revision:
+        given = {"on": day, "shift": shift}
+        last = conn.execute(_LAST, given).one_or_none()
+        revision = 0 if last is None else last.revision
+        if not looked.revision == revision == request.previous_revision:
             raise Refused(409, "stale_check", retry="after_refresh")
+        # The wait for the lock can have been long, and the figures old by now.
+        found = _look(conn, day, shift, request.recipe_id, request.staff, fresh=True)
+        if found is None or found != looked.model_copy(
+            update={"as_of": found.as_of, "tasks": found.tasks}
+        ):
+            raise _Moved
+        if found.newer_recipe_id is not None:
+            raise Refused(
+                409, "recipe_superseded", ("recipe_id",), retry="after_refresh"
+            )
+        seen = looked.model_copy(update={"tasks": found.tasks})
         _require_valid(conn, seen, request.tasks)
         conn.execute(
             _ADD_CHECK,
@@ -297,10 +389,10 @@ def record_check(
                 gaps=list(seen.gaps),
             ),
         )
-        given = {(t.kind, t.reason, t.subject_ref) for t in request.tasks}
+        new_ones = {(t.kind, t.reason, t.subject_ref) for t in request.tasks}
         for task in seen.tasks:
             outcome = None
-            if (task.kind, task.reason, task.subject_ref) in given:
+            if (task.kind, task.reason, task.subject_ref) in new_ones:
                 outcome = "replaced"
             elif task.kind == "gap" and task.reason not in seen.gaps:
                 outcome = "cleared"
@@ -321,22 +413,26 @@ def record_check(
                 ),
             )
 
-    receipt, created = run_command(
-        access,
-        subject,
-        binding,
-        key,
-        "shift.checked",
-        request.checked_at,
-        {
-            "service_date": day.isoformat(),
-            "shift_code": shift,
-            **request.model_dump(mode="json"),
-        },
-        write,
-    )
-    with scoped_transaction(access.engine, scope) as conn:
-        view = _look(conn, day, shift, None, None, fresh=False)
+    payload = {
+        "service_date": day.isoformat(),
+        "shift_code": shift,
+        **request.model_dump(mode="json"),
+    }
+    for _ in range(TRIES):
+        looked = _see(
+            access, binding, day, shift, request.recipe_id, request.staff, fresh=True
+        )
+        try:
+            receipt, created = run_command(
+                access, subject, binding, key, "shift.checked", request.checked_at,
+                payload, partial(write, looked),
+            )  # fmt: skip
+            break
+        except _Moved:
+            continue
+    else:
+        raise Refused(409, "stale_check", retry="after_refresh")
+    view = _see(access, binding, day, shift)
     return Checked(CheckResult(receipt=to_receipt(receipt), shift=view), created)
 
 

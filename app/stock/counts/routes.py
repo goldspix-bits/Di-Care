@@ -1,5 +1,6 @@
 """HTTP routes for stock counts and variance cases."""
 
+from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
@@ -9,11 +10,14 @@ from app.identity.access import Access
 from app.sessions.routes import ERRORS, Caller, IdempotencyKey
 from app.stock.counts import service
 from app.stock.counts.contracts import CasePage, CountRequest, CountResult, CountView
-from app.stock.counts.rules import VariancePolicy
+from app.stock.counts.rules import CentreVariance
 
 
 def count_router(
-    access: Access, reader: Caller, writer: Caller, policy: VariancePolicy | None = None
+    access: Access,
+    reader: Caller,
+    writer: Caller,
+    policies: Sequence[CentreVariance] = (),
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["counts"], responses=ERRORS)
 
@@ -30,6 +34,15 @@ def count_router(
         request: Request, response: Response, body: CountRequest, key: IdempotencyKey
     ) -> CountResult:
         subject, binding = writer(request)
+        here = (
+            binding.scope.operator_id,
+            binding.scope.site_id,
+            binding.scope.entity_id,
+        )
+        policy = next(
+            (p for p in policies if (p.operator_id, p.site_id, p.entity_id) == here),
+            None,
+        )
         done = service.record_count(access, subject, binding, key, body, policy)
         writer(request)
         response.status_code = 201 if done.created else 200

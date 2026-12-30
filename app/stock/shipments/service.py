@@ -144,7 +144,7 @@ def send(
         _leg(conn, base, "out", key, lot, other, request)
 
     return run_stock(
-        access, subject, binding, key, ACTION, "stock.shipped", request.sent_at,
+        access, subject, binding, key, ACTION, "stock.shipped", "sent_at", request.sent_at,
         request.model_dump(mode="json"), write,
     )  # fmt: skip
 
@@ -194,7 +194,7 @@ def receive(
 
     return run_stock(
         access, subject, binding, key, ACTION, "stock.shipment_received",
-        request.received_at,
+        "received_at", request.received_at,
         {"transfer_id": str(transfer_id), **request.model_dump(mode="json")},
         write, transfer_id,
     )  # fmt: skip
@@ -223,7 +223,7 @@ def settle(
 
     return run_stock(
         access, subject, binding, key, ACTION, "stock.shipment_settled",
-        request.settled_at,
+        "settled_at", request.settled_at,
         {"transfer_id": str(transfer_id), **request.model_dump(mode="json")},
         write, transfer_id,
     )  # fmt: skip

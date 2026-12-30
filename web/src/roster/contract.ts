@@ -171,6 +171,13 @@ export function formatApiFailure(err: unknown): {
   if (isApiFailureLike(err)) {
     const detail: ApiError | null = err.detail ?? null;
     const code = detail?.code ?? null;
+    if (code === "station_out_of_service") {
+      return {
+        message: "This station has a fault. Choose another one.",
+        retryable: "never",
+        code,
+      };
+    }
     if (code === "release_held") {
       return {
         message: "Loop is held — start blocked (do not retry automatically).",
@@ -186,10 +193,26 @@ export function formatApiFailure(err: unknown): {
         code,
       };
     }
+    if (code === "use_after_end") {
+      return {
+        message:
+          "A dialyzer that is saved on this tablet was used after this end. Compare both times, and enter when the treatment really ended.",
+        retryable: "refresh",
+        code,
+      };
+    }
+    if (code === "store_unread") {
+      return {
+        message:
+          "This tablet cannot read or save everything it needs, so nobody can see if a dialyzer waits here that was used after this end. Load the page again, or end the treatment on another tablet and tell your manager.",
+        retryable: "refresh",
+        code,
+      };
+    }
     if (code === "readings_unsent") {
       return {
         message:
-          "A water reading is saved on this tablet only. The person who took it has to send it before a start.",
+          "A water reading may wait on this tablet. The person who took it has to sign in here, send it and settle any problem with it before a start.",
         retryable: "refresh",
         code,
       };
@@ -246,6 +269,14 @@ export function formatApiFailure(err: unknown): {
         code,
       };
     }
+    if (code === "before_recorded_use") {
+      return {
+        message:
+          "The dialyzer was recorded at a later time than this. Look at the clock of this device, then try again.",
+        retryable: "never",
+        code,
+      };
+    }
     if (err.status === 403 || err.status === 404) {
       return {
         message:
@@ -260,7 +291,12 @@ export function formatApiFailure(err: unknown): {
       message: code
         ? `Request failed (${err.status}: ${code}).`
         : `Request failed (HTTP ${err.status}).`,
-      retryable: detail?.retry === "after_refresh" ? "refresh" : "same_key",
+      retryable:
+        detail?.retry === "after_refresh"
+          ? "refresh"
+          : detail?.retry === "never" && err.status < 500
+            ? "never"
+            : "same_key",
       code,
     };
   }

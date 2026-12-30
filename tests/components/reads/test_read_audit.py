@@ -132,3 +132,26 @@ def test_the_row_fails_closed_for_an_allowed_read_only() -> None:
     with pytest.raises(PermissionError):
         reads.record(engine, BINDING, "readDigest", str(DIGEST), "allowed")
     reads.record(engine, BINDING, "readDigest", str(DIGEST), "denied")
+
+
+def test_the_row_names_the_record_as_the_service_knows_it(
+    client: TestClient, record: MagicMock
+) -> None:
+    with patch(READ, side_effect=Refused(404, "not_found")):
+        client.get(f"/api/v1/digests/{DIGEST.hex.upper()}")
+    with patch(
+        "app.stock.issue.routes.service.read_serial",
+        side_effect=Refused(404, "not_found"),
+    ):
+        client.get("/api/v1/serials/%20dz-1%20")
+    assert [row[2] for row in saved(record)] == [str(DIGEST), "DZ-1"]
+
+
+def test_free_text_in_an_address_is_never_kept(
+    client: TestClient, record: MagicMock
+) -> None:
+    # This role may not read it, and the refusal is recorded too.
+    with patch("app.identity.access.Access.read", side_effect=PermissionError):
+        answer = client.get("/api/v1/shifts/2026-01-05/Synthetic%20Person/readiness")
+    assert answer.status_code == 403
+    assert [row[2] for row in saved(record)] == ["2026-01-05"]

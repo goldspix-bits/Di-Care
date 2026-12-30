@@ -27,7 +27,7 @@ Use one Uvicorn worker behind HTTPS. Disable request URL logging on the applicat
 }
 ```
 
-Stock counts need the site's approved exposure threshold. Add an optional `variance` object with `value_threshold_minor`, `currency` and, if seven days is wrong for the site, `review_days`. There is no default threshold. Without it, every counted difference opens a case marked `missing_threshold`. One process has one threshold, for all its bindings.
+Stock counts need the site's approved exposure threshold. Add an optional `variance` list with one entry for each centre: `operator_id`, `site_id`, `entity_id` (or null), `value_threshold_minor`, `currency` and, if seven days is wrong for the site, `review_days`. There is no default threshold. Without an entry, every counted difference of that centre opens a case marked `missing_threshold`.
 
 Billing comparisons need an optional `billing` list. Each entry maps one `booked_service`, `payer` and actual `ownership` to the `setting`, `contract`, `package` and `service` of an approved rate, with `invoice_due_days`. A session without an entry goes to review as `missing_terms`.
 
@@ -72,11 +72,11 @@ By default the server file and the database decide. An optional `relationships` 
 ```
 
 1. Use a store for Di-Care alone. `python -m app.identity.sync --create-store https://fga.example` creates one with the model in `app/identity/model.json` and prints the object for the settings. Set `OPENFGA_API_TOKEN` if the service requires a preshared key.
-2. Run `python -m app.identity.sync` after every change of assignments, or keep it running with `--every 60`. Set `DATABASE_URL` to the login that provisions assignments, and `DI_CARE_IDENTITY_CONFIG` to the server file. The command makes the store match the assignments, removes everything else in it, reads it back and marks each assignment as synced.
+2. Run `python -m app.identity.sync` after every change of assignments, or keep it running with `--every 60`. Set `DATABASE_URL` to the login that provisions assignments, and `DI_CARE_IDENTITY_CONFIG` to the server file. The command makes the store match the assignments, removes everything else in it, reads it back and marks each assignment as synced. It locks no assignment while the service answers, so access can end at any time. What changed meanwhile is published in the next round.
 3. Set each assignment's `relation` to its role: `capture`, `billing` or `manager`. The command reports assignments with any other relation. They stay unusable.
 4. Grant the identity login EXECUTE on `public.policy_synced(text, text)`.
 
-A role then counts only if the fixed role allows the action, the service confirms the person, role and scope with the pinned model, and the assignment is synced with that model. A relationship can take a role away and never adds an action. Changing the person, role or scope of an assignment blocks it until the next sync. If the service is down, slow or unclear, the answer is 503. No earlier answer is reused. The database still checks expiry, revocation and cover on every statement.
+A role then counts only if the fixed role allows the action, the service confirms the person, role and scope with the pinned model, and the assignment is synced with that model. A relationship can take a role away and never adds an action. Changing the person, role or scope of an assignment blocks it until the next sync. If the service is down, slow or unclear, the answer is 503. No earlier answer is reused. The database still checks expiry, revocation and cover on every statement. Since migration 0052 it also checks there that the assignment still has the role, and the synced model, that the request was decided for.
 
 ## Second factor
 

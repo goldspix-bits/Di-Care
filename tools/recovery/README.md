@@ -15,7 +15,7 @@ python -m tools.recovery backup --project <project> --key-file backup.key \
     --file di-care.dcb --config identity.json --secret <name>
 ```
 
-Repeat `--config` and `--secret` as needed. The backup is refused if another service runs or any data changes meanwhile. Start the services again afterwards.
+Repeat `--config` and `--secret` as needed. Each file needs a name of its own, also if the names differ only in capitals. The backup is refused if another service runs, or if any data or any right of a login changes meanwhile. Start the services again afterwards.
 
 ## Restore
 
@@ -28,8 +28,10 @@ python -m tools.recovery restore --project <new> --key-file backup.key \
     --file di-care.dcb --secrets secrets.json --output restored
 ```
 
-4. Read `restored/report.json`. It names every difference and shows totals for each operator: sessions, stock, serial uses, stock decisions, holds, open handover tasks, invoices, expenses, metric runs, digests, roles and audit rows. Continue only when `matches` is true.
-5. Put the restored configuration in place, start the other services and sign in.
+4. Read `restored/report.json`. It names every difference and shows totals for each operator: sessions, stock, serial uses, stock decisions, holds, open handover tasks, invoices, expenses for each currency, metric runs, digests, audit rows, and the access that was in force when the backup was made. Continue only when `matches` is true.
+
+   `not_recorded` is empty, except for a backup from before version 0.3. Such a backup did not keep when a password ends, nor whether a login may use the rights of its groups. Check both by hand. It also names a rule or a total that the version of the backup did not record yet, such as the views. The tables behind them are compared in any case.
+5. Only you can read the files in `restored`. Put the restored configuration in place and let the application read it, start the other services and sign in.
 
 The command ends with an error, before it changes anything, when:
 
@@ -50,7 +52,7 @@ docker compose -f compose.yaml -f compose.isolated.yaml -p <new> up --wait postg
 
 Its network has no route to the outside, and no port on your computer leads into it. So run your checks inside the project, with `docker compose -p <new> exec api python ...`. To sign in with a browser, remove the project and restore again without this file.
 
-The integration suite does this on every run. It checks that every container is on the closed network, that both operators see the same rows as before and none of the other's, that login works with the same signing keys, and that one changed role, right, relationship, key, setting or stock movement is reported.
+The integration suite does this on every run. It checks that every container is on the closed network, that both operators see the same rows as before and none of the other's, that login works with the same signing keys, and that one changed role, right, view, relationship, key, setting or stock movement is reported.
 
 ## Limits
 

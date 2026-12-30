@@ -16,7 +16,7 @@ from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused
 from app.stock.counts.contracts import CountResult
 from app.stock.counts.routes import count_router
-from app.stock.counts.rules import VariancePolicy
+from app.stock.counts.rules import CentreVariance
 from app.stock.counts.service import Counted, _decode_cursor, _exposure, _plain
 
 KEY = UUID(int=50)
@@ -25,7 +25,13 @@ BINDING = Binding(
     role="capture",
     scope=Scope(*(UUID(int=value) for value in range(1, 6))),
 )
-POLICY = VariancePolicy(value_threshold_minor=1, currency="INR")
+POLICY = CentreVariance(
+    value_threshold_minor=1,
+    currency="INR",
+    operator_id=UUID(int=1),
+    site_id=UUID(int=3),
+    entity_id=UUID(int=4),
+)
 BODY = {
     "counted_at": "2026-03-30T12:00:00Z",
     "lines": [
@@ -48,7 +54,7 @@ RESULT = CountResult.model_validate(
 )
 
 
-def client(calls: list[str]) -> TestClient:
+def client(calls: list[str], *policies: CentreVariance) -> TestClient:
     def person(request: Request) -> tuple[str, Binding]:
         calls.append(request.method)
         return "synthetic", BINDING
@@ -56,7 +62,7 @@ def client(calls: list[str]) -> TestClient:
     app = FastAPI()
     app.add_exception_handler(Refused, refused)
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
-    app.include_router(count_router(access, person, person, POLICY))
+    app.include_router(count_router(access, person, person, policies))
     return TestClient(app)
 
 
@@ -67,7 +73,7 @@ def test_count_passes_the_site_policy_and_checks_the_login_twice() -> None:
             "app.stock.counts.routes.service.record_count",
             return_value=Counted(RESULT, created),
         ) as record:
-            response = client(calls).post(
+            response = client(calls, POLICY).post(
                 "/api/v1/counts", json=BODY, headers={"Idempotency-Key": str(KEY)}
             )
         assert response.status_code == status
@@ -120,3 +126,17 @@ def test_published_contract_describes_every_count_route() -> None:
         ("get", "/api/v1/counts/{count_id}"),
         ("get", "/api/v1/variance-cases"),
     }
+
+
+@pytest.mark.parametrize("field", ["operator_id", "site_id", "entity_id"])
+def test_the_policy_of_another_centre_never_applies(field: str) -> None:
+    other = POLICY.model_copy(update={field: UUID(int=99)})
+    for policies, expected in (((other,), None), ((other, POLICY), POLICY)):
+        with patch(
+            "app.stock.counts.routes.service.record_count",
+            return_value=Counted(RESULT, True),
+        ) as record:
+            client([], *policies).post(
+                "/api/v1/counts", json=BODY, headers={"Idempotency-Key": str(KEY)}
+            )
+        assert record.call_args.args[-1] == expected

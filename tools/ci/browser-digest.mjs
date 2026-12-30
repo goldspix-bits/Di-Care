@@ -14,17 +14,14 @@ await run(async () => {
       page.waitForEvent("popup"),
       page.getByRole("button", { name: "Sign in" }).click(),
     ]);
-    // The provider may still know this person.
-    const user = popup.locator("#username");
-    await Promise.race([
-      user.waitFor().catch(() => {}),
-      page.getByRole("heading", { name: "Choose a site" }).waitFor(),
-    ]);
-    if (!popup.isClosed()) {
-      await user.fill(`${name}.demo`);
-      await popup.locator("#password").fill(`demo-login-${name}`);
-      await popup.locator("#kc-login").click();
+    // The provider always asks for the password. The name of a person whom it still
+    // knows is already there, and cannot be typed.
+    await popup.locator("#password").waitFor();
+    if (await popup.locator("#username").isVisible()) {
+      await popup.locator("#username").fill(`${name}.demo`);
     }
+    await popup.locator("#password").fill(`demo-login-${name}`);
+    await popup.locator("#kc-login").click();
     await page.getByRole("heading", { name: "Choose a site" }).waitFor();
   };
   const enter = (page, entity) =>
@@ -88,6 +85,27 @@ await run(async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fits(page);
   await page.screenshot({ path: "/browser/report-desktop.png", fullPage: true });
+
+  // A second tab of this browser changes the session. The first one takes its report
+  // down at once, and its earlier session gets nothing more from the server.
+  const tab = await page.context().newPage();
+  await tab.goto("http://127.0.0.1:8765/");
+  await signIn(tab, "avery");
+  await page.getByText("used in another tab").waitFor();
+  assert.equal(await at("report-open").count(), 0);
+  assert.ok(!page.url().includes("report="));
+  assert.ok(!(await page.locator("body").innerText()).includes("33.3%"));
+  const old = await tab.evaluate(async () => {
+    const answer = await fetch("/api/v1/me", { headers: { "x-session-view": "earlier" } });
+    return [answer.status, (await answer.json()).code];
+  });
+  assert.deepEqual(old, [409, "session_changed"]);
+  await enter(tab, drill.entity);
+  await tab.getByRole("button", { name: "Weekly report" }).waitFor();
+  await tab.close();
+  await signIn(page, "avery");
+  await enter(page, drill.entity);
+  await page.getByRole("button", { name: "Weekly report" }).waitFor();
 
   // Another person on the same screen starts without the address and the report.
   await page.context().clearCookies({ domain: "oidc" });

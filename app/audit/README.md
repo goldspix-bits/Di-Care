@@ -10,7 +10,7 @@ Shows an auditor who read or did what at one place. It shows no content: only th
 | --- | --- |
 | `since`, `until` | The period. At most 92 days, and the last seven days if left out |
 | `person` | Who did it |
-| `object_ref` | An identifier in the path of a read, or in the content of a command |
+| `object_ref` | An identifier in the path of a read, or in the content of a command. A path that takes any text, such as the code of a shift, is not kept |
 | `patient` | Every session and dialyzer of this patient |
 | `refused_only` | Only what was refused |
 | `before` | The `next` of the page before |

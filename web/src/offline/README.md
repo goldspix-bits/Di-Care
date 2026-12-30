@@ -15,9 +15,11 @@ A tablet keeps readings and dialyzer uses when the server does not answer, and s
 
 ## Rules
 
-- The screen says "Saved on this tablet only" after the browser has confirmed the write. If the storage is full or fails, it says that nobody knows whether the entry was saved.
+- The screen says that an entry was saved on this tablet after the browser has confirmed the write. If only the answer was lost, the server can have the entry too, so the screen never says that it does not. If the storage is full or fails, it says that nobody knows whether the entry was saved.
 - A saved reading stops no water loop until the server has it. The screen tells the person to stop the loop if the value is above the limit.
-- No session starts from this tablet while it has an unsent reading of the person who is signed in.
+- No session starts from this tablet while it has an unsent reading, whoever took it, and no loop is released from it. This also holds for a person who saves nothing on the tablet, and while its store cannot be opened. They see that a reading waits, and nothing else about it. Every page of the same browser looks into the store again before it sends a start or a release.
+- A reading that reached the server and does not count stops both as well, until its author has read the meter again and closed it on the tablet.
+- An entry that cannot be read any more counts as a reading, because nobody can say what it was. Read all meters again and enter the paper notes. Then a manager removes it on the tablet. Until then the tablet saves no dialyzer use and ends no treatment. The same holds if what it learned since the last list cannot be read.
 - Every entry keeps the key of its first request. So an entry whose answer was lost does not count twice.
 - Entries are encrypted with a key that the page cannot export. Another person sees how many wait, and nothing else. Only the author sends them, after signing in again.
 - Nothing is removed before a final answer. An entry that does not count stays visible until its author has dealt with it.
@@ -27,7 +29,8 @@ A tablet keeps readings and dialyzer uses when the server does not answer, and s
 - After 24 hours without contact, the tablet says to call the regional duty lead. After 60 hours, or with less than 50 MB of storage, it says to use paper. It never deletes an unsent entry.
 - While somebody works without a connection, the page makes no call to the server at all. Once the server answers again, the person unlocks once more, and the tablet sends.
 - Five wrong codes remove the person from the tablet. So does signing out, or a manager who stops the tablet.
-- The list for scanning has the running and booked sessions, kits, lots, meters and usable dialyzers. The tablet gets a new one every five minutes and deletes it after 72 hours. It is encrypted too, and shows the patient reference of the site. An unknown code is refused.
+- The list for scanning has the running and booked sessions, kits, lots, meters and usable dialyzers. The tablet gets a new one every five minutes and deletes it after 72 hours. It is encrypted too, and shows the patient reference of the site. An unknown code is refused. If the server says that the tablet was stopped, with any answer, the list goes at once, nobody can unlock the tablet with a code any more, and it saves nothing new. Dialyzer uses and readings that wait are still sent, so that a manager sees them, but they do not count.
+- A reading that neither the server nor the store of this tablet is known to have stops every start and release in this browser, on every page and for the next person as well. This also holds where nobody set the tablet up. `unsaved.ts` keeps it in another storage, names each one, and sends it again under its first key when its author is signed in. A manager who may see readings can go on without it, and so can its author after a refusal. Everybody else sees only that one waits. Some room is always kept for it. A browser that cannot keep any starts nothing.
 - A dialyzer that waits on this tablet cannot be used on it again. What other tablets did in the meantime is unknown, so the server decides about each use when it arrives.
 
 ## Setup
@@ -43,6 +46,7 @@ Write the code of the tablet, shown at its bottom line, on its back. If it is lo
 - The short code keeps colleagues apart. It does not protect a stolen tablet, because six digits can be guessed by whoever reads its storage. Turn on the disk encryption and the screen lock of the tablet.
 - The regional duty lead gets no message. The tablet tells the person who uses it.
 - Whoever has the unlocked tablet and its browser profile can use the key. A stopped tablet without a connection keeps its list until the page is opened again after 72 hours.
+- The end of a treatment and a paper sheet are sent as the signed-in person, as from any browser, and do not say which tablet sends them. The tablet asks before each one whether it still counts. If a manager stops it in that moment, or if the person may not scan, such an entry can still count.
 - A session that started after the last list is not on it.
 - A browser may delete website data when its disk is full. The tablet asks for protection from that, but the browser decides.
 - Other tablets cannot see an unsent hold, reading or use.

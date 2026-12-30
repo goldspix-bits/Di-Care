@@ -1,12 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatAmountOrUnknown, formatBillingError } from "./contract.ts";
+import "../testing/page.ts";
+
+const { formatAmountOrUnknown, formatBillingError } = await import(
+  "./contract.ts"
+);
 
 test("formatAmountOrUnknown never turns null into zero", () => {
   assert.equal(formatAmountOrUnknown(null, "INR"), "Unknown");
   assert.equal(formatAmountOrUnknown(250000, null), "Unknown");
   assert.equal(formatAmountOrUnknown(250000, "INR"), "2500.00 INR");
   assert.equal(formatAmountOrUnknown(0, "INR"), "0.00 INR");
+  assert.equal(formatAmountOrUnknown(-5, "INR"), "-0.05 INR");
+});
+
+test("only a currency with hundredths gets two decimals", () => {
+  assert.equal(
+    formatAmountOrUnknown(250000, "JPY"),
+    "250000 JPY in its smallest unit",
+  );
+  assert.equal(
+    formatAmountOrUnknown(2 ** 53, "INR"),
+    "INR amount too large to show exactly",
+  );
 });
 
 test("formatBillingError maps billing 1.0.0 error codes", () => {

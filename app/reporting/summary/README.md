@@ -21,7 +21,7 @@ Compute a week first with `POST /api/v1/metrics/runs`, or read its latest run wi
 - `exposure` is an estimate for each currency. `without_cost` says how many differences it leaves out. Quantities are never added, because their units differ.
 - `billing.week` counts the sessions of the week by billing state. A session belongs to the day on which care started, or to its booked day if it was never delivered.
 - `billing.items` lists every session that still needed billing review at the cutoff, from any week, with the expected and invoiced amounts. A session that only waits for its invoice is counted, not listed.
-- `billing.not_compared` counts the week's delivered sessions that billing has not compared yet. Without any comparison, the document says so and shows no counts.
+- `billing.not_compared` counts the week's delivered sessions that billing has not compared since the care ended. Without any comparison, the document says so and shows no counts.
 - No patient reference. Bookings are named by their source reference.
 
 The `manager` role sees billing results here only. It cannot open the billing pages, import an invoice or start a comparison. The states and reasons are explained in `app/finance/comparison/README.md`.

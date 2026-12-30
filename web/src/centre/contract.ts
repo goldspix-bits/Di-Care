@@ -28,11 +28,13 @@ export const REVIEWS = {
 
 export const REFUSALS: Record<string, string> = {
   evidence_incomplete:
-    "A check has no acceptable reading. Read the meters again.",
+    "A check has no acceptable reading. When this page shows the stop, read the meters again and enter them by hand.",
   not_independent:
     "You took one of these readings or reported the hold, so somebody else has to decide.",
   stale_version: "The loop has changed. Look at it again.",
   stale_policy: "The limits have changed. Look at the readings again.",
+  readings_unsent:
+    "A water reading may wait on this tablet. The person who took it has to sign in here, send it and settle any problem with it before a release.",
   policy_missing: "This site has not approved a release policy.",
   step_up_required: "The second factor is missing or too old. Decide again.",
   release_unknown: "The device that writes for this loop is out of contact.",
@@ -41,6 +43,8 @@ export const REFUSALS: Record<string, string> = {
   owner_required:
     "Something new is missing and needs an owner. Look at the list again.",
   stale_check: "Somebody else saved this shift first. Look at it again.",
+  recipe_superseded:
+    "The kit has a newer revision. Change to it, look at the numbers again, and hand over then.",
   gap_open: "This closes by itself when it is no longer missing.",
   clinical_only: "Only the care team can close this.",
 };

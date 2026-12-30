@@ -128,6 +128,8 @@ await run(async () => {
   );
   const startSeen = await loseNextReply("**/sessions/*/start");
   await start(1);
+  // The one in the chair is checked again before it is repeated.
+  await at("roster-confirm").check();
   await page.getByRole("button", { name: "Retry start (same key)" }).click();
   await says("Started SHIFT-1");
   await startSeen();
@@ -398,7 +400,7 @@ await run(async () => {
   await at("unanswered").waitFor();
   assert.equal(await at("saved").count(), 0);
   await at("retry").click();
-  await says("the loop is on hold now");
+  await says("it put the loop on hold");
   await readingSeen();
   await at("hold").waitFor();
   await starting("blocked");

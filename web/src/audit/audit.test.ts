@@ -117,3 +117,16 @@ test("operations are named in words", () => {
   assert.equal(named("stock.goods_received"), "Stock goods received");
   assert.equal(named("unknown"), "Something that was refused");
 });
+
+test("half a time is named beside its field, and stops one search", async () => {
+  const view = await setup(async () => page());
+  Object.assign(view.at("[data-field-since]")!, {
+    validity: { badInput: true },
+  });
+  await view.click('[data-search="true"]');
+  assert.equal(view.asked.length, 1);
+  assert.match(view.text(), /not clear/);
+  assert.match(view.text(), /This time is not complete/);
+  await view.click('[data-search="true"]');
+  assert.equal(view.asked.length, 2);
+});

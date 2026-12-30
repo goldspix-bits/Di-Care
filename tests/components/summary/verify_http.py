@@ -10,7 +10,8 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import Engine, text
 
-A, B, SITE, X, COVER = (str(UUID(int=i)) for i in (1, 2, 3, 5, 8))
+A, B, SITE, X = (str(UUID(int=i)) for i in (1, 2, 3, 5))
+BLAIR = "6eab261a-6fc6-4779-bd00-000000000002"
 FIRST = {"operator_id": A, "site_id": SITE, "entity_id": X}
 SECOND = {**FIRST, "operator_id": B}
 
@@ -67,11 +68,17 @@ def exercise(
     assert client.get(path + "/pdf").status_code == 403
     choose("blair", FIRST)
     assert client.get(path + "/pdf").status_code == 200
+    # The one role that opens this place for Blair now. Ended ones stay as they are.
+    held = text("""SELECT id FROM assignment WHERE principal_id = :person
+                       AND operator_id = :operator AND site_id = :site
+                       AND entity_id = :entity AND relation = 'manager'
+                       AND revoked_at IS NULL AND now() BETWEEN starts_at AND expires_at""")
     change = text("""UPDATE assignment SET revoked_at = CASE WHEN :on THEN now() END
-                     WHERE id = :grant AND operator_id = :operator""")
-    grant = {"grant": COVER, "operator": A}
+                     WHERE id = ANY(:ids) AND operator_id = :operator""")
+    place = {"person": BLAIR, "operator": A, "site": SITE, "entity": X}
     with admin.begin() as conn:
-        assert conn.execute(change, {**grant, "on": True}).rowcount == 1
+        grant = {"ids": list(conn.scalars(held, place)), "operator": A}
+        assert conn.execute(change, {**grant, "on": True}).rowcount >= 1
     try:
         for link in (path, path + "/pdf"):
             assert client.get(link).status_code in (401, 403)

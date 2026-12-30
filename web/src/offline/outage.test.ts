@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 import type { Tablet } from "./tablet.ts";
+import type { UnsavedList } from "./unsaved.ts";
 import type { Device, OwnBody, Row, Shelf, TabletView } from "./types.ts";
 
 const { createTablet } = await import("./tablet.ts");
@@ -42,15 +43,28 @@ const COPY = {
       unit: "ppm",
       loop_id: "l",
       maximum: "50",
+      last_hold_id: "hold-1",
     },
   ],
 };
 
-async function open(own: (body: OwnBody) => Promise<unknown>) {
+/** What the time field gives for this moment: local digits, without a zone. */
+const local = (moment: string): string => {
+  const at = new Date(moment);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+};
+
+async function open(
+  own: (body: OwnBody) => Promise<unknown>,
+  found: { copy: unknown; time: number } = { copy: COPY, time: NOW },
+) {
   let device: Device | null = null;
   let rows: Row[] = [];
   let last = 0;
   let copy: unknown = null;
+  let facts: unknown = null;
   const sent: string[] = [];
   const shelf: Shelf = {
     device: async () => device,
@@ -72,42 +86,65 @@ async function open(own: (body: OwnBody) => Promise<unknown>) {
     },
     close: () => undefined,
   };
-  const tablet = createTablet({
-    shelf,
-    me: "avery",
-    changed: () => undefined,
-    now: () => NOW,
-    alone: (_name, work) => work(),
-    copies: {
-      copy: async () => copy as never,
-      keepCopy: async (value) => {
-        copy = value;
+  const start = (scans = true) =>
+    createTablet({
+      shelf,
+      me: "avery",
+      changed: () => undefined,
+      now: () => found.time,
+      alone: (_name, work) => work(),
+      dropCopy: async () => void (copy = null),
+      copies: scans
+        ? {
+            copy: async () => copy as never,
+            keepCopy: async (value) => {
+              copy = value;
+            },
+            facts: async () => facts as never,
+            keepFacts: async (value) => {
+              facts = value;
+            },
+            ask: async () => "asked",
+            asked: async () => "asked",
+            forget: async () => void (copy = null),
+            fetch: async () => found.copy as never,
+          }
+        : undefined,
+      server: {
+        sync: async (_device, events) => {
+          sent.push(...events.map(({ body }) => body.kind));
+          return {
+            results: events.map(({ sequence, event_id }) => ({
+              sequence,
+              event_id,
+              status: "accepted" as const,
+              reason: null,
+            })),
+          } as never;
+        },
+        own: async (_key, body) => {
+          sent.push(body.kind);
+          return own(body);
+        },
+        known: async () => false,
+        enrol: async () => undefined,
       },
-      fetch: async () => COPY as never,
-    },
-    server: {
-      sync: async (_device, events) => {
-        sent.push(...events.map(({ body }) => body.kind));
-        return {
-          results: events.map(({ sequence, event_id }) => ({
-            sequence,
-            event_id,
-            status: "accepted" as const,
-            reason: null,
-          })),
-        } as never;
-      },
-      own: async (_key, body) => {
-        sent.push(body.kind);
-        return own(body);
-      },
-      known: async () => false,
-      enrol: async () => undefined,
-    },
-  });
+    });
+  const tablet = start();
   await tablet.setUp();
   await tablet.refresh();
-  return { tablet, sent, rows: () => rows };
+  return {
+    tablet,
+    sent,
+    rows: () => rows,
+    // Somebody else unlocks it, or it was switched off.
+    reopen: async (scans = true) => {
+      const next = start(scans);
+      await next.load();
+      return next;
+    },
+    lose: () => (device = null),
+  };
 }
 const sheet = {
   kind: "paper" as const,
@@ -148,7 +185,13 @@ test("entries leave in the order in which they were saved", async () => {
   assert.deepEqual(tablet.view().running, []);
   await tablet.send(true);
   assert.deepEqual(sent, ["reading", "paper", "use"]);
-  assert.equal(rows().length, 0);
+  assert.deepEqual(tablet.view().waiting, []);
+  assert.deepEqual(tablet.view().attention, []);
+  // The copy still offers the treatment, so its end is remembered.
+  assert.deepEqual(
+    rows().map((row) => row.status),
+    ["accepted"],
+  );
 });
 
 test("a refused entry stays for its author, and the next one goes out", async () => {
@@ -175,13 +218,19 @@ test("without an answer everything waits, in its order", async () => {
   assert.equal(tablet.view().reached, false);
 });
 
-function screen(tablet: Tablet, actions: string[]) {
+function screen(
+  tablet: Tablet,
+  actions: string[],
+  now = () => NOW,
+  unsaved?: UnsavedList,
+) {
   const { page, root } = createPage();
   const view = mountOutage(root, {
     tablet,
     can: (action) => actions.includes(action),
     me: "avery",
-    now: () => NOW,
+    now,
+    unsaved,
   });
   const at = (selector: string) =>
     page.querySelector(selector) as FakeElement | null;
@@ -197,7 +246,7 @@ function screen(tablet: Tablet, actions: string[]) {
     },
     click: async (selector: string) => {
       at(selector)!.click();
-      for (let n = 0; n < 5; n++) {
+      for (let n = 0; n < 20; n++) {
         await new Promise((resolve) => setTimeout(resolve, 5));
         await settle();
       }
@@ -225,17 +274,17 @@ test("the outage screen records work, and offers no start", async () => {
   await page.click("[data-outage-finish]");
   assert.match(page.text(), /Choose the session and enter when it ended/);
   page.fill("outage-session", "run-1");
-  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  page.fill("outage-ended", local("2026-12-24T11:45:00Z"));
   await page.click("[data-outage-finish]");
 
   page.fill("paper-session", "booked-1");
   page.fill("paper-station", "station-1");
   page.fill("paper-sheet", "s-7");
-  page.fill("paper-from", "2026-12-24T06:00:00Z");
-  page.fill("paper-to", "2026-12-24T13:00:00Z");
+  page.fill("paper-from", local("2026-12-24T06:00:00Z"));
+  page.fill("paper-to", local("2026-12-24T13:00:00Z"));
   await page.click("[data-outage-paper]");
   assert.match(page.text(), /The treatment has to be over/);
-  page.fill("paper-to", "2026-12-24T10:00:00Z");
+  page.fill("paper-to", local("2026-12-24T10:00:00Z"));
   await page.click("[data-outage-paper]");
   assert.match(page.text(), /Treatment of B-9/);
 
@@ -244,10 +293,134 @@ test("the outage screen records work, and offers no start", async () => {
     waiting.map(({ kind }) => kind),
     ["reading", "reading", "finish", "paper"],
   );
-  const [, , end, paper] = waiting;
+  const [, typed, end, paper] = waiting;
+  // The stop that the list knew when the value was typed.
+  assert.ok(typed?.kind === "reading");
+  assert.deepEqual(typed.request.known_holds, ["hold-1"]);
   assert.ok(end?.kind === "finish" && end.version === 2);
   assert.ok(paper?.kind === "paper" && paper.request.paper_ref === "S-7");
   assert.deepEqual(tablet.view().open, []);
+});
+
+test("a form is locked until what it holds is saved", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const saves: (() => void)[] = [];
+  const { save } = tablet;
+  tablet.save = async (...given) => {
+    await new Promise<void>((resolve) => saves.push(resolve));
+    return save(...given);
+  };
+  const page = screen(tablet, ALL);
+  const locked = (name: string) =>
+    (page.at(`[data-field-${name}]`) as unknown as { disabled: boolean })
+      .disabled;
+  const until = async (text: string) => {
+    for (let n = 0; n < 200 && !page.text().includes(text); n++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  const enter = async (value: string) => {
+    page.fill("outage-meter", "meter-1");
+    page.fill("outage-value", value);
+    await page.click("[data-outage-reading]");
+  };
+  await enter("9");
+  // So nobody can enter the next reading into the one that is being saved.
+  assert.ok(locked("outage-meter") && locked("outage-value"));
+  assert.ok(!locked("outage-session") && !locked("paper-sheet"));
+  await page.click("[data-outage-reading]");
+  assert.equal(saves.length, 1);
+  saves[0]!();
+  await until("Reading 9 ppm of");
+  assert.ok(!locked("outage-meter") && !locked("outage-value"));
+  assert.equal(page.at("[data-field-outage-value]")!.value, "");
+  await enter("80");
+  assert.equal(saves.length, 2);
+  saves[1]!();
+  await until("Reading 80 ppm of");
+  assert.match(page.text(), /above the limit of 50 ppm/);
+  page.fill("outage-session", "run-1");
+  page.fill("outage-ended", local("2026-12-24T11:45:00Z"));
+  await page.click("[data-outage-finish]");
+  assert.ok(locked("outage-session") && locked("outage-ended"));
+  saves[2]!();
+  await until("End of B-1");
+  assert.equal(page.at("[data-field-outage-session]")!.value, "");
+});
+
+test("a value that could not be saved stays, with its warning", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  let time = NOW;
+  const page = screen(tablet, ALL, () => time);
+  tablet.save = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.match(page.text(), /could not save it/);
+  assert.match(page.text(), /80 ppm is above the limit of 50 ppm/);
+  assert.equal(page.at("[data-field-outage-value]")!.value, "80");
+  // Typing it once more after that does not make it a newer reading.
+  let again: string | undefined;
+  const failed = tablet.save;
+  tablet.save = async (key, body) => {
+    if (body.kind === "reading") again = body.request.captured_at;
+    return failed(key, body);
+  };
+  time += 60_000;
+  page.fill("outage-value", "80.0");
+  await page.click("[data-outage-reading]");
+  assert.equal(again, new Date(NOW).toISOString());
+  page.fill("outage-session", "run-1");
+  page.fill("outage-ended", local("2026-12-24T11:45:00Z"));
+  await page.click("[data-outage-finish]");
+  assert.equal(
+    page.at("[data-field-outage-ended]")!.value,
+    local("2026-12-24T11:45:00Z"),
+  );
+});
+
+test("another meter needs a value of its own", async () => {
+  const [meter] = COPY.meters;
+  const { tablet } = await open(
+    async () => {
+      throw { status: 503 };
+    },
+    {
+      copy: { ...COPY, meters: [meter, { ...meter, meter_id: "meter-2" }] },
+      time: NOW,
+    },
+  );
+  await tablet.save("0", reading);
+  let time = NOW;
+  const page = screen(tablet, ALL, () => time);
+  const sent: { meter_id: string; captured_at: string }[] = [];
+  tablet.save = async (_key, body) => {
+    if (body.kind === "reading") sent.push(body.request);
+    throw new Error("QuotaExceededError");
+  };
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "9");
+  page.fill("outage-value", "90");
+  await page.click("[data-outage-reading]");
+  time += 60_000;
+  page.fill("outage-meter", "meter-2");
+  assert.equal(page.at("[data-field-outage-value]")!.value, "");
+  page.fill("outage-value", "9");
+  await page.click("[data-outage-reading]");
+  assert.deepEqual(
+    sent.map((one) => [one.meter_id, Date.parse(one.captured_at) - NOW]),
+    [
+      ["meter-1", 0],
+      ["meter-2", 60_000],
+    ],
+  );
 });
 
 test("somebody who may not treat gets no forms for it", async () => {
@@ -299,4 +472,262 @@ test("the strip warns after a day, before three days and when storage is short",
     /only 10 MB left. Nothing is deleted/,
   );
   assert.match(show(1, 900 * 1024 * 1024), /900 MB free/);
+});
+
+test("a treatment that ended here is over for a scan, also if somebody else ended it", async () => {
+  for (const [body, id] of [
+    [sheet, "booked-1"],
+    [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
+  ] as const) {
+    for (const refused of [false, true]) {
+      const { tablet, reopen } = await open(async () => {
+        if (refused) throw { status: 409, detail: { code: "stale_version" } };
+        return {};
+      });
+      assert.equal(tablet.endedHere(id), false);
+      await tablet.save("1", body as never);
+      assert.equal(tablet.endedHere(id), true);
+      assert.equal(tablet.endedHere("another"), false);
+      // The copy can still call it running after the server has it.
+      await tablet.send(true);
+      assert.equal(tablet.endedHere(id), true);
+      if (!refused) continue;
+      // The author has seen it, and the copy still calls it running.
+      await tablet.dismiss("1");
+      const next = await reopen();
+      assert.equal(next.endedHere(id), true);
+      assert.deepEqual([next.view().attention, next.view().waiting], [[], []]);
+      // It can be entered again, if the refusal had another reason.
+      const { booked, open: running } = next.view();
+      assert.ok(
+        [...booked!, ...running!].some(({ session_id }) => session_id === id),
+      );
+    }
+  }
+});
+
+test("an end that the server has is remembered as long as an older list can live", async () => {
+  for (const [body, id] of [
+    [sheet, "booked-1"],
+    [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
+  ] as const) {
+    const found = { copy: COPY as unknown, time: NOW };
+    const { tablet, rows, reopen } = await open(async () => ({}), found);
+    await tablet.save("1", body as never);
+    await tablet.send(true);
+    const next = await reopen();
+    assert.equal(next.endedHere(id), true);
+    assert.deepEqual([next.view().waiting, next.view().attention], [[], []]);
+    // It is not offered to be ended or entered once more.
+    assert.ok(!next.view().open!.some((one) => one.session_id === id));
+    assert.ok(!next.view().booked!.some((one) => one.session_id === id));
+    // A scan that is open, and a list that another tab still fetched, need it longer.
+    found.copy = { ...COPY, booked: [], sessions: [], scanned: [] };
+    await next.refresh(true);
+    assert.equal(next.endedHere(id), true);
+    found.copy = COPY;
+    await next.refresh(true);
+    assert.equal(next.endedHere(id), true);
+    // One that cannot be read can belong to any of them, sent or not.
+    const [whole] = rows();
+    const { data, status } = whole!;
+    for (const kind of [status, null]) {
+      Object.assign(whole!, { data: new ArrayBuffer(4), status: kind });
+      const other = await reopen();
+      assert.equal(other.endedHere("another"), true);
+      assert.equal(other.view().unreadable, 1);
+    }
+    Object.assign(whole!, { data, status });
+    // The clock of the tablet was days behind. The list has the server's time.
+    found.time += 96 * 3_600_000;
+    found.copy = { ...COPY, taken_at: new Date(found.time).toISOString() };
+    await next.refresh(true);
+    // Somebody who does not scan does not see that list, and forgets nothing either.
+    await reopen(false);
+    const right = await reopen();
+    assert.equal(right.endedHere(id), true);
+    found.time += 73 * 3_600_000;
+    const later = await reopen();
+    assert.equal(later.endedHere(id), false);
+    assert.equal(rows().length, 0);
+  }
+});
+
+test("without a list for a scan, an end is forgotten once no list can hold it", async () => {
+  const found = { copy: COPY as unknown, time: NOW };
+  const { tablet, rows, reopen } = await open(async () => ({}), found);
+  await tablet.save("1", sheet);
+  // It waited long, and a list from just before it was sent still offers it.
+  found.time += 100 * 3_600_000;
+  await tablet.send(true);
+  await reopen();
+  assert.equal(rows().length, 1);
+  found.time += 73 * 3_600_000;
+  await reopen();
+  assert.equal(rows().length, 0);
+});
+
+test("entries whose key is gone still stop a start and a release", async () => {
+  const { tablet, lose, reopen, rows } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("1", reading);
+  lose();
+  const next = await reopen();
+  assert.equal(next.view().unreadable, 1);
+  const { page, root } = createPage();
+  mountStrip(root, { tablet: next, me: "avery", canSetUp: true });
+  assert.match(page.textContent, /cannot be read/);
+  page.querySelector("[data-forget-unreadable]")!.click();
+  await settle();
+  assert.equal(rows().length, 0);
+  assert.equal(next.view().unreadable, 0);
+});
+
+test("an end that nobody can read takes the old list with it once it is removed", async () => {
+  const { tablet, rows, reopen } = await open(async () => ({}));
+  await tablet.save("1", {
+    ...sheet,
+    kind: "finish",
+    session_id: "run-1",
+  } as never);
+  await tablet.send(true);
+  rows()[0]!.data = new ArrayBuffer(4);
+  // The manager who removes it does not scan.
+  const manager = await reopen(false);
+  assert.equal(manager.view().unreadable, 1);
+  await manager.forgetUnreadable();
+  const next = await reopen();
+  assert.equal(next.view().unreadable, 0);
+  assert.equal(next.view().copied, null);
+  assert.deepEqual(next.view().running, []);
+});
+
+test("a value typed first goes when the chosen meter is changed", async () => {
+  const [meter] = COPY.meters;
+  const { tablet } = await open(
+    async () => {
+      throw { status: 503 };
+    },
+    {
+      copy: { ...COPY, meters: [meter, { ...meter, meter_id: "meter-2" }] },
+      time: NOW,
+    },
+  );
+  await tablet.save("0", reading);
+  let time = NOW;
+  const page = screen(tablet, ALL, () => time);
+  const sent: { meter_id: string; captured_at: string }[] = [];
+  tablet.save = async (_key, body) => {
+    if (body.kind === "reading") sent.push(body.request);
+    throw new Error("QuotaExceededError");
+  };
+  page.fill("outage-value", "9");
+  page.fill("outage-meter", "meter-1");
+  assert.equal(page.at("[data-field-outage-value]")!.value, "9");
+  time += 60_000;
+  page.fill("outage-meter", "meter-2");
+  assert.equal(page.at("[data-field-outage-value]")!.value, "");
+  page.fill("outage-value", "9");
+  await page.click("[data-outage-reading]");
+  assert.deepEqual(
+    sent.map((one) => [one.meter_id, Date.parse(one.captured_at) - NOW]),
+    [["meter-2", 60_000]],
+  );
+});
+
+test("a time that came twice needs a choice, and one that never came is refused", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const now = Date.parse("2026-11-02T12:00:00Z");
+    const { tablet } = await open(
+      async () => {
+        throw { status: 503 };
+      },
+      { copy: { ...COPY, taken_at: "2026-11-02T11:00:00Z" }, time: now },
+    );
+    await tablet.save("0", reading);
+    const page = screen(tablet, ALL, () => now);
+    const sent: { kind: string; request: Record<string, unknown> }[] = [];
+    tablet.save = async (_key, body) => {
+      sent.push(body as never);
+      return true;
+    };
+    page.fill("outage-session", "run-1");
+    page.fill("outage-ended", "2026-03-08T02:30");
+    await page.click("[data-outage-finish]");
+    assert.equal(sent.length, 0);
+    assert.match(page.text(), /did not exist/);
+    page.fill("outage-ended", "2026-11-01T01:30");
+    await page.click("[data-outage-finish]");
+    assert.equal(sent.length, 0);
+    assert.match(page.text(), /came twice/);
+    page.fill("which-outage-ended", "2026-11-01T06:30:00.000Z");
+    await page.click("[data-outage-finish]");
+    assert.equal(sent[0]!.request.occurred_at, "2026-11-01T06:30:00.000Z");
+
+    page.fill("paper-session", "booked-1");
+    page.fill("paper-station", "station-1");
+    page.fill("paper-sheet", "S-1");
+    page.fill("paper-from", "2026-11-01T00:30");
+    page.fill("paper-to", "2026-11-01T01:30");
+    await page.click("[data-outage-paper]");
+    assert.equal(sent.length, 1);
+    page.fill("which-paper-to", "2026-11-01T06:30:00.000Z");
+    await page.click("[data-outage-paper]");
+    assert.deepEqual(
+      [sent[1]!.request.started_at, sent[1]!.request.ended_at],
+      ["2026-11-01T04:30:00.000Z", "2026-11-01T06:30:00.000Z"],
+    );
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("a reading that could not be stored keeps its key, and stops starts", async () => {
+  const { createUnsaved } = await import("./unsaved.ts");
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const list = createUnsaved({
+    name: "one",
+    me: "avery",
+    storage: () => {
+      throw new Error("SecurityError");
+    },
+    send: async () => ({}),
+    changed: () => undefined,
+  });
+  const keys: string[] = [];
+  const values: string[] = [];
+  let how: "throws" | "no" | "yes" = "throws";
+  tablet.save = async (key, body) => {
+    keys.push(key);
+    if (body.kind === "reading") values.push(body.request.value);
+    if (how === "throws") throw new Error("QuotaExceededError");
+    return how === "yes";
+  };
+  const page = screen(tablet, ALL, undefined, list);
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.equal(list.list().length, 1);
+  // Another spelling is still the same measurement. A manager stopped the tablet.
+  how = "no";
+  page.fill("outage-value", "80.0");
+  await page.click("[data-outage-reading]");
+  assert.equal(list.list().length, 1);
+  how = "yes";
+  await page.click("[data-outage-reading]");
+  assert.equal(list.list().length, 0);
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 1);
+  assert.deepEqual(values, ["80", "80", "80"]);
+  // The next one is another reading.
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.equal(new Set(keys).size, 2);
 });

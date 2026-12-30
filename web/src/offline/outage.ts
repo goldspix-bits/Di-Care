@@ -1,13 +1,18 @@
 import { createWork } from "../shell/work.js";
+import { above, createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
+import { sameReading, type UnsavedList } from "./unsaved.js";
 
 export type OutageOptions = {
   tablet: Tablet;
   can: (action: string) => boolean;
   me: string;
   now?: () => number;
+  // For a reading that the tablet cannot store. It belongs to this person and centre,
+  // also if the screen was locked before the storage answered.
+  unsaved?: UnsavedList;
   createIdempotencyKey?: () => string;
 };
 type Choice = [string, string];
@@ -29,6 +34,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     refusals: {
       not_set_up: "This tablet is not set up for this. Use paper.",
       storage: "This tablet could not save it. Use paper.",
+      store_unread:
+        "This tablet cannot read all that it saved, so nobody can see if a dialyzer was used after this end. Use paper, and tell your manager.",
+      use_after_end:
+        "A dialyzer that is saved on this tablet was used after this end. Compare both times, and enter when the treatment really ended.",
     },
     me: options.me,
     createIdempotencyKey: options.createIdempotencyKey,
@@ -40,6 +49,16 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
+  // The last one that could not be saved. The same reading keeps its key, because it is
+  // also sent on its own.
+  let failed: { key: string; body: EntryBody } | null = null;
+  // Whether or not the last reading could be saved.
+  let unsafe = "";
+  const typed = createTyped(now, () =>
+    (tablet.view().meters ?? []).flatMap(
+      ({ last_hold_id }) => last_hold_id ?? [],
+    ),
+  );
   const finish = { session: "", outcome: "completed", reason: "", at: "" };
   const paper = {
     session: "",
@@ -51,23 +70,54 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     reason: "",
   };
 
-  const keep = (name: string, body: EntryBody, text: string): void =>
-    void work.submit(name, async (key) => {
-      let saved: boolean;
+  // `saved` empties the form. Until then it is locked, and keeps what was entered.
+  const keep = (
+    name: string,
+    given: EntryBody,
+    text: string,
+    saved: () => void,
+  ): void =>
+    void work.submit(name, async (fresh) => {
+      const reading = given.kind === "reading" ? given.request : null;
+      const again =
+        reading &&
+        failed?.body.kind === "reading" &&
+        sameReading(failed.body.request, reading);
+      // Exactly as it was, because the server compares the content under a key.
+      const { key, body } = again ? failed! : { key: fresh, body: given };
+      const notKept = (code: string) => {
+        if (body.kind === "reading") {
+          failed = { key, body };
+          options.unsaved?.put(key, body.request, true);
+        }
+        return { status: 409, detail: { code } };
+      };
+      let stored: boolean;
       try {
-        saved = await tablet.save(key, body);
-      } catch {
-        throw { status: 409, detail: { code: "storage" } };
+        stored = await tablet.save(key, body);
+      } catch (error) {
+        const { code } =
+          (error as { detail?: { code?: string } } | null)?.detail ?? {};
+        if (code === "use_after_end" || code === "store_unread") throw error;
+        throw notKept("storage");
       }
-      if (!saved) throw { status: 409, detail: { code: "not_set_up" } };
-      return `${text} It is saved on this tablet only.`;
+      if (!stored) throw notKept("not_set_up");
+      if (body.kind === "reading") {
+        failed = null;
+        options.unsaved?.settled(key, body.request);
+      }
+      saved();
+      return `${text} It was saved on this tablet, and is sent when the server answers.`;
     });
+  const nameOf = (one: { kind: string; unit: string; meter_id: string }) =>
+    `${one.kind}, ${one.unit}, ${one.meter_id.slice(-8)}`;
   const time = (value: string): string | null => {
-    const at = Date.parse(value);
-    return Number.isNaN(at) || at > now() ? null : new Date(at).toISOString();
+    const at = work.moment(value);
+    return at && Date.parse(at) <= now() ? at : null;
   };
 
   function saveReading(view: TabletView): void {
+    if (work.busy("outage-reading")) return;
     const meter = view.meters?.find((one) => one.meter_id === reading.meter);
     if (!meter || !NUMBER.test(reading.value.trim())) {
       work.invalid("outage-reading", "Choose the meter and enter its value.");
@@ -75,26 +125,28 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     }
     const value = reading.value.trim();
     // The limit is only a warning here. The server judges the reading.
-    const high =
-      meter.maximum != null && Number(value) > Number(meter.maximum)
-        ? ` It is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
+    unsafe =
+      meter.maximum != null && above(value, meter.maximum)
+        ? `${nameOf(meter)}: ${value} ${meter.unit} is above the limit of ${meter.maximum} ${meter.unit}. Follow the procedure for unsafe water now.`
         : "";
-    reading.value = "";
+    const request = {
+      meter_id: meter.meter_id,
+      value,
+      unit: meter.unit,
+      ...typed.of(value, meter.meter_id),
+    };
     keep(
       "outage-reading",
-      {
-        kind: "reading",
-        request: {
-          meter_id: meter.meter_id,
-          value,
-          unit: meter.unit,
-          captured_at: new Date(now()).toISOString(),
-        },
+      { kind: "reading", request },
+      `Reading ${value} ${meter.unit} of ${nameOf(meter)}.`,
+      () => {
+        reading.value = "";
+        typed.note("");
       },
-      `Reading ${value} ${meter.unit}.${high}`,
     );
   }
   function saveFinish(view: TabletView): void {
+    if (work.busy("outage-finish")) return;
     const session = view.open?.find((o) => o.session_id === finish.session);
     const at = time(finish.at);
     const reason = toCode(finish.reason);
@@ -106,7 +158,6 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       );
       return;
     }
-    finish.session = finish.at = finish.reason = "";
     keep(
       "outage-finish",
       {
@@ -120,9 +171,13 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         },
       },
       `End of ${session.source_booking_id}.`,
+      () => {
+        finish.session = finish.at = finish.reason = "";
+      },
     );
   }
   function savePaper(view: TabletView): void {
+    if (work.busy("outage-paper")) return;
     const booked = view.booked?.find((o) => o.session_id === paper.session);
     const [from, to] = [time(paper.from), time(paper.to)];
     const reason = toCode(paper.reason);
@@ -154,18 +209,20 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         reason: short ? reason : null,
       },
     };
-    Object.assign(paper, {
-      session: "",
-      sheet: "",
-      from: "",
-      to: "",
-      reason: "",
-      outcome: "completed",
-    });
     keep(
       "outage-paper",
       body,
       `Treatment of ${booked.source_booking_id}. Keep the sheet, because a manager compares it.`,
+      () => {
+        Object.assign(paper, {
+          session: "",
+          sheet: "",
+          from: "",
+          to: "",
+          reason: "",
+          outcome: "completed",
+        });
+      },
     );
   }
 
@@ -175,10 +232,23 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   ];
   const when = { type: "datetime-local" };
 
+  const emptyValue = (card: HTMLElement): void => {
+    reading.value = "";
+    const node = card.querySelector<HTMLInputElement>(
+      "[data-field-outage-value]",
+    );
+    if (node) node.value = "";
+  };
+  const lock = (card: HTMLElement, name: string): void => {
+    for (const kind of ["input", "select"] as const)
+      card.querySelectorAll(kind).forEach((node) => {
+        node.disabled = work.busy(name);
+      });
+  };
   function render(): void {
     if (work.closed()) return;
     const view = tablet.view();
-    const shown = view.enrolled === true && !view.reached;
+    const shown = view.enrolled === true && !view.reached && !view.stopped;
     part("outage", shown, (card) => {
       if (!shown) return;
       card.appendChild(el("h2", undefined, "Work without a connection"));
@@ -192,9 +262,15 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       card.appendChild(note);
     });
     // Another refresh must not wipe a form, so each one names what it depends on.
-    part("outage-reading", [shown, shown && view.meters], (card) => {
+    part("outage-reading", [shown, shown && view.meters, unsafe], (card) => {
       if (!shown) return;
       card.appendChild(el("h3", undefined, "Meter reading"));
+      if (unsafe) {
+        const note = el("p", "dc-work-note dc-work-bad", unsafe);
+        note.setAttribute("role", "alert");
+        mark(note, "unsafe-water");
+        card.appendChild(note);
+      }
       work.result(card, "outage-reading");
       card.appendChild(
         choice(
@@ -204,25 +280,31 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           [
             PICK,
             ...(view.meters ?? []).map(
-              (one): Choice => [
-                one.meter_id,
-                `${one.kind}, ${one.unit}, ${one.meter_id.slice(-8)}`,
-              ],
+              (one): Choice => [one.meter_id, nameOf(one)],
             ),
           ],
-          (value) => (reading.meter = value),
+          (value) => {
+            reading.meter = value;
+            if (typed.moved(value)) emptyValue(card);
+          },
         ),
       );
       card.appendChild(
         input("Value as shown", "outage-value", reading.value, (value) => {
+          typed.note(value, reading.meter);
           reading.value = value;
         }),
       );
       card.appendChild(
-        button("Save the reading", "outage-reading", "true", () =>
-          saveReading(tablet.view()),
+        button(
+          "Save the reading",
+          "outage-reading",
+          "true",
+          () => saveReading(tablet.view()),
+          work.busy("outage-reading"),
         ),
       );
+      lock(card, "outage-reading");
     });
     part("outage-finish", [shown, shown && view.open], (card) => {
       if (!shown) return;
@@ -273,13 +355,19 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           (value) => {
             finish.reason = value;
           },
+          { code: true },
         ),
       );
       card.appendChild(
-        button("Save the end", "outage-finish", "true", () =>
-          saveFinish(tablet.view()),
+        button(
+          "Save the end",
+          "outage-finish",
+          "true",
+          () => saveFinish(tablet.view()),
+          work.busy("outage-finish"),
         ),
       );
+      lock(card, "outage-finish");
     });
     part(
       "outage-paper",
@@ -350,13 +438,19 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
             (value) => {
               paper.reason = value;
             },
+            { code: true },
           ),
         );
         card.appendChild(
-          button("Save the sheet", "outage-paper", "true", () =>
-            savePaper(tablet.view()),
+          button(
+            "Save the sheet",
+            "outage-paper",
+            "true",
+            () => savePaper(tablet.view()),
+            work.busy("outage-paper"),
           ),
         );
+        lock(card, "outage-paper");
       },
     );
   }

@@ -22,6 +22,17 @@ class ReadingRequest(Model):
     value: Quantity
     unit: Unit
     captured_at: AwareDatetime
+    known_holds: Annotated[
+        tuple[UUID, ...],
+        Field(
+            # As many as a list for a tablet has meters.
+            max_length=1000,
+            description="`last_hold_id` of the loops that the device knew when this was"
+            " entered. Only a reading that names the last hold of its loop can soon"
+            " release it, because the clock of a device can be wrong",
+            exclude_if=lambda v: not v,
+        ),
+    ] = ()
 
 
 class ReadingResult(Model):
@@ -74,6 +85,22 @@ class LoopView(Model):
     checks: tuple[Check, ...]
     # Null for a caller who may not read sessions.
     running: tuple[OnLoop, ...] | None = None
+    ready_for_seconds: Annotated[
+        int | None,
+        Field(
+            ge=0,
+            description="Seconds until a released loop needs a new release, contact"
+            " or reading",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
+    last_hold_id: Annotated[
+        UUID | None,
+        Field(
+            description="The newest hold, also if it was closed. A reading names it",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class ReleaseRequest(Model):

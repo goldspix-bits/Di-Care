@@ -53,9 +53,14 @@ def require_transition(
         raise Refused(409, "transition_not_allowed", retry="after_refresh")
 
 
-def require_time(at: datetime, now: datetime, started_at: datetime | None) -> None:
+def require_time(
+    at: datetime,
+    now: datetime,
+    started_at: datetime | None,
+    field: str = "occurred_at",
+) -> None:
     """Compare instants. An end equal to the start is valid."""
     if at.timestamp() > (now + CLOCK_TOLERANCE).timestamp():
-        raise Refused(422, "time_in_future", ("occurred_at",))
+        raise Refused(422, "time_in_future", (field,))
     if started_at is not None and at.timestamp() < started_at.timestamp():
-        raise Refused(422, "reversed_times", ("occurred_at",))
+        raise Refused(422, "reversed_times", (field,))

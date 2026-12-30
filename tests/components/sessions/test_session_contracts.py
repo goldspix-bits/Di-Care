@@ -98,7 +98,7 @@ def test_patient_identity_is_stable_and_separate_per_operator() -> None:
 
 def test_published_contract_describes_every_session_route() -> None:
     document = json.loads(Path("contracts/openapi.json").read_text(encoding="utf-8"))
-    assert document["x-contract-versions"]["sessions"] == "1.2.0"
+    assert document["x-contract-versions"]["sessions"] == "1.3.0"
     published = {
         (method, path)
         for path, item in document["paths"].items()

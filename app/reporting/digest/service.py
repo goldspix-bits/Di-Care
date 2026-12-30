@@ -9,8 +9,9 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 
-from app.centre.handover.service import missing_readings
-from app.followup.service import count_unassigned
+from app.centre.handover.contracts import MissingReading
+from app.centre.handover.service import MISSING
+from app.followup.service import COUNT_UNASSIGNED
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.jobs.service import LostLease, finish_job, take_job
@@ -41,23 +42,30 @@ _CALENDAR = text("""
     SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today
     FROM public.site
 """)
-_QUEUE = text("""
-    SELECT ARRAY(SELECT DISTINCT h.loop_id FROM public.loop_hold h
+# One statement, so that no patient is missing between two of these figures.
+_QUEUE = text(f"""
+    WITH follow AS (
+        SELECT DISTINCT ON (link_id) state, due_at FROM public.follow_up
+        ORDER BY link_id, revision DESC)
+    SELECT statement_timestamp() AS now, ({COUNT_UNASSIGNED}) AS unassigned,
+           (SELECT count(*) FROM follow WHERE state IN ('open', 'proposed')) AS follow,
+           (SELECT count(*) FROM follow WHERE state IN ('open', 'proposed')
+              AND due_at < statement_timestamp()) AS late_follow,
+           ARRAY(SELECT DISTINCT h.loop_id FROM public.loop_hold h
                  WHERE h.release_event_id IS NULL ORDER BY 1) AS held,
            (SELECT count(*) FROM public.handover_task
             WHERE closed_event_id IS NULL) AS tasks,
            (SELECT count(*) FROM public.handover_task
-            WHERE closed_event_id IS NULL AND due_at < :now) AS late_tasks,
+            WHERE closed_event_id IS NULL
+              AND due_at < statement_timestamp()) AS late_tasks,
            (SELECT count(*) FROM public.adjustment WHERE state = 'open') AS adjustments,
            (SELECT count(*) FROM public.expense WHERE state = 'open') AS expenses,
+           -- In the same moment as the holds, or a check could be in neither.
+           (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'loop_id', m.loop_id, 'kind', m.kind)), '[]')
+            FROM ({MISSING}) m) AS missing,
            (SELECT max(received_at) FROM public.asset_reading) AS readings,
            (SELECT max(created_at) FROM public.comparison_case) AS billing
-""")
-_FOLLOW_UPS = text("""
-    SELECT count(*) AS open, count(*) FILTER (WHERE f.due_at < :now) AS late
-    FROM (SELECT DISTINCT ON (link_id) state, due_at FROM public.follow_up
-          ORDER BY link_id, revision DESC) f
-    WHERE f.state IN ('open', 'proposed')
 """)
 _ADD = text("""
     INSERT INTO public.digest_revision
@@ -79,11 +87,9 @@ _DELIVER = text("""
 """)
 _READ = """
     SELECT d.id AS digest_id, d.week_start, d.revision, d.reason, d.created_at,
-           d.freshness, d.content, d.content_hash, EXISTS (
-               SELECT FROM public.digest_revision n
-               WHERE (n.operator_id, n.site_id, n.entity_key, n.week_start)
-                     = (d.operator_id, d.site_id, d.entity_key, d.week_start)
-                 AND n.revision > d.revision) AS superseded
+           d.freshness, d.content, d.content_hash,
+           -- The reader may not see the newer one itself.
+           public.digest_superseded(d.week_start, d.revision) AS superseded
     FROM public.digest_revision d
 """
 # The policy of this table shows a person only their own rows.
@@ -105,10 +111,9 @@ class Revised:
 def _collect(conn: Connection, run_id: UUID) -> DigestContent:
     summary = load_summary(conn, run_id)
     assert summary is not None
-    now: datetime = conn.execute(_CALENDAR).one().now
     loops = conn.scalars(text("SELECT DISTINCT loop_id FROM public.centre_station"))
-    row = conn.execute(_QUEUE, {"now": now}).one()
-    follow = conn.execute(_FOLLOW_UPS, {"now": now}).one()
+    row = conn.execute(_QUEUE, {"loops": sorted(loops)}).one()
+    now: datetime = row.now
     seen = summary.run.sources
     found: list[tuple[SourceKind, datetime | None]] = [
         ("roster", seen.roster),
@@ -122,11 +127,11 @@ def _collect(conn: Connection, run_id: UUID) -> DigestContent:
         summary=summary,
         queue=Queue(
             as_of=now,
-            missing_readings=missing_readings(conn, sorted(loops)),
+            missing_readings=tuple(MissingReading(**one) for one in row.missing),
             held_loops=tuple(row.held),
             handover_tasks=Workload(open=row.tasks, past_due=row.late_tasks),
-            follow_ups=Workload(open=follow.open, past_due=follow.late),
-            unassigned_sessions=count_unassigned(conn),
+            follow_ups=Workload(open=row.follow, past_due=row.late_follow),
+            unassigned_sessions=row.unassigned,
             stock_decisions=row.adjustments,
             expense_decisions=row.expenses,
         ),
@@ -150,7 +155,7 @@ def _make(
     scope = binding.scope
 
     def write(conn: Connection) -> None:
-        if week + timedelta(days=7) > conn.execute(_CALENDAR).one().today:
+        if (conn.execute(_CALENDAR).one().today - week).days < 7:
             raise Refused(422, "week_not_over", ("week_start",))
         write_run(conn, scope, key, RunRequest(occurred_at=at, week_start=week))
         content = _collect(conn, key)
@@ -312,6 +317,20 @@ def _centre(
     with scoped_transaction(access.engine, binding.scope) as conn:
         row = conn.execute(text(query), {"week": week_start}).one_or_none()
     digest = None if row is None else _digest(row)
+    if digest is not None and digest.superseded:
+        # Known to be corrected, by figures that this person was not given.
+        return CentreWeek(
+            site_id=binding.scope.site_id,
+            entity_id=binding.scope.entity_id,
+            site_code=code,
+            digest_id=digest.digest_id,
+            revision=digest.revision,
+            freshness=None,
+            definition_version=None,
+            values=(),
+            queue=None,
+            superseded=True,
+        )
     run = digest.content.summary.run if digest else None
     return CentreWeek(
         site_id=binding.scope.site_id,

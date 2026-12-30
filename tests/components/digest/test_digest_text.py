@@ -45,7 +45,7 @@ def digest(revision: int, reason: str | None, stale: bool) -> Digest:
     )  # fmt: skip
     sources = judge([("roster", fresh), ("billing", None if stale else fresh)], NOW)
     content = DigestContent(
-        summary=build("SITE-1", "Asia/Kolkata", run, (), BillingFacts((), 0)),
+        summary=build("SITE-1", "Asia/Kolkata", run, (), BillingFacts((), frozenset())),
         queue=queue, sources=sources, freshness="stale" if stale else "fresh",
     )  # fmt: skip
     return Digest(
