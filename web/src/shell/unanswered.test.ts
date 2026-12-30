@@ -33,4 +33,12 @@ test("only an answer about the command itself settles a repeat", () => {
     judged({ status: 409, detail: { code: "readings_unsent" } }),
     false,
   );
+  assert.equal(
+    judged({ status: 409, detail: { code: "use_after_end" } }),
+    false,
+  );
+  assert.equal(
+    judged({ status: 409, detail: { code: "store_unread" } }),
+    false,
+  );
 });

@@ -14,12 +14,15 @@ const enter = (code: string, gap: number, late: number[] = []) => {
 
 test("keys within a few milliseconds come from a scanner", () => {
   assert.equal(enter("DZ-00017", 8).byHand(), false);
-  assert.equal(enter("DZ-00017", 8, [4]).byHand(), false);
+  assert.equal(enter("DZ-00017", 45).byHand(), false);
 });
 
 test("keys at the speed of a hand are typed", () => {
   assert.equal(enter("DZ-00017", 180).byHand(), true);
   assert.equal(enter("DZ-00017", 8, [3, 4, 5, 6]).byHand(), true);
+  // One slow key can be a busy tablet too, but nothing tells it from a hand.
+  for (const late of [[4], [7, 8], [8]])
+    assert.equal(enter("DZ-00017", 8, late).byHand(), true, String(late));
 });
 
 test("a whole code at once is a scan, and a pasted one is not", () => {
@@ -70,12 +73,11 @@ test("a scanned code in which a character is replaced was entered by hand", () =
   assert.equal(typing.byHand(), true);
 });
 
-test("a character that is added after a pause was entered by hand", () => {
-  assert.equal(enter("DZ-00017", 8, [8]).byHand(), false);
+test("a character that is added later was entered by hand", () => {
   let at = 0;
   const typing = watchTyping(() => at);
   typing.changed("DZ-0001", "insertText");
-  at = 900;
+  at = 60;
   typing.changed("DZ-00017", "insertText");
   assert.equal(typing.byHand(), true);
 });
@@ -93,4 +95,18 @@ test("only plain text at once can come from a scanner", () => {
     typing.changed("DZ-00017", how);
     assert.equal(typing.byHand(), true, how);
   }
+});
+
+test("keys that waited for a busy tablet keep the time at which they were pressed", () => {
+  const queued = (gap: number): boolean => {
+    let at = 5000;
+    const typing = watchTyping(() => ++at);
+    [..."DZ-00017"].forEach((_, n) => {
+      typing.pressed(1000 + n * gap);
+      typing.changed("DZ-00017".slice(0, n + 1), "insertText");
+    });
+    return typing.byHand();
+  };
+  assert.equal(queued(180), true);
+  assert.equal(queued(8), false);
 });

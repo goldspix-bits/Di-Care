@@ -46,11 +46,15 @@ const COPY = {
   ],
 };
 
-async function open(own: (body: OwnBody) => Promise<unknown>) {
+async function open(
+  own: (body: OwnBody) => Promise<unknown>,
+  found: { copy: unknown; time: number } = { copy: COPY, time: NOW },
+) {
   let device: Device | null = null;
   let rows: Row[] = [];
   let last = 0;
   let copy: unknown = null;
+  let facts: unknown = null;
   const sent: string[] = [];
   const shelf: Shelf = {
     device: async () => device,
@@ -72,42 +76,62 @@ async function open(own: (body: OwnBody) => Promise<unknown>) {
     },
     close: () => undefined,
   };
-  const tablet = createTablet({
-    shelf,
-    me: "avery",
-    changed: () => undefined,
-    now: () => NOW,
-    alone: (_name, work) => work(),
-    copies: {
-      copy: async () => copy as never,
-      keepCopy: async (value) => {
-        copy = value;
+  const start = (scans = true) =>
+    createTablet({
+      shelf,
+      me: "avery",
+      changed: () => undefined,
+      now: () => found.time,
+      alone: (_name, work) => work(),
+      dropCopy: async () => void (copy = null),
+      copies: scans
+        ? {
+            copy: async () => copy as never,
+            keepCopy: async (value) => {
+              copy = value;
+            },
+            facts: async () => facts as never,
+            keepFacts: async (value) => {
+              facts = value;
+            },
+            fetch: async () => found.copy as never,
+          }
+        : undefined,
+      server: {
+        sync: async (_device, events) => {
+          sent.push(...events.map(({ body }) => body.kind));
+          return {
+            results: events.map(({ sequence, event_id }) => ({
+              sequence,
+              event_id,
+              status: "accepted" as const,
+              reason: null,
+            })),
+          } as never;
+        },
+        own: async (_key, body) => {
+          sent.push(body.kind);
+          return own(body);
+        },
+        known: async () => false,
+        enrol: async () => undefined,
       },
-      fetch: async () => COPY as never,
-    },
-    server: {
-      sync: async (_device, events) => {
-        sent.push(...events.map(({ body }) => body.kind));
-        return {
-          results: events.map(({ sequence, event_id }) => ({
-            sequence,
-            event_id,
-            status: "accepted" as const,
-            reason: null,
-          })),
-        } as never;
-      },
-      own: async (_key, body) => {
-        sent.push(body.kind);
-        return own(body);
-      },
-      known: async () => false,
-      enrol: async () => undefined,
-    },
-  });
+    });
+  const tablet = start();
   await tablet.setUp();
   await tablet.refresh();
-  return { tablet, sent, rows: () => rows };
+  return {
+    tablet,
+    sent,
+    rows: () => rows,
+    // Somebody else unlocks it, or it was switched off.
+    reopen: async (scans = true) => {
+      const next = start(scans);
+      await next.load();
+      return next;
+    },
+    lose: () => (device = null),
+  };
 }
 const sheet = {
   kind: "paper" as const,
@@ -148,7 +172,13 @@ test("entries leave in the order in which they were saved", async () => {
   assert.deepEqual(tablet.view().running, []);
   await tablet.send(true);
   assert.deepEqual(sent, ["reading", "paper", "use"]);
-  assert.equal(rows().length, 0);
+  assert.deepEqual(tablet.view().waiting, []);
+  assert.deepEqual(tablet.view().attention, []);
+  // The copy still offers the treatment, so its end is remembered.
+  assert.deepEqual(
+    rows().map((row) => row.status),
+    ["accepted"],
+  );
 });
 
 test("a refused entry stays for its author, and the next one goes out", async () => {
@@ -197,7 +227,7 @@ function screen(tablet: Tablet, actions: string[]) {
     },
     click: async (selector: string) => {
       at(selector)!.click();
-      for (let n = 0; n < 5; n++) {
+      for (let n = 0; n < 20; n++) {
         await new Promise((resolve) => setTimeout(resolve, 5));
         await settle();
       }
@@ -299,4 +329,133 @@ test("the strip warns after a day, before three days and when storage is short",
     /only 10 MB left. Nothing is deleted/,
   );
   assert.match(show(1, 900 * 1024 * 1024), /900 MB free/);
+});
+
+test("a treatment that ended here is over for a scan, also if somebody else ended it", async () => {
+  for (const [body, id] of [
+    [sheet, "booked-1"],
+    [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
+  ] as const) {
+    for (const refused of [false, true]) {
+      const { tablet, reopen } = await open(async () => {
+        if (refused) throw { status: 409, detail: { code: "stale_version" } };
+        return {};
+      });
+      assert.equal(tablet.endedHere(id), false);
+      await tablet.save("1", body as never);
+      assert.equal(tablet.endedHere(id), true);
+      assert.equal(tablet.endedHere("another"), false);
+      // The copy can still call it running after the server has it.
+      await tablet.send(true);
+      assert.equal(tablet.endedHere(id), true);
+      if (!refused) continue;
+      // The author has seen it, and the copy still calls it running.
+      await tablet.dismiss("1");
+      const next = await reopen();
+      assert.equal(next.endedHere(id), true);
+      assert.deepEqual([next.view().attention, next.view().waiting], [[], []]);
+      // It can be entered again, if the refusal had another reason.
+      const { booked, open: running } = next.view();
+      assert.ok(
+        [...booked!, ...running!].some(({ session_id }) => session_id === id),
+      );
+    }
+  }
+});
+
+test("an end that the server has is remembered as long as an older list can live", async () => {
+  for (const [body, id] of [
+    [sheet, "booked-1"],
+    [{ ...sheet, kind: "finish" as const, session_id: "run-1" }, "run-1"],
+  ] as const) {
+    const found = { copy: COPY as unknown, time: NOW };
+    const { tablet, rows, reopen } = await open(async () => ({}), found);
+    await tablet.save("1", body as never);
+    await tablet.send(true);
+    const next = await reopen();
+    assert.equal(next.endedHere(id), true);
+    assert.deepEqual([next.view().waiting, next.view().attention], [[], []]);
+    // It is not offered to be ended or entered once more.
+    assert.ok(!next.view().open!.some((one) => one.session_id === id));
+    assert.ok(!next.view().booked!.some((one) => one.session_id === id));
+    // A scan that is open, and a list that another tab still fetched, need it longer.
+    found.copy = { ...COPY, booked: [], sessions: [], scanned: [] };
+    await next.refresh(true);
+    assert.equal(next.endedHere(id), true);
+    found.copy = COPY;
+    await next.refresh(true);
+    assert.equal(next.endedHere(id), true);
+    // One that cannot be read can belong to any of them, sent or not.
+    const [whole] = rows();
+    const { data, status } = whole!;
+    for (const kind of [status, null]) {
+      Object.assign(whole!, { data: new ArrayBuffer(4), status: kind });
+      const other = await reopen();
+      assert.equal(other.endedHere("another"), true);
+      assert.equal(other.view().unreadable, 1);
+    }
+    Object.assign(whole!, { data, status });
+    // The clock of the tablet was days behind. The list has the server's time.
+    found.time += 96 * 3_600_000;
+    found.copy = { ...COPY, taken_at: new Date(found.time).toISOString() };
+    await next.refresh(true);
+    // Somebody who does not scan does not see that list, and forgets nothing either.
+    await reopen(false);
+    const right = await reopen();
+    assert.equal(right.endedHere(id), true);
+    found.time += 73 * 3_600_000;
+    const later = await reopen();
+    assert.equal(later.endedHere(id), false);
+    assert.equal(rows().length, 0);
+  }
+});
+
+test("without a list for a scan, an end is forgotten once no list can hold it", async () => {
+  const found = { copy: COPY as unknown, time: NOW };
+  const { tablet, rows, reopen } = await open(async () => ({}), found);
+  await tablet.save("1", sheet);
+  // It waited long, and a list from just before it was sent still offers it.
+  found.time += 100 * 3_600_000;
+  await tablet.send(true);
+  await reopen();
+  assert.equal(rows().length, 1);
+  found.time += 73 * 3_600_000;
+  await reopen();
+  assert.equal(rows().length, 0);
+});
+
+test("entries whose key is gone still stop a start and a release", async () => {
+  const { tablet, lose, reopen, rows } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("1", reading);
+  lose();
+  const next = await reopen();
+  assert.equal(next.view().unreadable, 1);
+  const { page, root } = createPage();
+  mountStrip(root, { tablet: next, me: "avery", canSetUp: true });
+  assert.match(page.textContent, /cannot be read/);
+  page.querySelector("[data-forget-unreadable]")!.click();
+  await settle();
+  assert.equal(rows().length, 0);
+  assert.equal(next.view().unreadable, 0);
+});
+
+test("an end that nobody can read takes the old list with it once it is removed", async () => {
+  const { tablet, rows, reopen } = await open(async () => ({}));
+  await tablet.save("1", {
+    ...sheet,
+    kind: "finish",
+    session_id: "run-1",
+  } as never);
+  await tablet.send(true);
+  rows()[0]!.data = new ArrayBuffer(4);
+  // The manager who removes it does not scan.
+  const manager = await reopen(false);
+  assert.equal(manager.view().unreadable, 1);
+  await manager.forgetUnreadable();
+  const next = await reopen();
+  assert.equal(next.view().unreadable, 0);
+  assert.equal(next.view().copied, null);
+  assert.deepEqual(next.view().running, []);
 });

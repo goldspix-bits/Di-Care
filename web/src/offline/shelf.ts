@@ -39,6 +39,7 @@ export async function openShelf(name: string): Promise<
   async function write(
     store: "device" | "entries",
     act: (store: IDBObjectStore) => void,
+    tell = store === "entries",
   ): Promise<void> {
     // Strict: it counts as saved only when it has reached the disk.
     const transaction = db.transaction(store, "readwrite", {
@@ -48,7 +49,7 @@ export async function openShelf(name: string): Promise<
     act(transaction.objectStore(store));
     await ended;
     try {
-      if (store === "entries") pages.postMessage(null);
+      if (tell) pages.postMessage(null);
     } catch {
       // This page is closing. The entry is stored all the same.
     }
@@ -122,10 +123,22 @@ export async function openShelf(name: string): Promise<
         db.transaction("device").objectStore("device").get("copy"),
       )) ?? null,
     keepCopy: (copy) =>
-      write("device", (store) =>
-        copy ? store.put(copy, "copy") : store.delete("copy"),
+      write(
+        "device",
+        (store) => (copy ? store.put(copy, "copy") : store.delete("copy")),
+        true,
       ),
-    /** Calls `act` after another page of this browser changed the entries. */
+    facts: async () =>
+      (await answer<Sealed | undefined>(
+        db.transaction("device").objectStore("device").get("facts"),
+      )) ?? null,
+    keepFacts: (facts) =>
+      write(
+        "device",
+        (store) => (facts ? store.put(facts, "facts") : store.delete("facts")),
+        true,
+      ),
+    /** Calls `act` after another page of this browser changed the entries or the copy. */
     watch: (act) => {
       pages.onmessage = act;
     },

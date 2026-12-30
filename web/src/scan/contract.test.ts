@@ -87,3 +87,15 @@ test("formatStockError marks hard stops with never retry and timeouts as same_ke
   assert.equal(formatStockError(new Error("timeout")).retryable, "same_key");
   assert.equal(normalizeCode(" Out of Stock "), "out_of_stock");
 });
+
+test("a reason always has the form that the server accepts", () => {
+  for (const raw of [
+    "2nd label",
+    "x".repeat(90),
+    `${"a".repeat(63)} b`,
+    "Torn",
+  ])
+    assert.match(normalizeCode(raw), /^[a-z][a-z0-9_]{0,62}[a-z0-9]$/, raw);
+  assert.equal(normalizeCode("2nd label"), "reason_2nd_label");
+  assert.equal(normalizeCode(" ?! "), "");
+});

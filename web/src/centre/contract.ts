@@ -28,7 +28,7 @@ export const REVIEWS = {
 
 export const REFUSALS: Record<string, string> = {
   evidence_incomplete:
-    "A check has no acceptable reading. Read the meters again.",
+    "A check has no acceptable reading. Read the meters again, more than two minutes after the loop was stopped.",
   not_independent:
     "You took one of these readings or reported the hold, so somebody else has to decide.",
   stale_version: "The loop has changed. Look at it again.",

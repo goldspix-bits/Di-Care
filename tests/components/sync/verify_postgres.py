@@ -71,7 +71,8 @@ def seed(admin: Engine, runtime: Engine) -> None:
             GRANT SELECT, INSERT, UPDATE (fence, lease_until, attempt, finished_at)
                 ON public.job_lease TO scope_reader;
             GRANT EXECUTE ON FUNCTION public.covered_at(timestamptz) TO scope_reader;
-            GRANT SELECT, INSERT ON public.loop_hold TO scope_reader
+            GRANT SELECT, INSERT ON public.loop_hold TO scope_reader;
+            GRANT EXECUTE ON FUNCTION public.name_hold_reader(uuid, uuid) TO scope_reader
         """)
         run(
             """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
@@ -181,7 +182,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def send(
         device: UUID, *events: dict[str, Any], by: Binding = avery
     ) -> tuple[EventResult, ...]:
-        request = SyncRequest.model_validate({"events": events})
+        request = SyncRequest.model_validate({"proof": "s" * 64, "events": events})
         return sync(access, by.subject, by, device, request).results
 
     def said(results: tuple[EventResult, ...]) -> list[tuple[int, str, str | None]]:
@@ -339,8 +340,23 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ),
     )  # fmt: skip
     before = counts()
-    answered([(11, "accepted", None)], send(ONE, event(11, hold)))
+    first = event(11, hold)
+    answered([(11, "accepted", None)], send(ONE, first))
     grew(before, loop_hold=1, observation=1, command_receipt=1, sync_result=1)
+    # Another reader makes no other hold, and a release has to know every name.
+    before = counts()
+    named = {**hold["request"], "also_recorded_by": COVER.principal_id}
+    again = {**first, "body": {**hold, "request": named}}
+    for _ in range(2):
+        answered([(11, "accepted", None)], send(ONE, again))
+    grew(before)
+    # Any other change is another event.
+    other = {**first, "body": {**hold, "request": {**named, "value": "90"}}}
+    answered([(11, "conflict", "sequence_conflict")], send(ONE, other))
+    answered(
+        [(11, "conflict", "sequence_conflict")],
+        send(ONE, {**again, "event_id": uuid4()}),
+    )
     # Whoever is signed in by now, a hold counts. It can only stop a loop.
     old = {**hold, "request": {**hold["request"], "observed_at": early}}
     answered([(12, "accepted", None)], send(ONE, event(12, old), by=blair))
@@ -359,10 +375,17 @@ def verify(admin: Engine, runtime: Engine) -> None:
     mine = {s.source_booking_id: s for s in copy.sessions if s.service_date == DAY}
     assert {"Y3", "Y4"} <= set(mine) and "Y2" not in mine, set(mine)
     assert (mine["Y3"].session_id, mine["Y3"].patient_ref) == (sessions["Y3"], "Y")
+    assert mine["Y3"].started_at is not None and mine["Y3"].started_at < copy.taken_at
     assert LOTS[TUBING] in {lot.lot_id for lot in copy.lots}
     assert RECIPE in {kit.recipe_id for kit in copy.kits} and copy.complete
     assert sessions["Y2"] in {s.session_id for s in copy.scanned}
     assert STATION in copy.stations
+    with admin.connect() as conn:
+        zone: str = conn.exec_driver_sql(
+            "SELECT timezone FROM site WHERE operator_id=%s AND id=%s",
+            (PRIMARY.operator_id, PRIMARY.site_id),
+        ).scalar_one()
+    assert copy.timezone == zone
     assert METER in {meter.meter_id for meter in copy.meters}
     assert not {b.session_id for b in copy.booked} & {
         s.session_id for s in copy.sessions

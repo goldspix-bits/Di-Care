@@ -1,3 +1,5 @@
+import { localDate } from "../roster/roster.js";
+import { QUANTITY } from "../receiving/lines.js";
 import { savedHere } from "../offline/offline.js";
 import { elapsed } from "../shell/elapsed.js";
 import { keepFocus } from "../shell/focus.js";
@@ -7,7 +9,10 @@ import { momentsOf, tabletZone, typedZone } from "../shell/zone.js";
 import {
   formatStockError,
   isByoComplete,
+  labelNote,
   normalizeCode,
+  REFUSED_FOR_GOOD,
+  REFUSED_FOR_NOW,
   serialHardStopReason,
 } from "./contract.js";
 import { watchTyping } from "./typing.js";
@@ -133,6 +138,8 @@ const KITS_FOR = 60_000;
 type AddedComponent = KitComponent & {
   lot_code: string;
   item_code: string;
+  // As it was found. Another item can have the same code.
+  lot: LotView;
 };
 
 /** Everything on the screen. Kept as it is while a recording has no answer. */
@@ -142,7 +149,11 @@ export type ScanState = {
   kits: KitRecipe[];
   selectedRecipeId: string | null;
   serialQuery: string;
-  serial: SerialView | null;
+  serial: (SerialView & { copied?: boolean }) | null;
+  // How it is now is known only from the server, and until something is sent.
+  serialFrom: "server" | "copy" | "before";
+  // What the server refused: a dialyzer or a lot, and for which time of use.
+  refused: { what: string; code: string; usedAt: string }[];
   capture: "barcode" | "manual";
   captureReason: string;
   // The code on screen was typed or pasted.
@@ -193,6 +204,9 @@ export type ScanState = {
   busy: boolean;
 };
 
+// As the server takes in one recording.
+const MOST_LINES = 200;
+
 function lotName(use: UseView, id: string): string {
   const line = use.components.find((component) => component.lot_id === id);
   return line ? `${line.item_code}, lot ${line.lot_code}` : "dialyzer";
@@ -221,6 +235,8 @@ export function mountScan(
     selectedRecipeId: null,
     serialQuery: operations.serial ?? "",
     serial: null,
+    serialFrom: "server",
+    refused: [],
     capture: operations.serial ? "manual" : "barcode",
     captureReason: operations.serial ? "Photo of the label" : "",
     typed: operations.serial !== undefined,
@@ -266,6 +282,7 @@ export function mountScan(
     // Nothing was sent, so only what was scanned is left. The rest is asked again. A
     // replacement begins again too, since another dialyzer can be on record by now.
     Object.assign(state, {
+      refused: kept.refused,
       selectedRecipeId: kept.selectedRecipeId,
       lotQuery: kept.lotQuery,
       lotCode: kept.lotCode,
@@ -307,6 +324,11 @@ export function mountScan(
   function clearPending(): void {
     state.pendingKey = null;
     state.pendingOccurredAt = null;
+    // Only a repeat has to name the version of its first try.
+    state.sessionVersion = Math.max(
+      state.sessionVersion,
+      operations.sessionVersion,
+    );
   }
 
   // The server may have what was sent, so it stays as it is until that is known.
@@ -320,6 +342,92 @@ export function mountScan(
     state.byoSerialMatches = false;
     state.byoModelMatches = false;
     state.byoNotExpired = false;
+  }
+
+  const serialKey = (): string =>
+    `serial/${state.serial?.serial.toUpperCase()}`;
+  /** The latest day that it can have been anywhere at that time. */
+  const latestDay = (typed: string): string | null => {
+    const moments = momentsOf(typed).map((one) => one.getTime());
+    const known = moments.map(
+      (one) => operations.dayOf?.(new Date(one).toISOString()) ?? null,
+    );
+    if (known.length && known.every((day) => day !== null))
+      return known.sort().at(-1)!;
+    return moments.length
+      ? new Date(Math.max(...moments) + 14 * 3_600_000)
+          .toISOString()
+          .slice(0, 10)
+      : null;
+  };
+  /** The copy on this tablet names both, so nobody has to wait for the server. */
+  function ofAnother(): void {
+    const mine = operations.patientOf?.(state.sessionId) ?? null;
+    const theirs = state.serial?.patient_id ?? null;
+    if (mine === null || theirs === null || mine === theirs) return;
+    state.refused.push({
+      what: serialKey(),
+      code: "wrong_patient",
+      usedAt: "",
+    });
+  }
+  /** Another look, or another lot, changes nothing about what was refused for good. */
+  function stillRefused(): boolean {
+    const here = [
+      { what: serialKey(), expiry: state.serial?.expiry, field: "serial" },
+      ...state.components.map(({ lot }, n) => ({
+        what: `lot/${lot.lot_id}`,
+        expiry: lot.expiry,
+        field: `kit.components.${n}`,
+      })),
+    ];
+    // One that is too old for one day can fit an earlier one.
+    const day = state.usedAt ? latestDay(state.usedAt) : null;
+    const fits = (expiry: string | null | undefined, refusedAt: string) =>
+      day !== null &&
+      (refusedAt === "" || state.usedAt < refusedAt) &&
+      !!expiry &&
+      day <= expiry;
+    for (const { what, expiry, field } of here) {
+      const found = state.refused.find(
+        (one) =>
+          one.what === what &&
+          (REFUSED_FOR_GOOD.has(one.code) || state.serial?.copied === true) &&
+          !(one.code === "lot_expired" && fits(expiry, one.usedAt)),
+      );
+      if (!found) continue;
+      if (field === "serial") state.serialFrom = "before";
+      state.lastError = formatStockError({
+        status: 409,
+        detail: { code: found.code, fields: [field] },
+      }).message;
+      state.lastErrorRetry = "never";
+      state.lastErrorHardStop = true;
+      state.lotRefused = field !== "serial";
+      return true;
+    }
+    return false;
+  }
+
+  function expiries(): { what: string; expiry: string }[] {
+    return [
+      // Staff read the label of what a patient brings.
+      {
+        what: serialKey(),
+        expiry: state.serial?.owner === "BYO" ? null : state.serial?.expiry,
+      },
+      ...state.components.map(({ lot }) => ({
+        what: `lot/${lot.lot_id}`,
+        expiry: lot.expiry,
+      })),
+    ].flatMap(({ what, expiry }) => (expiry ? [{ what, expiry }] : []));
+  }
+  /** Without a connection, nobody else says so before the recording counts. */
+  function expired(day: string): boolean {
+    const found = expiries().filter(({ expiry }) => expiry < day);
+    for (const { what } of found)
+      state.refused.push({ what, code: "lot_expired", usedAt: state.usedAt });
+    return found.length > 0 && stillRefused();
   }
 
   function setReplacing(on: boolean): void {
@@ -385,6 +493,7 @@ export function mountScan(
     state.lastError = null;
     state.lastErrorRetry = null;
     state.lastErrorHardStop = false;
+    stillRefused();
   }
 
   function focusSelector(selector: string): void {
@@ -549,6 +658,10 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       state.serial = view;
+      state.serialFrom = view.copied ? "copy" : "server";
+      ofAnother();
+      stillRefused();
+      takenMeanwhile();
       state.serialQuery = "";
       state.byoSerialMatches = false;
       state.byoModelMatches = false;
@@ -609,7 +722,10 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       state.lotMatches = res.lots;
-      chooseLot(res.lots.length === 1 ? res.lots[0].lot_id : null);
+      // A copy can miss another item with this code, so somebody reads the pack.
+      chooseLot(
+        res.lots.length === 1 && !res.copied ? res.lots[0].lot_id : null,
+      );
       if (res.lots.length === 0) {
         state.kitProblem = `Unknown lot code "${trimmed}" in this scope.`;
       }
@@ -624,12 +740,33 @@ export function mountScan(
     }
   }
 
+  function kitFull(): boolean {
+    if (state.components.length < MOST_LINES) return false;
+    state.kitProblem = `One recording has at most ${MOST_LINES} lines. Count packs of the same lot together: remove one of its lines, and add it again with the whole quantity.`;
+    render();
+    return true;
+  }
+
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
     const qty = state.componentQty.trim();
     if (!qty) {
       state.kitProblem = "Enter the quantity that was used.";
+      render();
+      return;
+    }
+    // Without a connection, nobody else says so before the whole recording is refused.
+    if (!QUANTITY.test(qty) || !/[1-9]/.test(qty)) {
+      state.kitProblem =
+        "Enter the quantity as a number above zero, such as 1 or 0.5.";
+      render();
+      return;
+    }
+    if (kitFull()) return;
+    if (lot.labelled) {
+      state.kitProblem =
+        "Each of these has its own label, so it is no part of the kit. Scan that label as the dialyzer, and leave this lot out here.";
       render();
       return;
     }
@@ -646,6 +783,7 @@ export function mountScan(
       lot_id: lot.lot_id,
       lot_code: lot.lot_code,
       item_code: lot.item_code,
+      lot,
       quantity: qty,
       substituted_for: subFor || null,
       substitution_reason: subFor ? subReason : null,
@@ -664,16 +802,27 @@ export function mountScan(
   /** As it was, if the kit still plans it. Otherwise it needs its place in this kit. */
   function addAgain(one: AddedComponent): void {
     const planned = selectedRecipe()?.components ?? [];
+    const fits = planned.some((c) => c.item_code === one.item_code);
+    const replaces = planned.some((c) => c.item_id === one.substituted_for);
+    if (!fits && !replaces && state.lotCode) {
+      state.kitProblem = `The lot ${state.lotCode} was not added. Add it, or leave it out if it was not used.`;
+      render();
+      return;
+    }
+    if (kitFull()) return;
     state.leftover = state.leftover.filter((other) => other !== one);
-    if (planned.some((c) => c.item_code === one.item_code))
+    if (fits)
       state.components.push({
         ...one,
         substituted_for: null,
         substitution_reason: null,
       });
-    else if (planned.some((c) => c.item_id === one.substituted_for))
-      state.components.push(one);
-    else state.lotsNext.push(one.lot_code);
+    else if (replaces) state.components.push(one);
+    else {
+      state.lotCode = one.lot_code;
+      state.lotMatches = [one.lot];
+      chooseLot(one.lot_id);
+    }
     kitChanged();
     render();
     nextLot();
@@ -718,14 +867,40 @@ export function mountScan(
     void lookupLot(code, true);
   }
 
+  /** Another window of this tablet can have used it since the look. */
+  function takenMeanwhile(): boolean {
+    const { serial } = state;
+    // What was sent already is only repeated as it was.
+    if (!serial || serial.in_use || state.pendingKey) return false;
+    if (operations.takenHere?.(serial.serial, state.sessionId)) {
+      state.serial = { ...serial, in_use: true };
+      return true;
+    }
+    if (!operations.changedHere?.(serial.serial)) return false;
+    dropSerial();
+    state.lastError = `The dialyzer ${serial.serial} was used or changed since you looked it up. Scan it again.`;
+    state.lastErrorHardStop = false;
+    return true;
+  }
   const waitsHere = () => operations.waitsHere?.(state.sessionId) ?? false;
 
   // Once the tablet has an answer, show what the server recorded.
   let waited = waitsHere();
+  const hasEnded = (): boolean =>
+    operations.ended === true ||
+    operations.endedHere?.(state.sessionId) === true;
+  let ended = hasEnded();
   const unwatch = operations.watchHere?.(() => {
     const before = waited;
     waited = waitsHere();
-    if (before === waited) return;
+    if (ended !== hasEnded()) {
+      ended = !ended;
+      render();
+    }
+    if (before === waited) {
+      if (takenMeanwhile()) render();
+      return;
+    }
     // Another window can have put it here.
     if (waited) return render();
     // If it did not count, the tablet's own list says why.
@@ -764,6 +939,8 @@ export function mountScan(
     if (!state.serial || !state.selectedRecipeId) return;
     // Only a repeat may name a kit that is no longer offered.
     if (!retry && !selectedRecipe()) return;
+    if (!retry) ofAnother();
+    if (!retry && stillRefused()) return render();
     if (state.components.length === 0 && !state.replacing) return;
     const reason = normalizeCode(state.replaceReason);
     if (state.replacing && !reason) {
@@ -787,6 +964,7 @@ export function mountScan(
       render();
       return;
     }
+    if (takenMeanwhile() && !state.serial) return render();
     const hardStop = serialHardStopReason(state.serial);
     if (hardStop) {
       state.lastError = `HARD STOP: ${hardStop}`;
@@ -828,7 +1006,7 @@ export function mountScan(
     }
 
     // What was sent before the end already has its time.
-    if (operations.ended && !state.usedAt && !state.pendingOccurredAt) {
+    if (hasEnded() && !state.usedAt && !state.pendingOccurredAt) {
       state.lastError =
         "This session has ended. Enter when this dialyzer was used.";
       render();
@@ -857,11 +1035,38 @@ export function mountScan(
       }
     }
 
+    if (typed && Date.parse(typed) > Date.parse(nowIso())) {
+      state.lastError =
+        "This time has not come yet. Enter when the dialyzer was used, or leave it empty for now.";
+      render();
+      return;
+    }
+    const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
+    const { start, end } = operations.timesOf?.(state.sessionId) ?? {};
+    const outside =
+      start && Date.parse(occurredAt) < Date.parse(start)
+        ? "This time is before the treatment began"
+        : end && Date.parse(occurredAt) > Date.parse(end)
+          ? "This time is after the treatment ended"
+          : null;
+    if (!retry && outside) {
+      state.lastError = `${outside}. Enter when the dialyzer was used.`;
+      render();
+      return;
+    }
+    // Without the zone of the centre, only the earliest day of any zone is sure.
+    const day =
+      operations.dayOf?.(occurredAt) ??
+      new Date(Date.parse(occurredAt) - 12 * 3_600_000)
+        .toISOString()
+        .slice(0, 10);
+    if (!retry && expired(day)) return render();
+
     copyAsked = false;
     const key = state.pendingKey ?? nextKey();
-    const occurredAt = state.pendingOccurredAt ?? (typed || nowIso());
     state.pendingKey = key;
     state.pendingOccurredAt = occurredAt;
+    state.serialFrom = "before";
     state.busy = true;
     state.lastError = null;
     state.lastErrorHardStop = false;
@@ -915,7 +1120,14 @@ export function mountScan(
                 kit: body.kit.components.length ? body.kit : null,
               },
             })
-          : await operations.recordUse({ ...target, body });
+          : await operations.recordUse({
+              ...target,
+              body,
+              until:
+                expiries()
+                  .map(({ expiry }) => expiry)
+                  .sort()[0] ?? null,
+            });
       if (disposed) return;
       if (!savedHere(res))
         state.sessionVersion = Math.max(
@@ -924,13 +1136,19 @@ export function mountScan(
         );
       if (mySeq !== seq) return;
       state.busy = false;
-      clearPending();
-      // They belong to what was saved now.
+      // They belong to what was saved now. How the dialyzer was before is over.
+      dropSerial();
       Object.assign(state, {
+        capture: "barcode",
+        captureReason: "",
+        typed: false,
         components: [],
         usedAt: "",
         halfTime: false,
         whichTime: "",
+        // It can be from a look at the receipt meanwhile.
+        lastError: null,
+        lastErrorRetry: null,
       } satisfies Partial<ScanState>);
       if (savedHere(res)) {
         // It can be on the server too, if only its answer was lost.
@@ -959,6 +1177,25 @@ export function mountScan(
       if (disposed || mySeq !== seq) return;
       state.busy = false;
       const formatted = formatStockError(err);
+      if (
+        REFUSED_FOR_GOOD.has(formatted.code) ||
+        REFUSED_FOR_NOW.has(formatted.code)
+      ) {
+        const n = formatted.fields
+          .map((field) => /^kit\.components\.(\d+)$/.exec(field)?.[1])
+          .find(Boolean);
+        const lot = n && state.components[Number(n)]?.lot_id;
+        if (
+          lot ||
+          formatted.fields.includes("serial") ||
+          !formatted.fields.length
+        )
+          state.refused.push({
+            what: lot ? `lot/${lot}` : serialKey(),
+            code: formatted.code!,
+            usedAt: state.usedAt,
+          });
+      }
       state.lastError = formatted.message;
       state.lastErrorRetry = formatted.retryable;
       state.lastErrorHardStop = formatted.hardStop;
@@ -989,12 +1226,41 @@ export function mountScan(
     }
   }
 
+  /** Whether what was sent from here is the use on record. Null if nobody knows. */
+  async function isOnRecord(): Promise<boolean | null> {
+    const lines = new Set(state.components.map(({ line_id }) => line_id));
+    try {
+      const use = await operations.readUse({ session_id: state.sessionId });
+      return use.components.some(({ line_id }) => lines.has(line_id));
+    } catch (err) {
+      return formatStockError(err).code === "use_not_recorded" ? false : null;
+    }
+  }
+
   async function checkReceipt(): Promise<void> {
     const key = state.pendingKey;
     if (disposed || state.busy || !key) return;
     try {
       const receipt = await operations.readReceipt({ key });
       if (disposed || state.pendingKey !== key) return;
+      // The server keeps a receipt for an entry of this tablet that did not count, too.
+      const counted = state.replacing || (await isOnRecord());
+      if (disposed || state.pendingKey !== key) return;
+      if (counted === null) {
+        state.lastError =
+          "The server has an answer to this recording, but it is not known yet whether it counted. Check it again, or send it again. The same recording never counts twice.";
+        return render();
+      }
+      if (!counted) {
+        seq += 1;
+        state.busy = false;
+        clearPending();
+        state.lastError =
+          "The server looked at this recording and did not count it, so its supplies are not deducted. Compare what is on record below. The list of entries on this tablet can say why.";
+        state.lastErrorRetry = "never";
+        lookForUse();
+        return;
+      }
       // It settles a repeat too, whose own answer can be older than what is read now.
       seq += 1;
       state.busy = false;
@@ -1133,6 +1399,7 @@ export function mountScan(
     sInput.addEventListener(
       "keydown",
       (ev) => {
+        if (ev.timeStamp) typing.pressed(ev.timeStamp);
         if ((ev as KeyboardEvent).key === "Enter") {
           ev.preventDefault();
           void lookupSerial(sInput.value);
@@ -1155,19 +1422,23 @@ export function mountScan(
       const stop = serialHardStopReason(s);
       const info = el(
         "div",
-        stop
-          ? "dc-scan-banner dc-scan-banner-err"
-          : "dc-scan-banner dc-scan-banner-ok",
+        // Never green: only the server knows whether it fits this patient today.
+        stop ? "dc-scan-banner dc-scan-banner-err" : "dc-scan-banner",
       );
       info.setAttribute("data-scan-serial-view", s.serial);
       info.appendChild(
         el(
           "div",
           undefined,
-          `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
+          state.serialFrom === "copy"
+            ? `${s.serial} · Owner: ${s.owner} · From the copy on this tablet. It can have been used since, so check its label.`
+            : state.serialFrom === "before"
+              ? `${s.serial} · Owner: ${s.owner} · Looked up before it was sent. Look it up again to see its present state.`
+              : `${s.serial} · Owner: ${s.owner} · State: ${s.state} · Uses: ${s.uses}/${s.max_uses} · v${s.version}`,
         ),
       );
-      if (stop) info.appendChild(el("strong", undefined, stop));
+      const today = localDate(new Date(nowIso()));
+      info.appendChild(el("strong", undefined, stop ?? labelNote(s, today)));
       card.appendChild(info);
 
       if (s.owner === "BYO") {
@@ -1388,6 +1659,14 @@ export function mountScan(
       const mSelect = el("select");
       mSelect.setAttribute("data-scan-lot-match", "true");
       if (!state.selectedLotId) {
+        if (state.lotMatches.length === 1)
+          lotSec.appendChild(
+            el(
+              "p",
+              undefined,
+              "This comes from the copy on this tablet, which may not know every lot. Compare the item with the pack. If it is another one, leave it out and use paper.",
+            ),
+          );
         const none = el("option", undefined, "Choose the item");
         none.value = "";
         none.selected = true;
@@ -1562,7 +1841,7 @@ export function mountScan(
     const atLabel = el(
       "label",
       undefined,
-      operations.ended
+      hasEnded()
         ? "When this dialyzer was used: "
         : "When it was used, if not now: ",
     );
@@ -1860,7 +2139,10 @@ export function mountScan(
         lastErrorRetry: "same_key",
       });
     else if (
-      (lotsOpen() || state.usedAt || state.halfTime) &&
+      (lotsOpen() ||
+        state.usedAt ||
+        state.halfTime ||
+        state.refused.length > 0) &&
       !state.pendingKey
     )
       unanswered?.set(state.sessionId, {
