@@ -66,6 +66,7 @@ export function mountTabletFromShell(
       shelf,
       me,
       outage: options.outage,
+      stopped: options.stopped,
       changed: () => {
         strip?.render();
         outage?.render();
@@ -75,29 +76,23 @@ export function mountTabletFromShell(
         const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
         return quota === undefined ? null : Math.max(0, quota - (usage ?? 0));
       },
-      dropCopy: () => shelf.keepCopy(null),
+      dropCopy: shelf.forget,
+      facts: shelf,
       copies: options.openScan && {
         copy: shelf.copy,
         keepCopy: shelf.keepCopy,
         facts: shelf.facts,
         keepFacts: shelf.keepFacts,
-        fetch: async (device_id) => {
-          try {
-            // The first look also registers the proof of a tablet from before.
-            return await apiGet<WorkingCopy>(
-              `/api/v1/devices/${encodeURIComponent(device_id)}/copy`,
-              patient(),
-              { "x-device-proof": await shelf.proof() },
-            );
-          } catch (error) {
-            if (
-              error instanceof ApiFailure &&
-              [403, 404, 409].includes(error.status)
-            )
-              options.stopped?.();
-            throw error;
-          }
-        },
+        ask: shelf.ask,
+        asked: shelf.asked,
+        forget: shelf.forget,
+        // The first look also registers the proof of a tablet from before.
+        fetch: async (device_id) =>
+          apiGet<WorkingCopy>(
+            `/api/v1/devices/${encodeURIComponent(device_id)}/copy`,
+            patient(),
+            { "x-device-proof": await shelf.proof() },
+          ),
       },
       server: {
         sync: async (device_id, events) =>
