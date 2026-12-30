@@ -70,6 +70,7 @@ async function learning<T extends UseResult | SavedHere>(
     return found;
   } catch (error) {
     const refused = formatStockError(error);
+    if (refused.code === "use_already_recorded") await recorded(session_id, []);
     // The server may have carried out what nobody answered. And if it belongs to
     // somebody, although nobody was known here, it was used since.
     if (

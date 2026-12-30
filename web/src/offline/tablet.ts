@@ -57,7 +57,8 @@ const status = (error: unknown): number => {
 const synced = (entry: Seen): entry is Seen & { body: SyncBody } =>
   entry.body.kind === "use" || entry.body.kind === "reading";
 
-// Without locks there is one page only, as in a test.
+// Without locks there is one page only, as in a test. A browser without them keeps
+// nothing, see canStore.
 let line: Promise<unknown> = Promise.resolve();
 /** One after the other, in all pages of this browser. */
 function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
@@ -335,13 +336,16 @@ export function createTablet(options: TabletOptions) {
     const ended = new Set<string>();
     const refusedEnds = new Set<string>();
     const times = new Map<string, string>();
-    const endOf = ({ session_id, ...body }: OwnBody): unknown =>
-      times.set(
-        session_id,
+    // Of two ends, nobody knows yet which one the server takes.
+    const endOf = (body: OwnBody): void => {
+      const at =
         body.kind === "paper"
           ? body.request.ended_at
-          : body.request.occurred_at,
-      );
+          : body.request.occurred_at;
+      const other = times.get(body.session_id);
+      if (!other || Date.parse(at) < Date.parse(other))
+        times.set(body.session_id, at);
+    };
     // Without its key, what is still here cannot be read, but it is here.
     for (const row of await shelf.rows()) {
       try {

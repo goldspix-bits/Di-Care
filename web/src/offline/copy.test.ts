@@ -686,9 +686,13 @@ test("a browser that hides its storage can hide a reading", async () => {
   // Another address is another store, and this one never kept anything.
   assert.equal(canStore({ isSecureContext: false }), false);
   assert.equal(readingsWait(), false);
-  assert.equal(canStore({ isSecureContext: true, indexedDB: {} }), true);
+  const navigator = { locks: {} };
+  const good = { isSecureContext: true, indexedDB: {}, navigator };
+  assert.equal(canStore(good), true);
   storeUnread(false);
   for (const page of [
+    // Two windows could give one dialyzer to two patients.
+    { isSecureContext: true, indexedDB: {}, navigator: {} },
     { isSecureContext: true },
     {
       isSecureContext: true,
@@ -1091,6 +1095,13 @@ test("a use after the end that another window entered is not saved", async () =>
   const earlier = use();
   (earlier as { request: { occurred_at: string } }).request.occurred_at =
     "2026-12-24T07:30:00Z";
+  // Another window can enter a later end. The server takes the one that was first.
+  const later = {
+    ...finish,
+    request: { occurred_at: "2026-12-24T09:00:00Z", outcome: "completed" },
+  } as EntryBody;
+  await two.tablet.save("later", later);
+  await assert.rejects(two.tablet.save("a", use()), { status: 409 });
   assert.equal(await two.tablet.save("a", earlier), true);
 });
 

@@ -358,7 +358,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert STATION in copy.stations
     with admin.connect() as conn:
         zone: str = conn.exec_driver_sql(
-            "SELECT timezone FROM site WHERE id=%s", (PRIMARY.site_id,)
+            "SELECT timezone FROM site WHERE operator_id=%s AND id=%s",
+            (PRIMARY.operator_id, PRIMARY.site_id),
         ).scalar_one()
     assert copy.timezone == zone
     assert METER in {meter.meter_id for meter in copy.meters}

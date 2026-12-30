@@ -740,6 +740,13 @@ export function mountScan(
     }
   }
 
+  function kitFull(): boolean {
+    if (state.components.length < MOST_LINES) return false;
+    state.kitProblem = `One recording has at most ${MOST_LINES} lines. Count packs of the same lot together: remove one of its lines, and add it again with the whole quantity.`;
+    render();
+    return true;
+  }
+
   function addSelectedLot(): void {
     const lot = selectedLot();
     if (!lot) return;
@@ -756,11 +763,7 @@ export function mountScan(
       render();
       return;
     }
-    if (state.components.length >= MOST_LINES) {
-      state.kitProblem = `One recording has at most ${MOST_LINES} lines. Count packs of the same lot together: remove one of its lines, and add it again with the whole quantity.`;
-      render();
-      return;
-    }
+    if (kitFull()) return;
     if (lot.labelled) {
       state.kitProblem =
         "Each of these has its own label, so it is no part of the kit. Scan that label as the dialyzer, and leave this lot out here.";
@@ -806,6 +809,7 @@ export function mountScan(
       render();
       return;
     }
+    if (kitFull()) return;
     state.leftover = state.leftover.filter((other) => other !== one);
     if (fits)
       state.components.push({

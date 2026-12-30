@@ -32,13 +32,19 @@ export function storeUnread(value: boolean): void {
  * its storage, because an entry from before can be in it.
  */
 export function canStore(
-  page: { isSecureContext: boolean; indexedDB?: unknown } = globalThis,
+  page: {
+    isSecureContext: boolean;
+    indexedDB?: unknown;
+    navigator?: { locks?: unknown };
+  } = globalThis,
 ): boolean {
   // Browsers give a key store only to pages with a secure address. Another address
   // has a store of its own.
   if (!page.isSecureContext) return false;
   unread = true;
   if (!page.indexedDB) throw new Error("This browser hides its storage");
+  // Two windows could give one dialyzer to two patients.
+  if (!page.navigator?.locks) throw new Error("This browser has no locks");
   return true;
 }
 const watchers = new Set<() => void>();

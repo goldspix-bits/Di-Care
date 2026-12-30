@@ -1732,17 +1732,24 @@ test("a kit has at most as many lines as the server takes", async () => {
     { length: 199 },
     (_, n) => ({ ...added, line_id: `line-${n}` }),
   );
+  unanswered.get("session-1").leftover = [{ ...added, line_id: "left" }];
   const { find, scan, page } = setup({ unanswered });
   await settle();
-  for (let n = 0; n < 2; n++) {
+  const lines = () =>
+    page.querySelectorAll("[data-scan-remove-component]").length;
+  const add = async (): Promise<void> => {
     await scan("data-scan-lot-input", "planned");
     find("data-scan-add-component").click();
-  }
-  assert.equal(
-    page.querySelectorAll("[data-scan-remove-component]").length,
-    200,
-  );
+  };
+  await add();
+  assert.equal(lines(), 200);
+  // Neither a lot from before nor another one goes in any more.
+  find("data-scan-leftover-again").click();
+  assert.equal(lines(), 200);
   assert.match(page.textContent, /at most 200 lines/);
+  find("data-scan-leftover-again");
+  await add();
+  assert.equal(lines(), 200);
 });
 
 test("the day of the centre says whether an earlier time was in time", async () => {
