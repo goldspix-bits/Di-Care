@@ -3,6 +3,7 @@ import { localDate } from "../roster/roster.js";
 import { elapsed } from "../shell/elapsed.js";
 import { assets, byName } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
+import { above, createTyped } from "../shell/typed.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
 import { GAPS, READINESS, REFUSALS, REVIEWS } from "./contract.js";
 import type {
@@ -112,6 +113,12 @@ export function mountCentre(
   // Until the centre says which day it is, this is the day of the tablet.
   let guessed = operations.initialServiceDate === undefined;
   const reading = { meter: "", value: "", unit: "" };
+  // The meter can be of any loop, so a reading names the last stop of each.
+  const typed = createTyped(now, () =>
+    [...(seen?.loops.values() ?? [])].flatMap(
+      (loop) => loop.last_hold_id ?? [],
+    ),
+  );
   const fault = { asset: "", station: "", reason: "", owner: "", due: "" };
   const entries = new Map<string, Entries>();
   const outcomes = new Map<string, string>();
@@ -611,7 +618,7 @@ export function mountCentre(
   }
 
   const over = (check: LoopView["checks"][number]): boolean =>
-    check.value !== null && Number(check.value) > Number(check.maximum);
+    check.value !== null && above(check.value, check.maximum);
 
   function drawRelease(item: HTMLElement, loop: LoopView): void {
     const busy = waiting("loops") || confirming || readingUnsent();
@@ -706,6 +713,7 @@ export function mountCentre(
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
+        if (field === "value") typed.note(value);
         reading[field] = value.trim();
       };
       const row = el("div", "dc-work-row");
@@ -742,7 +750,7 @@ export function mountCentre(
       meter_id: reading.meter,
       value: reading.value,
       unit: reading.unit,
-      captured_at: iso(),
+      ...typed.of(reading.value),
     };
     void submit("reading", async (key) => {
       let saved;
@@ -755,6 +763,7 @@ export function mountCentre(
       }
       if (savedHere(saved) || saved.held || saved.review) doubt();
       reading.value = "";
+      typed.note("");
       if (savedHere(saved))
         return "Saved on this tablet, because no answer came. Whether the server has it, and stopped the loop, is not known until it was sent. If the value is above the limit, stop the loop yourself now.";
       if (saved.held)

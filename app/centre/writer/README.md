@@ -9,7 +9,7 @@ The database enforces both rules when a session starts, whichever code asks. `GE
 | `POST /api/v1/loops/{loop_id}/holds` | Report a hold. Send an `Idempotency-Key`, which becomes `hold_id`. Any chairside device may report one. |
 | `POST /api/v1/loops/{loop_id}/contact` | Renew the writer's lease. Only the designated device can. |
 
-A hold can name the `centre` of its device. If the person is signed in to another centre, it gives 409 `other_centre`, and the device keeps the hold until it is back. `recorded_by` names who read the meter. That person, the person who sent the hold and anybody they covered for cannot release the loop. If a device names several readers, at once or when it sends the hold again, none of them can.
+A hold can name the `centre` of its device. If the person is signed in to another centre, it gives 409 `other_centre`, and the device keeps the hold until it is back. `recorded_by` names who read the meter. That person, the person who sent the hold and anybody they covered for cannot release the loop. A cover that ended up to a month before counts too, because the clock of a device can be wrong. If a device names a reader only after the release, and that person had released the loop, the hold is open again. If a device names several readers, at once or when it sends the hold again, none of them can.
 
 A normal reading, renewed contact or an empty queue never clears a hold. Only a release does. See [readings and release](../readings/README.md).
 
