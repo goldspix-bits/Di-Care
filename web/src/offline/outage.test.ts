@@ -54,6 +54,7 @@ async function open(
   let rows: Row[] = [];
   let last = 0;
   let copy: unknown = null;
+  let facts: unknown = null;
   const sent: string[] = [];
   const shelf: Shelf = {
     device: async () => device,
@@ -88,6 +89,10 @@ async function open(
             copy: async () => copy as never,
             keepCopy: async (value) => {
               copy = value;
+            },
+            facts: async () => facts as never,
+            keepFacts: async (value) => {
+              facts = value;
             },
             fetch: async () => found.copy as never,
           }
@@ -222,7 +227,7 @@ function screen(tablet: Tablet, actions: string[]) {
     },
     click: async (selector: string) => {
       at(selector)!.click();
-      for (let n = 0; n < 5; n++) {
+      for (let n = 0; n < 20; n++) {
         await new Promise((resolve) => setTimeout(resolve, 5));
         await settle();
       }

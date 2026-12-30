@@ -168,15 +168,21 @@ def _held_before(
 ) -> CommandReceipt | None:
     with scoped_transaction(access.engine, scope) as conn:
         saved = read_saved(conn, key)
-        opened = conn.scalar(
-            text("SELECT opened_at FROM public.loop_hold WHERE id = :key"), {"key": key}
+        accepted = conn.scalar(
+            text("""
+                SELECT o.received_at FROM public.loop_hold h
+                JOIN public.observation o
+                  ON (o.operator_id, o.event_id) = (h.operator_id, h.id)
+                WHERE h.id = :key
+            """),
+            {"key": key},
         )
-        if saved is None or opened is None or saved[:2] != ("loop.held", at):
+        if saved is None or accepted is None or saved[:2] != ("loop.held", at):
             return None
         # Another reader makes no other hold. The release has to know every name.
         if not same_hold(saved[2], content):
             return None
-    return CommandReceipt(event_id=key, accepted_at=opened)
+    return CommandReceipt(event_id=key, accepted_at=accepted)
 
 
 def record_hold(

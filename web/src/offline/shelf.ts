@@ -128,6 +128,16 @@ export async function openShelf(name: string): Promise<
         (store) => (copy ? store.put(copy, "copy") : store.delete("copy")),
         true,
       ),
+    facts: async () =>
+      (await answer<Sealed | undefined>(
+        db.transaction("device").objectStore("device").get("facts"),
+      )) ?? null,
+    keepFacts: (facts) =>
+      write(
+        "device",
+        (store) => (facts ? store.put(facts, "facts") : store.delete("facts")),
+        true,
+      ),
     /** Calls `act` after another page of this browser changed the entries or the copy. */
     watch: (act) => {
       pages.onmessage = act;

@@ -79,6 +79,8 @@ export function mountTabletFromShell(
       copies: options.openScan && {
         copy: shelf.copy,
         keepCopy: shelf.keepCopy,
+        facts: shelf.facts,
+        keepFacts: shelf.keepFacts,
         fetch: async (device_id) => {
           try {
             // The first look also registers the proof of a tablet from before.

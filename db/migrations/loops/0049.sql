@@ -116,6 +116,7 @@ BEGIN
                 WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id, e.id)
                       = (OLD.operator_id, OLD.site_id, OLD.entity_key, OLD.loop_id,
                          NEW.release_event_id)
+                  AND e.decided_at > OLD.opened_at
             ) THEN
             RETURN NEW;
         END IF;
@@ -354,8 +355,10 @@ BEGIN
       AND r.id = ANY (evidence) AND r.review IS NULL AND r.value <= c.maximum
       AND r.captured_at <= moment
       AND r.captured_at > moment - c.max_age_minutes * interval '1 minute'
-      -- Received too, because the clock of a device can run ahead.
-      AND (held_since IS NULL OR least(r.captured_at, r.received_at) > held_since)
+      -- The clock of a device can run ahead by two minutes before a reading of it
+      -- counts as one from the future. So only a reading after that is surely later.
+      AND (held_since IS NULL OR r.received_at > held_since
+           AND r.captured_at > held_since + interval '2 minutes')
       -- Only the last reading of its kind on this loop speaks for it.
       AND NOT EXISTS (
           SELECT FROM public.asset_reading later

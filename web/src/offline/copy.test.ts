@@ -52,6 +52,7 @@ function memory() {
     rows: [] as Row[],
     last: 0,
     copy: null as Sealed | null,
+    facts: null as Sealed | null,
     full: false,
   };
   const shelf: Shelf = {
@@ -85,6 +86,10 @@ function memory() {
     keepCopy: async (copy: Sealed | null) => {
       held.copy = copy;
     },
+    facts: async () => held.facts,
+    keepFacts: async (facts: Sealed | null) => {
+      held.facts = facts;
+    },
   };
   return { held, shelf, copies };
 }
@@ -115,6 +120,8 @@ async function setup(
     copies: {
       copy: () => store.copies.copy(),
       keepCopy: (copy) => store.copies.keepCopy(copy),
+      facts: () => store.copies.facts(),
+      keepFacts: (facts) => store.copies.keepFacts(facts),
       fetch: async () => {
         seen.copies++;
         return (await seen.copy()) as never;
@@ -122,6 +129,7 @@ async function setup(
     },
     me: options.me ?? "avery",
     changed: () => undefined,
+    dropCopy: () => store.copies.keepCopy(null),
     now: () => seen.time,
     createId: () => `id-${++ids}`,
     alone: (_name, work) => work(),
@@ -476,21 +484,21 @@ test("what another window learned since the look stops a recording here", async 
 test("a list that cannot be corrected is not used any more", async () => {
   const { tablet, store, seen } = await setup();
   await tablet.refresh();
-  const { keepCopy } = store.copies;
-  store.copies.keepCopy = async (copy) => {
+  const working = { ...store.copies };
+  store.copies.keepFacts = store.copies.keepCopy = async (copy) => {
     if (copy) throw new Error("QuotaExceededError");
-    await keepCopy(copy);
+    await working.keepCopy(copy);
   };
   await tablet.learn("SERIAL-9", null);
   assert.equal(tablet.copy(), null);
   const next = await setup(undefined, { store });
   assert.equal(next.tablet.copy(), null);
   // Even if nothing at all can be written.
-  store.copies.keepCopy = keepCopy;
+  Object.assign(store.copies, working);
   seen.time += 600_000;
   await tablet.refresh(true);
   assert.ok(tablet.copy());
-  store.copies.keepCopy = async () => {
+  store.copies.keepCopy = store.copies.keepFacts = async () => {
     throw new Error("QuotaExceededError");
   };
   const looked = { view: serial("SERIAL-9") as never, at: tablet.mark() };
@@ -977,26 +985,27 @@ test("a look into an old copy is as old as that copy", async () => {
 });
 
 test("a full storage does not hide from another window that a dialyzer changed", async () => {
-  for (const act of ["list", "nothing"]) {
+  for (const marked of [false, true]) {
     const one = await setup();
     await one.tablet.refresh();
+    if (marked)
+      await one.tablet.reserveEnd("session-2", "2026-12-24T07:30:00Z", "end-2");
     const two = await setup(undefined, { store: one.store });
     const seen = { view: available as never, at: two.tablet.mark() };
-    const { keepCopy } = one.store.copies;
-    const most = one.store.held.copy!.data.byteLength - 100;
-    one.store.copies.keepCopy = async (copy) => {
-      if (copy && (act === "nothing" || copy.data.byteLength > most))
-        throw new Error("QuotaExceededError");
-      await keepCopy(copy);
+    const working = { ...one.store.copies };
+    // Something can still be deleted.
+    one.store.copies.keepFacts = async () => {
+      throw new Error("QuotaExceededError");
     };
     await one.tablet.learn("SERIAL-9", null);
-    one.store.copies.keepCopy = keepCopy;
+    Object.assign(one.store.copies, working);
     assert.equal(one.tablet.copy(), null);
     await assert.rejects(two.tablet.save("a", use(), seen), { status: 409 });
-    if (act === "nothing") continue;
-    // The next list does not bring it back either, if it was asked for before.
     const next = await setup(undefined, { store: one.store });
-    assert.ok(next.tablet.mark() > 0);
+    assert.equal(next.tablet.copy(), null);
+    // What another window saved before is still there.
+    const end = next.tablet.timesOf("session-2").end;
+    assert.equal(end, marked ? "2026-12-24T07:30:00Z" : null);
   }
 });
 
@@ -1290,9 +1299,9 @@ test("what the server said about a treatment is known without it", async () => {
   };
   await tablet.told([told]);
   assert.equal(tablet.endedHere("session-1"), false);
-  const { copy } = store.held;
+  const { facts } = store.held;
   await tablet.told([told]);
-  assert.equal(store.held.copy, copy, "nothing new was written");
+  assert.equal(store.held.facts, facts, "nothing new was written");
   await tablet.told([{ ...told, ended_at: "2026-12-24T07:30:00Z" }]);
   // A slow answer from before the end does not open it again.
   await tablet.told([told]);
@@ -1412,12 +1421,12 @@ test("nothing ends while nobody can see what waits here", async () => {
   await assert.rejects(end(), unread);
   offline.storeUnread(false);
   // It could not be written, so another window would not know of it.
-  const { keepCopy } = store.copies;
-  store.copies.keepCopy = async () => {
+  const working = { ...store.copies };
+  store.copies.keepCopy = store.copies.keepFacts = async () => {
     throw new Error("UnknownError");
   };
   await assert.rejects(end(), unread);
-  store.copies.keepCopy = keepCopy;
+  Object.assign(store.copies, working);
   await end();
   // One entry cannot be read, and it can be a use.
   await tablet.save("a", reading());
@@ -1475,13 +1484,13 @@ test("a window that could not write keeps what another one saved since", async (
   const one = await setup();
   await one.tablet.refresh();
   const two = await setup(undefined, { store: one.store });
-  const { keepCopy } = one.store.copies;
-  one.store.copies.keepCopy = async () => {
+  const working = { ...one.store.copies };
+  one.store.copies.keepCopy = one.store.copies.keepFacts = async () => {
     throw new Error("QuotaExceededError");
   };
   await one.tablet.learn("SERIAL-9", null);
   await one.tablet.recorded("session-2");
-  one.store.copies.keepCopy = keepCopy;
+  Object.assign(one.store.copies, working);
   await two.tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
   await one.tablet.learn("SERIAL-10", null);
   const next = await setup(undefined, { store: one.store });
@@ -1495,12 +1504,12 @@ test("a window that could not write keeps what another one saved since", async (
     });
   }
   // The end went out and was refused, and that is not forgotten either.
-  one.store.copies.keepCopy = async () => {
+  one.store.copies.keepCopy = one.store.copies.keepFacts = async () => {
     throw new Error("QuotaExceededError");
   };
   await two.tablet.endRefused("session-1", "end-1");
   assert.equal(two.tablet.timesOf("session-1").end, null);
-  one.store.copies.keepCopy = keepCopy;
+  Object.assign(one.store.copies, working);
   await two.tablet.learn("SERIAL-9", null);
   await one.tablet.load();
   assert.equal(one.tablet.timesOf("session-1").end, null);
@@ -1509,15 +1518,15 @@ test("a window that could not write keeps what another one saved since", async (
 test("an end that could not be reserved does not go out, and stops nothing", async () => {
   const { tablet, store } = await setup();
   await tablet.refresh();
-  const { keepCopy } = store.copies;
-  store.copies.keepCopy = async () => {
+  const working = { ...store.copies };
+  store.copies.keepCopy = store.copies.keepFacts = async () => {
     throw new Error("QuotaExceededError");
   };
   await assert.rejects(
     tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1"),
     { detail: { code: "store_unread", fields: ["serial"] } },
   );
-  store.copies.keepCopy = keepCopy;
+  Object.assign(store.copies, working);
   assert.equal(await tablet.save("a", use()), true);
 });
 
@@ -1552,4 +1561,56 @@ test("an end that was sent outlives the list, whatever the clock says", async ()
   await tablet.refresh(true);
   assert.equal(tablet.copy(), null);
   assert.equal(tablet.timesOf("session-1").end, "2026-12-24T07:30:00Z");
+});
+
+test("a use that arrived online after all is on record", async () => {
+  const { tablet, known } = await setup((events) => {
+    known.add("a");
+    return verdict("quarantined", "command_conflict")(events);
+  });
+  await tablet.refresh();
+  await tablet.save("a", use());
+  await tablet.send(true);
+  assert.deepEqual(tablet.view().waiting, []);
+  assert.deepEqual(tablet.view().attention, []);
+  await assert.rejects(tablet.save("b", use("SERIAL-10")), {
+    detail: { code: "use_already_recorded", fields: ["serial"] },
+  });
+});
+
+test("a list that comes after the tablet was stopped is not kept", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  let answer: (copy: unknown) => void = () => undefined;
+  one.seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = one.tablet.refresh(true);
+  await tick();
+  two.seen.copy = () => {
+    throw failure(403);
+  };
+  await two.tablet.refresh(true);
+  answer(COPY);
+  await asked;
+  assert.equal(one.store.held.copy, null);
+  assert.equal(one.tablet.copy(), null);
+  // One that somebody asks for later counts.
+  one.seen.copy = () => COPY;
+  await one.tablet.refresh(true);
+  assert.ok(one.tablet.copy());
+});
+
+test("whoever clears what cannot be read keeps an end that was sent", async () => {
+  const { tablet, store } = await setup();
+  await tablet.refresh();
+  await tablet.save("a", reading());
+  await tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
+  store.held.rows[0]!.data = new ArrayBuffer(8);
+  await tablet.load();
+  await tablet.forgetUnreadable();
+  assert.equal(tablet.copy(), null);
+  await tablet.refresh(true);
+  await assert.rejects(tablet.save("b", use()), {
+    detail: { code: "after_session_end", fields: ["serial"] },
+  });
 });

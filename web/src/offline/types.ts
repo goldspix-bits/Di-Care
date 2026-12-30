@@ -69,6 +69,9 @@ export type Sealed = Pick<Row, "iv" | "data">;
 export type CopyShelf = {
   copy: () => Promise<Sealed | null>;
   keepCopy: (copy: Sealed | null) => Promise<void>;
+  // What was learned since, and stays without it.
+  facts: () => Promise<Sealed | null>;
+  keepFacts: (facts: Sealed | null) => Promise<void>;
 };
 /** What the server said about one dialyzer since the copy. Null: ask it again. */
 export type Correction = {
@@ -94,6 +97,8 @@ export type KeptCopy = WorkingCopy & {
   // The turn of the last change, and of the list itself. Each change has a higher one.
   turn?: number;
   kept_at?: number;
+  // The turn of the last time that the server refused a list.
+  refused?: number;
 };
 /** A dialyzer as somebody saw it on the screen, and the turn from before they asked. */
 export type Looked = { view: WorkingCopy["serials"][number]; at: number };

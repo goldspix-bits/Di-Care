@@ -11,6 +11,7 @@ import type {
   Seen,
   Server,
   Shelf,
+  Sealed,
   SyncBody,
   TabletView,
   Told,
@@ -140,8 +141,6 @@ export function createTablet(options: TabletOptions) {
   // What was learned here and could not be written. It comes on top of whatever the
   // storage has, and until then there is no list.
   let missed: { change: Change; turn: number }[] = [];
-  // The storage has something that perhaps only another window knows.
-  let others = false;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
@@ -173,62 +172,74 @@ export function createTablet(options: TabletOptions) {
     kept = found;
     copy = found?.none ? null : found;
   }
-  /** Treatments that have their dialyzer, also those that only the list names. */
-  function usesOf(from: KeptCopy | null): { session_id: string; at: number }[] {
-    const at = from?.turn ?? 0;
-    const listed = (from?.scanned ?? []).map((one) => one.session_id);
-    return [
-      ...(from?.used ?? []).filter((one) => !listed.includes(one.session_id)),
-      ...listed.map((session_id) => ({ session_id, at })),
-    ];
+  /** Null if there is nothing, or if nobody can read it. */
+  async function open(name: string, sealed: Sealed | null) {
+    if (!sealed) return null;
+    try {
+      const plain = await subtle.decrypt(
+        { name: "AES-GCM", iv: sealed.iv, additionalData: label(name) },
+        device!.key,
+        sealed.data,
+      );
+      return JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
+    } catch {
+      return null;
+    }
   }
   /**
-   * What stays when the list has to go. It names no patient, and no clock says that it
+   * What was learned, without the list. It names no patient, and no clock says that it
    * is over: an end that was sent can still arrive.
    */
-  function remains(from: KeptCopy): KeptCopy | null {
-    const used = usesOf(from);
-    const told = from.told ?? [];
-    if (!used.length && !told.length) return null;
-    const turn = (from.turn ?? 0) + 1;
-    const taken_at = new Date(now()).toISOString();
-    return { ...NO_LIST, taken_at, used, told, kept_at: turn, turn };
-  }
-  /** What there is without the list. */
-  const bare = (): KeptCopy => ({
+  const bare = (from: KeptCopy | null = kept): KeptCopy => ({
     ...NO_LIST,
     taken_at: new Date(now()).toISOString(),
-    corrected: kept?.corrected ?? [],
-    used: usesOf(kept),
-    told: kept?.told ?? [],
-    ...(kept?.kept_at && { kept_at: kept.kept_at }),
-    ...(kept?.turn && { turn: kept.turn }),
+    corrected: from?.corrected ?? [],
+    used: from?.used ?? [],
+    told: from?.told ?? [],
+    kept_at: from?.kept_at ?? 0,
+    turn: from?.turn ?? 0,
+    refused: from?.refused ?? 0,
   });
-  /** Tells whether the storage has something that is too old, or that nobody can read. */
+  /**
+   * The list and what was learned since are kept apart, so that the second stays when
+   * the first has to go. They belong together if both have the same `kept_at`.
+   *
+   * Tells whether the storage has something that does not count any more.
+   */
   async function loadCopy(): Promise<boolean> {
-    const sealed = device && copies ? await copies.copy() : null;
-    let read: KeptCopy | null = null;
-    if (sealed)
-      try {
-        const plain = await subtle.decrypt(
-          { name: "AES-GCM", iv: sealed.iv, additionalData: label("copy") },
-          device!.key,
-          sealed.data,
-        );
-        read = JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
-      } catch {
-        // Unreadable is as good as none.
-      }
-    const fresh = !!read && now() - Date.parse(read.taken_at) < COPY_LIVES;
-    others = !!read && !!remains(read);
+    const none = { list: null, facts: null };
+    const sealed =
+      device && copies
+        ? { list: await copies.copy(), facts: await copies.facts() }
+        : none;
+    const list = await open("copy", sealed.list);
+    // An earlier version kept both in one.
+    const facts =
+      (await open("facts", sealed.facts)) ?? (sealed.facts ? null : list);
+    const listed =
+      !!list &&
+      !!facts &&
+      !facts.none &&
+      list.kept_at === facts.kept_at &&
+      now() - Date.parse(list.taken_at) < COPY_LIVES;
     // Until here, somebody may still use the one from before.
-    hold(read && !fresh ? remains(read) : read);
+    if (listed) {
+      const { corrected = [], used, told, turn, refused } = facts;
+      const plain = { ...list, corrected: [] };
+      hold({ ...correct(plain, corrected), used, told, turn, refused });
+    } else if (!facts || facts.none) hold(facts);
+    else {
+      // The list is gone, and with it whatever somebody looked up in it.
+      const turn = (facts.turn ?? 0) + 1;
+      hold({ ...bare(facts), corrected: [], kept_at: turn, turn });
+    }
     if (missed.length) {
       // That list lacks something. Whoever looked before it was missed looks again.
       const first = missed[0]!.turn;
+      const { kept_at = 0, ...others } = bare();
       hold({
-        ...bare(),
-        kept_at: Math.max(kept?.kept_at ?? 0, first),
+        ...others,
+        kept_at: Math.max(kept_at, first),
         turn: Math.max(mark(), first),
       });
       for (const { change, turn } of missed) {
@@ -236,11 +247,13 @@ export function createTablet(options: TabletOptions) {
         if (found) hold({ ...found, turn: Math.max(mark(), turn) });
       }
     }
-    return !!sealed && !fresh;
+    return !!(sealed.list && !listed) || !!(sealed.facts && !facts);
   }
-  /** Writes what this window knows. */
+  /** Writes what was learned. The list only comes from the server. */
   async function keep(): Promise<void> {
-    await copies!.keepCopy(kept ? await seal("copy", kept) : null);
+    if (!copy) await copies!.keepCopy(null);
+    const facts = kept && { ...bare(), none: kept.none };
+    await copies!.keepFacts(facts && (await seal("facts", facts)));
     missed = [];
   }
   async function tidy(): Promise<void> {
@@ -288,28 +301,26 @@ export function createTablet(options: TabletOptions) {
       // Another page of this browser can have changed it.
       await loadCopy();
       const turn = nextTurn();
-      const found = change(copy ?? bare(), turn);
+      const found = change(kept ?? bare(), turn);
       if (!found && !missed.length) return;
       hold({ ...(found ?? bare()), turn });
       return await keep();
     } catch {
-      // No list is better than one that calls a used dialyzer available.
+      // No list is better than one that calls a used dialyzer available. It can also be
+      // deleted while the storage is full.
+      await copies.keepCopy(null).catch(() => {});
     }
-    // What was learned takes less room than the list, and the other windows need it.
-    // Whatever they looked up before has to be looked up again.
     const turn = nextTurn();
     missed.push({ change, turn });
     const from = bare();
     hold({ ...(change(from, turn) ?? from), kept_at: turn, turn });
-    for (const again of [false, true])
-      try {
-        // Another window can have saved something meanwhile, and that stays.
-        await loadCopy();
-        if (again && !others) await copies.keepCopy(null);
-        return await keep();
-      } catch {
-        // It is repeated with the next change, or the next look.
-      }
+    try {
+      // Another window can have saved something meanwhile, and that stays.
+      await loadCopy();
+      await keep();
+    } catch {
+      // It is repeated with the next change.
+    }
   }
   /**
    * The server said how a dialyzer is, or that it is no longer as in the copy.
@@ -632,16 +643,14 @@ export function createTablet(options: TabletOptions) {
     reason: string | null,
   ): Promise<void> {
     // Whatever was decided, the copy does not know it.
-    if (entry.body.kind === "use") {
-      await learn(entry.body.request.serial, null);
-      if (result === "accepted" || reason === "use_already_recorded")
-        await recorded(entry.body.session_id);
-    }
-    if (
+    if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
+    // It can have arrived before it was saved here, as another command.
+    const has =
       result === "accepted" ||
-      (reason === "command_conflict" && (await arrived(entry)))
-    )
-      await taken(entry);
+      (reason === "command_conflict" && (await arrived(entry)));
+    if (entry.body.kind === "use" && (has || reason === "use_already_recorded"))
+      await recorded(entry.body.session_id);
+    if (has) await taken(entry);
     else await shelf.settle(entry.event_id, result, reason ?? "");
   }
   // A refusal is final here. Its author has to look at it.
@@ -771,10 +780,13 @@ export function createTablet(options: TabletOptions) {
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
+        await copyTurn(loadCopy);
         const since = mark();
         const found = await copies.fetch(device.device_id);
         await copyTurn(async () => {
           await loadCopy();
+          // The server refused another window since. It can have stopped the tablet.
+          if ((kept?.refused ?? 0) > since) return;
           // Another window asked at the same time, and got a newer one.
           if (
             copy &&
@@ -804,17 +816,27 @@ export function createTablet(options: TabletOptions) {
             place >= all.length - MOST_KEPT ||
             lists(one.session_id) ||
             !!one.sent?.length;
+          const scanned = (found.scanned ?? []).map((one) => one.session_id);
           const turn = nextTurn();
           const next = {
             ...correct(found, stops),
             // A list of what runs now says nothing about what is over.
-            used: usesOf(kept).filter(counts),
+            used: [
+              ...(kept?.used ?? []).filter(
+                (one) => !scanned.includes(one.session_id),
+              ),
+              ...scanned.map((session_id) => ({ session_id, at: turn })),
+            ].filter(counts),
             told: (kept?.told ?? []).filter(counts),
+            refused: kept?.refused,
             kept_at: turn,
             turn,
           };
-          await copies.keepCopy(await seal("copy", next));
-          missed = [];
+          hold(next);
+          await keep();
+          await copies.keepCopy(
+            await seal("copy", { ...found, kept_at: turn }),
+          );
         });
         reached = true;
         copyDue = now() + COPY_EVERY;
@@ -823,8 +845,11 @@ export function createTablet(options: TabletOptions) {
         reached = code !== 0 && code < 500;
         if ([403, 404, 409].includes(code))
           await copyTurn(async () => {
+            // The names go first, whatever else can be written.
+            await copies.keepCopy(null);
             await loadCopy();
-            hold(kept && remains(kept));
+            const turn = nextTurn();
+            hold({ ...bare(), kept_at: turn, turn, refused: turn });
             await keep();
           });
       }
