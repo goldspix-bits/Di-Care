@@ -48,15 +48,15 @@ _STATUS = text("""
     FROM stored GROUP BY 1, 2 ORDER BY 1, 2
 """)
 _STALE_FILE = text("""
-    SELECT id, fingerprint, body FROM public.evidence_file
+    SELECT id, site_id, entity_key, fingerprint, body FROM public.evidence_file
     WHERE operator_id = :operator
-      AND id > :after
+      AND (id, site_id, entity_key) > (:id, :site, :entity)
       AND substring(body FROM 1 FOR length(:current)) <> :current
-    ORDER BY id LIMIT 1 FOR UPDATE
+    ORDER BY id, site_id, entity_key LIMIT 1 FOR UPDATE
 """)
 _RESEAL_FILE = text("""
     UPDATE public.evidence_file SET body = :body
-    WHERE (operator_id, id) = (:operator, :id)
+    WHERE (operator_id, site_id, entity_key, id) = (:operator, :site, :entity, :id)
 """)
 _MOVED = text("""
     INSERT INTO public.key_change (operator_id, key_name, kind, sealed)
@@ -173,14 +173,17 @@ def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> Resealed:
             if not found:
                 break
             place, found = (UUID(int=0), 0), 0
-    after = UUID(int=0)
+    # Another site or entity can have a file with the same number.
+    start = dict(id=UUID(int=0), site=UUID(int=0), entity="")
+    after = start
     while True:
         with engine.begin() as conn:
             old = conn.execute(
                 _STALE_FILE,
-                dict(operator=operator, current=current.encode(), after=after),
+                dict(operator=operator, current=current.encode(), **after),
             ).one_or_none()
             if old is not None:
+                place_of = dict(id=old.id, site=old.site_id, entity=old.entity_key)
                 content = keys.open_file(operator, old.id, bytes(old.body))
                 plain = hashlib.sha256(content).hexdigest()
                 # Kept before the operator had a lookup key, or since.
@@ -188,19 +191,21 @@ def reseal(engine: Engine, keys: PatientKeys, operator: UUID) -> Resealed:
                     raise SystemExit(
                         f"File {old.id} is not what was kept. It was not changed."
                     )
-                conn.execute(
+                changed = conn.execute(
                     _RESEAL_FILE,
                     dict(
                         operator=operator,
-                        id=old.id,
                         body=keys.seal_file(operator, old.id, content),
+                        **place_of,
                     ),
                 )
+                if changed.rowcount != 1:
+                    raise SystemExit(f"File {old.id} was not changed.")
                 moved(conn, "file", 1)
         if old is not None:
-            files, after = files + 1, old.id
-        elif after.int:
-            after = UUID(int=0)
+            files, after = files + 1, place_of
+        elif after != start:
+            after = start
         else:
             return Resealed(references, files)
 
