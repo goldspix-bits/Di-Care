@@ -333,6 +333,18 @@ def _names_readers(row: Row[Any], event: DeviceEvent, body: dict[str, Any]) -> b
     )
 
 
+def _stored(row: Row[Any], event: DeviceEvent) -> DeviceEvent:
+    """What was saved first. Only a hold can differ, in the names of its readers."""
+    if not isinstance(event.body, HoldEvent):
+        return event
+    return event.model_copy(
+        update={
+            "recorded_by": row.recorded_by,
+            "body": HoldEvent.model_validate(row.body),
+        }
+    )
+
+
 def _receive(
     access: Access, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> Row[Any] | EventResult:
@@ -515,8 +527,12 @@ def sync(
                 isinstance(event.body, HoldEvent)
                 or row.recorded_by == binding.scope.principal_id
             ):
-                outcome = _run(access, subject, binding, device_id, event)
-                row = _settle(access, binding, device_id, event, outcome)
+                # If a hold was interrupted, the reader from the first time counts too.
+                first = _stored(row, event)
+                outcome = _run(access, subject, binding, device_id, first)
+                row = _settle(access, binding, device_id, first, outcome)
+                if first != event and row.status == "accepted":
+                    _run(access, subject, binding, device_id, event)
                 status, reason = row.status, row.reason
             else:
                 # Only the person who recorded it can finish what was interrupted.

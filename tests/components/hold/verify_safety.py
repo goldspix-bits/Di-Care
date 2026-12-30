@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from time import monotonic, sleep
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine
@@ -299,7 +300,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
-    # A device sends its hold once more, and only now names the other reader.
+    # A device sends its hold once more, and only now names the other reader. Or the
+    # server stopped after the first name, and the device sends another one.
     sender, again = uuid4(), uuid4()
     enrol_device(
         *access(manager), uuid4(), sender,
@@ -327,6 +329,29 @@ def verify(admin: Engine, runtime: Engine) -> None:
         assert answer.status == "accepted", answer
     refused("not_independent", lambda: release(read()))
     owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    for sequence, inside in ((2, True), (3, False)):
+        again = uuid4()
+
+        def from_device(reader: UUID, sequence: int = sequence) -> SyncRequest:
+            request = {**old, "device_id": sender}
+            if inside:
+                request["recorded_by"] = reader
+            body = {"kind": "hold", "loop_id": LOOP, "request": request}
+            event = dict(
+                sequence=sequence, event_id=again, recorded_by=reader, body=body
+            )
+            return SyncRequest.model_validate({"proof": SECRET, "events": [event]})
+
+        with patch("app.sync.service.record_hold", side_effect=RuntimeError):
+            try:
+                sync(*access(casey), sender, from_device(AVERY))
+            except RuntimeError:
+                pass
+        for _ in range(2):
+            (answer,) = sync(*access(casey), sender, from_device(CASEY)).results
+            assert answer.status == "accepted", answer
+        refused("not_independent", lambda: release(read()))
+        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
 
     # Somebody was named only as covered by another. As the reader of the meter, they
     # also bring those whom they covered.

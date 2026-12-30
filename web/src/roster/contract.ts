@@ -197,7 +197,15 @@ export function formatApiFailure(err: unknown): {
       return {
         message:
           "A dialyzer that is saved on this tablet was used after this end. Compare both times, and enter when the treatment really ended.",
-        retryable: "never",
+        retryable: "refresh",
+        code,
+      };
+    }
+    if (code === "store_unread") {
+      return {
+        message:
+          "This tablet cannot read what it saved, so nobody can see if a dialyzer waits here that was used after this end. Load the page again, or end the treatment on another tablet.",
+        retryable: "refresh",
         code,
       };
     }

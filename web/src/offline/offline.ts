@@ -79,26 +79,28 @@ export async function recorded(
   await tablet?.recorded(session_id, uses).catch(() => {});
 }
 /** The server said when treatments began or ended, on any screen. */
-export async function told(sessions: Told[], asked?: number): Promise<void> {
-  await tablet?.told(sessions, asked).catch(() => {});
+export async function told(
+  sessions: Told[],
+  asked?: number,
+  since?: number,
+): Promise<void> {
+  await tablet?.told(sessions, asked, since).catch(() => {});
 }
-export async function perhapsEnded(
+/** The server cannot know of a use that still waits here, so ask this before an end. */
+export async function reserveEnd(
   session_id: string,
   at: string,
 ): Promise<void> {
-  await tablet?.perhapsEnded(session_id, at).catch(() => {});
-}
-/** The server cannot know of a use that still waits here. */
-export async function endAfterUses(
-  session_id: string,
-  at: string,
-): Promise<void> {
-  await lookIntoStore();
-  if (tablet?.usedAfter(session_id, at))
-    throw Object.assign(new Error("A use waits here"), {
+  try {
+    if (unread) throw new Error("The store did not open");
+    await tablet?.reserveEnd(session_id, at);
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status === 409) throw error;
+    throw Object.assign(new Error("Nobody can see what waits here"), {
       status: 409,
-      detail: { code: "use_after_end", fields: ["occurred_at"] },
+      detail: { code: "store_unread" },
     });
+  }
 }
 export const timesOf = (session_id: string) =>
   tablet?.timesOf(session_id) ?? { start: null, end: null };

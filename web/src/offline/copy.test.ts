@@ -1333,31 +1333,74 @@ test("a treatment does not end before a use that waits here", async () => {
     status: 409,
     detail: { code: "use_after_end", fields: ["occurred_at"] },
   });
-  assert.equal(two.tablet.usedAfter("session-1", "2026-12-24T07:45:00Z"), true);
-  assert.equal(
-    two.tablet.usedAfter("session-1", "2026-12-24T08:00:00Z"),
-    false,
-  );
-  assert.equal(
-    two.tablet.usedAfter("session-2", "2026-12-24T07:45:00Z"),
-    false,
-  );
+  const online = two.tablet.reserveEnd("session-1", "2026-12-24T07:45:00Z");
+  await assert.rejects(online, {
+    detail: { code: "use_after_end", fields: ["occurred_at"] },
+  });
+  await two.tablet.reserveEnd("session-2", "2026-12-24T07:45:00Z");
   assert.equal(
     await two.tablet.save("end", finish("2026-12-24T08:30:00Z")),
     true,
   );
 });
 
+test("an end that goes out stops a later use in every window", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  await one.tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z");
+  await assert.rejects(two.tablet.save("a", use()), {
+    detail: { code: "after_session_end", fields: ["serial"] },
+  });
+  // It can still arrive after an answer that does not have it.
+  const running = { session_id: "session-1", ended_at: null };
+  two.seen.time = START + 30_000;
+  await two.tablet.told([running]);
+  assert.equal(two.tablet.timesOf("session-1").end, "2026-12-24T07:30:00Z");
+  two.seen.time = START + 90_000;
+  await two.tablet.told([running]);
+  assert.equal(two.tablet.timesOf("session-1").end, null);
+  assert.equal(await two.tablet.save("a", use()), true);
+});
+
 test("an end that nobody confirmed never hides one that the server gave", async () => {
-  const { tablet } = await setup();
+  const { tablet, seen } = await setup();
   await tablet.refresh();
-  const end = (ended_at: string) => ({ session_id: "session-1", ended_at });
-  await tablet.told([end("2026-12-24T07:30:00Z")]);
-  await tablet.perhapsEnded("session-1", "2026-12-24T09:00:00Z");
-  assert.equal(tablet.timesOf("session-1").end, "2026-12-24T07:30:00Z");
-  await tablet.perhapsEnded("session-2", "2026-12-24T09:00:00Z");
+  const at = tablet.mark();
+  const end = { session_id: "session-1", ended_at: "2026-12-24T07:30:00Z" };
+  await tablet.told([end]);
+  await tablet.reserveEnd("session-1", "2026-12-24T09:00:00Z");
+  // The answer to the start comes last.
+  const start = "2026-12-24T07:00:00Z";
+  const began = { session_id: "session-1", started_at: start, ended_at: null };
+  await tablet.told([began], at);
+  seen.time += 600_000;
+  await tablet.told([began]);
+  assert.deepEqual(tablet.timesOf("session-1"), { start, end: end.ended_at });
+  // Of two that went out, the earlier one counts until the server says it.
+  await tablet.reserveEnd("session-2", "2026-12-24T09:00:00Z");
+  await tablet.reserveEnd("session-2", "2026-12-24T09:30:00Z");
   assert.equal(tablet.timesOf("session-2").end, "2026-12-24T09:00:00Z");
-  // The server says how it is.
-  await tablet.told([{ session_id: "session-2", ended_at: null }]);
-  assert.equal(tablet.timesOf("session-2").end, null);
+  await tablet.told([
+    { session_id: "session-2", ended_at: "2026-12-24T09:30:00Z" },
+  ]);
+  assert.equal(tablet.timesOf("session-2").end, "2026-12-24T09:30:00Z");
+});
+
+test("nothing ends while nobody can see what waits here", async () => {
+  const offline = await import("./offline.ts");
+  const unread = { status: 409, detail: { code: "store_unread" } };
+  const { tablet, store } = await setup();
+  useTablet(tablet);
+  const end = () => offline.reserveEnd("session-1", "2026-12-24T07:45:00Z");
+  await end();
+  offline.storeUnread(true);
+  await assert.rejects(end(), unread);
+  offline.storeUnread(false);
+  store.shelf.rows = async () => {
+    throw new Error("UnknownError");
+  };
+  await assert.rejects(end(), unread);
+  useTablet(undefined);
+  await end();
 });

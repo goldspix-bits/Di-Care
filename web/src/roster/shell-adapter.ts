@@ -12,17 +12,16 @@ import {
   startSession,
 } from "../generated/client.js";
 import {
-  endAfterUses,
   markHere,
-  perhapsEnded,
   readingsWait,
+  reserveEnd,
   sendReadingsFirst,
   told,
   watchTablet,
 } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
-import { judged, unansweredOf } from "../shell/unanswered.js";
+import { unansweredOf } from "../shell/unanswered.js";
 import {
   mountRoster,
   type OpenedDraft,
@@ -42,9 +41,6 @@ export type ShellRosterOperations = {
   selected?: SelectedSession;
   openScan?: (session: SelectedSession) => void;
 };
-
-// The ends that went out, also before the screen was left.
-const sent = new Set<string>();
 
 export function mountRosterFromShell(
   root: HTMLElement,
@@ -102,14 +98,14 @@ export function mountRosterFromShell(
         signal: within(30),
       }),
     readRoster: async ({ service_date, cursor, limit }) => {
-      const asked = markHere();
+      const [asked, since] = [markHere(), Date.now()];
       const page = await readRoster({
         service_date,
         cursor,
         limit,
         signal: within(15),
       });
-      await told(page.sessions, asked);
+      await told(page.sessions, asked, since);
       return page;
     },
     readStations: () => readStations({ signal: within(15) }),
@@ -118,7 +114,21 @@ export function mountRosterFromShell(
     checkDialyzer: (input) => checkDialyzer({ ...input, signal: within(15) }),
     start: async ({ session_id, key, version, body }) => {
       await sendReadingsFirst();
+      const [asked, since] = [markHere(), Date.now()];
       const found = await startSession({
+        session_id,
+        key,
+        version,
+        csrf: getCsrf(),
+        body,
+        signal: within(30),
+      });
+      await told([found.session], asked, since);
+      return found;
+    },
+    finish: async ({ session_id, key, version, body }) => {
+      await reserveEnd(session_id, body.occurred_at);
+      const found = await finishSession({
         session_id,
         key,
         version,
@@ -128,27 +138,6 @@ export function mountRosterFromShell(
       });
       await told([found.session]);
       return found;
-    },
-    finish: async ({ session_id, key, version, body }) => {
-      // What was sent once can have arrived, so it is only repeated.
-      if (!sent.has(key)) await endAfterUses(session_id, body.occurred_at);
-      sent.add(key);
-      try {
-        const found = await finishSession({
-          session_id,
-          key,
-          version,
-          csrf: getCsrf(),
-          body,
-          signal: within(30),
-        });
-        await told([found.session]);
-        return found;
-      } catch (error) {
-        // It can have ended there. The next answer about it says so, or not.
-        if (!judged(error)) await perhapsEnded(session_id, body.occurred_at);
-        throw error;
-      }
     },
     closeUndelivered: ({ booking_id, key, version, body }) =>
       recordUndelivered({

@@ -18,6 +18,8 @@ import type {
 
 const MOST = 50; // As the server allows in one request.
 const FIRST_WAIT = 10_000;
+// A request that nobody answered has been carried out by then, or never will be.
+const ARRIVES = 60_000;
 const LONGEST_WAIT = 300_000;
 const COPY_EVERY = 300_000;
 const COPY_AGAIN = 15_000;
@@ -221,7 +223,11 @@ export function createTablet(options: TabletOptions) {
     };
   }
   /** Changes the copy, or what there is until the first one. */
-  async function amend(
+  const amend = (
+    change: (from: KeptCopy, turn: number) => KeptCopy | null,
+  ): Promise<void> => copyTurn(() => amendHere(change));
+  /** The same, for work that has its turn already. */
+  async function amendHere(
     change: (from: KeptCopy, turn: number) => KeptCopy | null,
   ): Promise<void> {
     if (!copies || !device) return;
@@ -235,36 +241,34 @@ export function createTablet(options: TabletOptions) {
       told: kept?.told ?? [],
       ...(kept?.kept_at && { kept_at: kept.kept_at }),
     });
-    await copyTurn(async () => {
-      if (!spoiled)
-        try {
-          // Another page of this browser can have changed it.
-          await loadCopy();
-          const turn = nextTurn();
-          const found = change(copy ?? bare(), turn);
-          if (!found) return;
-          await write({ ...found, turn });
-          return hold({ ...found, turn });
-        } catch {
-          // No list is better than one that calls a used dialyzer available.
-        }
-      // What was learned takes less room than the list, and the other windows need it.
-      // Whatever they looked up before has to be looked up again.
-      const turn = nextTurn();
-      const from = bare();
-      const found = { ...(change(from, turn) ?? from), kept_at: turn, turn };
-      hold(found);
-      spoiled = true;
-      await write(found)
-        .catch(async () => {
-          await copies.keepCopy(null);
-          await write(found);
-        })
-        .then(
-          () => (spoiled = false),
-          () => {},
-        );
-    });
+    if (!spoiled)
+      try {
+        // Another page of this browser can have changed it.
+        await loadCopy();
+        const turn = nextTurn();
+        const found = change(copy ?? bare(), turn);
+        if (!found) return;
+        await write({ ...found, turn });
+        return hold({ ...found, turn });
+      } catch {
+        // No list is better than one that calls a used dialyzer available.
+      }
+    // What was learned takes less room than the list, and the other windows need it.
+    // Whatever they looked up before has to be looked up again.
+    const turn = nextTurn();
+    const from = bare();
+    const found = { ...(change(from, turn) ?? from), kept_at: turn, turn };
+    hold(found);
+    spoiled = true;
+    await write(found)
+      .catch(async () => {
+        await copies.keepCopy(null);
+        await write(found);
+      })
+      .then(
+        () => (spoiled = false),
+        () => {},
+      );
   }
   /**
    * The server said how a dialyzer is, or that it is no longer as in the copy.
@@ -309,41 +313,73 @@ export function createTablet(options: TabletOptions) {
       };
     });
   }
-  /** The server said when they began or ended. `asked` is the mark from before. */
-  async function told(sessions: Told[], asked = mark()): Promise<void> {
+  /**
+   * The server said when they began or ended. `asked` is the mark from before, and
+   * `since` the time then.
+   */
+  async function told(
+    sessions: Told[],
+    asked = mark(),
+    since = now(),
+  ): Promise<void> {
     if (!copies || !device) return;
     const news = () =>
-      sessions.filter(({ session_id, started_at, ended_at }) => {
-        const known = toldOf(session_id);
-        if (known && known.at > asked && !ended_at) return false;
-        return (
-          (started_at ?? null) !== (known?.started_at ?? null) ||
-          (ended_at ?? null) !== (known?.ended_at ?? null)
-        );
-      });
+      sessions.flatMap((one) => newer(one, asked, since) ?? []);
     if (!news().length) return;
-    await amend((from, turn) => {
-      const all = news();
-      const other = ({ session_id }: Told) =>
-        all.every((one) => one.session_id !== session_id);
-      const added = all.map(({ session_id, started_at, ended_at }) => ({
-        session_id,
-        started_at,
-        ended_at,
-        at: turn,
-      }));
-      return { ...from, told: [...(from.told ?? []).filter(other), ...added] };
-    });
+    await amend((from, turn) => note(from, news(), turn));
     if (!closed) changed();
   }
-  /** Nobody answered, so it can have ended then. Only the server knows better. */
-  async function perhapsEnded(session_id: string, at: string): Promise<void> {
-    // Another window can have an answer that this one did not hear of.
-    if (device) await copyTurn(loadCopy).catch(() => {});
-    const { start, end } = timesOf(session_id);
-    if (!end || Date.parse(at) < Date.parse(end))
-      await told([{ session_id, started_at: start, ended_at: at }]);
+  /** What this answer adds to what is known, or null. */
+  function newer(one: Told, asked: number, since: number): Told | null {
+    const { session_id } = one;
+    const known = toldOf(session_id);
+    // Nothing opens a treatment again.
+    if (known?.ended_at && !known.guess)
+      return !known.started_at && one.started_at
+        ? { ...known, started_at: one.started_at }
+        : null;
+    // An end that was sent can still arrive there after an answer without it.
+    const open =
+      known?.guess !== undefined &&
+      (known.at > asked || since < known.guess + ARRIVES);
+    const ended_at = one.ended_at ?? (open ? known.ended_at : null) ?? null;
+    const guess = ended_at && !one.ended_at ? known?.guess : undefined;
+    const started_at = one.started_at ?? known?.started_at ?? null;
+    if (
+      started_at === (known?.started_at ?? null) &&
+      ended_at === (known?.ended_at ?? null) &&
+      guess === known?.guess
+    )
+      return null;
+    return { session_id, started_at, ended_at, guess };
   }
+  const note = (from: KeptCopy, some: Told[], turn: number): KeptCopy => ({
+    ...from,
+    told: [
+      ...(from.told ?? []).filter(({ session_id }) =>
+        some.every((one) => one.session_id !== session_id),
+      ),
+      ...some.map((one) => ({ ...one, at: turn })),
+    ],
+  });
+  /**
+   * Before an end goes to the server. From then on no window saves a later use, and it
+   * is refused if one waits here, because the server cannot know of it.
+   */
+  const reserveEnd = (session_id: string, at: string): Promise<void> =>
+    copyTurn(async () => {
+      await load();
+      if (usedAfter(session_id, at))
+        throw refusal("use_after_end", "occurred_at");
+      const known = toldOf(session_id);
+      if (!copies || !device || (known?.ended_at && !known.guess)) return;
+      const { start, end } = timesOf(session_id);
+      const first = end && Date.parse(end) < Date.parse(at) ? end : at;
+      const guess = { session_id, started_at: start, ended_at: first };
+      await amendHere((from, turn) =>
+        note(from, [{ ...guess, guess: now() }], turn),
+      );
+    });
   const toldOf = (session_id: string) =>
     kept?.told?.find((one) => one.session_id === session_id);
   /** As this tablet knows them. Of two ends, nobody knows which one counts. */
@@ -858,8 +894,7 @@ export function createTablet(options: TabletOptions) {
       isOver(session_id),
     timesOf,
     told,
-    perhapsEnded,
-    usedAfter,
+    reserveEnd,
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {

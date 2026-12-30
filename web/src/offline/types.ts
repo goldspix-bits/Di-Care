@@ -80,6 +80,8 @@ export type Told = {
   session_id: string;
   started_at?: string | null;
   ended_at?: string | null;
+  // When this tablet sent that end. The server did not confirm it yet.
+  guess?: number;
 };
 export type KeptCopy = WorkingCopy & {
   corrected?: Correction[];
