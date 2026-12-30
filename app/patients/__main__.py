@@ -43,7 +43,7 @@ _STATUS = text("""
         -- A name of a key has at most 32 letters.
         SELECT 'file', encode(substring(body FROM 1 FOR 48), 'escape')
         FROM public.evidence_file WHERE operator_id = :operator)
-    SELECT kind, coalesce(substring(head FROM '^enc:v1:([a-z0-9-]+):'), 'open')
+    SELECT kind, coalesce(substring(head FROM '^enc:v1:([a-z0-9-]+):'), '')
                AS key_name, count(*) AS n
     FROM stored GROUP BY 1, 2 ORDER BY 1, 2
 """)
@@ -108,7 +108,7 @@ def _maintain(engine: Engine) -> None:
 
 
 def status(engine: Engine, operator: UUID) -> dict[tuple[str, str], int]:
-    """How many references and files each key sealed. Without a seal, it is `open`."""
+    """How many references and files each key sealed. Without a seal, no name."""
     _maintain(engine)
     with engine.connect() as conn:
         rows = conn.execute(_STATUS, {"operator": operator}).all()
@@ -210,7 +210,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("new", help="add a key and make it current")
     old = commands.add_parser("reseal", help="seal stored references with it")
-    for command in (new, old):
+    count = commands.add_parser("status", help="count what each key sealed")
+    for command in (new, old, count):
         command.add_argument("keyfile", type=Path)
         command.add_argument("operator", type=UUID)
     new.add_argument("name")
@@ -229,9 +230,13 @@ def main() -> None:
             " with the current key."
         )
     own = ring.operators.get(ask.operator)
-    for (kind, name), count in status(engine, ask.operator).items():
-        known = name == "open" or own is not None and name in own.keys
-        print(f"{kind} {name}: {count}{'' if known else ' (THIS KEY IS MISSING)'}")
+    for (kind, name), number in status(engine, ask.operator).items():
+        if not name:
+            print(f"{kind}: {number} (NOT SEALED)")
+            continue
+        known = own is not None and name in own.keys
+        missing = "" if known else " (THIS KEY IS MISSING)"
+        print(f"{kind}, key {name}: {number}{missing}")
 
 
 if __name__ == "__main__":
