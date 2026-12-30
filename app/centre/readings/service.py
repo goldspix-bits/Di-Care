@@ -205,8 +205,9 @@ def read_loop(
         running = (
             conn.execute(_RUNNING, given).mappings().all() if sees_patients else None
         )
-        blocked = blocks(conn).get(loop_id)
+        # First, because what ends in between has to be seen as a reason.
         until = ends(conn).get(loop_id)
+        blocked = blocks(conn).get(loop_id)
         now: datetime = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
     readiness = combine(state.readiness(now), blocked)
     return LoopView(

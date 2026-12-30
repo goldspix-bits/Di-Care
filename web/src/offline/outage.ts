@@ -1,4 +1,5 @@
 import { createWork } from "../shell/work.js";
+import { createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
@@ -44,8 +45,11 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
-  // The last stops of the water that the list knew when the value was typed.
-  let knownThen: string[] = [];
+  const typed = createTyped(now, () =>
+    (tablet.view().meters ?? []).flatMap(
+      ({ last_hold_id }) => last_hold_id ?? [],
+    ),
+  );
   const finish = { session: "", outcome: "completed", reason: "", at: "" };
   const paper = {
     session: "",
@@ -98,12 +102,12 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           meter_id: meter.meter_id,
           value,
           unit: meter.unit,
-          captured_at: new Date(now()).toISOString(),
-          ...(knownThen.length && { known_holds: knownThen }),
+          ...typed.of(value),
         },
       },
       `Reading ${value} ${meter.unit}.${high}`,
     );
+    typed.note("");
   }
   function saveFinish(view: TabletView): void {
     if (work.busy("outage-finish")) return;
@@ -228,10 +232,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       );
       card.appendChild(
         input("Value as shown", "outage-value", reading.value, (value) => {
-          if (reading.value.trim() !== value.trim())
-            knownThen = (tablet.view().meters ?? []).flatMap(
-              ({ last_hold_id }) => last_hold_id ?? [],
-            );
+          typed.note(value);
           reading.value = value;
         }),
       );

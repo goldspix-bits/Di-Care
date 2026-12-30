@@ -3,6 +3,7 @@ import { localDate } from "../roster/roster.js";
 import { elapsed } from "../shell/elapsed.js";
 import { assets, byName } from "../shell/names.js";
 import { createWork } from "../shell/work.js";
+import { createTyped } from "../shell/typed.js";
 import { fromCode, plain, refusal, toCode } from "../shell/words.js";
 import { GAPS, READINESS, REFUSALS, REVIEWS } from "./contract.js";
 import type {
@@ -112,8 +113,12 @@ export function mountCentre(
   // Until the centre says which day it is, this is the day of the tablet.
   let guessed = operations.initialServiceDate === undefined;
   const reading = { meter: "", value: "", unit: "" };
-  // The last stops that this page knew when the value was typed.
-  let knownThen: string[] = [];
+  // The meter can be of any loop, so a reading names the last stop of each.
+  const typed = createTyped(now, () =>
+    [...(seen?.loops.values() ?? [])].flatMap(
+      (loop) => loop.last_hold_id ?? [],
+    ),
+  );
   const fault = { asset: "", station: "", reason: "", owner: "", due: "" };
   const entries = new Map<string, Entries>();
   const outcomes = new Map<string, string>();
@@ -708,8 +713,7 @@ export function mountCentre(
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
-        if (field === "value" && reading.value !== value.trim())
-          knownThen = knownHolds();
+        if (field === "value") typed.note(value);
         reading[field] = value.trim();
       };
       const row = el("div", "dc-work-row");
@@ -737,14 +741,6 @@ export function mountCentre(
       );
     });
   }
-  /** The last stop of each loop here. The meter can be of any of them. */
-  const knownHolds = (): string[] => [
-    ...new Set(
-      [...(seen?.loops.values() ?? [])].flatMap(
-        (loop) => loop.last_hold_id ?? [],
-      ),
-    ),
-  ];
   function saveReading(): void {
     if (!reading.meter || !reading.value || !reading.unit) {
       invalid("reading", "Enter the meter, its value and the unit.");
@@ -754,8 +750,7 @@ export function mountCentre(
       meter_id: reading.meter,
       value: reading.value,
       unit: reading.unit,
-      captured_at: iso(),
-      ...(knownThen.length && { known_holds: knownThen }),
+      ...typed.of(reading.value),
     };
     void submit("reading", async (key) => {
       let saved;
@@ -768,6 +763,7 @@ export function mountCentre(
       }
       if (savedHere(saved) || saved.held || saved.review) doubt();
       reading.value = "";
+      typed.note("");
       if (savedHere(saved))
         return "Saved on this tablet, because no answer came. Whether the server has it, and stopped the loop, is not known until it was sent. If the value is above the limit, stop the loop yourself now.";
       if (saved.held)

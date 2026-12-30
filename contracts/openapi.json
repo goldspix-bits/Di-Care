@@ -11368,7 +11368,7 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 200,
+            "maxItems": 1000,
             "title": "Known Holds",
             "type": "array"
           },

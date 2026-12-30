@@ -70,15 +70,11 @@ def upgrade() -> None:
         UPDATE public.writer_contact SET lease_until = NULL;
         ALTER TABLE public.writer_contact ENABLE TRIGGER writer_lease;
     """)
-    # A release after a hold was judged by weaker rules. Somebody has to release the loop
-    # again. A loop without any hold keeps its release.
+    # Every release was judged by weaker rules. Somebody has to release each loop again.
     op.execute("""
         UPDATE public.centre_loop l SET version = l.version + 1,
             release_until = now(), confirmed_until = now()
-        WHERE l.release_until > now() AND EXISTS (
-            SELECT FROM public.loop_hold h
-            WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id)
-                  = (l.operator_id, l.site_id, l.entity_key, l.loop_id))
+        WHERE l.release_until > now()
     """)
     op.execute(_rules("FORCE"))
 

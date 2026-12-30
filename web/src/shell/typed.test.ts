@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createTyped } from "./typed.ts";
+
+function setup() {
+  const state = { now: 0, holds: ["a"] };
+  const typed = createTyped(
+    () => state.now,
+    () => state.holds,
+  );
+  const later = () => {
+    state.now += 60_000;
+    state.holds = [`hold-${state.now}`];
+  };
+  return { typed, later };
+}
+
+test("a value keeps the time and the stops of when it was first typed", () => {
+  const { typed, later } = setup();
+  typed.note("0.4");
+  const first = typed.of("0.4");
+  assert.deepEqual(first, {
+    captured_at: "1970-01-01T00:00:00.000Z",
+    known_holds: ["a"],
+  });
+  for (const same of ["0.4 ", "0.40", "0.", "0.4", "00.4"]) {
+    later();
+    typed.note(same);
+  }
+  assert.deepEqual(typed.of("0.40"), first);
+});
+
+test("another value is another reading, and so is one that is typed after a save", () => {
+  const { typed, later } = setup();
+  typed.note("0.4");
+  later();
+  typed.note("0.5");
+  assert.equal(typed.of("0.5").captured_at, "1970-01-01T00:01:00.000Z");
+  assert.deepEqual(typed.of("0.5").known_holds, ["hold-60000"]);
+  // Nothing says when this one was read. The oldest time is the safe one.
+  assert.equal(typed.of("0.7").captured_at, "1970-01-01T00:00:00.000Z");
+  later();
+  typed.note("");
+  typed.note("0.4");
+  assert.equal(typed.of("0.4").captured_at, "1970-01-01T00:02:00.000Z");
+});
+
+test("each stop is named once, and none if nobody told one", () => {
+  const some = createTyped(
+    () => 0,
+    () => ["a", "b", "a"],
+  );
+  some.note("1");
+  assert.deepEqual(some.of("1").known_holds, ["a", "b"]);
+  const none = createTyped(
+    () => 0,
+    () => [],
+  );
+  none.note("1");
+  assert.ok(!("known_holds" in none.of("1")));
+});

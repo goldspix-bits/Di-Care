@@ -151,6 +151,7 @@ export function createTablet(options: TabletOptions) {
   let missed: { change: Change; turn: number }[] = [];
   // What was learned is there, but this key cannot open it. An end can be in it.
   let factsLost = false;
+  let stoppedHere = false;
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
@@ -230,6 +231,7 @@ export function createTablet(options: TabletOptions) {
     const facts = learned ?? (factsLost ? null : list);
     const listed =
       !!list &&
+      !device?.stopped &&
       !!facts &&
       !facts.none &&
       list.kept_at === facts.kept_at &&
@@ -276,16 +278,19 @@ export function createTablet(options: TabletOptions) {
   /** The server says that this tablet may not have a list, or was stopped for good. */
   async function stop(revoked: boolean): Promise<void> {
     options.stopped?.();
-    if (revoked) await stopForGood();
-    await dropList();
+    // From now on nothing goes out or comes in. This window knows it in any case.
+    if (revoked) stoppedHere = true;
+    try {
+      await dropList();
+    } finally {
+      if (revoked) await shelf.stopped?.();
+      await load();
+    }
   }
-  /** Nothing goes out or comes in any more. Each author sees what did not count. */
-  async function stopForGood(): Promise<void> {
-    await shelf.stopped?.();
-    device = await shelf.device();
-    for (const { event_id, status: settled } of await shelf.rows())
-      if (settled === null)
-        await shelf.settle(event_id, "quarantined", REVOKED);
+  async function thisDevice(): Promise<Device | null> {
+    const found = await shelf.device();
+    if (found?.stopped) stoppedHere = true;
+    return found && stoppedHere ? { ...found, stopped: true } : found;
   }
   const revokedBy = (error: unknown): boolean =>
     (error as { detail?: { code?: unknown } } | null)?.detail?.code === REVOKED;
@@ -524,7 +529,7 @@ export function createTablet(options: TabletOptions) {
   /** `turned`: this has its turn for the copy already. */
   async function load(turned = false): Promise<void> {
     const look = ++looks;
-    device = await shelf.device();
+    device = await thisDevice();
     await (turned ? tidy() : copyTurn(tidy));
     free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
@@ -546,7 +551,12 @@ export function createTablet(options: TabletOptions) {
         times.set(body.session_id, at);
     };
     // Without its key, what is still here cannot be read, but it is here.
-    for (const row of await shelf.rows()) {
+    for (const stored of await shelf.rows()) {
+      // Its author has to look whether it arrived, because this tablet never asks again.
+      const row =
+        device?.stopped && stored.status === null
+          ? { ...stored, status: "stopped" }
+          : stored;
       try {
         if (!device) throw new Error("The key of this tablet is gone");
         const plain = await subtle.decrypt(
@@ -644,7 +654,7 @@ export function createTablet(options: TabletOptions) {
   ): Promise<boolean> {
     if (entries.some((entry) => entry.event_id === event_id)) return true;
     // Another window can have heard that the tablet was stopped.
-    device = await shelf.device();
+    device = await thisDevice();
     if (!device?.enrolled || device.stopped) return false;
     const entry: Entry = {
       recorded_by: me,
@@ -790,7 +800,6 @@ export function createTablet(options: TabletOptions) {
   async function sendAll(): Promise<void> {
     await load();
     const tried = new Set<string>();
-    if (ready().some((entry) => !synced(entry))) await stillCounts();
     for (;;) {
       const batch = ready()
         .filter((entry) => !tried.has(entry.event_id))
@@ -811,6 +820,8 @@ export function createTablet(options: TabletOptions) {
       while (left.length && !device?.stopped) {
         const [first] = left;
         if (!synced(first!)) {
+          // Each time, because it can have been stopped since the last answer.
+          await stillCounts();
           await deliverOwn(first!, first!.body as OwnBody);
           left.shift();
           continue;

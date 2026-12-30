@@ -12,7 +12,7 @@ import type {
 } from "./types.ts";
 
 const { createTablet } = await import("./tablet.ts");
-const { mountStrip } = await import("./strip.ts");
+const { mountStrip, outcome } = await import("./strip.ts");
 const { readOrCopy, useTablet } = await import("./offline.ts");
 
 const reading = (): EntryBody =>
@@ -1722,8 +1722,12 @@ test("a tablet that a manager stopped sends and saves nothing more", async () =>
     assert.deepEqual(seen.own, []);
     assert.deepEqual(tablet.view().waiting, []);
     assert.deepEqual(
-      [...new Set(tablet.view().attention.map((one) => one.reason))],
-      ["device_revoked"],
+      tablet.view().attention.map((one) => one.reason ?? one.status),
+      first === "reading" ? ["device_revoked", "stopped"] : ["stopped"],
+    );
+    assert.match(
+      outcome(tablet.view().attention.at(-1)!),
+      /nobody here knows whether it arrived/,
     );
     assert.equal(tablet.view().stopped, true);
     assert.equal(await tablet.save("c", reading()), false);
@@ -1735,6 +1739,55 @@ test("a tablet that a manager stopped sends and saves nothing more", async () =>
     assert.equal(next.tablet.view().stopped, true);
     assert.deepEqual(next.tablet.view().attention, []);
     assert.equal(await next.tablet.save("c", reading()), false);
+  }
+});
+
+test("an end that was saved while something else was sent asks first, too", async () => {
+  let answered: () => void = () => undefined;
+  const { tablet, seen } = await setup(async (events) => {
+    await new Promise<void>((resolve) => (answered = resolve));
+    return verdict("accepted", null)(events);
+  });
+  await tablet.refresh();
+  await tablet.save("a", reading());
+  const sending = tablet.send(true);
+  await tick();
+  await tablet.save("b", {
+    kind: "finish",
+    session_id: "session-1",
+    version: 2,
+    request: { occurred_at: "2026-12-24T07:45:00Z", outcome: "completed" },
+  } as EntryBody);
+  seen.copy = () => {
+    throw Object.assign(failure(409), { detail: { code: "device_revoked" } });
+  };
+  answered();
+  await sending;
+  assert.deepEqual(seen.own, []);
+  assert.equal(tablet.view().stopped, true);
+});
+
+test("a stopped tablet shows no list, whatever cannot be written", async () => {
+  for (const broken of ["stopped", "settle", "forget"] as const) {
+    const { tablet, store, seen } = await setup();
+    await tablet.refresh();
+    await tablet.save("a", reading());
+    const fail = async () => {
+      throw new Error("QuotaExceededError");
+    };
+    if (broken === "forget") store.copies.forget = fail;
+    else store.shelf[broken] = fail;
+    seen.copy = () => {
+      throw Object.assign(failure(409), { detail: { code: "device_revoked" } });
+    };
+    await tablet.refresh(true).catch(() => undefined);
+    await tablet.load();
+    assert.equal(tablet.copy(), null);
+    assert.equal(tablet.view().stopped, true);
+    assert.deepEqual(tablet.view().waiting, []);
+    if (broken === "stopped") continue;
+    const next = await setup(undefined, { store });
+    assert.equal(next.tablet.copy(), null);
   }
 });
 

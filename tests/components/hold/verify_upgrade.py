@@ -70,7 +70,7 @@ def verify(
                VALUES (%s,%s,%s,%s,%s,1,0,now(),now()+interval '1 hour')""",
             (*OWNER, loop, device),
         )
-        # Two loops are released, and only the first one ever had a hold.
+        # Two loops are released. Only the first one ever had a hold.
         for one in (loop, untouched):
             run(
                 """INSERT INTO centre_loop (operator_id,site_id,entity_id,loop_id,version,
@@ -109,12 +109,12 @@ def verify(
                 "SELECT count(*) FROM writer_contact WHERE lease_until > now()"
             )
             assert conn.exec_driver_sql(open_leases).scalar_one() == 0
-            # A release after a hold was judged by the rules from before.
+            # Each release was judged by the rules from before.
             released = """SELECT loop_id FROM centre_loop WHERE release_until > now()
                 AND confirmed_until > now() AND loop_id = ANY (%s)"""
             assert conn.exec_driver_sql(
                 released, ([loop, untouched],)
-            ).scalars().all() == [untouched]  # fmt: skip
+            ).scalars().all() == []  # fmt: skip
             # The rules hold for the owner again.
             forced = """SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN (
                 'loop_hold'::regclass, 'asset_reading'::regclass,

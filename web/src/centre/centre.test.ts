@@ -1859,7 +1859,7 @@ test("each loop is released with its own reason", async () => {
 });
 
 test("a reading names the stops that were known when its value was typed", async () => {
-  const bodies: { known_holds?: string[] }[] = [];
+  const bodies: { captured_at: string; known_holds?: string[] }[] = [];
   let last = "hold-1";
   const { click, type, pass } = setup({
     readStations: async () => ({
@@ -1890,11 +1890,14 @@ test("a reading names the stops that were known when its value was typed", async
   // It was read off the meter before this stop, and a space does not change that.
   last = "hold-2";
   await pass(120);
-  type("value", "0.4 ");
+  type("value", "0.40 ");
   await click("save-reading");
   await settle();
   fill("0.4");
   await click("save-reading");
+  // The time is the one of the value, too, and not of the button.
+  const [early, late] = bodies.map((one) => Date.parse(one.captured_at));
+  assert.ok(late! - early! >= 120_000);
   assert.deepEqual(
     bodies.map((one) => one.known_holds),
     [

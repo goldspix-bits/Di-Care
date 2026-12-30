@@ -25,7 +25,8 @@ class ReadingRequest(Model):
     known_holds: Annotated[
         tuple[UUID, ...],
         Field(
-            max_length=200,
+            # As many as a list for a tablet has meters.
+            max_length=1000,
             description="`last_hold_id` of the loops that the device knew when this was"
             " entered. Only a reading that names the last hold of its loop can soon"
             " release it, because the clock of a device can be wrong",

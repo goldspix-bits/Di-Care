@@ -32,6 +32,8 @@ export function outcome({ status, reason }: Seen): string {
     return `The server refused it (${fromCode(reason || "unknown").toLowerCase()}). Check the session, and enter it again if it is still missing.`;
   if (status === "quarantined")
     return `Received, but it does not count, because ${REASONS[reason ?? ""] ?? `it was refused (${fromCode(reason || "unknown").toLowerCase()})`}. Tell your manager.`;
+  if (status === "stopped")
+    return "A manager stopped this tablet, so nobody here knows whether it arrived. Look on another device first. Enter it there only if it is missing.";
   return "The server could not keep it. Write it down and enter it again.";
 }
 
@@ -119,7 +121,7 @@ export function mountStrip(root: HTMLElement, options: StripOptions) {
       if (view.stopped)
         say(
           "stopped",
-          "A manager stopped this tablet. It saves and sends nothing any more. Enter what did not count on another tablet or on paper.",
+          "A manager stopped this tablet. It saves and sends nothing any more. Work on another tablet or on paper.",
           true,
         );
       if (level === 2)

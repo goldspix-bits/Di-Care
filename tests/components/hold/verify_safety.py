@@ -280,8 +280,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     def long_ago(cover: UUID) -> None:
         owner_sql("ALTER TABLE assignment DISABLE TRIGGER USER")
         owner_sql(
-            """UPDATE assignment SET starts_at=starts_at-interval '9 days',
-                   expires_at=expires_at-interval '9 days' WHERE id=%s""",
+            """UPDATE assignment SET starts_at=starts_at-interval '40 days',
+                   expires_at=expires_at-interval '40 days' WHERE id=%s""",
             cover,
         )
         owner_sql("ALTER TABLE assignment ENABLE TRIGGER USER")
@@ -492,6 +492,36 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert AVERY in names and len(names) < 6, names
     refused("not_independent", lambda: release(read()))
     close_all()
+
+    # The clock of the device was eight days ahead, and its cover had just ended.
+    ended = uuid4()
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,
+               relation,model_version,starts_at,expires_at,delegated_from)
+           VALUES (%s,%s,%s,%s,%s,'capture','v1',now()-interval '3 hours',
+                   now()-interval '1 minute',%s)""",
+        OWNER[0], ended, CASEY, *OWNER[1:], PRIMARY.assignment_id,
+    )  # fmt: skip
+    hold(observed_at=datetime.now(UTC) + timedelta(days=8))
+    refused("not_independent", lambda: release(read()))
+    close_all()
+    long_ago(ended)
+
+    # A name that arrives after the release ends it, if that person had decided.
+    for named, still in ((uuid4(), True), (AVERY, False)):
+        again = uuid4()
+        record_hold(*access(casey), again, LOOP, body)
+        pass_time()
+        release(read())
+        record_hold(*access(casey), again, LOOP, body, named)
+        with admin.connect() as conn:
+            assert (
+                conn.exec_driver_sql(
+                    "SELECT release_until > now() FROM centre_loop" + AT,
+                    (*OWNER, LOOP),
+                ).scalar_one()
+                is still
+            )
 
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)

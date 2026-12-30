@@ -16,7 +16,8 @@ ALTER TABLE public.writer_contact ADD COLUMN proof_hash text
 ALTER TABLE public.asset_reading ADD COLUMN known_holds uuid[];
 
 -- Whom a person covered at a place at any time since a moment. A device named that
--- moment, and its clock can be ahead. So a cover that ended up to a week before counts.
+-- moment, and its clock can be ahead by any time. So the clock of the server counts, less
+-- a month in which the device can have been without a connection.
 CREATE FUNCTION public.covered_since(
     op uuid, place uuid, entity uuid, person uuid, since timestamptz
 ) RETURNS uuid[]
@@ -30,7 +31,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
           AND a.site_id = place AND a.entity_id IS NOT DISTINCT FROM entity
           AND a.starts_at <= clock_timestamp()
           AND least(a.expires_at, a.revoked_at)
-              >= least(clock_timestamp(), since - interval '7 days'))
+              >= least(clock_timestamp(), since) - interval '30 days')
 $$;
 REVOKE ALL ON FUNCTION public.covered_since(uuid, uuid, uuid, uuid, timestamptz) FROM PUBLIC;
 
@@ -91,6 +92,19 @@ BEGIN
     WHERE (h.operator_id, h.id) = (found.operator_id, hold)
       AND NOT (coalesce(h.recorded_for, '{}') || coalesce(h.recorded_by, person)
                @> names AND h.recorded_by IS NOT NULL);
+    -- One of them released the loop after this hold, before anybody knew that name. That
+    -- release was not independent, so it ends.
+    UPDATE public.centre_loop l SET version = l.version + 1,
+        release_until = least(l.release_until, clock_timestamp()),
+        confirmed_until = least(l.confirmed_until, clock_timestamp())
+    WHERE (l.operator_id, l.site_id, l.entity_key, l.loop_id)
+          = (found.operator_id, found.site_id, found.entity_key, found.loop_id)
+      AND EXISTS (
+          SELECT FROM public.release_evidence e
+          WHERE (e.operator_id, e.site_id, e.entity_key, e.loop_id, e.version)
+                = (l.operator_id, l.site_id, l.entity_key, l.loop_id, l.version)
+            AND e.decided_at > found.opened_at
+            AND (e.actor_id = ANY (names) OR e.acting_for = ANY (names)));
 END
 $$;
 REVOKE ALL ON FUNCTION public.name_hold_reader(uuid, uuid) FROM PUBLIC;
@@ -332,7 +346,7 @@ BEGIN
                      -- The clock of a device can be wrong, see `covered_since`.
                      AND a.starts_at <= r.received_at
                      AND least(a.expires_at, a.revoked_at)
-                         > r.captured_at - interval '7 days'
+                         > least(r.captured_at, r.received_at) - interval '30 days'
                      AND original.principal_id IN (me, behind)))
     ) OR EXISTS (
         SELECT FROM public.loop_hold h
@@ -367,12 +381,10 @@ BEGIN
       AND r.captured_at <= moment
       AND r.captured_at > moment - c.max_age_minutes * interval '1 minute'
       -- A device can send it long after, and its clock can be ahead. So it only counts
-      -- if the device knew of the last hold when it was entered. If it names none, a week
-      -- covers any wrong clock.
+      -- if the device knew of the last hold when it was entered.
       AND (held_since IS NULL OR r.received_at > held_since
            AND r.captured_at > held_since + interval '2 minutes'
-           AND (last_hold = ANY (r.known_holds)
-                OR r.captured_at > held_since + interval '7 days'))
+           AND last_hold = ANY (r.known_holds))
       -- Only the last reading of its kind on this loop speaks for it.
       AND NOT EXISTS (
           SELECT FROM public.asset_reading later
