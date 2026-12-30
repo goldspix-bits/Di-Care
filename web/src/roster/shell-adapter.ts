@@ -12,7 +12,7 @@ import {
   startSession,
 } from "../generated/client.js";
 import {
-  markHere,
+  endRefused,
   readingsWait,
   reserveEnd,
   sendReadingsFirst,
@@ -21,7 +21,7 @@ import {
 } from "../offline/offline.js";
 import { parseScopedPreview } from "./contract.js";
 import type { SelectedSession } from "../shell/shell.js";
-import { unansweredOf } from "../shell/unanswered.js";
+import { judged, unansweredOf } from "../shell/unanswered.js";
 import {
   mountRoster,
   type OpenedDraft,
@@ -98,14 +98,13 @@ export function mountRosterFromShell(
         signal: within(30),
       }),
     readRoster: async ({ service_date, cursor, limit }) => {
-      const [asked, since] = [markHere(), Date.now()];
       const page = await readRoster({
         service_date,
         cursor,
         limit,
         signal: within(15),
       });
-      await told(page.sessions, asked, since);
+      await told(page.sessions);
       return page;
     },
     readStations: () => readStations({ signal: within(15) }),
@@ -114,7 +113,6 @@ export function mountRosterFromShell(
     checkDialyzer: (input) => checkDialyzer({ ...input, signal: within(15) }),
     start: async ({ session_id, key, version, body }) => {
       await sendReadingsFirst();
-      const [asked, since] = [markHere(), Date.now()];
       const found = await startSession({
         session_id,
         key,
@@ -123,11 +121,11 @@ export function mountRosterFromShell(
         body,
         signal: within(30),
       });
-      await told([found.session], asked, since);
+      await told([found.session]);
       return found;
     },
     finish: async ({ session_id, key, version, body }) => {
-      await reserveEnd(session_id, body.occurred_at);
+      await reserveEnd(session_id, body.occurred_at, key);
       const found = await finishSession({
         session_id,
         key,
@@ -135,6 +133,9 @@ export function mountRosterFromShell(
         csrf: getCsrf(),
         body,
         signal: within(30),
+      }).catch(async (error: unknown) => {
+        if (judged(error)) await endRefused(session_id, key);
+        throw error;
       });
       await told([found.session]);
       return found;

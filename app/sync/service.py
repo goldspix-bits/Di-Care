@@ -345,6 +345,14 @@ def _stored(row: Row[Any], event: DeviceEvent) -> DeviceEvent:
     )
 
 
+def _readers(event: DeviceEvent) -> frozenset[UUID]:
+    if not isinstance(event.body, HoldEvent):
+        return frozenset()
+    request = event.body.request
+    names = (event.recorded_by, request.recorded_by, request.also_recorded_by)
+    return frozenset(name for name in names if name is not None)
+
+
 def _receive(
     access: Access, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> Row[Any] | EventResult:
@@ -398,7 +406,12 @@ class _Revoked(Exception):
 
 
 def _run(
-    access: Access, subject: str, binding: Binding, device_id: UUID, event: DeviceEvent
+    access: Access,
+    subject: str,
+    binding: Binding,
+    device_id: UUID,
+    event: DeviceEvent,
+    readers: frozenset[UUID] = frozenset(),
 ) -> tuple[str, str | None]:
     """Carry it out under its own identifier, so that a repeat has no second effect."""
     body, key = event.body, event.event_id
@@ -430,6 +443,7 @@ def _run(
                 body.request,
                 event.recorded_by,
                 undecided,
+                readers,
             )
     except _Settled:
         # The saved outcome counts, and not this one.
@@ -529,10 +543,9 @@ def sync(
             ):
                 # If a hold was interrupted, the reader from the first time counts too.
                 first = _stored(row, event)
-                outcome = _run(access, subject, binding, device_id, first)
+                names = _readers(event)
+                outcome = _run(access, subject, binding, device_id, first, names)
                 row = _settle(access, binding, device_id, first, outcome)
-                if first != event and row.status == "accepted":
-                    _run(access, subject, binding, device_id, event)
                 status, reason = row.status, row.reason
             else:
                 # Only the person who recorded it can finish what was interrupted.

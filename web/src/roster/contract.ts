@@ -204,7 +204,7 @@ export function formatApiFailure(err: unknown): {
     if (code === "store_unread") {
       return {
         message:
-          "This tablet cannot read what it saved, so nobody can see if a dialyzer waits here that was used after this end. Load the page again, or end the treatment on another tablet.",
+          "This tablet cannot read or save everything it needs, so nobody can see if a dialyzer waits here that was used after this end. Load the page again, or end the treatment on another tablet and tell your manager.",
         retryable: "refresh",
         code,
       };

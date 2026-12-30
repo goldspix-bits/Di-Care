@@ -186,8 +186,12 @@ def record_hold(
     request: HoldRequest,
     recorded_by: UUID | None = None,
     before: Callable[[Connection], None] | None = None,
+    readers: frozenset[UUID] = frozenset(),
 ) -> Held:
-    """Any device may report a hold. The key is the identifier it saved locally."""
+    """Any device may report a hold. The key is the identifier it saved locally.
+
+    `readers` are others whom the device named. None of them can release it.
+    """
     access.read(subject, binding, "loop.hold")
     scope = binding.scope
     centre = request.centre
@@ -200,6 +204,7 @@ def record_hold(
     person = request.recorded_by or recorded_by
     # A wrong name never keeps a hold out. If two are named, neither may release it.
     also = recorded_by if recorded_by != person else None
+    named = {person, also, request.also_recorded_by, *readers} - {None}
 
     def write(conn: Connection) -> None:
         if before is not None:
@@ -218,12 +223,12 @@ def record_hold(
                 actor=scope.principal_id,
             ),
         )
-        if request.also_recorded_by is not None:
-            conn.execute(_READER, {"hold": key, "person": request.also_recorded_by})
+        for name in named - {person, also}:
+            conn.execute(_READER, {"hold": key, "person": name})
 
     def name_readers() -> None:
         with scoped_transaction(access.engine, scope) as conn:
-            for name in {person, also, request.also_recorded_by} - {None}:
+            for name in named:
                 conn.execute(_READER, {"hold": key, "person": name})
 
     content = hold_content(loop_id, request)

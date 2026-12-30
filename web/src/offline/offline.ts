@@ -79,21 +79,18 @@ export async function recorded(
   await tablet?.recorded(session_id, uses).catch(() => {});
 }
 /** The server said when treatments began or ended, on any screen. */
-export async function told(
-  sessions: Told[],
-  asked?: number,
-  since?: number,
-): Promise<void> {
-  await tablet?.told(sessions, asked, since).catch(() => {});
+export async function told(sessions: Told[]): Promise<void> {
+  await tablet?.told(sessions).catch(() => {});
 }
 /** The server cannot know of a use that still waits here, so ask this before an end. */
 export async function reserveEnd(
   session_id: string,
   at: string,
+  key: string,
 ): Promise<void> {
   try {
     if (unread) throw new Error("The store did not open");
-    await tablet?.reserveEnd(session_id, at);
+    await tablet?.reserveEnd(session_id, at, key);
   } catch (error) {
     if ((error as { status?: unknown } | null)?.status === 409) throw error;
     throw Object.assign(new Error("Nobody can see what waits here"), {
@@ -101,6 +98,12 @@ export async function reserveEnd(
       detail: { code: "store_unread" },
     });
   }
+}
+export async function endRefused(
+  session_id: string,
+  key: string,
+): Promise<void> {
+  await tablet?.endRefused(session_id, key).catch(() => {});
 }
 export const timesOf = (session_id: string) =>
   tablet?.timesOf(session_id) ?? { start: null, end: null };

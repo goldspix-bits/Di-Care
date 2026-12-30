@@ -18,8 +18,6 @@ import type {
 
 const MOST = 50; // As the server allows in one request.
 const FIRST_WAIT = 10_000;
-// A request that nobody answered has been carried out by then, or never will be.
-const ARRIVES = 60_000;
 const LONGEST_WAIT = 300_000;
 const COPY_EVERY = 300_000;
 const COPY_AGAIN = 15_000;
@@ -313,45 +311,30 @@ export function createTablet(options: TabletOptions) {
       };
     });
   }
-  /**
-   * The server said when they began or ended. `asked` is the mark from before, and
-   * `since` the time then.
-   */
-  async function told(
-    sessions: Told[],
-    asked = mark(),
-    since = now(),
-  ): Promise<void> {
+  /** The server said when they began or ended. */
+  async function told(sessions: Told[]): Promise<void> {
     if (!copies || !device) return;
-    const news = () =>
-      sessions.flatMap((one) => newer(one, asked, since) ?? []);
+    const news = () => sessions.flatMap((one) => newer(one) ?? []);
     if (!news().length) return;
     await amend((from, turn) => note(from, news(), turn));
     if (!closed) changed();
   }
-  /** What this answer adds to what is known, or null. */
-  function newer(one: Told, asked: number, since: number): Told | null {
-    const { session_id } = one;
+  /**
+   * What this answer adds to what is known, or null. Nothing opens a treatment again,
+   * so a slow answer from before only lacks something.
+   */
+  function newer({ session_id, ...one }: Told): Told | null {
     const known = toldOf(session_id);
-    // Nothing opens a treatment again.
-    if (known?.ended_at && !known.guess)
-      return !known.started_at && one.started_at
-        ? { ...known, started_at: one.started_at }
-        : null;
-    // An end that was sent can still arrive there after an answer without it.
-    const open =
-      known?.guess !== undefined &&
-      (known.at > asked || since < known.guess + ARRIVES);
-    const ended_at = one.ended_at ?? (open ? known.ended_at : null) ?? null;
-    const guess = ended_at && !one.ended_at ? known?.guess : undefined;
-    const started_at = one.started_at ?? known?.started_at ?? null;
+    const started_at = known?.started_at ?? one.started_at ?? null;
+    const ended_at = known?.ended_at ?? one.ended_at ?? null;
     if (
       started_at === (known?.started_at ?? null) &&
-      ended_at === (known?.ended_at ?? null) &&
-      guess === known?.guess
+      ended_at === (known?.ended_at ?? null)
     )
       return null;
-    return { session_id, started_at, ended_at, guess };
+    // An end that was sent can still arrive, until the server gave one.
+    const sent = ended_at ? [] : (known?.sent ?? []);
+    return { session_id, started_at, ended_at, sent };
   }
   const note = (from: KeptCopy, some: Told[], turn: number): KeptCopy => ({
     ...from,
@@ -366,20 +349,36 @@ export function createTablet(options: TabletOptions) {
    * Before an end goes to the server. From then on no window saves a later use, and it
    * is refused if one waits here, because the server cannot know of it.
    */
-  const reserveEnd = (session_id: string, at: string): Promise<void> =>
+  const reserveEnd = (
+    session_id: string,
+    at: string,
+    key: string,
+  ): Promise<void> =>
     copyTurn(async () => {
       await load();
+      // One of these can be such a use.
+      if (unreadable.length) throw refusal("store_unread");
       if (usedAfter(session_id, at))
         throw refusal("use_after_end", "occurred_at");
-      const known = toldOf(session_id);
-      if (!copies || !device || (known?.ended_at && !known.guess)) return;
-      const { start, end } = timesOf(session_id);
-      const first = end && Date.parse(end) < Date.parse(at) ? end : at;
-      const guess = { session_id, started_at: start, ended_at: first };
-      await amendHere((from, turn) =>
-        note(from, [{ ...guess, guess: now() }], turn),
-      );
+      if (!copies || !device || toldOf(session_id)?.ended_at) return;
+      await amendHere((from, turn) => {
+        const known = toldOf(session_id);
+        const others = (known?.sent ?? []).filter((one) => one.key !== key);
+        const sent = [...others, { key, at }];
+        return note(from, [{ ...known, session_id, sent }], turn);
+      });
+      // The other windows would not know.
+      if (spoiled) throw refusal("store_unread");
     });
+  /** The server refused that end, so it never comes. */
+  async function endRefused(session_id: string, key: string): Promise<void> {
+    await amend((from, turn) => {
+      const known = toldOf(session_id);
+      if (!known?.sent?.some((one) => one.key === key)) return null;
+      const sent = known.sent.filter((one) => one.key !== key);
+      return note(from, [{ ...known, sent }], turn);
+    });
+  }
   const toldOf = (session_id: string) =>
     kept?.told?.find((one) => one.session_id === session_id);
   /** As this tablet knows them. Of two ends, nobody knows which one counts. */
@@ -391,7 +390,8 @@ export function createTablet(options: TabletOptions) {
     const listed = [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].find(
       (one) => one.session_id === session_id,
     );
-    const end = [ends.get(session_id), known?.ended_at]
+    const sent = (known?.sent ?? []).map(({ at }) => at);
+    const end = [ends.get(session_id), known?.ended_at, ...sent]
       .flatMap((one) => one ?? [])
       .sort((one, other) => Date.parse(one) - Date.parse(other))[0];
     const start =
@@ -501,6 +501,8 @@ export function createTablet(options: TabletOptions) {
     if (body.kind !== "use")
       return copyTurn(async () => {
         await load();
+        // One of these can be a use after this end.
+        if (unreadable.length) throw refusal("store_unread");
         const end =
           body.kind === "paper"
             ? body.request.ended_at
@@ -740,13 +742,14 @@ export function createTablet(options: TabletOptions) {
             [found.sessions, found.scanned, found.booked].some((list) =>
               list?.some((one) => one.session_id === id),
             );
+          const counts = (one: { session_id: string; at: number }) =>
+            now() - one.at < COPY_LIVES || lists(one.session_id);
           const turn = nextTurn();
           const next = {
             ...correct(found, stops),
-            used: (kept?.used ?? []).filter(late),
-            told: (kept?.told ?? []).filter(
-              (one) => now() - one.at < COPY_LIVES || lists(one.session_id),
-            ),
+            // A list of what runs now says nothing about what is over.
+            used: (kept?.used ?? []).filter(counts),
+            told: (kept?.told ?? []).filter(counts),
             kept_at: turn,
             turn,
           };
@@ -891,10 +894,11 @@ export function createTablet(options: TabletOptions) {
       // What cannot be read can be the end of any treatment.
       unreadable.length > 0 ||
       perhapsOver.has(session_id) ||
-      isOver(session_id),
+      timesOf(session_id).end !== null,
     timesOf,
     told,
     reserveEnd,
+    endRefused,
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {

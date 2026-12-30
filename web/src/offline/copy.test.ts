@@ -1293,10 +1293,9 @@ test("what the server said about a treatment is known without it", async () => {
   const { copy } = store.held;
   await tablet.told([told]);
   assert.equal(store.held.copy, copy, "nothing new was written");
-  const at = tablet.mark();
   await tablet.told([{ ...told, ended_at: "2026-12-24T07:30:00Z" }]);
   // A slow answer from before the end does not open it again.
-  await tablet.told([told], at);
+  await tablet.told([told]);
   const next = await setup(undefined, { store });
   for (const one of [tablet, next.tablet]) {
     assert.equal(one.endedHere("session-1"), true);
@@ -1333,11 +1332,15 @@ test("a treatment does not end before a use that waits here", async () => {
     status: 409,
     detail: { code: "use_after_end", fields: ["occurred_at"] },
   });
-  const online = two.tablet.reserveEnd("session-1", "2026-12-24T07:45:00Z");
+  const online = two.tablet.reserveEnd(
+    "session-1",
+    "2026-12-24T07:45:00Z",
+    "end-1",
+  );
   await assert.rejects(online, {
     detail: { code: "use_after_end", fields: ["occurred_at"] },
   });
-  await two.tablet.reserveEnd("session-2", "2026-12-24T07:45:00Z");
+  await two.tablet.reserveEnd("session-2", "2026-12-24T07:45:00Z", "end-2");
   assert.equal(
     await two.tablet.save("end", finish("2026-12-24T08:30:00Z")),
     true,
@@ -1348,38 +1351,42 @@ test("an end that goes out stops a later use in every window", async () => {
   const one = await setup();
   await one.tablet.refresh();
   const two = await setup(undefined, { store: one.store });
-  await one.tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z");
+  await one.tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
   await assert.rejects(two.tablet.save("a", use()), {
     detail: { code: "after_session_end", fields: ["serial"] },
   });
-  // It can still arrive after an answer that does not have it.
+  // It can still arrive after an answer that does not have it, however late that is.
   const running = { session_id: "session-1", ended_at: null };
-  two.seen.time = START + 30_000;
+  two.seen.time = one.seen.time = START + 6 * 3_600_000;
   await two.tablet.told([running]);
+  await two.tablet.refresh(true);
   assert.equal(two.tablet.timesOf("session-1").end, "2026-12-24T07:30:00Z");
-  two.seen.time = START + 90_000;
-  await two.tablet.told([running]);
+  assert.equal(two.tablet.endedHere("session-1"), true);
+  // It can still be ended without the server, as long as nobody knows.
+  assert.equal(two.tablet.view().open!.length, 2);
+  // Only the refusal of that same end opens it.
+  await two.tablet.endRefused("session-1", "end-0");
+  assert.equal(two.tablet.endedHere("session-1"), true);
+  await one.tablet.endRefused("session-1", "end-1");
+  await two.tablet.load();
   assert.equal(two.tablet.timesOf("session-1").end, null);
   assert.equal(await two.tablet.save("a", use()), true);
 });
 
 test("an end that nobody confirmed never hides one that the server gave", async () => {
-  const { tablet, seen } = await setup();
+  const { tablet } = await setup();
   await tablet.refresh();
-  const at = tablet.mark();
   const end = { session_id: "session-1", ended_at: "2026-12-24T07:30:00Z" };
   await tablet.told([end]);
-  await tablet.reserveEnd("session-1", "2026-12-24T09:00:00Z");
+  await tablet.reserveEnd("session-1", "2026-12-24T09:00:00Z", "end-1");
   // The answer to the start comes last.
   const start = "2026-12-24T07:00:00Z";
   const began = { session_id: "session-1", started_at: start, ended_at: null };
-  await tablet.told([began], at);
-  seen.time += 600_000;
   await tablet.told([began]);
   assert.deepEqual(tablet.timesOf("session-1"), { start, end: end.ended_at });
   // Of two that went out, the earlier one counts until the server says it.
-  await tablet.reserveEnd("session-2", "2026-12-24T09:00:00Z");
-  await tablet.reserveEnd("session-2", "2026-12-24T09:30:00Z");
+  await tablet.reserveEnd("session-2", "2026-12-24T09:00:00Z", "end-2");
+  await tablet.reserveEnd("session-2", "2026-12-24T09:30:00Z", "end-3");
   assert.equal(tablet.timesOf("session-2").end, "2026-12-24T09:00:00Z");
   await tablet.told([
     { session_id: "session-2", ended_at: "2026-12-24T09:30:00Z" },
@@ -1389,18 +1396,58 @@ test("an end that nobody confirmed never hides one that the server gave", async 
 
 test("nothing ends while nobody can see what waits here", async () => {
   const offline = await import("./offline.ts");
-  const unread = { status: 409, detail: { code: "store_unread" } };
+  const unread = (error: unknown): boolean => {
+    const { status, detail } = error as {
+      status: number;
+      detail: { code: string };
+    };
+    return status === 409 && detail.code === "store_unread";
+  };
   const { tablet, store } = await setup();
   useTablet(tablet);
-  const end = () => offline.reserveEnd("session-1", "2026-12-24T07:45:00Z");
+  const end = () =>
+    offline.reserveEnd("session-1", "2026-12-24T07:45:00Z", "end-1");
   await end();
   offline.storeUnread(true);
   await assert.rejects(end(), unread);
   offline.storeUnread(false);
+  // It could not be written, so another window would not know of it.
+  const { keepCopy } = store.copies;
+  store.copies.keepCopy = async () => {
+    throw new Error("UnknownError");
+  };
+  await assert.rejects(end(), unread);
+  store.copies.keepCopy = keepCopy;
+  await end();
+  // One entry cannot be read, and it can be a use.
+  await tablet.save("a", reading());
+  const { data } = store.held.rows[0]!;
+  store.held.rows[0]!.data = new ArrayBuffer(8);
+  await assert.rejects(end(), unread);
+  const finish = {
+    kind: "finish",
+    session_id: "session-1",
+    version: 2,
+    request: { occurred_at: "2026-12-24T07:45:00Z", outcome: "completed" },
+  } as EntryBody;
+  await assert.rejects(tablet.save("end", finish), unread);
+  store.held.rows[0]!.data = data;
+  await end();
   store.shelf.rows = async () => {
     throw new Error("UnknownError");
   };
   await assert.rejects(end(), unread);
   useTablet(undefined);
   await end();
+});
+
+test("a treatment keeps its dialyzer after a list that does not have it any more", async () => {
+  const { tablet, seen } = await setup();
+  await tablet.refresh();
+  await tablet.recorded("session-1");
+  seen.copy = () => ({ ...COPY, sessions: COPY.sessions.slice(1) });
+  await tablet.refresh(true);
+  await assert.rejects(tablet.save("a", use()), {
+    detail: { code: "use_already_recorded", fields: ["serial"] },
+  });
 });
