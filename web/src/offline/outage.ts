@@ -95,7 +95,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       const notKept = (code: string) => {
         if (body.kind === "reading") {
           if (!again) failed.push({ key, body });
-          options.unsaved?.put(key, body.request, true);
+          options.unsaved?.failed(key, body.request, true);
         }
         return { status: 409, detail: { code } };
       };
@@ -287,7 +287,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       card.appendChild(note);
     });
     // Another refresh must not wipe a form, so each one names what it depends on.
-    const noRoom = !reading.value && !!options.unsaved?.noRoom();
+    const noRoom = !!options.unsaved?.noRoom();
     part(
       "outage-reading",
       [shown, shown && view.meters, unsafe, noRoom],

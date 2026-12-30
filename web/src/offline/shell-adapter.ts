@@ -108,6 +108,8 @@ export function mountTabletFromShell(
       again();
       // One that was under way can have got no answer.
       alarm?.render();
+      // There can be room for a reading again.
+      outage?.render();
     }, EVERY);
     signal.addEventListener("abort", () => window.clearInterval(timer));
     window.addEventListener("online", () => again(true), { signal });

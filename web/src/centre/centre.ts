@@ -723,7 +723,7 @@ export function mountCentre(
   function drawReading(): void {
     if (!can("reading.record")) return;
     const busy = waiting("reading");
-    const noRoom = !reading.value && !!operations.noRoom?.();
+    const noRoom = !!operations.noRoom?.();
     part("reading", noRoom, (card) => {
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");

@@ -526,3 +526,29 @@ test("a large reading leaves the kept room to the marks of others", () => {
   // And the next form, which is open already, still has room for its own.
   assert.equal(page().noRoom(), false);
 });
+
+test("one that a manager settled never comes back with a late answer", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page()];
+  const { signal } = new AbortController();
+  let fail: (error: Error) => void = () => undefined;
+  let saves = 0;
+  offline.useUnsaved(here);
+  offline.useTablet({ save: async () => ++saves > 0 } as never);
+  try {
+    const sending = offline.sendOrSave(
+      "a",
+      body,
+      () => new Promise<object>((_, no) => (fail = no)),
+      signal,
+    );
+    await settle();
+    there.forget("a");
+    fail(new Error("timeout"));
+    await assert.rejects(sending);
+    assert.deepEqual([saves, page().list().length], [0, 0]);
+  } finally {
+    offline.useTablet(undefined);
+    offline.useUnsaved(undefined);
+  }
+});

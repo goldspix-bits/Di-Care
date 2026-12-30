@@ -197,6 +197,18 @@ export function createUnsaved(options: UnsavedOptions) {
       }
     }
   }
+  function put(id: string, request: ReadingRequest, tablet = false): void {
+    const there = list().find((one) => sameReading(one.request, request));
+    if (there && there.at === undefined) return;
+    const one = {
+      id: there?.id ?? id,
+      me,
+      request,
+      ...(tablet && { tablet }),
+    };
+    if (!write(one)) memory.set(one.id, one);
+    changed();
+  }
   return {
     list,
     overdue,
@@ -246,17 +258,16 @@ export function createUnsaved(options: UnsavedOptions) {
       return kept;
     },
     /** It has no answer, so it is sent again. */
-    put(id: string, request: ReadingRequest, tablet = false): void {
-      const there = list().find((one) => sameReading(one.request, request));
-      if (there && there.at === undefined) return;
-      const one = {
-        id: there?.id ?? id,
-        me,
-        request,
-        ...(tablet && { tablet }),
-      };
-      if (!write(one)) memory.set(one.id, one);
-      changed();
+    put,
+    /**
+     * It went out and got no answer. Somebody can have settled it meanwhile, and then it
+     * stays settled. False in that case.
+     */
+    failed(id: string, request: ReadingRequest, tablet = false): boolean {
+      if (!list().some((one) => sameReading(one.request, request)))
+        return false;
+      put(id, request, tablet);
+      return true;
     },
     /** The server or the store of this tablet has it now, perhaps under another key. */
     settled(request: ReadingRequest): void {

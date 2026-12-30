@@ -732,6 +732,7 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   assert.equal(list.list()[0]?.refused, "no_room");
   assert.match(page.text(), /no room to keep this reading/);
   blind = false;
+  page.view.render();
   await page.click("[data-outage-reading]");
   assert.equal(list.list().length, 1);
   // Another spelling is still the same measurement. A manager stopped the tablet.
