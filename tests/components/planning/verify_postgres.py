@@ -2,12 +2,12 @@
 
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
-from app.identity.scope import Scope
+from app.identity.scope import Scope, scoped_transaction
 from app.patients.keys import PatientKeys
 from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import (
@@ -24,7 +24,7 @@ from app.stock.availability.service import (
 )
 from app.stock.catalogue.service import Catalogue
 from app.stock.planning.contracts import DayPlan
-from app.stock.planning.service import read_plan, read_set_aside
+from app.stock.planning.service import _expired, read_plan, read_set_aside
 from tools.ci.services.identity import PRIMARY, SITE, denied
 
 HEADER = "source_booking_id,site_code,service_date,shift_code,patient_ref,booked_service,payer_code\n"
@@ -138,6 +138,84 @@ def verify(admin: Engine, runtime: Engine) -> None:
         cancel_reservation(*who, uuid4(), target, CancelRequest(cancelled_at=now()))
     assert read_set_aside(*who).model_dump() == {"reservations": (), "holds": ()}
     assert saline_line() == ("6", "5", "1")
+
+    # A label that belongs to a patient is no more than what its lot still has.
+    with admin.connect() as conn:
+        patient: UUID = conn.exec_driver_sql(
+            "SELECT patient_ref FROM care_session WHERE id = %s", (session,)
+        ).scalar_one()
+
+    def more(name: str, quantity: str) -> tuple[UUID, UUID]:
+        unit, lot, receipt = uuid4(), uuid4(), uuid4()
+        code = f"{name}-{run}"
+        catalogue.add_conversion(scope, unit, dialyzer, 1, name, "1")
+        catalogue.receive(
+            scope, uuid4(), "supplier", code, uuid4(), dialyzer, unit, quantity,
+            lot, code, date(2099, 1, 1), receipt,
+        )  # fmt: skip
+        return lot, receipt
+
+    def label(name: str, of: tuple[UUID, UUID], whose: UUID | None) -> None:
+        catalogue.issue_label(
+            scope, uuid4(), f"{name}-{run}", "OPERATOR", 1, "WAREHOUSE", *of, whose
+        )
+
+    def ready() -> int:
+        return plan().dialyzers_ready
+
+    def aside_for_later(lot: UUID, quantity: str, source: UUID) -> UUID:
+        return reserve(
+            *who, uuid4(),
+            ReserveRequest(
+                reserved_at=now(), lot_id=lot, quantity=quantity, source_ref=source,
+                expires_at=now() + timedelta(hours=1),
+            ),
+        ).result.id  # fmt: skip
+
+    shared = more("OWN", "2")
+    label("OWN-1", shared, patient)
+    assert ready() == 3
+    # Both of its units are for another day.
+    later = aside_for_later(shared[0], "2", uuid4())
+    assert ready() == 2
+    cancel_reservation(*who, uuid4(), later, CancelRequest(cancelled_at=now()))
+    label("OWN-2", shared, None)
+    assert ready() == 4
+    # The lot has one unit left. It is for the patient or for anybody, not for both.
+    later = aside_for_later(shared[0], "1", uuid4())
+    assert ready() == 3
+    # Another lot has one for the same patient, so this one is for anybody.
+    label("SPARE-1", more("SPARE", "1"), patient)
+    assert ready() == 4
+    cancel_reservation(*who, uuid4(), later, CancelRequest(cancelled_at=now()))
+    # One session needs one dialyzer, whatever number of labels its patient has.
+    assert ready() == 4
+    # Three patients have a label in one lot that has two units left. The first of them
+    # has another one elsewhere, so nobody is short.
+    with admin.connect() as conn:
+        everybody: list[UUID] = list(
+            conn.exec_driver_sql(
+                "SELECT DISTINCT patient_ref FROM care_session WHERE id = ANY(%s)",
+                ([one.session_id for one in read_roster(*who, DAY).sessions],),
+            ).scalars()
+        )
+    assert len(everybody) == 3
+    crowded = more("CROWD", "3")
+    for n, one in enumerate(everybody):
+        label(f"CROWD-{n}", crowded, one)
+    away = [
+        aside_for_later(lot, quantity, uuid4())
+        for lot, quantity in ((shared[0], "2"), (crowded[0], "1"))
+    ]
+    assert ready() == 5
+    for target in away:
+        cancel_reservation(*who, uuid4(), target, CancelRequest(cancelled_at=now()))
+
+    # A plan is read again if a day began at the centre while it was read.
+    with scoped_transaction(runtime, nurse.scope) as conn:
+        moment: datetime = conn.exec_driver_sql("SELECT clock_timestamp()").scalar_one()
+        assert _expired(conn, moment) is False
+        assert _expired(conn, moment - timedelta(days=1)) is True
 
     outsider = Binding(
         subject=nurse.subject, role="capture",

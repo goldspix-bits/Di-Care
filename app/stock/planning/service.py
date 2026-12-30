@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import Connection, text
 
@@ -17,6 +18,7 @@ from app.stock.planning.contracts import (
     Reservation,
     SetAside,
 )
+from app.stock.planning.matching import served
 
 SHOWN = 200
 _SESSIONS = """
@@ -45,7 +47,8 @@ _FOR_DAY = text(f"""
     GROUP BY l.item_id
 """)
 # A label that is ready for a use. One that belongs to a patient serves only their own
-# sessions. Of new ones, a lot has no more than what is there, whatever its labels say.
+# sessions. Of new ones, a lot has no more than what is there, whatever its labels say and
+# whoever they are for.
 _DIALYZERS = text(f"""
     WITH lots AS MATERIALIZED (SELECT * FROM public.lot_stock), kept AS (
         SELECT operator_id, site_id, entity_key, lot_id, sum(qty) AS qty
@@ -54,13 +57,17 @@ _DIALYZERS = text(f"""
           AND source_ref IN ({_SESSIONS})
         GROUP BY 1, 2, 3, 4
     ), ready AS (
-        SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id,
+        SELECT s.id, s.lot_id,
                s.lot_id IS NOT NULL AND u.patient_ref IS NULL AS new,
                coalesce(s.patient_ref, u.patient_ref) AS patient,
-               l.on_hand - l.reserved - l.absent AS free
+               floor(greatest(
+                   l.on_hand - l.reserved - l.absent + coalesce(k.qty, 0), 0)) AS room
         FROM public.serial_unit s
         LEFT JOIN lots l
           ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+             = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+        LEFT JOIN kept k
+          ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
              = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
         LEFT JOIN LATERAL (
             SELECT u.patient_ref FROM public.serial_use u
@@ -73,31 +80,24 @@ _DIALYZERS = text(f"""
           -- The policy can have ended, or become stricter, since it was tested.
           AND CASE WHEN u.patient_ref IS NULL THEN true
               ELSE public.reuse_block(s.id, clock_timestamp()) IS NULL END
-    ), own AS (
-        SELECT least(r.labels, b.sessions) AS qty
-        FROM (SELECT patient, count(*) AS labels FROM ready
-              WHERE patient IS NOT NULL GROUP BY 1) r
-        JOIN (SELECT c.patient_ref, count(*) AS sessions FROM public.care_session c
-              WHERE c.id IN ({_SESSIONS}) GROUP BY 1) b ON b.patient_ref = r.patient
-    ), anybody AS (
-        SELECT CASE WHEN r.new
-               THEN least(r.labels, floor(greatest(r.free + coalesce(k.qty, 0), 0)))
-               ELSE r.labels END AS qty
-        FROM (SELECT operator_id, site_id, entity_key, lot_id, new, free,
-                     count(*) AS labels FROM ready
-              WHERE patient IS NULL GROUP BY 1, 2, 3, 4, 5, 6) r
-        LEFT JOIN kept k
-          ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
-             = (r.operator_id, r.site_id, r.entity_key, r.lot_id)
     )
-    SELECT CAST(coalesce(sum(qty), 0) AS integer)
-    FROM (SELECT qty FROM own UNION ALL SELECT qty FROM anybody) found
+    SELECT r.patient, r.lot_id, r.new, CAST(r.room AS bigint) AS room,
+           count(*) AS labels, coalesce(b.sessions, 0) AS sessions
+    FROM ready r
+    LEFT JOIN (SELECT c.patient_ref, count(*) AS sessions FROM public.care_session c
+               WHERE c.id IN ({_SESSIONS}) GROUP BY 1) b ON b.patient_ref = r.patient
+    WHERE r.patient IS NULL OR b.sessions IS NOT NULL
+    GROUP BY 1, 2, 3, 4, 6
 """)
-# Something that was set aside stopped counting since then.
+# Something that was set aside, or a lot, stopped counting since then.
 _EXPIRED = text("""
     SELECT EXISTS (SELECT FROM public.stock_reservation
                    WHERE cancel_event_id IS NULL AND expires_at > :since
                      AND expires_at <= clock_timestamp())
+        -- A lot also expires, when a new day begins at the centre.
+        OR EXISTS (SELECT FROM public.site
+                   WHERE (CAST(:since AS timestamptz) AT TIME ZONE timezone)::date
+                         <> (clock_timestamp() AT TIME ZONE timezone)::date)
 """)
 _RESERVED = text("""
     SELECT s.id AS reservation_id, s.lot_id, i.code AS item_code, i.base_unit,
@@ -130,6 +130,33 @@ def _expired(conn: Connection, since: datetime) -> bool:
     return bool(conn.scalar(_EXPIRED, {"since": since}))
 
 
+def _ready(conn: Connection, values: dict[str, str]) -> int:
+    """How many dialyzers the sessions of this day can have."""
+    total = 0
+    need: dict[UUID, int] = {}
+    labels: dict[UUID, dict[UUID, int]] = {}
+    room: dict[UUID, int] = {}
+    rows = conn.execute(_DIALYZERS, values).all()
+    # First what does not depend on others: used ones, and new ones for anybody.
+    for row in rows:
+        if row.patient is None:
+            count = min(row.labels, row.room) if row.new else row.labels
+            total += count
+            if row.new:
+                room[row.lot_id] = row.room - count
+        else:
+            need.setdefault(row.patient, row.sessions)
+            if not row.new:
+                used = min(row.labels, need[row.patient])
+                need[row.patient] -= used
+                total += used
+    for row in rows:
+        if row.patient is not None and row.new:
+            labels.setdefault(row.patient, {})[row.lot_id] = row.labels
+            room.setdefault(row.lot_id, row.room)
+    return total + served(need, labels, room)
+
+
 def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayPlan:
     """Counts sessions only. It never says who is booked."""
     access.read(subject, binding, "stock.read")
@@ -142,7 +169,7 @@ def read_plan(access: Access, subject: str, binding: Binding, day: date) -> DayP
         while True:
             since = conn.scalar(text("SELECT clock_timestamp()"))
             stock = stock_at(conn, binding.scope.site_id, day)
-            ready: int = conn.execute(_DIALYZERS, values).scalar_one()
+            ready = _ready(conn, values)
             kept = {row.item_id: row.qty for row in conn.execute(_FOR_DAY, values)}
             if not _expired(conn, since):
                 break

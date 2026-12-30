@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
+from app.centre.readings.contracts import ReadingRequest
+from app.centre.readings.service import record_reading
 from app.identity.access import Access, Binding, FixedRoles
 from app.jobs.service import LostLease, finish_job, take_job
 from app.patients.keys import PatientKeys
@@ -20,7 +22,8 @@ from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster, start_session
 from app.stock.catalogue.service import Catalogue
 from app.stock.conflicts.service import read_disputes
-from app.stock.issue.service import read_serial
+from app.stock.issue.contracts import UseRequest
+from app.stock.issue.service import read_serial, record_use
 from app.sync.contracts import (
     DeviceRequest,
     EventResult,
@@ -429,6 +432,34 @@ def verify(admin: Engine, runtime: Engine) -> None:
     listed = {d.device_id: d for d in list_devices(*boss).devices}
     assert listed[LOST].quarantined == 1
     answered([(1, "accepted", None)], send(LOST, done))
+    # Its first request arrived before the device was revoked, and the answer was lost.
+    arrived = event(3, reading())
+    record_reading(
+        *who, arrived["event_id"], ReadingRequest(**arrived["body"]["request"])
+    )
+    before = counts()
+    for _ in range(2):
+        answered([(3, "accepted", None)], send(LOST, arrived))
+    grew(before, sync_result=1)
+    assert 3 not in {
+        q.sequence for q in read_quarantine(*boss).events if q.device_id == LOST
+    }
+    # So did a use that was recorded online.
+    online = event(5, use("sync-3", sessions["Y4"]))
+    given = UseRequest(**online["body"]["request"])
+    record_use(*who, online["event_id"], sessions["Y4"], 2, given)
+    before = counts()
+    for _ in range(2):
+        answered([(5, "accepted", None)], send(LOST, online))
+    grew(before, sync_result=1)
+    # Another value under that number is not this reading.
+    changed = event(4, reading())
+    record_reading(
+        *who, changed["event_id"], ReadingRequest(**changed["body"]["request"])
+    )
+    other_value = {**changed["body"]["request"], "value": "77"}
+    changed = {**changed, "body": {"kind": "reading", "request": other_value}}
+    answered([(4, "quarantined", "device_revoked")], send(LOST, changed))
     assert read_serial(*who, "SYNC-2").uses == 0
     refused("unknown_device", lambda: send(uuid4(), event(1, reading())))
 
