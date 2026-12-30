@@ -102,6 +102,12 @@ export async function openShelf(name: string): Promise<
         request.onsuccess = () =>
           store.put({ ...(request.result as Device), enrolled: true }, "this");
       }),
+    stopped: () =>
+      write("device", (store) => {
+        const request = store.get("this");
+        request.onsuccess = () =>
+          store.put({ ...(request.result as Device), stopped: true }, "this");
+      }),
     add: (row) =>
       write("entries", (store) =>
         store.add({ ...row, status: null, reason: null }),
@@ -136,6 +142,31 @@ export async function openShelf(name: string): Promise<
       write(
         "device",
         (store) => (facts ? store.put(facts, "facts") : store.delete("facts")),
+        true,
+      ),
+    ask: async () => {
+      const fresh = crypto.randomUUID();
+      await write("device", (store) => {
+        const request = store.get("asked");
+        request.onsuccess = () => {
+          if (!request.result) store.put(fresh, "asked");
+        };
+      });
+      return answer<string>(
+        db.transaction("device").objectStore("device").get("asked"),
+      );
+    },
+    asked: async () =>
+      (await answer<string | undefined>(
+        db.transaction("device").objectStore("device").get("asked"),
+      )) ?? null,
+    forget: () =>
+      write(
+        "device",
+        (store) => {
+          store.delete("copy");
+          store.delete("asked");
+        },
         true,
       ),
     /** Calls `act` after another page of this browser changed the entries or the copy. */

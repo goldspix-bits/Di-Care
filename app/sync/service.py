@@ -86,7 +86,11 @@ _BOOKED = text("""
              r.payload->>'source_booking_id' COLLATE "C", s.id LIMIT :limit
 """)
 _COPIED_METERS = text("""
-    SELECT m.id AS meter_id, m.kind, m.unit, m.loop_id, c.maximum
+    SELECT m.id AS meter_id, m.kind, m.unit, m.loop_id, c.maximum,
+           (SELECT h.id FROM public.loop_hold h
+            WHERE (h.operator_id, h.site_id, h.entity_key, h.loop_id)
+                  = (m.operator_id, m.site_id, m.entity_key, m.loop_id)
+            ORDER BY h.opened_at DESC, h.id DESC LIMIT 1) AS last_hold_id
     FROM public.asset_meter m
     LEFT JOIN LATERAL (
         SELECT p.revision FROM public.loop_policy p

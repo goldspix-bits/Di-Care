@@ -26,7 +26,7 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL
 
 from app.centre.readings.contracts import ReadingRequest, ReleaseRequest
-from app.centre.readings.service import record_reading, release_loop
+from app.centre.readings.service import read_loop, record_reading, release_loop
 from app.centre.writer.routes import loop_router
 from app.centre.writer.service import blocks
 from app.identity.access import Access, Binding, FixedRoles
@@ -313,10 +313,13 @@ def release(admin: Engine, access: Access, nurse: Binding) -> None:
             " WHERE loop_id=%s",
             (LOOP,),
         )
+    last = read_loop(both, nurse.subject, nurse, LOOP).last_hold_id
+    assert last is not None
     reading = record_reading(
         both, nurse.subject, nurse, uuid4(),
         ReadingRequest(
-            meter_id=METER, value="12", unit="ppm", captured_at=datetime.now(UTC)
+            meter_id=METER, value="12", unit="ppm", captured_at=datetime.now(UTC),
+            known_holds=(last,),
         ),
     ).result.reading_id  # fmt: skip
     with scoped_transaction(access.engine, lead) as conn:
