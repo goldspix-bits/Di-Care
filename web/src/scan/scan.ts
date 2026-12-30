@@ -204,6 +204,9 @@ export type ScanState = {
   busy: boolean;
 };
 
+// As the server takes in one recording.
+const MOST_LINES = 200;
+
 function lotName(use: UseView, id: string): string {
   const line = use.components.find((component) => component.lot_id === id);
   return line ? `${line.item_code}, lot ${line.lot_code}` : "dialyzer";
@@ -346,12 +349,28 @@ export function mountScan(
   /** The latest day that it can have been anywhere at that time. */
   const latestDay = (typed: string): string | null => {
     const moments = momentsOf(typed).map((one) => one.getTime());
+    const known = moments.map(
+      (one) => operations.dayOf?.(new Date(one).toISOString()) ?? null,
+    );
+    if (known.length && known.every((day) => day !== null))
+      return known.sort().at(-1)!;
     return moments.length
       ? new Date(Math.max(...moments) + 14 * 3_600_000)
           .toISOString()
           .slice(0, 10)
       : null;
   };
+  /** The copy on this tablet names both, so nobody has to wait for the server. */
+  function ofAnother(): void {
+    const mine = operations.patientOf?.(state.sessionId) ?? null;
+    const theirs = state.serial?.patient_id ?? null;
+    if (mine === null || theirs === null || mine === theirs) return;
+    state.refused.push({
+      what: serialKey(),
+      code: "wrong_patient",
+      usedAt: "",
+    });
+  }
   /** Another look, or another lot, changes nothing about what was refused for good. */
   function stillRefused(): boolean {
     const here = [
@@ -390,19 +409,23 @@ export function mountScan(
     return false;
   }
 
+  function expiries(): { what: string; expiry: string }[] {
+    return [
+      // Staff read the label of what a patient brings.
+      {
+        what: serialKey(),
+        expiry: state.serial?.owner === "BYO" ? null : state.serial?.expiry,
+      },
+      ...state.components.map(({ lot }) => ({
+        what: `lot/${lot.lot_id}`,
+        expiry: lot.expiry,
+      })),
+    ].flatMap(({ what, expiry }) => (expiry ? [{ what, expiry }] : []));
+  }
   /** Without a connection, nobody else says so before the recording counts. */
   function expired(day: string): boolean {
-    const old = (expiry: string | null | undefined) => !!expiry && expiry < day;
-    const found = [
-      // Staff read the label of what a patient brings.
-      ...(state.serial?.owner !== "BYO" && old(state.serial?.expiry)
-        ? [serialKey()]
-        : []),
-      ...state.components
-        .filter(({ lot }) => old(lot.expiry))
-        .map(({ lot }) => `lot/${lot.lot_id}`),
-    ];
-    for (const what of found)
+    const found = expiries().filter(({ expiry }) => expiry < day);
+    for (const { what } of found)
       state.refused.push({ what, code: "lot_expired", usedAt: state.usedAt });
     return found.length > 0 && stillRefused();
   }
@@ -636,6 +659,7 @@ export function mountScan(
       state.busy = false;
       state.serial = view;
       state.serialFrom = view.copied ? "copy" : "server";
+      ofAnother();
       stillRefused();
       takenMeanwhile();
       state.serialQuery = "";
@@ -729,6 +753,11 @@ export function mountScan(
     if (!QUANTITY.test(qty) || !/[1-9]/.test(qty)) {
       state.kitProblem =
         "Enter the quantity as a number above zero, such as 1 or 0.5.";
+      render();
+      return;
+    }
+    if (state.components.length >= MOST_LINES) {
+      state.kitProblem = `One recording has at most ${MOST_LINES} lines. Count packs of the same lot together: remove one of its lines, and add it again with the whole quantity.`;
       render();
       return;
     }
@@ -906,6 +935,7 @@ export function mountScan(
     if (!state.serial || !state.selectedRecipeId) return;
     // Only a repeat may name a kit that is no longer offered.
     if (!retry && !selectedRecipe()) return;
+    if (!retry) ofAnother();
     if (!retry && stillRefused()) return render();
     if (state.components.length === 0 && !state.replacing) return;
     const reason = normalizeCode(state.replaceReason);
@@ -1074,7 +1104,14 @@ export function mountScan(
                 kit: body.kit.components.length ? body.kit : null,
               },
             })
-          : await operations.recordUse({ ...target, body });
+          : await operations.recordUse({
+              ...target,
+              body,
+              until:
+                expiries()
+                  .map(({ expiry }) => expiry)
+                  .sort()[0] ?? null,
+            });
       if (disposed) return;
       if (!savedHere(res))
         state.sessionVersion = Math.max(

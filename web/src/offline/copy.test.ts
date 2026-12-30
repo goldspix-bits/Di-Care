@@ -1095,17 +1095,26 @@ test("a use after the end that another window entered is not saved", async () =>
 });
 
 test("the dialyzer that is on record for a treatment is not free here", async () => {
-  const { tablet } = await setup();
+  const { tablet, seen } = await setup();
+  const with_uses = (uses: number) => () => ({
+    ...COPY,
+    serials: COPY.serials.map((one) => ({ ...one, uses })),
+  });
+  seen.copy = with_uses(1);
   await tablet.refresh();
-  await tablet.recorded("session-1", ["SERIAL-9"]);
+  const first = { serial: "SERIAL-9", use_no: 2 };
+  await tablet.recorded("session-1", [first]);
   assert.deepEqual(listed(tablet), []);
   // Another one was recorded instead since.
-  await tablet.recorded("session-1", ["SERIAL-9", "SERIAL-10"]);
+  await tablet.recorded("session-1", [
+    first,
+    { serial: "SERIAL-10", use_no: 2 },
+  ]);
   assert.deepEqual(tablet.copy()!.serials, []);
-  // After a treatment it can be free again, as the newer list says.
+  // After a treatment it can be free again. That list knows of its use.
+  seen.copy = with_uses(2);
   await tablet.refresh(true);
-  await tablet.recorded("session-1", ["SERIAL-9"]);
-  await tablet.refresh(true);
+  await tablet.recorded("session-1", [first]);
   assert.equal(tablet.copy()!.serials.length, 2);
 });
 
@@ -1116,4 +1125,77 @@ test("the day of the centre comes from the copy", async () => {
   await tablet.refresh();
   assert.equal(tablet.dayOf("2026-11-30T19:00:00Z"), "2026-12-01");
   assert.equal(tablet.dayOf("2026-11-30T18:00:00Z"), "2026-11-30");
+});
+
+test("the end of a treatment waits until a use is saved", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  const finish = {
+    kind: "finish",
+    session_id: "session-1",
+    version: 2,
+    request: { occurred_at: "2026-12-24T07:30:00Z", outcome: "completed" },
+  } as EntryBody;
+  const { add } = one.store.shelf;
+  let go: () => void = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  one.store.shelf.add = async (row) => {
+    if (row.event_id === "a") await held;
+    await add(row);
+  };
+  const saving = one.tablet.save("a", use());
+  await tick();
+  const ending = two.tablet.save("end", finish);
+  await tick();
+  go();
+  await Promise.all([saving, ending]);
+  assert.deepEqual(
+    one.store.held.rows.map(({ event_id }) => event_id),
+    ["a", "end"],
+  );
+});
+
+test("nothing that expired is saved here, whatever this tablet knows", async () => {
+  for (const [timezone, until, saved] of [
+    ["Asia/Kolkata", "2026-12-24", true],
+    ["Asia/Kolkata", "2026-12-23", false],
+    // A list from before this version does not name the zone. Somewhere it is later.
+    [undefined, "2026-12-24", true],
+    [undefined, "2026-12-23", false],
+    ["Asia/Kolkata", null, true],
+  ] as const) {
+    const { tablet, seen } = await setup();
+    seen.copy = () => ({ ...COPY, ...(timezone && { timezone }) });
+    await tablet.refresh();
+    const at = tablet.mark();
+    const view = listed(tablet)[0]!;
+    const save = tablet.save("a", use(), { view, at }, until);
+    if (saved) assert.equal(await save, true);
+    else
+      await assert.rejects(save, {
+        detail: { code: "lot_expired", fields: ["serial"] },
+      });
+  }
+  const { tablet, seen } = await setup();
+  seen.copy = () => COPY;
+  await tablet.refresh();
+  const late = use();
+  (late as { request: { occurred_at: string } }).request.occurred_at =
+    "2026-12-24T19:00:00Z";
+  await assert.rejects(tablet.save("a", late, undefined, "2026-12-24"));
+});
+
+test("whose treatment it is comes from the copy", async () => {
+  const { tablet, seen } = await setup();
+  const [one, two] = COPY.sessions;
+  seen.copy = () => ({
+    ...COPY,
+    sessions: [{ ...one, patient_id: "patient-1" }],
+    scanned: [{ ...two, patient_id: "patient-2" }],
+  });
+  await tablet.refresh();
+  assert.equal(tablet.patientOf("session-1"), "patient-1");
+  assert.equal(tablet.patientOf("session-2"), "patient-2");
+  assert.equal(tablet.patientOf("session-3"), null);
 });

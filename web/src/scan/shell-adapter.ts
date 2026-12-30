@@ -9,6 +9,8 @@ import {
   type KitList,
   type LotList,
   type SerialView,
+  type UseResult,
+  type UseView,
 } from "../generated/client.js";
 import {
   changedHere,
@@ -16,6 +18,7 @@ import {
   endedHere,
   learn,
   markHere,
+  patientOf,
   readOrCopy,
   recorded,
   savedHere,
@@ -23,6 +26,7 @@ import {
   takenHere,
   waitsFor,
   watchTablet,
+  type SavedHere,
 } from "../offline/offline.js";
 import { same } from "../offline/tablet.js";
 import type { Looked } from "../offline/types.js";
@@ -47,8 +51,12 @@ export type ShellScanOperations = {
 const looks = new Map<string, Looked>();
 const lookOf = (serial: string) => looks.get(serial.trim().toUpperCase());
 
+/** None of them is free any more, unless a newer list says so. */
+const onRecord = (session_id: string, use: UseView): Promise<void> =>
+  recorded(session_id, [use, ...(use.replacements ?? [])]);
+
 /** After a use, or perhaps one, the list on this tablet is old for that dialyzer. */
-async function learning<T extends object>(
+async function learning<T extends UseResult | SavedHere>(
   serial: string,
   session_id: string,
   answer: Promise<T>,
@@ -58,7 +66,7 @@ async function learning<T extends object>(
     // An entry that waits here says so by itself.
     if (savedHere(found)) return found;
     await learn(serial, null);
-    await recorded(session_id, []);
+    await onRecord(session_id, found.use);
     return found;
   } catch (error) {
     const refused = formatStockError(error);
@@ -67,6 +75,7 @@ async function learning<T extends object>(
     if (
       !judged(error) ||
       refusedDialyzer(refused) ||
+      refused.code === "serial_changed" ||
       (refused.code === "wrong_patient" && !lookOf(serial)?.view.patient_id)
     )
       await learn(serial, null);
@@ -126,7 +135,7 @@ export function mountScanFromShell(
         },
         controller.signal,
       ),
-    recordUse: ({ session_id, key, version, body }) => {
+    recordUse: ({ session_id, key, version, body, until }) => {
       const csrf = getCsrf();
       return learning(
         body.serial,
@@ -139,6 +148,7 @@ export function mountScanFromShell(
           controller.signal,
           undefined,
           lookOf(body.serial),
+          until,
         ),
       );
     },
@@ -157,10 +167,10 @@ export function mountScanFromShell(
     },
     watchHere: watchTablet,
     dayOf,
+    patientOf,
     readUse: async ({ session_id }) => {
       const use = await readUse({ session_id, signal: within(15) });
-      const all = [use, ...(use.replacements ?? [])].map((one) => one.serial);
-      await recorded(session_id, all, operations.ended);
+      await onRecord(session_id, use);
       return use;
     },
     readReceipt: ({ key }) => readReceipt({ key, signal: within(15) }),

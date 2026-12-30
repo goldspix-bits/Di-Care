@@ -1689,3 +1689,99 @@ test("a time that has not come yet is not sent", async () => {
   assert.equal(sent.length, 0);
   assert.match(page.textContent, /has not come yet/);
 });
+
+test("the first day of expiry goes with a recording", async () => {
+  const expiries: unknown[] = [];
+  for (const owner of ["OPERATOR", "BYO"]) {
+    const { find, scan } = setup({
+      readSerial: async () => ({ ...serial, owner, expiry: "2027-01-01" }),
+      findLots: async () => ({
+        lots: [{ ...lot("1", "BL"), expiry: "2027-02-01" }],
+      }),
+      recordUse: async ({ until }: { until: unknown }) => {
+        expiries.push(until);
+        throw new Error("Connection lost");
+      },
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    if (owner === "BYO")
+      for (const name of ["serial-matches", "model-matches", "not-expired"]) {
+        const box = find(`data-byo-${name}`);
+        box.checked = true;
+        box.dispatchEvent({ type: "change" });
+      }
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+  }
+  // Staff read the label of what a patient brings.
+  assert.deepEqual(expiries, ["2027-01-01", "2027-02-01"]);
+});
+
+test("a kit has at most as many lines as the server takes", async () => {
+  const unanswered = new Map();
+  const first = setup({ unanswered });
+  await settle();
+  await first.scan("data-scan-lot-input", "planned");
+  first.find("data-scan-add-component").click();
+  first.dispose();
+  const [added] = unanswered.get("session-1").components;
+  unanswered.get("session-1").components = Array.from(
+    { length: 199 },
+    (_, n) => ({ ...added, line_id: `line-${n}` }),
+  );
+  const { find, scan, page } = setup({ unanswered });
+  await settle();
+  for (let n = 0; n < 2; n++) {
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+  }
+  assert.equal(
+    page.querySelectorAll("[data-scan-remove-component]").length,
+    200,
+  );
+  assert.match(page.textContent, /at most 200 lines/);
+});
+
+test("the day of the centre says whether an earlier time was in time", async () => {
+  const { find, scan, type } = setup({
+    dayOf: (at: string) =>
+      at < "2026-11-30T18:30" ? "2026-11-30" : "2026-12-01",
+    readSerial: async () => ({ ...serial, expiry: "2026-11-30" }),
+  });
+  await settle();
+  await scan("data-scan-serial-input", "DZ-1");
+  await scan("data-scan-lot-input", "planned");
+  find("data-scan-add-component").click();
+  find("data-scan-submit").click();
+  await settle();
+  assert.equal(find("data-scan-submit").disabled, true);
+  const last = new Date("2026-11-30T17:30:00Z");
+  const local = new Date(last.getTime() - last.getTimezoneOffset() * 60_000);
+  type("data-scan-used-at", local.toISOString().slice(0, 16));
+  await scan("data-scan-serial-input", "DZ-1");
+  assert.equal(find("data-scan-submit").disabled, false);
+});
+
+test("a dialyzer of another patient is refused without the server", async () => {
+  for (const [owner, stopped] of [
+    ["patient-1", false],
+    ["patient-2", true],
+    [null, false],
+  ] as const) {
+    const { find, scan, page, sent } = setup({
+      patientOf: () => "patient-1",
+      readSerial: async () => ({ ...serial, patient_id: owner }),
+    });
+    await settle();
+    await scan("data-scan-serial-input", "DZ-1");
+    await scan("data-scan-lot-input", "planned");
+    find("data-scan-add-component").click();
+    find("data-scan-submit").click();
+    await settle();
+    assert.equal(sent.length, stopped ? 0 : 1);
+    if (stopped) assert.match(page.textContent, /belongs to another patient/);
+  }
+});

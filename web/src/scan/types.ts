@@ -50,6 +50,8 @@ export type ScanOperations = {
     key: string;
     version: number;
     body: UseRequest;
+    // The last day on which everything in it may be used, if anything expires.
+    until: string | null;
   }) => Promise<UseResult | SavedHere>;
   // Records the next dialyzer of a session. It needs the connection.
   replaceDialyzer?: (input: {
@@ -66,6 +68,8 @@ export type ScanOperations = {
   takenHere?: (serial: string, session_id: string) => boolean;
   // True if the server said something else about it since this screen looked it up.
   changedHere?: (serial: string) => boolean;
+  // Whose session it is, or null if nobody here knows.
+  patientOf?: (session_id: string) => string | null;
   // The day at the centre, or null if nobody here knows its zone.
   dayOf?: (moment: string) => string | null;
   watchHere?: (act: () => void) => () => void;

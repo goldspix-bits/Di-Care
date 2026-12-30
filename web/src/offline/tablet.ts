@@ -84,6 +84,14 @@ const alike = (one: Dialyzer | null, other: Dialyzer): boolean =>
   one.in_use === other.in_use;
 const usable = ({ state, in_use }: Dialyzer): boolean =>
   state === "AVAILABLE" && !in_use;
+// This language writes a day as the server does.
+const dayIn = (timeZone: string, moment: string): string =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(moment));
 const refusal = (code: string): Error =>
   Object.assign(new Error(code), {
     status: 409,
@@ -270,24 +278,25 @@ export function createTablet(options: TabletOptions) {
       return correct(from, [{ serial, view: late ? null : view, at: turn }]);
     });
   /**
-   * The server has a dialyzer on record for this treatment, or several. Once it is
-   * `over`, a list that knows of the treatment knows better whether they are free.
+   * The server has a dialyzer on record for this treatment, or several. A list that
+   * counts this use of it knows better whether it is free again.
    */
   async function recorded(
     session_id: string,
-    serials: string[] = [],
-    over = false,
+    uses: { serial: string; use_no: number }[] = [],
   ): Promise<void> {
-    const taken = () =>
-      hasUse(session_id)
-        ? serials.filter((one) => {
-            const { view } = lastOf(one);
-            return !over && view !== null && !view.in_use;
-          })
-        : serials;
-    if (hasUse(session_id) && !taken().length) return;
+    const older = () =>
+      uses.filter(({ serial, use_no }) => {
+        const { view } = lastOf(serial);
+        return view === null || !(view.uses >= use_no);
+      });
+    if (hasUse(session_id) && !older().length) return;
     await amend((from, turn) => {
-      const gone = taken().map((serial) => ({ serial, view: null, at: turn }));
+      const gone = older().map(({ serial }) => ({
+        serial,
+        view: null,
+        at: turn,
+      }));
       const used = [...(from.used ?? []), { session_id, at: turn }];
       return {
         ...correct(from, gone),
@@ -381,9 +390,12 @@ export function createTablet(options: TabletOptions) {
     event_id: string,
     body: EntryBody,
     seen?: Looked,
+    until?: string | null,
   ): Promise<boolean> {
     if (!device?.enrolled) return false;
-    if (body.kind !== "use") return add(event_id, body);
+    if (body.kind === "reading") return add(event_id, body);
+    // An end waits too, so that a use never misses one.
+    if (body.kind !== "use") return copyTurn(() => add(event_id, body));
     return copyTurn(async () => {
       // Another page can have used or changed the dialyzer since this one looked.
       await load();
@@ -393,6 +405,11 @@ export function createTablet(options: TabletOptions) {
         const end = ends.get(body.session_id);
         if (end && Date.parse(body.request.occurred_at) > Date.parse(end))
           throw refusal("after_session_end");
+        // Without the zone of the centre, it can be the next day there already.
+        const { occurred_at } = body.request;
+        const day = () =>
+          dayOf(occurred_at) ?? dayIn("Etc/GMT-14", occurred_at);
+        if (until && until < day()) throw refusal("lot_expired");
         if (takenHere(body.request.serial, body.session_id))
           throw refusal("serial_in_use");
         if (seen && changedHere(seen)) throw refusal("serial_changed");
@@ -639,6 +656,9 @@ export function createTablet(options: TabletOptions) {
     // somebody has to look again, too.
     return last.at > at && !alike(last.view, view);
   }
+  /** The day at the centre, or null if this tablet does not know its zone. */
+  const dayOf = (moment: string): string | null =>
+    copy?.timezone ? dayIn(copy.timezone, moment) : null;
   const waitsFor = (session_id: string): boolean =>
     entries.some(
       ({ body, status: settled }) =>
@@ -707,17 +727,13 @@ export function createTablet(options: TabletOptions) {
     mark,
     learn,
     recorded,
-    /** The day at the centre, or null if this tablet does not know its zone. */
-    dayOf: (moment: string): string | null =>
-      copy?.timezone
-        ? // This language writes a day as the server does.
-          new Intl.DateTimeFormat("en-CA", {
-            timeZone: copy.timezone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-          }).format(new Date(moment))
-        : null,
+    dayOf,
+    patientOf: (session_id: string): string | null =>
+      [
+        ...(copy?.sessions ?? []),
+        ...(copy?.scanned ?? []),
+        ...(copy?.booked ?? []),
+      ].find((one) => one.session_id === session_id)?.patient_id ?? null,
     waitsFor,
     takenHere,
     changedHere,

@@ -68,11 +68,12 @@ export async function learn(
 /** The server has a dialyzer on record for this treatment. */
 export async function recorded(
   session_id: string,
-  serials: string[],
-  over = false,
+  uses: { serial: string; use_no: number }[],
 ): Promise<void> {
-  await tablet?.recorded(session_id, serials, over).catch(() => {});
+  await tablet?.recorded(session_id, uses).catch(() => {});
 }
+export const patientOf = (session_id: string): string | null =>
+  tablet?.patientOf(session_id) ?? null;
 export const dayOf = (moment: string): string | null =>
   tablet?.dayOf(moment) ?? null;
 /** How much this window knows now, to compare a later answer with. */
@@ -92,6 +93,8 @@ export async function sendOrSave<T extends object>(
   signal: AbortSignal,
   patience = 10_000,
   seen?: Looked,
+  // The last day on which everything in it may be used.
+  until?: string | null,
 ): Promise<T | SavedHere> {
   // The person may change while this waits.
   const store = tablet;
@@ -103,7 +106,7 @@ export async function sendOrSave<T extends object>(
       throw error;
     let kept = false;
     try {
-      kept = (await store?.save(key, body, seen)) ?? false;
+      kept = (await store?.save(key, body, seen, until)) ?? false;
     } catch (refused) {
       // Another page of this tablet was faster. The server did not say no: the
       // request may have arrived.
