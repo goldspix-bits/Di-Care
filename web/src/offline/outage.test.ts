@@ -587,3 +587,36 @@ test("an end that nobody can read takes the old list with it once it is removed"
   assert.equal(next.view().copied, null);
   assert.deepEqual(next.view().running, []);
 });
+
+test("a value typed first goes when the chosen meter is changed", async () => {
+  const [meter] = COPY.meters;
+  const { tablet } = await open(
+    async () => {
+      throw { status: 503 };
+    },
+    {
+      copy: { ...COPY, meters: [meter, { ...meter, meter_id: "meter-2" }] },
+      time: NOW,
+    },
+  );
+  await tablet.save("0", reading);
+  let time = NOW;
+  const page = screen(tablet, ALL, () => time);
+  const sent: { meter_id: string; captured_at: string }[] = [];
+  tablet.save = async (_key, body) => {
+    if (body.kind === "reading") sent.push(body.request);
+    throw new Error("QuotaExceededError");
+  };
+  page.fill("outage-value", "9");
+  page.fill("outage-meter", "meter-1");
+  assert.equal(page.at("[data-field-outage-value]")!.value, "9");
+  time += 60_000;
+  page.fill("outage-meter", "meter-2");
+  assert.equal(page.at("[data-field-outage-value]")!.value, "");
+  page.fill("outage-value", "9");
+  await page.click("[data-outage-reading]");
+  assert.deepEqual(
+    sent.map((one) => [one.meter_id, Date.parse(one.captured_at) - NOW]),
+    [["meter-2", 60_000]],
+  );
+});
