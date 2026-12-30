@@ -10,6 +10,10 @@ export function above(value: string, limit: string): boolean {
   if (one[0].length !== other[0].length) return one[0].length > other[0].length;
   return one[0] === other[0] ? one[1] > other[1] : one[0] > other[0];
 }
+/** The same number, in whatever spelling. */
+export const sameNumber = (one: string, other: string): boolean =>
+  one === other ||
+  (parts(one) !== null && parts(one)?.join(".") === parts(other)?.join("."));
 type Entry = { captured_at: string; known_holds?: string[] };
 
 /**
@@ -31,15 +35,17 @@ export function createTyped(now: () => number, holds: () => string[]) {
   };
   return {
     note(value: string, meter = ""): void {
-      owner = value.trim() && meter;
+      owner = value.trim() ? meter || owner : "";
       if (!value.trim()) first.clear();
       else if (!first.has(key(value))) first.set(key(value), entry());
     },
     /**
      * Whether the value was entered for another meter, so that it has to go. A value
-     * that came before any meter belongs to the first one that is chosen.
+     * that came before any meter belongs to the first one that is chosen. No meter, or
+     * one whose number is not complete, decides nothing yet.
      */
     moved(meter: string): boolean {
+      if (!meter) return false;
       if (!owner && first.size) owner = meter;
       if (!owner || owner === meter) return false;
       first.clear();
@@ -47,7 +53,7 @@ export function createTyped(now: () => number, holds: () => string[]) {
       return true;
     },
     of(value: string, meter = ""): Entry {
-      owner = meter;
+      owner = meter || owner;
       return first.get(key(value)) ?? [...first.values()][0] ?? entry();
     },
   };

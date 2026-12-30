@@ -34,3 +34,20 @@ export function momentsOf(typed: string): Date[] {
     .filter((at) => local(at) === digits)
     .map((at) => new Date(at));
 }
+
+/**
+ * A form keeps the typed time, and behind a bar the moment that somebody chose for it if
+ * it came twice. So the choice stays with its entry, and goes when that is emptied.
+ */
+export const typedPart = (entry: string): string => entry.split("|")[0]!;
+export const chosenMoment = (entry: string): string =>
+  entry.split("|")[1] ?? "";
+/**
+ * The moment of an entry. Null if there is none, if it never came because the clocks
+ * went forward, or if it came twice and nobody chose which one it was.
+ */
+export function momentOf(entry: string): string | null {
+  const all = momentsOf(typedPart(entry)).map((one) => one.toISOString());
+  const one = all.length === 1 ? all[0]! : chosenMoment(entry);
+  return all.includes(one) ? one : null;
+}

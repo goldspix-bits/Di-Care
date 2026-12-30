@@ -1,6 +1,7 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, Looked, Told } from "./types.ts";
+import type { UnsavedList } from "./unsaved.ts";
 
 /** Nobody answered, and this tablet knows something newer about the dialyzer. */
 export class NotKept extends Error {
@@ -9,6 +10,12 @@ export class NotKept extends Error {
 export type SavedHere = { saved_here: true };
 export const savedHere = (value: object): value is SavedHere =>
   "saved_here" in value;
+
+// Readings that neither the server nor the store is known to have.
+let unsaved: UnsavedList | undefined;
+export function useUnsaved(value: UnsavedList | undefined): void {
+  unsaved = value;
+}
 
 // The tablet's store while a site is selected. Entries belong to whoever opened it.
 let tablet: Tablet | undefined;
@@ -133,12 +140,23 @@ export async function sendOrSave<T extends object>(
 ): Promise<T | SavedHere> {
   // The person may change while this waits.
   const store = tablet;
+  const list = body.kind === "reading" ? unsaved : undefined;
+  const settled = () =>
+    body.kind === "reading" && list?.settled(key, body.request);
   try {
-    return await send(AbortSignal.any([signal, AbortSignal.timeout(patience)]));
+    const answer = await send(
+      AbortSignal.any([signal, AbortSignal.timeout(patience)]),
+    );
+    settled();
+    return answer;
   } catch (error) {
-    const { status } = (error ?? {}) as { status?: unknown };
-    if (typeof status === "number" && status < 500 && status !== 401)
-      throw error;
+    const { status, detail } = (error ?? {}) as {
+      status?: unknown;
+      detail?: { code?: unknown } | null;
+    };
+    // Another page changed the sign-in, so nobody has judged it, as with an ended one.
+    const nobody = status === 401 || detail?.code === "session_changed";
+    if (typeof status === "number" && status < 500 && !nobody) throw error;
     let kept = false;
     try {
       kept = (await store?.save(key, body, seen, until)) ?? false;
@@ -149,7 +167,12 @@ export async function sendOrSave<T extends object>(
         throw new NotKept();
       // Full or broken storage. The screen must not say that it was saved.
     }
-    if (kept) return { saved_here: true };
+    if (kept) {
+      settled();
+      return { saved_here: true };
+    }
+    // Also where nobody set the tablet up. Another screen has to know of it.
+    if (body.kind === "reading") list?.put(key, body.request);
     throw error;
   }
 }
@@ -208,7 +231,7 @@ async function readStore(overtaken: () => boolean): Promise<void> {
 
 /** True while this tablet may have a reading that the server lacks, whoever took it. */
 export function readingsWait(): boolean {
-  if (unread) return true;
+  if (unread || unsaved?.waits()) return true;
   const view = (tablet ?? watched)?.view();
   if (!view) return false;
   return (
@@ -223,6 +246,7 @@ export function readingsWait(): boolean {
 export async function sendReadingsFirst(): Promise<void> {
   // Another page of this browser can have saved one since.
   await lookIntoStore();
+  await unsaved?.send(true).catch(() => {});
   // What stays unsent is seen below, whatever the reason.
   if (readingsWait() && tablet) {
     await tablet.send(true).catch(() => {});
