@@ -410,6 +410,8 @@ await run(async () => {
   await at("field-needed").fill("2");
   await page.keyboard.press("Tab");
   await page.locator('[data-gap="release_blocked/unowned"]').waitFor();
+  // A new stop makes the page look once more, and until then it saves nothing.
+  await says("Start blocked: On hold");
   await at("save-shift").focus();
   await page.keyboard.press("Enter");
   await says("needs an owner and a due time");
