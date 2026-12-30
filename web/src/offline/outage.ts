@@ -108,7 +108,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       meter_id: meter.meter_id,
       value,
       unit: meter.unit,
-      ...typed.of(value),
+      ...typed.of(value, meter.meter_id),
     };
     keep(
       "outage-reading",
@@ -207,6 +207,13 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   ];
   const when = { type: "datetime-local" };
 
+  const emptyValue = (card: HTMLElement): void => {
+    reading.value = "";
+    const node = card.querySelector<HTMLInputElement>(
+      "[data-field-outage-value]",
+    );
+    if (node) node.value = "";
+  };
   const lock = (card: HTMLElement, name: string): void => {
     for (const kind of ["input", "select"] as const)
       card.querySelectorAll(kind).forEach((node) => {
@@ -251,12 +258,15 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
               (one): Choice => [one.meter_id, nameOf(one)],
             ),
           ],
-          (value) => (reading.meter = value),
+          (value) => {
+            reading.meter = value;
+            if (typed.moved(value)) emptyValue(card);
+          },
         ),
       );
       card.appendChild(
         input("Value as shown", "outage-value", reading.value, (value) => {
-          typed.note(value);
+          typed.note(value, reading.meter);
           reading.value = value;
         }),
       );

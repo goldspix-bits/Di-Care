@@ -83,3 +83,17 @@ test("a value is compared with its limit exactly", () => {
   assert.equal(above("50.0", "50"), false);
   assert.equal(above("0", "0.00"), false);
 });
+
+test("a value belongs to the meter that it was entered for", () => {
+  const { typed, later } = setup();
+  // The value can come first. Then the meter that is chosen has it.
+  typed.note("9", "");
+  assert.equal(typed.moved("one"), false);
+  const first = typed.of("9", "one");
+  assert.equal(typed.moved("one"), false);
+  // After a save that failed, another meter needs its own value and its own time.
+  later();
+  assert.equal(typed.moved("two"), true);
+  typed.note("9", "two");
+  assert.notDeepEqual(typed.of("9", "two"), first);
+});
