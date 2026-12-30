@@ -374,6 +374,15 @@ def _receive(
         if device is None:
             raise Refused(404, "unknown_device")
         reason = _doubt(conn, binding, event, device.revoked_at is not None)
+        # Its first request can have arrived, and only the answer was lost. Then this
+        # copy of it takes the outcome of that one, whatever is doubtful about the copy.
+        if (
+            reason is not None
+            and event.recorded_by == scope.principal_id
+            and not isinstance(event.body, HoldEvent)
+            and _done(conn, event) is not None
+        ):
+            reason = None
         conn.execute(
             _SAVE,
             dict(
@@ -480,6 +489,32 @@ def _content(event: DeviceEvent) -> tuple[str, datetime, dict[str, Any]]:
     return found[0], _moment(event), found[1]
 
 
+def _done(conn: Connection, event: DeviceEvent) -> tuple[str, str | None] | None:
+    """What this very event did already, whoever sent it and on whatever way."""
+    body = event.body
+    target = (
+        body.session_id
+        if isinstance(body, UseEvent)
+        else body.request.meter_id
+        if isinstance(body, ReadingEvent)
+        else body.loop_id
+    )
+    done = conn.execute(
+        _EFFECTS[body.kind], {"event": event.event_id, "target": target}
+    ).one_or_none()
+    saved = read_saved(conn, event.event_id)
+    kind, at, content = _content(event)
+    # Something else under the same number is not this event.
+    if done is not None and saved == (kind, at, content):
+        return done.decision, done.reason
+    if isinstance(body, UseEvent) and saved is not None:
+        # A use that was recorded online also names the version of its session.
+        online = {k: v for k, v in saved[2].items() if k != "version"}
+        if (saved[0], saved[1], online) == ("session.use_recorded", at, content):
+            return "accepted", None
+    return None
+
+
 def _settle(
     access: Access,
     binding: Binding,
@@ -489,24 +524,13 @@ def _settle(
 ) -> Row[Any]:
     """Note the outcome once. An effect that somebody saved outranks a refusal."""
     status, reason = outcome
-    body = event.body
-    target = (
-        body.session_id
-        if isinstance(body, UseEvent)
-        else body.request.meter_id
-        if isinstance(body, ReadingEvent)
-        else body.loop_id
-    )
     place = {"device": device_id, "sequence": event.sequence}
     with scoped_transaction(access.engine, binding.scope) as conn:
         # Waits for another try that is just saving its effect.
         conn.execute(_WAITING, place)
-        done = conn.execute(
-            _EFFECTS[body.kind], {"event": event.event_id, "target": target}
-        ).one_or_none()
-        # Something else under the same number is not this event.
-        if done is not None and read_saved(conn, event.event_id) == _content(event):
-            status, reason = done.decision, done.reason
+        done = _done(conn, event)
+        if done is not None:
+            status, reason = done
         conn.execute(_SETTLE, dict(**place, status=status, reason=reason))
         return conn.execute(_SAVED, place).one()
 
