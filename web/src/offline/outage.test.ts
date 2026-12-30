@@ -702,7 +702,7 @@ test("a reading that could not be stored keeps its key, and stops starts", async
     setItem: (key: string, value: string) => void kept.set(key, value),
     removeItem: (key: string) => void kept.delete(key),
   };
-  let blind = true;
+  let blind = false;
   const list = createUnsaved({
     name: "one",
     me: "avery",
@@ -725,6 +725,7 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   const page = screen(tablet, ALL, undefined, list);
   page.fill("outage-meter", "meter-1");
   page.fill("outage-value", "80");
+  blind = true;
   // Without room for it, nothing takes the reading, and it says so.
   await page.click("[data-outage-reading]");
   assert.equal(keys.length, 0);
@@ -781,4 +782,24 @@ test("a reading that the server did not count is not said to be saved again", as
   await page.click("[data-outage-reading]");
   assert.equal(asked, 1);
   assert.doesNotMatch(page.text(), /was saved on this tablet/);
+});
+
+test("without room for a reading, none can be entered", async () => {
+  const { createUnsaved } = await import("./unsaved.ts");
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const list = createUnsaved({
+    name: "one",
+    me: "avery",
+    storage: () => {
+      throw new Error("SecurityError");
+    },
+    send: async () => ({}),
+    changed: () => undefined,
+  });
+  const page = screen(tablet, ALL, undefined, list);
+  assert.match(page.text(), /no water reading can be entered here/);
+  assert.throws(() => page.fill("outage-value", "80"));
 });

@@ -477,3 +477,18 @@ test("a reading that moves into the store is seen in one of both places", async 
     offline.useUnsaved(undefined);
   }
 });
+
+test("a page is told of a move, however full the storage is", () => {
+  const { page, state } = browser();
+  const [here, there] = [page(), page()];
+  assert.equal(here.waits(), false);
+  const holds = Array.from({ length: 500 }, (_, n) => `hold-${n}`.padEnd(36));
+  state.full = true;
+  // It takes the room that was kept, and hardly any is left.
+  assert.equal(here.begin("a", { ...request(), known_holds: holds }), true);
+  while (here.begin(`${Math.random()}`, request(`${Math.random()}`)));
+  const before = there.moves();
+  assert.notEqual(before, null);
+  here.forget("a");
+  assert.notEqual(there.moves(), before);
+});

@@ -250,6 +250,9 @@ async function readStore(overtaken: () => boolean): Promise<void> {
   tabletChanged();
 }
 
+/** True while a reading that is entered here could get lost without a trace. */
+export const noRoom = (): boolean => unsaved?.noRoom() ?? false;
+
 /** True while this tablet may have a reading that the server lacks, whoever took it. */
 export function readingsWait(): boolean {
   if (unread || unsaved?.waits()) return true;

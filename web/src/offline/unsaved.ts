@@ -126,11 +126,14 @@ export function createUnsaved(options: UnsavedOptions) {
       return false;
     }
   }
+  const note = () => `${Math.random()}`.padEnd(24, "0");
   /** Without room for one more reading, nothing starts here. */
   function prepared(): boolean {
     const kept = [...memory.values()].every(write);
     try {
       const place = options.storage();
+      // A note that is there can always be changed for one of the same length.
+      if (place.getItem(MOVES) === null) place.setItem(MOVES, note());
       if (place.getItem(SPARE) === null) place.setItem(SPARE, "-".repeat(ROOM));
       return kept;
     } catch {
@@ -139,15 +142,8 @@ export function createUnsaved(options: UnsavedOptions) {
   }
   function drop(ids: string[]): void {
     if (!ids.length) return;
-    const note = `${Math.random()}`.padEnd(24, "0");
     try {
-      const place = options.storage();
-      try {
-        place.setItem(MOVES, note);
-      } catch {
-        place.removeItem(SPARE);
-        place.setItem(MOVES, note);
-      }
+      options.storage().setItem(MOVES, note());
     } catch {
       // Then nothing could be written down here either.
     }
@@ -190,6 +186,8 @@ export function createUnsaved(options: UnsavedOptions) {
   return {
     list,
     overdue,
+    /** Then even the mark of a reading could get lost, so nobody may enter one. */
+    noRoom: (): boolean => !prepared(),
     /** Compare it before and after a look into the store. */
     moves(): string | null {
       try {
@@ -259,6 +257,9 @@ export function createUnsaved(options: UnsavedOptions) {
     },
   };
 }
+
+export const NO_ROOM =
+  "This browser has no room to keep a reading, so no water reading can be entered here. Use another tablet or paper. If the value is above the limit, follow the procedure for unsafe water now.";
 
 /** Names each one, so that nobody settles another by mistake. */
 export function mountUnsaved(

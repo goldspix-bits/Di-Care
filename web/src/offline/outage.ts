@@ -3,7 +3,7 @@ import { above, createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
-import { sameReading, type UnsavedList } from "./unsaved.js";
+import { NO_ROOM, sameReading, type UnsavedList } from "./unsaved.js";
 
 export type OutageOptions = {
   tablet: Tablet;
@@ -287,50 +287,59 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       card.appendChild(note);
     });
     // Another refresh must not wipe a form, so each one names what it depends on.
-    part("outage-reading", [shown, shown && view.meters, unsafe], (card) => {
-      if (!shown) return;
-      card.appendChild(el("h3", undefined, "Meter reading"));
-      if (unsafe) {
-        const note = el("p", "dc-work-note dc-work-bad", unsafe);
-        note.setAttribute("role", "alert");
-        mark(note, "unsafe-water");
-        card.appendChild(note);
-      }
-      work.result(card, "outage-reading");
-      card.appendChild(
-        choice(
-          "Meter",
-          "outage-meter",
-          reading.meter,
-          [
-            PICK,
-            ...(view.meters ?? []).map(
-              (one): Choice => [one.meter_id, nameOf(one)],
-            ),
-          ],
-          (value) => {
-            reading.meter = value;
-            if (typed.moved(value)) emptyValue(card);
-          },
-        ),
-      );
-      card.appendChild(
-        input("Value as shown", "outage-value", reading.value, (value) => {
-          typed.note(value, reading.meter);
-          reading.value = value;
-        }),
-      );
-      card.appendChild(
-        button(
-          "Save the reading",
-          "outage-reading",
-          "true",
-          () => saveReading(tablet.view()),
-          work.busy("outage-reading"),
-        ),
-      );
-      lock(card, "outage-reading");
-    });
+    const noRoom = !reading.value && !!options.unsaved?.noRoom();
+    part(
+      "outage-reading",
+      [shown, shown && view.meters, unsafe, noRoom],
+      (card) => {
+        if (!shown) return;
+        card.appendChild(el("h3", undefined, "Meter reading"));
+        if (unsafe) {
+          const note = el("p", "dc-work-note dc-work-bad", unsafe);
+          note.setAttribute("role", "alert");
+          mark(note, "unsafe-water");
+          card.appendChild(note);
+        }
+        work.result(card, "outage-reading");
+        if (noRoom) {
+          card.appendChild(el("p", "dc-work-note dc-work-bad", NO_ROOM));
+          return;
+        }
+        card.appendChild(
+          choice(
+            "Meter",
+            "outage-meter",
+            reading.meter,
+            [
+              PICK,
+              ...(view.meters ?? []).map(
+                (one): Choice => [one.meter_id, nameOf(one)],
+              ),
+            ],
+            (value) => {
+              reading.meter = value;
+              if (typed.moved(value)) emptyValue(card);
+            },
+          ),
+        );
+        card.appendChild(
+          input("Value as shown", "outage-value", reading.value, (value) => {
+            typed.note(value, reading.meter);
+            reading.value = value;
+          }),
+        );
+        card.appendChild(
+          button(
+            "Save the reading",
+            "outage-reading",
+            "true",
+            () => saveReading(tablet.view()),
+            work.busy("outage-reading"),
+          ),
+        );
+        lock(card, "outage-reading");
+      },
+    );
     part("outage-finish", [shown, shown && view.open], (card) => {
       if (!shown) return;
       card.appendChild(el("h3", undefined, "End a running session"));
