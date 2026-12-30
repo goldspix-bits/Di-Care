@@ -223,9 +223,10 @@ def stations(
             """)
         ).mappings()
         found = rows.all()
+        # First, because what ends in between has to be seen as a reason.
+        until = {} if ends is None else ends(conn)
         blocked = {} if blocks is None else blocks(conn)
         out: Container[UUID] = () if faulty is None else faulty(conn)
-        until = {} if ends is None else ends(conn)
         result = []
         for row in found:
             facts = dict(row)

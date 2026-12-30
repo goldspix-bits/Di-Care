@@ -44,6 +44,8 @@ export type Device = {
   enrol_key: string;
   enrol_at: string;
   enrolled: boolean;
+  // A manager stopped it, and the server said so.
+  stopped?: true;
 };
 
 /** Storage of one tablet at one site. Each call has ended safely once it returns. */
@@ -52,6 +54,7 @@ export type Shelf = {
   // Keeps the first device, if another tab was faster.
   begin: (device: Device) => Promise<Device>;
   enrolled: () => Promise<void>;
+  stopped?: () => Promise<void>;
   // Gives the next sequence and saves the entry, both or neither.
   add: (row: Omit<Row, "sequence" | "status" | "reason">) => Promise<void>;
   rows: () => Promise<Row[]>;
@@ -72,6 +75,11 @@ export type CopyShelf = {
   // What was learned since, and stays without it.
   facts: () => Promise<Sealed | null>;
   keepFacts: (facts: Sealed | null) => Promise<void>;
+  // Before a list is asked for. It stays the same until the server refuses one.
+  ask: () => Promise<string>;
+  asked: () => Promise<string | null>;
+  // Removes the list and what `ask` gave, also from a full storage.
+  forget: () => Promise<void>;
 };
 /** What the server said about one dialyzer since the copy. Null: ask it again. */
 export type Correction = {
@@ -97,8 +105,6 @@ export type KeptCopy = WorkingCopy & {
   // The turn of the last change, and of the list itself. Each change has a higher one.
   turn?: number;
   kept_at?: number;
-  // The turn of the last time that the server refused a list.
-  refused?: number;
 };
 /** A dialyzer as somebody saw it on the screen, and the turn from before they asked. */
 export type Looked = { view: WorkingCopy["serials"][number]; at: number };
@@ -111,6 +117,8 @@ export type Seen = Entry & Pick<Row, "event_id" | "status" | "reason">;
 export type TabletView = {
   // Null while nobody has set this tablet up.
   enrolled: boolean | null;
+  // A manager stopped it. It saves and sends nothing any more.
+  stopped?: true;
   reached: boolean;
   waiting: Seen[];
   attention: Seen[];
