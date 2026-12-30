@@ -19,7 +19,7 @@ A tablet keeps readings and dialyzer uses when the server does not answer, and s
 - A saved reading stops no water loop until the server has it. The screen tells the person to stop the loop if the value is above the limit.
 - No session starts from this tablet while it has an unsent reading, whoever took it, and no loop is released from it. This also holds for a person who saves nothing on the tablet, and while its store cannot be opened. They see that a reading waits, and nothing else about it. Every page of the same browser looks into the store again before it sends a start or a release.
 - A reading that reached the server and does not count stops both as well, until its author has read the meter again and closed it on the tablet.
-- An entry that cannot be read any more counts as a reading, because nobody can say what it was. Read all meters again and enter the paper notes. Then a manager removes it on the tablet.
+- An entry that cannot be read any more counts as a reading, because nobody can say what it was. Read all meters again and enter the paper notes. Then a manager removes it on the tablet. Until then the tablet saves no dialyzer use and ends no treatment. The same holds if what it learned since the last list cannot be read.
 - Every entry keeps the key of its first request. So an entry whose answer was lost does not count twice.
 - Entries are encrypted with a key that the page cannot export. Another person sees how many wait, and nothing else. Only the author sends them, after signing in again.
 - Nothing is removed before a final answer. An entry that does not count stays visible until its author has dealt with it.
@@ -29,7 +29,7 @@ A tablet keeps readings and dialyzer uses when the server does not answer, and s
 - After 24 hours without contact, the tablet says to call the regional duty lead. After 60 hours, or with less than 50 MB of storage, it says to use paper. It never deletes an unsent entry.
 - While somebody works without a connection, the page makes no call to the server at all. Once the server answers again, the person unlocks once more, and the tablet sends.
 - Five wrong codes remove the person from the tablet. So does signing out, or a manager who stops the tablet.
-- The list for scanning has the running and booked sessions, kits, lots, meters and usable dialyzers. The tablet gets a new one every five minutes and deletes it after 72 hours. It is encrypted too, and shows the patient reference of the site. An unknown code is refused.
+- The list for scanning has the running and booked sessions, kits, lots, meters and usable dialyzers. The tablet gets a new one every five minutes and deletes it after 72 hours. It is encrypted too, and shows the patient reference of the site. An unknown code is refused. If the server says that the tablet was stopped, with any answer, the list goes at once.
 - A dialyzer that waits on this tablet cannot be used on it again. What other tablets did in the meantime is unknown, so the server decides about each use when it arrives.
 
 ## Setup

@@ -22,6 +22,15 @@ class ReadingRequest(Model):
     value: Quantity
     unit: Unit
     captured_at: AwareDatetime
+    seen_at: Annotated[
+        AwareDatetime | None,
+        Field(
+            description="The last time that the server had told the device, by its own"
+            " clock, before this was entered. Without it, the reading cannot soon"
+            " release a loop that was stopped",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class ReadingResult(Model):

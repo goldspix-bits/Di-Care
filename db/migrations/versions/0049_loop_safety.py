@@ -114,4 +114,5 @@ def downgrade() -> None:
         ALTER TABLE public.loop_hold DROP COLUMN acting_for, DROP COLUMN recorded_by,
             DROP COLUMN recorded_for;
         ALTER TABLE public.writer_contact DROP COLUMN proof_hash;
+        ALTER TABLE public.asset_reading DROP COLUMN seen_at;
     """)

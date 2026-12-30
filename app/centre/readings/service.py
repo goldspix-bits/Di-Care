@@ -48,6 +48,8 @@ _READ = text("""
     VALUES (:operator, :site, :entity, :event, :meter, CAST(:value AS numeric), :unit,
             :captured, :actor)
 """)
+# The database keeps it with the reading, see `judge_reading`.
+_SEEN = text("SELECT set_config('care.reading_seen', :seen, true)")
 _READING = text("""
     SELECT r.review, EXISTS (SELECT FROM public.loop_hold h
                              WHERE (h.operator_id, h.id) = (r.operator_id, r.id)) AS held
@@ -137,6 +139,8 @@ def record_reading(
         )
         if known is None:
             raise Refused(404, "unknown_meter")
+        seen = request.seen_at
+        conn.execute(_SEEN, {"seen": seen.isoformat() if seen else ""})
         conn.execute(
             _READ,
             dict(

@@ -11340,6 +11340,19 @@
             "title": "Meter Id",
             "type": "string"
           },
+          "seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last time that the server had told the device, by its own clock, before this was entered. Without it, the reading cannot soon release a loop that was stopped",
+            "title": "Seen At"
+          },
           "unit": {
             "pattern": "^[A-Za-z0-9%/._-]{1,16}$",
             "title": "Unit",

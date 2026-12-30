@@ -1610,6 +1610,7 @@ export type ReadingRequest = {
   value: string;
   unit: string;
   captured_at: string;
+  seen_at?: string | null;
 };
 export type ReadingResult = {
   receipt: CommandReceipt;

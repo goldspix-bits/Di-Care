@@ -37,7 +37,7 @@ A person with the `release` role decides. That role records no readings or holds
 
 - The person has just signed in with a second factor for `loop.release` on `loop/<loop_id>`. See the [identity guide](../../identity/README.md).
 - The loop version and the policy revision are still the ones that were read.
-- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken more than two minutes after the last hold was opened. The clock of a device can run ahead by that much without a sign of it.
+- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken more than two minutes after the last hold was opened. The clock of a device can be wrong, so the reading also has to carry `seen_at`: a time that the server had told the device before the value was entered, and that is later than that hold. The screens send it. One from a photo or an older screen has none. It counts only if it was taken more than a day after the hold.
 - The person did not record these readings or report an open hold, also not through cover in either direction.
 - The loop's designated writer, if any, is in contact and has nothing waiting.
 

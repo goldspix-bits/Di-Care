@@ -149,12 +149,14 @@ def verify(admin: Engine, runtime: Engine) -> None:
         meter: UUID = TDS,
         unit: str = "ppm",
         at: datetime | None = None,
+        seen: timedelta | None = timedelta(0),
     ) -> UUID:
+        now = datetime.now(UTC)
         return record_reading(
             *access(by), uuid4(),
             ReadingRequest(
-                meter_id=meter, value=value, unit=unit,
-                captured_at=at or datetime.now(UTC),
+                meter_id=meter, value=value, unit=unit, captured_at=at or now,
+                seen_at=None if seen is None else now + seen,
             ),
         ).result.reading_id  # fmt: skip
 
@@ -220,6 +222,10 @@ def verify(admin: Engine, runtime: Engine) -> None:
     early = read()
     refused("evidence_incomplete", lambda: release(early))
     pass_time()
+    # The clock of a tablet says nothing about that. What the server had told it does.
+    for told in (None, timedelta(minutes=-10)):
+        ahead = read(seen=told)
+        refused("evidence_incomplete", lambda r=ahead: release(r))  # type: ignore[misc]
     done = release(read())
     with admin.connect() as conn:
         assert (
@@ -254,6 +260,32 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("not_independent", lambda: release(read()))
     close_all()
 
+    # The cover ended before the time on the hold, but that clock was ahead.
+    ended = uuid4()
+    owner_sql(
+        """INSERT INTO assignment (operator_id,id,principal_id,site_id,entity_id,
+               relation,model_version,starts_at,expires_at,delegated_from)
+           VALUES (%s,%s,%s,%s,%s,'capture','v1',now()-interval '20 minutes',
+                   now()-interval '2 minutes',%s)""",
+        OWNER[0], ended, CASEY, *OWNER[1:], PRIMARY.assignment_id,
+    )  # fmt: skip
+    hold(by=casey)
+    refused("not_independent", lambda: release(read()))
+    close_all()
+    # A reading that this cover touched, as far as the server can tell.
+    pass_time()
+    touched = read(seen=timedelta(minutes=-3))
+    refused("not_independent", lambda: release(touched))
+    unknown = read(seen=None)
+    refused("not_independent", lambda: release(unknown))
+    owner_sql("ALTER TABLE assignment DISABLE TRIGGER USER")
+    owner_sql(
+        """UPDATE assignment SET starts_at=starts_at-interval '1 day',
+               expires_at=expires_at-interval '1 day' WHERE id=%s""",
+        ended,
+    )
+    owner_sql("ALTER TABLE assignment ENABLE TRIGGER USER")
+
     # Nor somebody whom the reader of the meter covered, whoever sends the hold.
     hold(recorded_by=str(COVER.principal_id))
     refused("not_independent", lambda: release(read()))
@@ -282,7 +314,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with admin.connect() as conn:
         assert (
             conn.exec_driver_sql(
-                "SELECT received_at FROM observation WHERE event_id=%s", (again,)
+                "SELECT accepted_at FROM command_receipt WHERE event_id=%s", (again,)
             ).scalar_one()
             == record_hold(
                 *access(casey), again, LOOP, HoldRequest.model_validate(more)

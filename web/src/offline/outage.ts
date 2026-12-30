@@ -44,6 +44,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
+  // The time of the list, by the clock of the server, when the value was typed.
+  let typedAfter: string | null = null;
   const finish = { session: "", outcome: "completed", reason: "", at: "" };
   const paper = {
     session: "",
@@ -96,6 +98,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
           value,
           unit: meter.unit,
           captured_at: new Date(now()).toISOString(),
+          ...(typedAfter && { seen_at: typedAfter }),
         },
       },
       `Reading ${value} ${meter.unit}.${high}`,
@@ -223,6 +226,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       card.appendChild(
         input("Value as shown", "outage-value", reading.value, (value) => {
           reading.value = value;
+          typedAfter = tablet.view().copied;
         }),
       );
       card.appendChild(

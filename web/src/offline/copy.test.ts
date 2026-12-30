@@ -53,6 +53,8 @@ function memory() {
     last: 0,
     copy: null as Sealed | null,
     facts: null as Sealed | null,
+    asked: null as string | null,
+    asks: 0,
     full: false,
   };
   const shelf: Shelf = {
@@ -90,6 +92,11 @@ function memory() {
     keepFacts: async (facts: Sealed | null) => {
       held.facts = facts;
     },
+    ask: async () => (held.asked ??= `ask-${++held.asks}`),
+    asked: async () => held.asked,
+    forget: async () => {
+      held.copy = held.asked = null;
+    },
   };
   return { held, shelf, copies };
 }
@@ -103,7 +110,11 @@ async function setup(
       reason: null,
     })),
   }),
-  options: { me?: string; store?: ReturnType<typeof memory> } = {},
+  options: {
+    me?: string;
+    store?: ReturnType<typeof memory>;
+    scans?: boolean;
+  } = {},
 ) {
   const store = options.store ?? memory();
   const seen = {
@@ -117,19 +128,26 @@ async function setup(
   let ids = 0;
   const tablet = createTablet({
     shelf: store.shelf,
-    copies: {
-      copy: () => store.copies.copy(),
-      keepCopy: (copy) => store.copies.keepCopy(copy),
-      facts: () => store.copies.facts(),
-      keepFacts: (facts) => store.copies.keepFacts(facts),
-      fetch: async () => {
-        seen.copies++;
-        return (await seen.copy()) as never;
-      },
-    },
+    copies:
+      options.scans === false
+        ? undefined
+        : {
+            copy: () => store.copies.copy(),
+            keepCopy: (copy) => store.copies.keepCopy(copy),
+            facts: () => store.copies.facts(),
+            keepFacts: (facts) => store.copies.keepFacts(facts),
+            ask: () => store.copies.ask(),
+            asked: () => store.copies.asked(),
+            forget: () => store.copies.forget(),
+            fetch: async () => {
+              seen.copies++;
+              return (await seen.copy()) as never;
+            },
+          },
     me: options.me ?? "avery",
     changed: () => undefined,
-    dropCopy: () => store.copies.keepCopy(null),
+    dropCopy: () => store.copies.forget(),
+    facts: store.copies,
     now: () => seen.time,
     createId: () => `id-${++ids}`,
     alone: (_name, work) => work(),
@@ -1622,4 +1640,107 @@ test("whoever clears what cannot be read keeps an end that was sent", async () =
   await assert.rejects(tablet.save("b", use()), {
     detail: { code: "after_session_end", fields: ["serial"] },
   });
+});
+
+test("a look in the background never undoes an end that is just reserved", async () => {
+  const { tablet, store } = await setup();
+  const { facts, keepCopy } = store.copies;
+  let slow: Promise<void> | undefined;
+  // There is no list yet, so it is removed once more before the end is written.
+  store.copies.keepCopy = async (copy) => {
+    slow ??= tablet.load();
+    await tick();
+    await keepCopy(copy);
+  };
+  store.copies.facts = async () => {
+    const found = await facts();
+    if (slow) await tick();
+    return found;
+  };
+  await tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
+  await slow;
+  const other = await setup(undefined, { store });
+  for (const one of [tablet, other.tablet])
+    assert.equal(one.timesOf("session-1").end, "2026-12-24T07:30:00Z");
+});
+
+test("a tablet that was stopped forgets the list with the first answer that says so", async () => {
+  const refused = [
+    verdict("quarantined", "device_revoked"),
+    ...[403, 404, 409].map((status) => () => {
+      throw failure(status);
+    }),
+  ];
+  for (const answer of refused) {
+    const { tablet, store, seen } = await setup(answer);
+    await tablet.refresh();
+    await tablet.save("a", reading());
+    let late: (copy: unknown) => void = () => undefined;
+    seen.copy = () => new Promise((resolve) => (late = resolve));
+    const asked = tablet.refresh(true);
+    await tick();
+    await tablet.send(true);
+    assert.equal(store.held.copy, null);
+    assert.equal(tablet.copy(), null);
+    // One that was on its way does not count any more.
+    late(COPY);
+    await asked;
+    assert.equal(tablet.copy(), null);
+  }
+});
+
+test("a full storage does not bring back the list of a stopped tablet", async () => {
+  const one = await setup();
+  await one.tablet.refresh();
+  const two = await setup(undefined, { store: one.store });
+  let answer: (copy: unknown) => void = () => undefined;
+  one.seen.copy = () => new Promise((resolve) => (answer = resolve));
+  const asked = one.tablet.refresh(true);
+  await tick();
+  two.seen.copy = () => {
+    throw failure(403);
+  };
+  const { keepFacts } = one.store.copies;
+  one.store.copies.keepFacts = async () => {
+    throw new Error("QuotaExceededError");
+  };
+  await two.tablet.refresh(true).catch(() => undefined);
+  one.store.copies.keepFacts = keepFacts;
+  answer(COPY);
+  await asked;
+  assert.equal(one.store.held.copy, null);
+  assert.equal(one.tablet.copy(), null);
+});
+
+test("nothing is saved or ended while what was learned cannot be read", async () => {
+  const { tablet, store } = await setup();
+  await tablet.refresh();
+  await tablet.reserveEnd("session-1", "2026-12-24T07:30:00Z", "end-1");
+  const broken = { ...store.held.facts!, data: new ArrayBuffer(8) };
+  store.held.facts = broken;
+  await tablet.load();
+  await tablet.refresh(true);
+  await tablet.told([
+    {
+      session_id: "session-2",
+      ended_at: null,
+      started_at: "2026-12-24T07:00:00Z",
+    },
+  ]);
+  assert.equal(store.held.facts, broken);
+  assert.equal(tablet.copy(), null);
+  assert.equal(tablet.view().unreadable, 1);
+  assert.equal(tablet.endedHere("session-1"), true);
+  const unread = { detail: { code: "store_unread", fields: ["serial"] } };
+  const later = "2026-12-24T07:45:00Z";
+  await assert.rejects(tablet.save("a", use()), unread);
+  await assert.rejects(tablet.reserveEnd("session-2", later, "end-2"), unread);
+  // The manager who removes it does not have to be somebody who scans.
+  const manager = await setup(undefined, { store, scans: false });
+  assert.equal(manager.tablet.view().unreadable, 1);
+  await manager.tablet.forgetUnreadable();
+  assert.equal(manager.tablet.view().unreadable, 0);
+  await tablet.refresh(true);
+  assert.equal(tablet.view().unreadable, 0);
+  assert.equal(await tablet.save("a", use()), true);
 });

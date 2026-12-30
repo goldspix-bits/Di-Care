@@ -112,6 +112,8 @@ export function mountCentre(
   // Until the centre says which day it is, this is the day of the tablet.
   let guessed = operations.initialServiceDate === undefined;
   const reading = { meter: "", value: "", unit: "" };
+  // What the server had told when the value was typed.
+  let typedAfter: string | null = null;
   const fault = { asset: "", station: "", reason: "", owner: "", due: "" };
   const entries = new Map<string, Entries>();
   const outcomes = new Map<string, string>();
@@ -707,6 +709,7 @@ export function mountCentre(
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
         reading[field] = value.trim();
+        if (field === "value") typedAfter = toldAt();
       };
       const row = el("div", "dc-work-row");
       row.appendChild(
@@ -733,6 +736,11 @@ export function mountCentre(
       );
     });
   }
+  /** The clock of the server in its last answers. The meter can be of any loop. */
+  const toldAt = (): string | null =>
+    [...(seen?.loops.values() ?? [])]
+      .map((loop) => loop.checked_at)
+      .sort((one, other) => Date.parse(one) - Date.parse(other))[0] ?? null;
   function saveReading(): void {
     if (!reading.meter || !reading.value || !reading.unit) {
       invalid("reading", "Enter the meter, its value and the unit.");
@@ -743,6 +751,7 @@ export function mountCentre(
       value: reading.value,
       unit: reading.unit,
       captured_at: iso(),
+      ...(typedAfter && { seen_at: typedAfter }),
     };
     void submit("reading", async (key) => {
       let saved;

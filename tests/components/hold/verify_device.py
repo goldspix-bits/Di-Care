@@ -313,7 +313,8 @@ def release(admin: Engine, access: Access, nurse: Binding) -> None:
     reading = record_reading(
         both, nurse.subject, nurse, uuid4(),
         ReadingRequest(
-            meter_id=METER, value="12", unit="ppm", captured_at=datetime.now(UTC)
+            meter_id=METER, value="12", unit="ppm", captured_at=datetime.now(UTC),
+            seen_at=datetime.now(UTC),
         ),
     ).result.reading_id  # fmt: skip
     with scoped_transaction(access.engine, lead) as conn:

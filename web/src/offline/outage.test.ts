@@ -94,6 +94,9 @@ async function open(
             keepFacts: async (value) => {
               facts = value;
             },
+            ask: async () => "asked",
+            asked: async () => "asked",
+            forget: async () => void (copy = null),
             fetch: async () => found.copy as never,
           }
         : undefined,
@@ -274,7 +277,10 @@ test("the outage screen records work, and offers no start", async () => {
     waiting.map(({ kind }) => kind),
     ["reading", "reading", "finish", "paper"],
   );
-  const [, , end, paper] = waiting;
+  const [, typed, end, paper] = waiting;
+  // What the server had said by then, and not the clock of this tablet.
+  assert.ok(typed?.kind === "reading");
+  assert.equal(typed.request.seen_at, COPY.taken_at);
   assert.ok(end?.kind === "finish" && end.version === 2);
   assert.ok(paper?.kind === "paper" && paper.request.paper_ref === "S-7");
   assert.deepEqual(tablet.view().open, []);

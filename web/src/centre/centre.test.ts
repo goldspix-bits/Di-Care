@@ -1857,3 +1857,64 @@ test("each loop is released with its own reason", async () => {
     ],
   );
 });
+
+test("a reading says what the server had told before it was entered", async () => {
+  const bodies: { captured_at: string; seen_at?: string }[] = [];
+  let broken = false;
+  let minutes = 1;
+  const { click, type, pass } = setup({
+    readStations: async () => ({
+      stations: [STATION, { ...STATION, station_id: "s-2", loop_id: "loop-2" }],
+    }),
+    // Of two loops, the earlier answer counts for both.
+    readLoop: async ({ loop_id }: { loop_id: string }) => {
+      if (broken) throw new Error("lost");
+      const minute = minutes + (loop_id === "loop-1" ? 1 : 0);
+      return loop({ loop_id, checked_at: `2026-12-01T08:0${minute}:00Z` });
+    },
+    recordReading: async ({ body }: { body: (typeof bodies)[number] }) => {
+      bodies.push(body);
+      return { review: null, held: false };
+    },
+  });
+  await settle();
+  const fill = () => {
+    type("meter", "meter-1");
+    type("value", "0.4");
+    type("unit", "ppm");
+  };
+  fill();
+  // It was read off the meter before this answer.
+  minutes = 5;
+  await pass(120);
+  await click("save-reading");
+  await settle();
+  broken = true;
+  await pass(120);
+  fill();
+  await click("save-reading");
+  assert.deepEqual(
+    bodies.map((one) => one.seen_at),
+    ["2026-12-01T08:01:00Z", "2026-12-01T08:05:00Z"],
+  );
+});
+
+test("a reading without any answer of the server does not claim one", async () => {
+  const bodies: object[] = [];
+  const { click, type } = setup({
+    readLoop: async () => {
+      throw new Error("lost");
+    },
+    recordReading: async ({ body }: { body: object }) => {
+      bodies.push(body);
+      return { review: null, held: false };
+    },
+  });
+  await settle();
+  type("meter", "meter-1");
+  type("value", "0.4");
+  type("unit", "ppm");
+  await click("save-reading");
+  assert.equal(bodies.length, 1);
+  assert.ok(!("seen_at" in bodies[0]!));
+});

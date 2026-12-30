@@ -170,7 +170,11 @@ def _held_before(
         saved = read_saved(conn, key)
         accepted = conn.scalar(
             text("""
-                SELECT o.received_at FROM public.loop_hold h
+                -- Only its author sees the receipt. Others get the time of the event.
+                SELECT coalesce((SELECT c.accepted_at FROM public.command_receipt c
+                                 WHERE (c.operator_id, c.event_id)
+                                       = (h.operator_id, h.id)), o.received_at)
+                FROM public.loop_hold h
                 JOIN public.observation o
                   ON (o.operator_id, o.event_id) = (h.operator_id, h.id)
                 WHERE h.id = :key
