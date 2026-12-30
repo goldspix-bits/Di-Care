@@ -37,7 +37,7 @@ A person with the `release` role decides. That role records no readings or holds
 
 - The person has just signed in with a second factor for `loop.release` on `loop/<loop_id>`. See the [identity guide](../../identity/README.md).
 - The loop version and the policy revision are still the ones that were read.
-- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken after the last hold was opened.
+- There is exactly one reading for every check. It is the last one received of its kind, usable, within the maximum, recent enough and taken more than two minutes after the last hold was opened. The clock of a device can run ahead by that much without a sign of it.
 - The person did not record these readings or report an open hold, also not through cover in either direction.
 - The loop's designated writer, if any, is in contact and has nothing waiting.
 
@@ -45,7 +45,7 @@ The release closes every open hold and creates a new loop version. It ends after
 
 | Code | Meaning |
 | --- | --- |
-| `evidence_incomplete` | A check has no acceptable reading. Refresh the loop. |
+| `evidence_incomplete` | A check has no acceptable reading. Read the meters again, more than two minutes after the last hold. |
 | `not_independent` | Somebody else has to decide. |
 | `stale_version`, `stale_policy` | Refresh, look at the readings again, and decide again. |
 | `policy_missing` | The site has not approved a policy. |
