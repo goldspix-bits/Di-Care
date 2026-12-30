@@ -61,6 +61,14 @@ async function setup(actions: string[], board: Record<string, unknown> = {}) {
   };
 }
 
+/** What the time field gives for this moment: local digits, without a zone. */
+const local = (moment: string): string => {
+  const at = new Date(moment);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+};
+
 test("a nurse reports a broken device, and sees who takes care of it", async () => {
   const page = await setup(["hardware.report"], {
     hardware: [{ asset_tag: "SC-1", kind: "scanner", state: "in_use" }],
@@ -68,7 +76,7 @@ test("a nurse reports a broken device, and sees who takes care of it", async () 
   await page.click("[data-report]");
   assert.match(page.text(), /Choose the device, and enter when it failed/);
   page.fill("fault-tag", "SC-1");
-  page.fill("fault-at", "2026-12-24T11:30:00Z");
+  page.fill("fault-at", local("2026-12-24T11:30:00Z"));
   page.fill("fault-diagnosis", "Does not read");
   await page.click("[data-report]");
   assert.deepEqual(page.sent, [
@@ -101,7 +109,7 @@ test("a depot sends a spare of the same kind to another centre", async () => {
   assert.doesNotMatch(page.text(), /PR-9.*Courier/);
   page.fill("spare-sc-1", "TB-9");
   page.fill("courier-sc-1", "Rider 7");
-  page.fill("eta-sc-1", "2026-12-24T18:00:00Z");
+  page.fill("eta-sc-1", local("2026-12-24T18:00:00Z"));
   await page.click("[data-replace]");
   assert.deepEqual(page.sent[0], [
     "replace",

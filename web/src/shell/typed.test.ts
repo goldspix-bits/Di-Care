@@ -110,3 +110,20 @@ test("a value typed before any meter belongs to the first one chosen", () => {
   typed.note("9", "two");
   assert.equal(typed.of("9", "two").captured_at, "1970-01-01T00:01:00.000Z");
 });
+
+test("a meter that is only half typed takes no value", () => {
+  const { typed, later } = setup();
+  typed.note("9", "");
+  assert.equal(typed.moved(""), false);
+  const first = typed.of("9", "");
+  assert.equal(typed.moved("one"), false);
+  assert.deepEqual(typed.of("9", "one"), first);
+  // While the next one is typed, the value is still that of the last one.
+  later();
+  assert.equal(typed.moved(""), false);
+  typed.note("9.0", "");
+  typed.of("9", "");
+  assert.equal(typed.moved("one"), false);
+  assert.equal(typed.moved(""), false);
+  assert.equal(typed.moved("two"), true);
+});
