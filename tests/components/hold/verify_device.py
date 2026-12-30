@@ -302,6 +302,14 @@ def release(admin: Engine, access: Access, nurse: Binding) -> None:
     lead = replace(PRIMARY, principal_id=BLAIR, assignment_id=releases.LEAD)
     decider = Binding(subject=str(BLAIR), role="release", scope=lead)
     both = replace(access, bindings=(nurse, decider))
+    # As if it was opened some minutes ago, because the next reading has to be later.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE loop_hold SET opened_at=opened_at-interval '3 minutes'"
+            " WHERE loop_id=%s",
+            (LOOP,),
+        )
     reading = record_reading(
         both, nurse.subject, nurse, uuid4(),
         ReadingRequest(

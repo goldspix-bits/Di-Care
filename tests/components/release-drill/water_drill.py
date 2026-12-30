@@ -109,6 +109,17 @@ class WaterDrill:
         )  # fmt: skip
         return {"started": 1}
 
+    def wait(self) -> dict[str, Any]:
+        """As if some minutes passed since the hold, because a release needs that."""
+        with self.admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            moved = conn.exec_driver_sql(
+                "UPDATE loop_hold SET opened_at=opened_at-interval '3 minutes'"
+                " WHERE loop_id=%s",
+                (LOOP,),
+            )
+        return {"moved": moved.rowcount}
+
     def verify(self) -> dict[str, Any]:
         """One hold, ended by one release of the person who read nothing."""
         with self.admin.connect() as conn:

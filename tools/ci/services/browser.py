@@ -108,7 +108,8 @@ class Control(BaseHTTPRequestHandler):
                 step = self.path.removeprefix("/follow/")
                 self.reply(200, json.dumps(getattr(follow, step)()))
                 return
-            if self.path in ("/water/prepare", "/water/start", "/water/verify"):
+            if self.path in ("/water/prepare", "/water/start", "/water/wait",
+                             "/water/verify"):
                 step = self.path.removeprefix("/water/")
                 self.reply(200, json.dumps(getattr(loops, step)()))
                 return
