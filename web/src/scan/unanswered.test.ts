@@ -643,6 +643,48 @@ test("supplies that are scanned while a recording waits here are kept", async ()
   assert.ok(second.seen("scan-remove-component"));
 });
 
+test("a lot that is added again stays the one that was opened", async () => {
+  const other = kit("tubes", "1");
+  other.components[0]!.item_id = "item-AVF";
+  other.components[0]!.item_code = "AVF";
+  const one = (id: string, item: string) => ({
+    lot_id: `lot-${item}`,
+    lot_code: id,
+    item_id: `item-${item}`,
+    item_code: item,
+    base_unit: "each",
+  });
+  let copy = false;
+  const { page, find, seen, scan, click, choose } = setup({
+    readKits: async () => ({ kits: [kit("three", "3"), other] }),
+    // Two items have the same printed code. The copy on the tablet knows one of them.
+    findLots: async ({ code }: { code: string }) => ({
+      lots: copy ? [one(code, "AVF")] : [one(code, "BL"), one(code, "AVF")],
+    }),
+  });
+  await settle();
+  await scan("scan-lot-input", "L-7");
+  choose("scan-lot-match", "lot-BL");
+  await click("scan-add-component");
+  choose("scan-recipe-select", "tubes");
+  copy = true;
+  // Another lot that is not decided yet comes first, and nothing is lost.
+  await scan("scan-lot-input", "L-8");
+  await click("scan-leftover-again");
+  assert.match(find("scan-leftover").textContent, /BL · lot L-7/);
+  assert.match(page.textContent, /L-8 was not added/);
+  await click("scan-leave-out");
+  await click("scan-leftover-again");
+  assert.equal(seen("scan-leftover"), null);
+  assert.equal(find("scan-component-qty").value, "");
+  find("scan-component-qty").value = "1";
+  find("scan-component-qty").dispatchEvent({ type: "input" });
+  await click("scan-add-component");
+  // It is not in this kit, so it needs its place there.
+  assert.equal(seen("scan-remove-component"), null);
+  assert.match(page.textContent, /not in the kit/);
+});
+
 test("a lot of another kit that needs a reason is looked up again", async () => {
   const other = kit("tubes", "1");
   other.components[0]!.item_id = "item-AVF";
@@ -1111,7 +1153,7 @@ test("the time of a replacement that was not sent is not lost", async () => {
     const first = setup(operations);
     await settle();
     await first.click("scan-replace");
-    first.find("scan-used-at").value = "2026-12-01T06:30";
+    first.find("scan-used-at").value = "2026-11-30T06:30";
     first.find("scan-used-at").dispatchEvent({ type: "input" });
     if (lots) {
       await first.scan("scan-lot-input", "L-7");
@@ -1121,7 +1163,7 @@ test("the time of a replacement that was not sent is not lost", async () => {
     const second = setup(operations);
     await settle();
     await second.click("scan-replace");
-    assert.equal(second.find("scan-used-at").value, "2026-12-01T06:30");
+    assert.equal(second.find("scan-used-at").value, "2026-11-30T06:30");
     await second.click("scan-keep");
     if (lots) await second.click("scan-leftover-out");
     if (lots) await second.click("scan-keep");
@@ -1143,7 +1185,7 @@ test("the time of a saved use is not taken over by the next dialyzer", async () 
   await scan("scan-serial-input", "DZ-1");
   await scan("scan-lot-input", "L-7");
   await click("scan-add-component");
-  find("scan-used-at").value = "2026-12-01T06:30";
+  find("scan-used-at").value = "2026-11-30T06:30";
   find("scan-used-at").dispatchEvent({ type: "input" });
   await click("scan-submit");
   await click("scan-replace");
@@ -1187,4 +1229,33 @@ test("a lot that could not be looked up is named, also with others waiting", asy
   assert.match(find("scan-kit-problem").textContent, /LOT-A/);
   assert.match(find("scan-leave-out").textContent, /LOT-A/);
   assert.doesNotMatch(find("scan-leave-out").textContent, /LOT-B/);
+});
+
+test("a new command after a refused repeat has the version of now", async () => {
+  const versions: number[] = [];
+  const unanswered = new Map();
+  let answer: () => Promise<never> = lost;
+  const operations = {
+    unanswered,
+    recordUse: (input: { version: number }) => {
+      versions.push(input.version);
+      return answer();
+    },
+  };
+  const first = setup(operations);
+  await settle();
+  await first.scan("scan-serial-input", "DZ-1");
+  await first.scan("scan-lot-input", "L-7");
+  await first.click("scan-add-component");
+  await first.click("scan-submit");
+  first.dispose();
+  const second = setup({ ...operations, sessionVersion: 3 });
+  await settle();
+  answer = () =>
+    Promise.reject({ status: 409, detail: { code: "stale_version" } });
+  await second.click("scan-submit");
+  await second.scan("scan-serial-input", "DZ-1");
+  await second.click("scan-submit");
+  // The repeat is the same command, and the next one is new.
+  assert.deepEqual(versions, [2, 2, 3]);
 });

@@ -27,13 +27,16 @@ function hold(session: string): void {
   showing(session, elsewhere);
 }
 // Another tab changed the person or the place, so nothing here is theirs to see.
+// A code that was entered would open the work of whoever was here before.
 function elsewhere(): void {
-  if (!csrf && !outage) return;
+  if (!csrf && !outage && entering !== generation) return;
   forgetLink();
   signedOut("This browser was used in another tab. Sign in again here.");
 }
 const tabs = watchTabs(elsewhere);
 let generation = 0;
+// The generation in which somebody began to enter a code.
+let entering = -1;
 let pending: AbortController | undefined;
 let contexts: Context[] = [];
 type NamedPlace = Context & {
@@ -264,13 +267,19 @@ function signedOut(
       if (token !== generation || !people.length) return;
       disposeCode = mountUnlock(quick, {
         people,
+        begun: () => (entering = token),
         unlock: async (person, code) => {
           const opened = await apiPost<{ csrf: string; context: Context }>(
             "/api/v1/auth/unlock",
             "",
             JSON.stringify({ person, code }),
           );
-          if (token !== generation) return;
+          if (token !== generation) {
+            // Nobody waits for this session any more.
+            unclosed = opened.csrf;
+            await closeEarlier();
+            return;
+          }
           hold(opened.csrf);
           tabs.changed();
           void resume(opened.context);
@@ -339,6 +348,7 @@ async function offerOutage(root: HTMLElement): Promise<void> {
       id: person.id,
       name: `${person.name}${place(person)}`,
     })),
+    begun: () => (entering = token),
     unlock: async (id, code) => {
       const person = await withPeople((people) => people.open(id, code));
       if (token !== generation) return;
@@ -464,6 +474,8 @@ function login(): void {
   document.body.append(form);
   form.submit();
   form.remove();
+  // It ends the session that this browser had, also if nobody finishes signing in.
+  tabs.changed();
   const deadline = Date.now() + 120000;
   const timer = window.setInterval(() => {
     if (token !== generation || popup.closed || Date.now() > deadline) {

@@ -1,15 +1,20 @@
 import type { WorkingCopy } from "../generated/client.ts";
 import type {
   Copies,
+  Correction,
   Device,
   Entry,
   EntryBody,
+  KeptCopy,
+  Looked,
   OwnBody,
   Seen,
   Server,
   Shelf,
+  Sealed,
   SyncBody,
   TabletView,
+  Told,
 } from "./types.ts";
 
 const MOST = 50; // As the server allows in one request.
@@ -19,11 +24,21 @@ const COPY_EVERY = 300_000;
 const COPY_AGAIN = 15_000;
 // As long as an outage is planned for. After that, only paper is safe.
 export const COPY_LIVES = 72 * 3_600_000;
+// Of what outlives the list. It is more than some days of a centre.
+const MOST_KEPT = 1000;
+// The end of a treatment that the server has, while the copy still calls it running.
+const TAKEN = "accepted";
+// The server refused it, and its author has seen that. Somebody else can have ended it.
+const SEEN = "seen";
+// It went out once, so the server can have decided about it.
+const SENT = "sent";
 
 export type TabletOptions = {
   shelf: Shelf;
   server: Server;
   copies?: Copies;
+  // Removes the copy for whoever may not read it.
+  dropCopy?: () => Promise<void>;
   // The person who is signed in. Only this person's entries are shown and sent.
   me: string;
   changed: () => void;
@@ -45,6 +60,49 @@ const status = (error: unknown): number => {
 
 const synced = (entry: Seen): entry is Seen & { body: SyncBody } =>
   entry.body.kind === "use" || entry.body.kind === "reading";
+
+// Without locks there is one page only, as in a test. A browser without them keeps
+// nothing, see canStore.
+let line: Promise<unknown> = Promise.resolve();
+/** One after the other, in all pages of this browser. */
+function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request(name, work) as Promise<T>;
+  const turn = line.then(work);
+  line = turn.catch(() => {});
+  return turn;
+}
+type Change = (from: KeptCopy, turn: number) => KeptCopy | null;
+const NO_LIST: KeptCopy = {
+  none: true,
+  taken_at: "",
+  complete: false,
+  sessions: [],
+  kits: [],
+  serials: [],
+  lots: [],
+};
+type Dialyzer = WorkingCopy["serials"][number];
+const alike = (one: Dialyzer | null, other: Dialyzer): boolean =>
+  one !== null &&
+  one.version === other.version &&
+  one.state === other.state &&
+  one.in_use === other.in_use;
+const usable = ({ state, in_use }: Dialyzer): boolean =>
+  state === "AVAILABLE" && !in_use;
+// This language writes a day as the server does.
+const dayIn = (timeZone: string, moment: string): string =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(moment));
+const refusal = (code: string, field = "serial"): Error =>
+  Object.assign(new Error(code), {
+    status: 409,
+    detail: { code, fields: [field] },
+  });
 
 export const same = (one: string, other: string): boolean =>
   one.trim().toUpperCase() === other.trim().toUpperCase();
@@ -77,10 +135,23 @@ export function createTablet(options: TabletOptions) {
   let next = 0;
   let sending: Promise<void> | null = null;
   let closed = false;
-  let copy: WorkingCopy | null = null;
+  let copy: KeptCopy | null = null;
+  // The same, or what was learned while there is no list.
+  let kept: KeptCopy | null = null;
+  // What was learned here and could not be written. It comes on top of whatever the
+  // storage has, and until then there is no list.
+  let missed: { change: Change; turn: number }[] = [];
   let copyDue = 0;
   let copying: Promise<void> | null = null;
   let free: number | null = null;
+  // Treatments whose end was entered here. The copy can still call them running.
+  let over = new Set<string>();
+  // When they ended.
+  let ends = new Map<string, string>();
+  // When those from paper began.
+  let starts = new Map<string, string>();
+  // The same, or the server refused that end.
+  let perhapsOver = new Set<string>();
 
   // Ties the content to this tablet and this entry.
   const label = (event_id: string) =>
@@ -95,36 +166,348 @@ export function createTablet(options: TabletOptions) {
     );
     return { iv, data };
   }
-  async function loadCopy(): Promise<void> {
-    const sealed = device && copies ? await copies.copy() : null;
-    let kept: WorkingCopy | null = null;
+  const copyTurn = <T>(work: () => Promise<T>): Promise<T> =>
+    inTurn(`di-care-copy-${device?.device_id}`, work);
+  function hold(found: KeptCopy | null): void {
+    kept = found;
+    copy = found?.none ? null : found;
+  }
+  /** Null if there is nothing, or if nobody can read it. */
+  async function open(name: string, sealed: Sealed | null) {
+    if (!sealed) return null;
     try {
-      if (!sealed) return;
       const plain = await subtle.decrypt(
-        { name: "AES-GCM", iv: sealed.iv, additionalData: label("copy") },
+        { name: "AES-GCM", iv: sealed.iv, additionalData: label(name) },
         device!.key,
         sealed.data,
       );
-      const found = JSON.parse(new TextDecoder().decode(plain)) as WorkingCopy;
-      if (now() - Date.parse(found.taken_at) < COPY_LIVES) kept = found;
+      return JSON.parse(new TextDecoder().decode(plain)) as KeptCopy;
     } catch {
-      // Unreadable is as good as none.
-    } finally {
-      // Until here, somebody may still use the one from before.
-      copy = kept;
+      return null;
     }
-    if (!copy) await copies!.keepCopy(null);
   }
+  /**
+   * What was learned, without the list. It names no patient, and no clock says that it
+   * is over: an end that was sent can still arrive.
+   */
+  const bare = (from: KeptCopy | null = kept): KeptCopy => ({
+    ...NO_LIST,
+    taken_at: new Date(now()).toISOString(),
+    corrected: from?.corrected ?? [],
+    used: from?.used ?? [],
+    told: from?.told ?? [],
+    kept_at: from?.kept_at ?? 0,
+    turn: from?.turn ?? 0,
+    refused: from?.refused ?? 0,
+  });
+  /**
+   * The list and what was learned since are kept apart, so that the second stays when
+   * the first has to go. They belong together if both have the same `kept_at`.
+   *
+   * Tells whether the storage has something that does not count any more.
+   */
+  async function loadCopy(): Promise<boolean> {
+    const none = { list: null, facts: null };
+    const sealed =
+      device && copies
+        ? { list: await copies.copy(), facts: await copies.facts() }
+        : none;
+    const list = await open("copy", sealed.list);
+    // An earlier version kept both in one.
+    const facts =
+      (await open("facts", sealed.facts)) ?? (sealed.facts ? null : list);
+    const listed =
+      !!list &&
+      !!facts &&
+      !facts.none &&
+      list.kept_at === facts.kept_at &&
+      now() - Date.parse(list.taken_at) < COPY_LIVES;
+    // Until here, somebody may still use the one from before.
+    if (listed) {
+      const { corrected = [], used, told, turn, refused } = facts;
+      const plain = { ...list, corrected: [] };
+      hold({ ...correct(plain, corrected), used, told, turn, refused });
+    } else if (!facts || facts.none) hold(facts);
+    else {
+      // The list is gone, and with it whatever somebody looked up in it.
+      const turn = (facts.turn ?? 0) + 1;
+      hold({ ...bare(facts), corrected: [], kept_at: turn, turn });
+    }
+    if (missed.length) {
+      // That list lacks something. Whoever looked before it was missed looks again.
+      const first = missed[0]!.turn;
+      const { kept_at = 0, ...others } = bare();
+      hold({
+        ...others,
+        kept_at: Math.max(kept_at, first),
+        turn: Math.max(mark(), first),
+      });
+      for (const { change, turn } of missed) {
+        const found = change(kept!, turn);
+        if (found) hold({ ...found, turn: Math.max(mark(), turn) });
+      }
+    }
+    return !!(sealed.list && !listed) || !!(sealed.facts && !facts);
+  }
+  /** Writes what was learned. The list only comes from the server. */
+  async function keep(): Promise<void> {
+    if (!copy) await copies!.keepCopy(null);
+    const facts = kept && { ...bare(), none: kept.none };
+    await copies!.keepFacts(facts && (await seal("facts", facts)));
+    missed = [];
+  }
+  async function tidy(): Promise<void> {
+    if (await loadCopy()) await keep();
+  }
+  /**
+   * How much this window knows. Each change of the copy gets a higher number, in all
+   * windows, so whatever was asked for before a change can be told from what came after.
+   */
+  const mark = (): number => kept?.turn ?? 0;
+  // As a rule it is the time. But the clock of a tablet can be set back.
+  const nextTurn = (): number => Math.max(now(), mark() + 1);
 
-  async function load(): Promise<void> {
+  function correct(found: KeptCopy, changes: Correction[]): KeptCopy {
+    if (!changes.length) return found;
+    const others = <T extends { serial: string }>(some: T[]): T[] =>
+      some.filter(
+        (one) => !changes.some(({ serial }) => same(serial, one.serial)),
+      );
+    return {
+      ...found,
+      serials: [
+        ...others(found.serials),
+        ...changes.flatMap(({ view }) => view ?? []),
+      ],
+      corrected: [...others(found.corrected ?? []), ...changes],
+    };
+  }
+  /** The last change of a dialyzer, and how it is since. */
+  function lastOf(serial: string) {
+    const its = (one: { serial: string }) => same(one.serial, serial);
+    const news = kept?.corrected?.filter(its).at(-1);
+    return {
+      at: news?.at ?? kept?.kept_at ?? 0,
+      view: (news ? news.view : copy?.serials.find(its)) ?? null,
+    };
+  }
+  /** Changes the copy, or what there is until the first one. */
+  const amend = (change: Change): Promise<void> =>
+    copyTurn(() => amendHere(change));
+  /** The same, for work that has its turn already. */
+  async function amendHere(change: Change): Promise<void> {
+    if (!copies || !device) return;
+    try {
+      // Another page of this browser can have changed it.
+      await loadCopy();
+      const turn = nextTurn();
+      const found = change(kept ?? bare(), turn);
+      if (!found && !missed.length) return;
+      hold({ ...(found ?? bare()), turn });
+      return await keep();
+    } catch {
+      // No list is better than one that calls a used dialyzer available. It can also be
+      // deleted while the storage is full.
+      await copies.keepCopy(null).catch(() => {});
+    }
+    const turn = nextTurn();
+    missed.push({ change, turn });
+    const from = bare();
+    hold({ ...(change(from, turn) ?? from), kept_at: turn, turn });
+    try {
+      // Another window can have saved something meanwhile, and that stays.
+      await loadCopy();
+      await keep();
+    } catch {
+      // It is repeated with the next change.
+    }
+  }
+  /**
+   * The server said how a dialyzer is, or that it is no longer as in the copy.
+   * `asked` is the mark from when somebody asked.
+   */
+  const learn = (
+    serial: string,
+    view: Correction["view"],
+    asked = mark(),
+  ): Promise<void> =>
+    amend((from, turn) => {
+      const last = lastOf(serial);
+      // Which of the two the server said later is not known.
+      const late = view !== null && last.at > asked;
+      if (late && alike(last.view, view)) return null;
+      return correct(from, [{ serial, view: late ? null : view, at: turn }]);
+    });
+  /**
+   * The server has a dialyzer on record for this treatment, or several. A list that
+   * counts this use of it knows better whether it is free again.
+   */
+  async function recorded(
+    session_id: string,
+    uses: { serial: string; use_no: number }[] = [],
+  ): Promise<void> {
+    const older = () =>
+      uses.filter(({ serial, use_no }) => {
+        const { view } = lastOf(serial);
+        return view === null || !(view.uses >= use_no);
+      });
+    if (hasUse(session_id) && !older().length) return;
+    await amend((from, turn) => {
+      const gone = older().map(({ serial }) => ({
+        serial,
+        view: null,
+        at: turn,
+      }));
+      const used = [...(from.used ?? []), { session_id, at: turn }];
+      return {
+        ...correct(from, gone),
+        ...(!hasUse(session_id) && { used }),
+      };
+    });
+  }
+  /** The server said when they began or ended. */
+  async function told(sessions: Told[]): Promise<void> {
+    if (!copies || !device) return;
+    const news = () => sessions.flatMap((one) => newer(one) ?? []);
+    if (!news().length) return;
+    await amend((from, turn) => note(from, news(), turn));
+    if (!closed) changed();
+  }
+  /**
+   * What this answer adds to what is known, or null. Nothing opens a treatment again,
+   * so a slow answer from before only lacks something.
+   */
+  function newer({ session_id, ...one }: Told): Told | null {
+    const known = toldOf(session_id);
+    const started_at = known?.started_at ?? one.started_at ?? null;
+    const ended_at = known?.ended_at ?? one.ended_at ?? null;
+    if (
+      started_at === (known?.started_at ?? null) &&
+      ended_at === (known?.ended_at ?? null)
+    )
+      return null;
+    // An end that was sent can still arrive, until the server gave one.
+    const sent = ended_at ? [] : (known?.sent ?? []);
+    return { session_id, started_at, ended_at, sent };
+  }
+  const note = (from: KeptCopy, some: Told[], turn: number): KeptCopy => ({
+    ...from,
+    told: [
+      ...(from.told ?? []).filter(({ session_id }) =>
+        some.every((one) => one.session_id !== session_id),
+      ),
+      ...some.map((one) => ({ ...one, at: turn })),
+    ],
+  });
+  /**
+   * Before an end goes to the server. From then on no window saves a later use, and it
+   * is refused if one waits here, because the server cannot know of it.
+   */
+  const reserveEnd = (
+    session_id: string,
+    at: string,
+    key: string,
+  ): Promise<void> =>
+    copyTurn(async () => {
+      await load(true);
+      // One of these can be such a use.
+      if (unreadable.length) throw refusal("store_unread");
+      if (usedAfter(session_id, at))
+        throw refusal("use_after_end", "occurred_at");
+      if (!copies || !device || toldOf(session_id)?.ended_at) return;
+      const reserve: Change = (from, turn) => {
+        const known = toldOf(session_id);
+        const others = (known?.sent ?? []).filter((one) => one.key !== key);
+        const sent = [...others, { key, at }];
+        return note(from, [{ ...known, session_id, sent }], turn);
+      };
+      await amendHere(reserve);
+      if (!missed.length) return;
+      // The other windows would not know, so it does not go out.
+      missed = missed.filter(({ change }) => change !== reserve);
+      await loadCopy().catch(() => {});
+      throw refusal("store_unread");
+    });
+  /** The server refused that end, so it never comes. */
+  async function endRefused(session_id: string, key: string): Promise<void> {
+    await amend((from, turn) => {
+      const known = toldOf(session_id);
+      if (!known?.sent?.some((one) => one.key === key)) return null;
+      const sent = known.sent.filter((one) => one.key !== key);
+      return note(from, [{ ...known, sent }], turn);
+    });
+  }
+  const toldOf = (session_id: string) =>
+    kept?.told?.find((one) => one.session_id === session_id);
+  /** As this tablet knows them. Of two ends, nobody knows which one counts. */
+  function timesOf(session_id: string): {
+    start: string | null;
+    end: string | null;
+  } {
+    const known = toldOf(session_id);
+    const listed = [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].find(
+      (one) => one.session_id === session_id,
+    );
+    const sent = (known?.sent ?? []).map(({ at }) => at);
+    const end = [ends.get(session_id), known?.ended_at, ...sent]
+      .flatMap((one) => one ?? [])
+      .sort((one, other) => Date.parse(one) - Date.parse(other))[0];
+    const start =
+      known?.started_at ?? listed?.started_at ?? starts.get(session_id);
+    return { start: start ?? null, end: end ?? null };
+  }
+  const isOver = (session_id: string): boolean =>
+    over.has(session_id) || !!toldOf(session_id)?.ended_at;
+  const hasUse = (session_id: string): boolean =>
+    [...(kept?.used ?? []), ...(copy?.scanned ?? [])].some(
+      (one) => one.session_id === session_id,
+    );
+
+  /** `reason` says since when the server has it. No copy from before lives longer. */
+  function forgotten({ body, reason }: Seen): boolean {
+    // Whoever does not scan cannot see what the copy lists.
+    if (!copies || now() - Date.parse(reason ?? "") < COPY_LIVES) return false;
+    // The copy has the time of the server, and the clock of a tablet can be corrected.
+    const lists = [copy?.sessions, copy?.scanned, copy?.booked];
+    return !lists.some((list) =>
+      list?.some((one) => one.session_id === (body as OwnBody).session_id),
+    );
+  }
+  /** The server has it. */
+  const taken = (entry: Seen, how = TAKEN): Promise<void> =>
+    synced(entry)
+      ? shelf.remove(entry.event_id)
+      : shelf.settle(entry.event_id, how, new Date(now()).toISOString());
+
+  /** `turned`: this has its turn for the copy already. */
+  async function load(turned = false): Promise<void> {
     const look = ++looks;
     device = await shelf.device();
-    await loadCopy();
+    if (await loadCopy())
+      await (turned ? tidy() : copyTurn(tidy)).catch(() => {});
     free = (await options.free?.().catch(() => null)) ?? null;
     const read: Seen[] = [];
     const lost: typeof unreadable = [];
-    for (const row of device ? await shelf.rows() : []) {
+    const ended = new Set<string>();
+    const refusedEnds = new Set<string>();
+    const times = new Map<string, string>();
+    // Of two ends, nobody knows yet which one the server takes.
+    const began = new Map<string, string>();
+    const endOf = (body: OwnBody): void => {
+      if (body.kind === "paper")
+        began.set(body.session_id, body.request.started_at);
+      const at =
+        body.kind === "paper"
+          ? body.request.ended_at
+          : body.request.occurred_at;
+      const other = times.get(body.session_id);
+      if (!other || Date.parse(at) < Date.parse(other))
+        times.set(body.session_id, at);
+    };
+    // Without its key, what is still here cannot be read, but it is here.
+    for (const row of await shelf.rows()) {
       try {
+        if (!device) throw new Error("The key of this tablet is gone");
         const plain = await subtle.decrypt(
           {
             name: "AES-GCM",
@@ -135,7 +518,15 @@ export function createTablet(options: TabletOptions) {
           row.data,
         );
         const entry = JSON.parse(new TextDecoder().decode(plain)) as Entry;
-        read.push({ ...entry, ...row });
+        if (row.status !== TAKEN && row.status !== SEEN)
+          read.push({ ...entry, ...row });
+        else if (forgotten({ ...entry, ...row }))
+          await shelf.remove(row.event_id);
+        else {
+          const body = entry.body as OwnBody;
+          (row.status === TAKEN ? ended : refusedEnds).add(body.session_id);
+          if (row.status === TAKEN) endOf(body);
+        }
       } catch {
         lost.push(row.event_id);
       }
@@ -144,29 +535,101 @@ export function createTablet(options: TabletOptions) {
     if (look < shown) return;
     shown = look;
     entries = read;
+    over = ended;
+    for (const { body, status: settled } of read)
+      if (!(body.kind === "use" || body.kind === "reading")) {
+        (settled === null ? ended : refusedEnds).add(body.session_id);
+        if (settled === null) endOf(body);
+      }
+    ends = times;
+    starts = began;
+    perhapsOver = new Set([...ended, ...refusedEnds]);
     unreadable = lost;
     if (!closed) changed();
   }
 
   /** False means that nothing was saved, because this tablet is not set up. */
-  async function save(event_id: string, body: EntryBody): Promise<boolean> {
+  async function save(
+    event_id: string,
+    body: EntryBody,
+    seen?: Looked,
+    until?: string | null,
+  ): Promise<boolean> {
     if (!device?.enrolled) return false;
+    if (body.kind === "reading") return add(event_id, body);
+    // An end waits too, so that a use never misses one.
+    if (body.kind !== "use")
+      return copyTurn(async () => {
+        await load(true);
+        // One of these can be a use after this end.
+        if (unreadable.length) throw refusal("store_unread");
+        const end =
+          body.kind === "paper"
+            ? body.request.ended_at
+            : body.request.occurred_at;
+        if (usedAfter(body.session_id, end, event_id))
+          throw refusal("use_after_end", "occurred_at");
+        return add(event_id, body, true);
+      });
+    return copyTurn(async () => {
+      // Another page can have used or changed the dialyzer since this one looked.
+      await load(true);
+      if (entries.every((entry) => entry.event_id !== event_id)) {
+        if (waitsFor(body.session_id) || hasUse(body.session_id))
+          throw refusal("use_already_recorded");
+        const { start, end } = timesOf(body.session_id);
+        if (start && Date.parse(body.request.occurred_at) < Date.parse(start))
+          throw refusal("reversed_times");
+        if (end && Date.parse(body.request.occurred_at) > Date.parse(end))
+          throw refusal("after_session_end");
+        // Without the zone of the centre, it can be the next day there already.
+        const { occurred_at } = body.request;
+        const day = () =>
+          dayOf(occurred_at) ?? dayIn("Etc/GMT-14", occurred_at);
+        if (until && until < day()) throw refusal("lot_expired");
+        if (takenHere(body.request.serial, body.session_id))
+          throw refusal("serial_in_use");
+        if (seen && changedHere(seen)) throw refusal("serial_changed");
+      }
+      return add(event_id, body, true);
+    });
+  }
+  async function add(
+    event_id: string,
+    body: EntryBody,
+    turned = false,
+  ): Promise<boolean> {
     if (entries.some((entry) => entry.event_id === event_id)) return true;
     const entry: Entry = {
       recorded_by: me,
       saved_at: new Date(now()).toISOString(),
       body,
+      counted: true,
     };
     await shelf.add({ event_id, ...(await seal(event_id, entry)) });
     reached = false;
     failures = Math.max(failures, 1);
     next = Math.max(next, now() + FIRST_WAIT);
-    await load();
+    await load(turned);
     return true;
   }
 
   const mine = () => entries.filter((entry) => entry.recorded_by === me);
   const due = () => mine().filter((entry) => entry.status === null);
+  // The server refuses a use for good if its treatment did not arrive yet, and only
+  // whoever entered that can send it.
+  const ready = () =>
+    due().filter(
+      ({ body }) =>
+        body.kind !== "use" ||
+        !entries.some(
+          (other) =>
+            other.recorded_by !== me &&
+            other.status === null &&
+            other.body.kind === "paper" &&
+            other.body.session_id === body.session_id,
+        ),
+    );
 
   // A first request may have arrived although no answer did.
   async function arrived(entry: Seen): Promise<boolean> {
@@ -179,11 +642,15 @@ export function createTablet(options: TabletOptions) {
     result: string,
     reason: string | null,
   ): Promise<void> {
-    if (
+    // Whatever was decided, the copy does not know it.
+    if (entry.body.kind === "use") await learn(entry.body.request.serial, null);
+    // It can have arrived before it was saved here, as another command.
+    const has =
       result === "accepted" ||
-      (reason === "command_conflict" && (await arrived(entry)))
-    )
-      await shelf.remove(entry.event_id);
+      (reason === "command_conflict" && (await arrived(entry)));
+    if (entry.body.kind === "use" && (has || reason === "use_already_recorded"))
+      await recorded(entry.body.session_id);
+    if (has) await taken(entry);
     else await shelf.settle(entry.event_id, result, reason ?? "");
   }
   // A refusal is final here. Its author has to look at it.
@@ -203,12 +670,15 @@ export function createTablet(options: TabletOptions) {
       );
       return;
     }
-    await shelf.remove(entry.event_id);
+    await taken(entry);
   }
   async function deliver(batch: (Seen & { body: SyncBody })[]): Promise<void> {
     const sequences = new Map(
       (await shelf.rows()).map((row) => [row.event_id, row.sequence]),
     );
+    for (const { event_id, body, reason } of batch)
+      if (body.kind === "use" && reason !== SENT)
+        await shelf.settle(event_id, null, SENT);
     const { results } = await server.sync(
       device!.device_id,
       batch.map((entry) => ({
@@ -245,14 +715,19 @@ export function createTablet(options: TabletOptions) {
     await load();
     const tried = new Set<string>();
     for (;;) {
-      const batch = due()
+      const batch = ready()
         .filter((entry) => !tried.has(entry.event_id))
         .slice(0, MOST);
       if (!batch.length || closed) return;
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
-        if (await arrived(entry)) await shelf.remove(entry.event_id);
+        // A receipt does not say whether the use counted. Only a repeat does.
+        const repeat =
+          entry.body.kind === "use" &&
+          (entry.reason === SENT || !entry.counted);
+        if (!repeat && (await arrived(entry)))
+          await settle(entry, "accepted", null);
         else left.push(entry);
       }
       // In the order in which they were saved: a use may need the treatment before it.
@@ -305,14 +780,78 @@ export function createTablet(options: TabletOptions) {
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
       try {
+        await copyTurn(loadCopy);
+        const since = mark();
         const found = await copies.fetch(device.device_id);
-        await copies.keepCopy(await seal("copy", found));
+        await copyTurn(async () => {
+          await loadCopy();
+          // The server refused another window since. It can have stopped the tablet.
+          if ((kept?.refused ?? 0) > since) return;
+          // Another window asked at the same time, and got a newer one.
+          if (
+            copy &&
+            (copy.kept_at ?? 0) > since &&
+            Date.parse(copy.taken_at) > Date.parse(found.taken_at)
+          )
+            return;
+          // What was learned meanwhile can be newer than this answer, or older. So a
+          // stop stays, and a dialyzer is free only if both say so.
+          const late = ({ at }: { at: number }) => at > since;
+          const stops = (kept?.corrected ?? []).filter(late).map((one) => {
+            const { serial, view } = one;
+            if (!view || !usable(view)) return one;
+            const there = found.serials.find((s) => same(s.serial, serial));
+            return alike(there ?? null, view) ? one : { ...one, view: null };
+          });
+          const lists = (id: string) =>
+            [found.sessions, found.scanned, found.booked].some((list) =>
+              list?.some((one) => one.session_id === id),
+            );
+          // The last ones, and not those of the last days, because a clock can jump.
+          const counts = (
+            one: { session_id: string } & Partial<Told>,
+            place: number,
+            all: unknown[],
+          ) =>
+            place >= all.length - MOST_KEPT ||
+            lists(one.session_id) ||
+            !!one.sent?.length;
+          const scanned = (found.scanned ?? []).map((one) => one.session_id);
+          const turn = nextTurn();
+          const next = {
+            ...correct(found, stops),
+            // A list of what runs now says nothing about what is over.
+            used: [
+              ...(kept?.used ?? []).filter(
+                (one) => !scanned.includes(one.session_id),
+              ),
+              ...scanned.map((session_id) => ({ session_id, at: turn })),
+            ].filter(counts),
+            told: (kept?.told ?? []).filter(counts),
+            refused: kept?.refused,
+            kept_at: turn,
+            turn,
+          };
+          hold(next);
+          await keep();
+          await copies.keepCopy(
+            await seal("copy", { ...found, kept_at: turn }),
+          );
+        });
         reached = true;
         copyDue = now() + COPY_EVERY;
       } catch (error) {
         const code = status(error);
         reached = code !== 0 && code < 500;
-        if ([403, 404, 409].includes(code)) await copies.keepCopy(null);
+        if ([403, 404, 409].includes(code))
+          await copyTurn(async () => {
+            // The names go first, whatever else can be written.
+            await copies.keepCopy(null);
+            await loadCopy();
+            const turn = nextTurn();
+            hold({ ...bare(), kept_at: turn, turn, refused: turn });
+            await keep();
+          });
       }
     })().finally(async () => {
       copying = null;
@@ -321,12 +860,47 @@ export function createTablet(options: TabletOptions) {
     return copying;
   }
   // A dialyzer that waits here is taken, whatever the copy says.
-  const taken = (serial: string): boolean =>
+  const inUse = (serial: string): boolean =>
     entries.some(
       ({ body, status: settled }) =>
         settled === null &&
         body.kind === "use" &&
         same(body.request.serial, serial),
+    );
+  /** Another session has it, in an entry that still waits here. */
+  const takenHere = (serial: string, session_id: string): boolean =>
+    entries.some(
+      ({ body, status: settled }) =>
+        settled === null &&
+        body.kind === "use" &&
+        body.session_id !== session_id &&
+        same(body.request.serial, serial),
+    );
+  /** Since somebody looked at it, the server said something else, to any page. */
+  function changedHere({ view, at }: Looked): boolean {
+    // What was known then is gone, and with it what was learned since.
+    if (mark() < at) return true;
+    const last = lastOf(view.serial);
+    // A newer list that does not have it can be one that leaves something out. Then
+    // somebody has to look again, too.
+    return last.at > at && !alike(last.view, view);
+  }
+  /** The day at the centre, or null if this tablet does not know its zone. */
+  const dayOf = (moment: string): string | null =>
+    copy?.timezone ? dayIn(copy.timezone, moment) : null;
+  /** A use waits here that this end would leave out. A saved end is only repeated. */
+  const usedAfter = (
+    session_id: string,
+    end: string,
+    event_id?: string,
+  ): boolean =>
+    entries.every((entry) => entry.event_id !== event_id) &&
+    entries.some(
+      ({ body, status: settled }) =>
+        settled === null &&
+        body.kind === "use" &&
+        body.session_id === session_id &&
+        Date.parse(body.request.occurred_at) > Date.parse(end),
     );
   const waitsFor = (session_id: string): boolean =>
     entries.some(
@@ -380,24 +954,47 @@ export function createTablet(options: TabletOptions) {
     setUp,
     /** After its author has dealt with it. Unsent entries cannot be removed. */
     dismiss: async (event_id: string): Promise<void> => {
-      if (!mine().some((e) => e.event_id === event_id && e.status !== null))
-        return;
-      await shelf.remove(event_id);
+      const found = mine().find((e) => e.event_id === event_id);
+      if (!found || found.status === null) return;
+      await taken(found, SEEN);
       await load();
     },
     /** After the meters were read again. Nobody can ever send these. */
     forgetUnreadable: async (): Promise<void> => {
+      // One of them can be the end of a treatment that the copy still calls running.
+      await options.dropCopy?.();
       for (const event_id of unreadable) await shelf.remove(event_id);
       await load();
     },
     refresh,
+    mark,
+    learn,
+    recorded,
+    dayOf,
+    patientOf: (session_id: string): string | null =>
+      [
+        ...(copy?.sessions ?? []),
+        ...(copy?.scanned ?? []),
+        ...(copy?.booked ?? []),
+      ].find((one) => one.session_id === session_id)?.patient_id ?? null,
     waitsFor,
+    takenHere,
+    changedHere,
+    endedHere: (session_id: string): boolean =>
+      // What cannot be read can be the end of any treatment.
+      unreadable.length > 0 ||
+      perhapsOver.has(session_id) ||
+      timesOf(session_id).end !== null,
+    timesOf,
+    told,
+    reserveEnd,
+    endRefused,
     /** Null means that this tablet knows nothing at all. */
     copy: (): WorkingCopy | null =>
       copy && {
         ...copy,
         serials: copy.serials.map((serial) =>
-          taken(serial.serial) ? { ...serial, in_use: true } : serial,
+          inUse(serial.serial) ? { ...serial, in_use: true } : serial,
         ),
       },
     view: (): TabletView => {
@@ -422,16 +1019,14 @@ export function createTablet(options: TabletOptions) {
         device_id: device?.device_id ?? null,
         copied: copy?.taken_at ?? null,
         complete: copy?.complete ?? true,
-        running: running().filter(({ session_id }) => !waitsFor(session_id)),
+        running: running().filter(
+          ({ session_id }) => !waitsFor(session_id) && !hasUse(session_id),
+        ),
         booked: (copy?.booked ?? []).filter(
-          ({ session_id }) =>
-            !unsent("paper").some(({ body }) => body.session_id === session_id),
+          ({ session_id }) => !isOver(session_id),
         ),
         open: [...(copy?.sessions ?? []), ...(copy?.scanned ?? [])].filter(
-          ({ session_id }) =>
-            !unsent("finish").some(
-              ({ body }) => body.session_id === session_id,
-            ),
+          ({ session_id }) => !isOver(session_id),
         ),
         stations: copy?.stations ?? [],
         meters: copy?.meters ?? [],

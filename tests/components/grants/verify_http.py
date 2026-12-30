@@ -189,7 +189,7 @@ def main(
             browser(identity) as nurse,
             browser(identity) as lead,
         ):
-            release_journey(identity, nurse, lead)
+            release_journey(identity, nurse, lead, admin)
         if more is not None:
             more(admin, runtime, settings, sync)
         assert operator_sync() == "Relationships match the assignments.\n"
@@ -434,7 +434,7 @@ def release_people(identity: dict[str, Any], admin: Engine) -> tuple[Any, Any]:
 
 
 def release_journey(
-    identity: dict[str, Any], nurse: httpx.Client, lead: httpx.Client
+    identity: dict[str, Any], nurse: httpx.Client, lead: httpx.Client, admin: Engine
 ) -> None:
     context = {**identity["PRIMARY"], "entity_id": identity["Y"]}
     for page, name in ((nurse, "blair"), (lead, "avery")):
@@ -466,6 +466,14 @@ def release_journey(
     # A loop that nobody released yet is unknown. A high reading holds it.
     assert state(nurse) == "unknown"
     assert read("61")["held"] is True and state(nurse) == "held"
+    # As if it was read some minutes ago, because the next one has to be later.
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE loop_hold SET opened_at=opened_at-interval '3 minutes'"
+            " WHERE loop_id=%s",
+            (LOOP,),
+        )
     good = read("12")
     assert (good["held"], good["review"], state(lead)) == (False, None, "held")
     view = lead.get(f"/api/v1/loops/{LOOP}").json()

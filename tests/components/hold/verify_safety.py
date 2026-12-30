@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from time import monotonic, sleep
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine
@@ -23,8 +24,8 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
 from app.sessions.lifecycle import Refused
-from app.sync.contracts import DeviceRequest, RevokeRequest
-from app.sync.service import enrol_device, revoke_device
+from app.sync.contracts import DeviceRequest, RevokeRequest, SyncRequest
+from app.sync.service import enrol_device, revoke_device, sync
 from tools.ci.services.identity import (
     AVERY,
     COVER,
@@ -188,12 +189,37 @@ def verify(admin: Engine, runtime: Engine) -> None:
             ),
         ).result.receipt.event_id  # fmt: skip
 
+    def pass_time(seconds: int = 180) -> None:
+        """As if the last holds were opened that much earlier."""
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE loop_hold SET opened_at=opened_at-%s*interval '1 second'"
+                + AT + " AND opened_at > now() - interval '3 minutes'",
+                (seconds, *OWNER, LOOP),
+            )  # fmt: skip
+
+    def close_all() -> None:
+        """Start again without a hold. No statement of the application can do this."""
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE loop_hold SET release_event_id=%s" + AT
+                + " AND release_event_id IS NULL",
+                (done, *OWNER, LOOP),
+            )  # fmt: skip
+
     # A hold ends with a release of its own loop, not with any other event.
     first = hold()
     unrelated = read(meter=COUNTER, unit="h", value="500")
     close = "UPDATE loop_hold SET release_event_id=%s WHERE operator_id=%s AND id=%s"
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(close, (unrelated, OWNER[0], first))
+    # Its reading has to be later than a clock that runs ahead can make it look.
+    pass_time(90)
+    early = read()
+    refused("evidence_incomplete", lambda: release(early))
+    pass_time()
     done = release(read())
     with admin.connect() as conn:
         assert (
@@ -206,9 +232,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
     with denied("23514"), admin.begin() as conn:
         conn.exec_driver_sql(close, (done, OWNER[0], hold(loop=NEXT_LOOP)))
 
+    # Nor does an earlier release close a later hold, whoever writes that.
+    newer = hold()
+    with denied("23514"), admin.begin() as conn:
+        conn.exec_driver_sql(close, (done, OWNER[0], newer))
+    close_all()
+
     # Water from before a closed hold does not renew the release either.
-    before = datetime.now(UTC)
+    before = datetime.now(UTC) - timedelta(minutes=4)
     hold()
+    pass_time()
     release(read())
     late = read(at=before)
     refused("evidence_incomplete", lambda: release(late))
@@ -216,16 +249,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Whoever was covered by the reporter cannot decide, nor who read the meter.
     hold(by=helper)
     refused("not_independent", lambda: release(read()))
-    close_all = "UPDATE loop_hold SET release_event_id=%s" + AT
-    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    close_all()
     hold(recorded_by=str(AVERY))
     refused("not_independent", lambda: release(read()))
-    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    close_all()
 
     # Nor somebody whom the reader of the meter covered, whoever sends the hold.
     hold(recorded_by=str(COVER.principal_id))
     refused("not_independent", lambda: release(read()))
-    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    close_all()
 
     # The answer to a hold was lost before the device learned to name its centre and
     # the reader. The same hold then arrives with both, also from somebody else.
@@ -247,6 +279,15 @@ def verify(admin: Engine, runtime: Engine) -> None:
 
     assert same(casey, old)
     assert not same(casey, more) and not same(avery, more)
+    with admin.connect() as conn:
+        assert (
+            conn.exec_driver_sql(
+                "SELECT received_at FROM observation WHERE event_id=%s", (again,)
+            ).scalar_one()
+            == record_hold(
+                *access(casey), again, LOOP, HoldRequest.model_validate(more)
+            ).result.receipt.accepted_at
+        )
     # Another content under the same number is still refused.
     for wrong in ({"value": "62"}, {"device_id": uuid4()}, {"observed_at": before}):
         refused("command_conflict", lambda w=wrong: same(casey, {**more, **w}))  # type: ignore[misc]
@@ -254,14 +295,14 @@ def verify(admin: Engine, runtime: Engine) -> None:
     refused("not_independent", lambda: release(read()))
     assert not same(casey, dict(more, recorded_by=CASEY))
     refused("not_independent", lambda: release(read()))
-    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    close_all()
 
     # A device names two readers. The hold still counts, and neither can release it.
     for inner, outer in ((CASEY, AVERY), (AVERY, CASEY), (CASEY, COVER.principal_id)):
         body = HoldRequest.model_validate(dict(old, recorded_by=inner))
         assert record_hold(*access(casey), uuid4(), LOOP, body, outer).created
         refused("not_independent", lambda: release(read()))
-        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+        close_all()
     # The other name can also come later, in the batch or in the hold itself.
     later: tuple[tuple[UUID, UUID | None], ...] = ((CASEY, AVERY), (AVERY, None))
     for within, around in later:
@@ -277,7 +318,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
             ).one()
         assert kept.recorded_by == CASEY and kept.recorded_for.count(AVERY) == 1, kept
         refused("not_independent", lambda: release(read()))
-        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+        close_all()
 
     # One request can name both readers, at first or when it is sent again.
     both = HoldRequest.model_validate(
@@ -293,11 +334,109 @@ def verify(admin: Engine, runtime: Engine) -> None:
             ).one()
         assert kept.recorded_by == CASEY and kept.recorded_for.count(AVERY) == 1, kept
         refused("not_independent", lambda: release(read()))
-        owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+        close_all()
     again = uuid4()
     assert record_hold(*access(casey), again, LOOP, both).created
     refused("not_independent", lambda: release(read()))
-    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    close_all()
+
+    # A device sends its hold once more, and only now names the other reader. Or the
+    # server stopped after the first name, and the device sends another one.
+    sender, again = uuid4(), uuid4()
+    enrol_device(
+        *access(manager), uuid4(), sender,
+        DeviceRequest(
+            occurred_at=datetime.now(UTC), key_ref="device/names",
+            proof_hash=sha256(SECRET.encode()).hexdigest(),
+        ),
+    )  # fmt: skip
+    for more_names in ({}, {"also_recorded_by": AVERY}) * 2:
+        content = {**old, "device_id": sender, "recorded_by": CASEY, **more_names}
+        sent = SyncRequest.model_validate(
+            {
+                "proof": SECRET,
+                "events": [
+                    {
+                        "sequence": 1,
+                        "event_id": again,
+                        "recorded_by": CASEY,
+                        "body": {"kind": "hold", "loop_id": LOOP, "request": content},
+                    }
+                ],
+            }
+        )
+        (answer,) = sync(*access(casey), sender, sent).results
+        assert answer.status == "accepted", answer
+    refused("not_independent", lambda: release(read()))
+    close_all()
+    for sequence, inside in ((2, True), (3, False)):
+        again = uuid4()
+
+        def from_device(reader: UUID, sequence: int = sequence) -> SyncRequest:
+            request = {**old, "device_id": sender}
+            if inside:
+                request["recorded_by"] = reader
+            body = {"kind": "hold", "loop_id": LOOP, "request": request}
+            event = dict(
+                sequence=sequence, event_id=again, recorded_by=reader, body=body
+            )
+            return SyncRequest.model_validate({"proof": SECRET, "events": [event]})
+
+        with patch("app.sync.service.record_hold", side_effect=RuntimeError):
+            try:
+                sync(*access(casey), sender, from_device(AVERY))
+            except RuntimeError:
+                pass
+        for _ in range(2):
+            (answer,) = sync(*access(casey), sender, from_device(CASEY)).results
+            assert answer.status == "accepted", answer
+        refused("not_independent", lambda: release(read()))
+        close_all()
+
+    # A hold that waited or was accepted before its device could name the centre.
+    for sequence, stopped in ((4, True), (5, False)):
+        again = uuid4()
+
+        def upgraded(
+            centre: object, sequence: int = sequence, again: UUID = again
+        ) -> SyncRequest:
+            request = {**old, "device_id": sender, "centre": centre}
+            content = {"kind": "hold", "loop_id": LOOP, "request": request}
+            event = dict(
+                sequence=sequence, event_id=again, recorded_by=CASEY, body=content
+            )
+            if centre is not None:
+                request["also_recorded_by"] = AVERY
+            return SyncRequest.model_validate({"proof": SECRET, "events": [event]})
+
+        with patch(
+            "app.sync.service.record_hold",
+            side_effect=RuntimeError if stopped else record_hold,
+        ):
+            try:
+                sync(*access(casey), sender, upgraded(None))
+            except RuntimeError:
+                pass
+        # Such an old body does not have the field at all.
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE sync_result SET body = body #- '{request,centre}'"
+                " WHERE event_id=%s",
+                (again,),
+            )
+            conn.exec_driver_sql(
+                "UPDATE observation SET payload = payload - 'centre' WHERE event_id=%s",
+                (again,),
+            )
+        abroad = {**more["centre"], "site_id": uuid4()}  # type: ignore[dict-item]
+        (answer,) = sync(*access(casey), sender, upgraded(abroad)).results
+        assert answer.status == "conflict", answer
+        for _ in range(2):
+            (answer,) = sync(*access(casey), sender, upgraded(more["centre"])).results
+            assert answer.status == "accepted", answer
+        refused("not_independent", lambda: release(read()))
+        close_all()
 
     # Somebody was named only as covered by another. As the reader of the meter, they
     # also bring those whom they covered.
@@ -318,7 +457,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         ).scalar_one()
     assert AVERY in names and len(names) < 6, names
     refused("not_independent", lambda: release(read()))
-    owner_sql(close_all + " AND release_event_id IS NULL", done, *OWNER, LOOP)
+    close_all()
 
     # A reading of another centre is unknown here, whoever recorded it.
     elsewhere = read(by=site_only, meter=OTHER_TDS)
@@ -394,6 +533,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
                    now()-interval '5 minutes',%s)""",
         OWNER[0], uuid4(), CASEY, *OWNER[1:], PRIMARY.assignment_id,
     )  # fmt: skip
+    pass_time()
     covered = read(at=datetime.now(UTC) - timedelta(minutes=10))
     refused("not_independent", lambda: release(covered))
     release(read())
@@ -482,4 +622,10 @@ def writer(
     revoke_device(
         *access(manager), uuid4(), DEVICE, RevokeRequest(occurred_at=now, reason="lost")
     )
+    # Nothing starts or is released on what it reported before, not even for a second.
+    with admin.connect() as conn:
+        left = conn.exec_driver_sql(
+            "SELECT lease_until, sequence FROM writer_contact" + AT, (*OWNER, LOOP)
+        ).one()
+    assert left.lease_until is None and left.sequence == 11, left
     refused("device_revoked", lambda: contact(12))

@@ -129,6 +129,13 @@ class RunningSession(Model):
     patient_ref: str
     patient_id: UUID
     station_id: UUID | None
+    started_at: Annotated[
+        datetime | None,
+        Field(
+            description="No dialyzer was used before",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class CopiedBooking(Model):
@@ -171,6 +178,13 @@ class WorkingCopy(Model):
     meters: tuple[CopiedMeter, ...] = ()
     # Running, with a dialyzer on record. Only their end is missing.
     scanned: tuple[RunningSession, ...] = ()
+    timezone: Annotated[
+        str | None,
+        Field(
+            description="Where the day changes for an expiry date",
+            exclude_if=lambda v: v is None,
+        ),
+    ] = None
 
 
 class DeviceView(Model):
