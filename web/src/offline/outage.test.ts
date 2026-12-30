@@ -47,6 +47,14 @@ const COPY = {
   ],
 };
 
+/** What the time field gives for this moment: local digits, without a zone. */
+const local = (moment: string): string => {
+  const at = new Date(moment);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+};
+
 async function open(
   own: (body: OwnBody) => Promise<unknown>,
   found: { copy: unknown; time: number } = { copy: COPY, time: NOW },
@@ -259,17 +267,17 @@ test("the outage screen records work, and offers no start", async () => {
   await page.click("[data-outage-finish]");
   assert.match(page.text(), /Choose the session and enter when it ended/);
   page.fill("outage-session", "run-1");
-  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  page.fill("outage-ended", local("2026-12-24T11:45:00Z"));
   await page.click("[data-outage-finish]");
 
   page.fill("paper-session", "booked-1");
   page.fill("paper-station", "station-1");
   page.fill("paper-sheet", "s-7");
-  page.fill("paper-from", "2026-12-24T06:00:00Z");
-  page.fill("paper-to", "2026-12-24T13:00:00Z");
+  page.fill("paper-from", local("2026-12-24T06:00:00Z"));
+  page.fill("paper-to", local("2026-12-24T13:00:00Z"));
   await page.click("[data-outage-paper]");
   assert.match(page.text(), /The treatment has to be over/);
-  page.fill("paper-to", "2026-12-24T10:00:00Z");
+  page.fill("paper-to", local("2026-12-24T10:00:00Z"));
   await page.click("[data-outage-paper]");
   assert.match(page.text(), /Treatment of B-9/);
 
@@ -327,7 +335,7 @@ test("a form is locked until what it holds is saved", async () => {
   await until("Reading 80 ppm of");
   assert.match(page.text(), /above the limit of 50 ppm/);
   page.fill("outage-session", "run-1");
-  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  page.fill("outage-ended", local("2026-12-24T11:45:00Z"));
   await page.click("[data-outage-finish]");
   assert.ok(locked("outage-session") && locked("outage-ended"));
   saves[2]!();
@@ -363,11 +371,11 @@ test("a value that could not be saved stays, with its warning", async () => {
   await page.click("[data-outage-reading]");
   assert.equal(again, new Date(NOW).toISOString());
   page.fill("outage-session", "run-1");
-  page.fill("outage-ended", "2026-12-24T11:45:00Z");
+  page.fill("outage-ended", local("2026-12-24T11:45:00Z"));
   await page.click("[data-outage-finish]");
   assert.equal(
     page.at("[data-field-outage-ended]")!.value,
-    "2026-12-24T11:45:00Z",
+    local("2026-12-24T11:45:00Z"),
   );
 });
 
@@ -619,4 +627,54 @@ test("a value typed first goes when the chosen meter is changed", async () => {
     sent.map((one) => [one.meter_id, Date.parse(one.captured_at) - NOW]),
     [["meter-2", 60_000]],
   );
+});
+
+test("a time that came twice needs a choice, and one that never came is refused", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const now = Date.parse("2026-11-02T12:00:00Z");
+    const { tablet } = await open(
+      async () => {
+        throw { status: 503 };
+      },
+      { copy: { ...COPY, taken_at: "2026-11-02T11:00:00Z" }, time: now },
+    );
+    await tablet.save("0", reading);
+    const page = screen(tablet, ALL, () => now);
+    const sent: { kind: string; request: Record<string, unknown> }[] = [];
+    tablet.save = async (_key, body) => {
+      sent.push(body as never);
+      return true;
+    };
+    page.fill("outage-session", "run-1");
+    page.fill("outage-ended", "2026-03-08T02:30");
+    await page.click("[data-outage-finish]");
+    assert.equal(sent.length, 0);
+    assert.match(page.text(), /did not exist/);
+    page.fill("outage-ended", "2026-11-01T01:30");
+    await page.click("[data-outage-finish]");
+    assert.equal(sent.length, 0);
+    assert.match(page.text(), /came twice/);
+    page.fill("which-outage-ended", "2026-11-01T06:30:00.000Z");
+    await page.click("[data-outage-finish]");
+    assert.equal(sent[0]!.request.occurred_at, "2026-11-01T06:30:00.000Z");
+
+    page.fill("paper-session", "booked-1");
+    page.fill("paper-station", "station-1");
+    page.fill("paper-sheet", "S-1");
+    page.fill("paper-from", "2026-11-01T00:30");
+    page.fill("paper-to", "2026-11-01T01:30");
+    await page.click("[data-outage-paper]");
+    assert.equal(sent.length, 1);
+    page.fill("which-paper-to", "2026-11-01T06:30:00.000Z");
+    await page.click("[data-outage-paper]");
+    assert.deepEqual(
+      [sent[1]!.request.started_at, sent[1]!.request.ended_at],
+      ["2026-11-01T04:30:00.000Z", "2026-11-01T06:30:00.000Z"],
+    );
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

@@ -86,9 +86,9 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     });
   const nameOf = (one: { kind: string; unit: string; meter_id: string }) =>
     `${one.kind}, ${one.unit}, ${one.meter_id.slice(-8)}`;
-  const time = (value: string): string | null => {
-    const at = Date.parse(value);
-    return Number.isNaN(at) || at > now() ? null : new Date(at).toISOString();
+  const time = (name: string, value: string): string | null => {
+    const at = work.moment(name, value);
+    return at && Date.parse(at) <= now() ? at : null;
   };
 
   function saveReading(view: TabletView): void {
@@ -123,7 +123,7 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   function saveFinish(view: TabletView): void {
     if (work.busy("outage-finish")) return;
     const session = view.open?.find((o) => o.session_id === finish.session);
-    const at = time(finish.at);
+    const at = time("outage-ended", finish.at);
     const reason = toCode(finish.reason);
     const short = finish.outcome === "shortened";
     if (!session || !at || (short && !REASON.test(reason))) {
@@ -154,7 +154,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   function savePaper(view: TabletView): void {
     if (work.busy("outage-paper")) return;
     const booked = view.booked?.find((o) => o.session_id === paper.session);
-    const [from, to] = [time(paper.from), time(paper.to)];
+    const [from, to] = [
+      time("paper-from", paper.from),
+      time("paper-to", paper.to),
+    ];
     const reason = toCode(paper.reason);
     const short = paper.outcome === "shortened";
     if (

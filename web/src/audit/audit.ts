@@ -95,8 +95,19 @@ export function mountAudit(
       return;
     }
     const asked: AuditQuery = {};
-    if (since) asked.since = new Date(since).toISOString();
-    if (until) asked.until = new Date(until).toISOString();
+    const from = work.moment("since", since);
+    const to = work.moment("until", until);
+    if ((since && !from) || (until && !to)) {
+      latest++;
+      waiting = false;
+      rows = [];
+      shown = null;
+      trouble = "One of the times is not clear. See the note beside it.";
+      render();
+      return;
+    }
+    if (from) asked.since = from;
+    if (to) asked.until = to;
     if (who) asked.person = who;
     if (whose) asked.patient = whose;
     if (record.trim()) asked.object_ref = record.trim();

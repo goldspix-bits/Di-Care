@@ -3,7 +3,7 @@ import { named, people } from "./names.js";
 import { judged, sessionEnded } from "./unanswered.js";
 import { fromCode, refusal, toCode, tooLong } from "./words.js";
 import { WORK_STYLES } from "./work-styles.js";
-import { typedZone } from "./zone.js";
+import { momentsOf, tabletZone, typedZone } from "./zone.js";
 
 // One command. It keeps its key and its content until an answer settles it.
 type Sent = {
@@ -50,6 +50,8 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
   let disposed = false;
   const sent = new Map<string, Sent>();
   const said = new Map<string, { ok: boolean; text: string }>();
+  // For a typed time that came twice, the moment that somebody chose.
+  const which = new Map<string, string>();
 
   // The drawing helpers.
   function el<K extends keyof HTMLElementTagNameMap>(
@@ -104,16 +106,55 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     label.appendChild(node);
     if (node.type === "datetime-local") {
       const zone = el("span", "dc-work-small");
+      const twice = el("span");
       // Half a time has no value, so it must not look like one.
       const show = (): void => {
+        const none = node.value && !momentsOf(node.value).length;
         zone.textContent = node.validity?.badInput
           ? "This time is not complete, so it does not count."
-          : `Time zone of this tablet: ${typedZone(node.value)}`;
+          : none
+            ? "The clocks went forward, so this time did not exist. Enter another one."
+            : `Time zone of this tablet: ${typedZone(node.value)}`;
+      };
+      const ask = (): void => {
+        twice.replaceChildren();
+        const moments = momentsOf(node.value);
+        if (moments.length < 2) return;
+        twice.appendChild(
+          choice(
+            "The clocks went back, so this time came twice.",
+            `which-${name}`,
+            which.get(name) ?? "",
+            [
+              ["", "Choose which one it was"],
+              ...moments.map((one, n): [string, string] => [
+                one.toISOString(),
+                `${n ? "After" : "Before"} the clocks went back (${tabletZone(one)})`,
+              ]),
+            ],
+            (value) => which.set(name, value),
+            node.disabled,
+          ),
+        );
       };
       show();
+      ask();
       for (const event of ["input", "blur"])
         node.addEventListener(event, show, { signal });
+      node.addEventListener(
+        "input",
+        () => {
+          which.delete(name);
+          ask();
+        },
+        { signal },
+      );
       label.appendChild(zone);
+      // Beside the field, because a label has only one.
+      const both = el("div", "dc-work-when");
+      both.appendChild(label);
+      both.appendChild(twice);
+      return both;
     }
     if (options.code) {
       const hint = el("span", "dc-work-small");
@@ -126,6 +167,15 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
       label.appendChild(hint);
     }
     return label;
+  }
+  /**
+   * The moment of a typed time. Null if there is none, if it never came because the
+   * clocks went forward, or if it came twice and nobody chose which one it was.
+   */
+  function moment(name: string, typed: string): string | null {
+    const all = momentsOf(typed).map((one) => one.toISOString());
+    const one = all.length === 1 ? all[0]! : (which.get(name) ?? "");
+    return all.includes(one) ? one : null;
   }
   function choice(
     text: string,
@@ -327,6 +377,7 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     button,
     input,
     choice,
+    moment,
     ownerFields,
     pick,
     part,

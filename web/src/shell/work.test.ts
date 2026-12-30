@@ -100,3 +100,63 @@ test("a repeat that is refused before its turn does not settle the first one", a
   assert.equal(new Set(keys).size, 2);
   assert.equal(page.querySelector("[data-retry]"), null);
 });
+
+test("a typed time is one moment, or the form asks which", () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const { root, page } = createPage();
+    const work = createWork(root, {
+      render: () => {},
+      look: async () => {},
+      refusals: {},
+      me: "me",
+    });
+    let typed = "";
+    work.add("card");
+    const draw = (shows: number) =>
+      work.part("card", shows, (card) => {
+        card.appendChild(
+          work.input("Ended", "ended", typed, (value) => (typed = value), {
+            type: "datetime-local",
+          }),
+        );
+      });
+    draw(1);
+    const enter = (value: string) => {
+      const field = page.querySelector("[data-field-ended]")!;
+      field.value = value;
+      field.dispatchEvent({ type: "input" });
+    };
+    const which = () => page.querySelector("[data-field-which-ended]");
+    const moment = () => work.moment("ended", typed);
+    assert.equal(moment(), null);
+    enter("2026-07-01T10:00");
+    assert.equal(moment(), "2026-07-01T14:00:00.000Z");
+    assert.equal(which(), null);
+    enter("2026-03-08T02:30");
+    assert.equal(moment(), null);
+    assert.match(page.textContent, /did not exist/);
+    enter("2026-11-01T01:30");
+    assert.equal(moment(), null);
+    which()!.value = "2026-11-01T06:30:00.000Z";
+    which()!.dispatchEvent({ type: "change" });
+    assert.equal(moment(), "2026-11-01T06:30:00.000Z");
+    // Drawn again, the choice is still there. Another time needs another one.
+    draw(2);
+    assert.equal(moment(), "2026-11-01T06:30:00.000Z");
+    assert.ok(
+      which()!.children.some(
+        (one) =>
+          (one as never as { selected: boolean; value: string }).selected &&
+          (one as never as { value: string }).value ===
+            "2026-11-01T06:30:00.000Z",
+      ),
+    );
+    enter("2026-11-01T01:45");
+    assert.equal(moment(), null);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});

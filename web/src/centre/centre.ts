@@ -34,6 +34,9 @@ type Seen = {
   // The kit of the saved handover, whatever was chosen here since.
   savedKit: string | null;
 };
+// The whole number of a meter, as somebody types it.
+const METER = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export function mountCentre(
   root: HTMLElement,
   operations: CentreOperations,
@@ -48,7 +51,7 @@ export function mountCentre(
   });
   const { view, el, mark, button, input, choice, ownerFields, pick, part } =
     work;
-  const { submit, invalid, result, busy: waiting } = work;
+  const { submit, invalid, moment, result, busy: waiting } = work;
   const now = operations.now ?? (() => Date.now());
   const every =
     operations.every ??
@@ -706,6 +709,9 @@ export function mountCentre(
     });
   }
 
+  // Without names its number is typed, and a part of a number is no meter yet.
+  const chosenMeter = (): string =>
+    METER.test(reading.meter) ? reading.meter.toLowerCase() : "";
   function drawReading(): void {
     if (!can("reading.record")) return;
     const busy = waiting("reading");
@@ -713,9 +719,9 @@ export function mountCentre(
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
       const keep = (field: keyof typeof reading) => (value: string) => {
-        if (field === "value") typed.note(value, reading.meter);
+        if (field === "value") typed.note(value, chosenMeter());
         reading[field] = value.trim();
-        if (field !== "meter" || !typed.moved(reading.meter)) return;
+        if (field !== "meter" || !typed.moved(chosenMeter())) return;
         reading.value = "";
         const node = card.querySelector<HTMLInputElement>("[data-field-value]");
         if (node) node.value = "";
@@ -754,7 +760,7 @@ export function mountCentre(
       meter_id: reading.meter,
       value: reading.value,
       unit: reading.unit,
-      ...typed.of(reading.value, reading.meter),
+      ...typed.of(reading.value, chosenMeter()),
     };
     void submit("reading", async (key) => {
       let saved;
@@ -870,7 +876,8 @@ export function mountCentre(
   }
   function saveFault(): void {
     const reason = toCode(fault.reason);
-    if (!fault.asset || !reason || !fault.owner || !fault.due) {
+    const due_at = moment("due-fault", fault.due);
+    if (!fault.asset || !reason || !fault.owner || !due_at) {
       invalid(
         "faults",
         "Enter the asset, what is wrong, an owner and a due time.",
@@ -883,7 +890,7 @@ export function mountCentre(
       station_id: fault.station || null,
       reason,
       owner_id: fault.owner,
-      due_at: new Date(fault.due).toISOString(),
+      due_at,
     };
     void submit("faults", async (key) => {
       try {
@@ -1267,7 +1274,8 @@ export function mountCentre(
     const tasks = [];
     for (const gap of lacking) {
       const held = mine.owners.get(gap);
-      if (!held?.owner || !held.due) {
+      const due_at = held ? moment(`due-${gap}`, held.due) : null;
+      if (!held?.owner || !due_at) {
         invalid(
           "shift",
           "Everything that is missing needs an owner and a due time.",
@@ -1278,7 +1286,7 @@ export function mountCentre(
         kind: "gap" as const,
         reason: gap,
         owner_id: held.owner,
-        due_at: new Date(held.due).toISOString(),
+        due_at,
       });
     }
     const counted = !missing(shift).includes("staff_unknown");

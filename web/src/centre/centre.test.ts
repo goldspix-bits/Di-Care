@@ -306,13 +306,13 @@ test("a refused reading can be corrected and is a new request", async () => {
   await click("save-reading");
   assert.match(at("refused", "reading")!.textContent, /Enter the meter/);
   assert.equal(keys.length, 0);
-  type("meter", "wrong");
+  type("meter", "11111111-1111-4111-8111-111111111111");
   type("value", "0.4");
   type("unit", "mg/L");
   await click("save-reading");
   assert.match(at("refused", "reading")!.textContent, /No meter/);
   assert.equal(at("field-value")!.value, "0.4");
-  type("meter", "right");
+  type("meter", "22222222-2222-4222-8222-222222222222");
   // The value was entered for the other meter.
   assert.equal(at("field-value")!.value, "");
   type("value", "0.4");
@@ -1927,6 +1927,9 @@ test("a reading names no stop that nobody told it", async () => {
   assert.ok(!("known_holds" in bodies[0]!));
 });
 
+const ONE = "11111111-1111-4111-8111-111111111111";
+const TWO = "22222222-2222-4222-8222-222222222222";
+
 test("another meter needs a value of its own", async () => {
   const bodies: { meter_id: string; captured_at: string }[] = [];
   const { click, type, pass, at } = setup({
@@ -1936,13 +1939,13 @@ test("another meter needs a value of its own", async () => {
     },
   });
   await settle();
-  type("meter", "meter-1");
+  type("meter", ONE);
   type("value", "9");
   type("unit", "ppm");
   await click("save-reading");
   await settle();
   await pass(60);
-  type("meter", "meter-2");
+  type("meter", TWO);
   assert.equal(at("field-value")?.value, "");
   type("value", "9");
   await click("save-reading");
@@ -1962,16 +1965,50 @@ test("a value typed first goes when the chosen meter is changed", async () => {
   await settle();
   type("value", "9");
   type("unit", "ppm");
-  type("meter", "meter-1");
+  type("meter", ONE);
   assert.equal(at("field-value")?.value, "9");
   await pass(60);
-  type("meter", "meter-2");
+  type("meter", TWO);
   assert.equal(at("field-value")?.value, "");
   type("value", "9");
   await click("save-reading");
   await settle();
   assert.deepEqual(
     bodies.map((body) => body.meter_id),
-    ["meter-2"],
+    [TWO],
   );
+});
+
+test("a meter whose number is typed letter by letter keeps the value", async () => {
+  const bodies: { meter_id: string; captured_at: string }[] = [];
+  const { click, type, pass, at } = setup({
+    recordReading: async ({ body }: { body: (typeof bodies)[number] }) => {
+      bodies.push(body);
+      throw { status: 422, detail: { code: "wrong_unit" } };
+    },
+  });
+  await settle();
+  const letters = (value: string) => {
+    for (let n = 1; n <= value.length; n++) type("meter", value.slice(0, n));
+  };
+  type("value", "9");
+  type("unit", "ppm");
+  await pass(60);
+  letters(ONE);
+  assert.equal(at("field-value")?.value, "9");
+  await click("save-reading");
+  await settle();
+  assert.equal(bodies.length, 1);
+  // A part of the next number, also if it was sent by mistake, changes nothing yet.
+  letters(TWO.slice(0, 20));
+  await click("save-reading");
+  await settle();
+  assert.equal(at("field-value")?.value, "9");
+  letters(TWO);
+  assert.equal(at("field-value")?.value, "");
+  type("value", "9");
+  await click("save-reading");
+  await settle();
+  const one = Date.parse(bodies[0]!.captured_at);
+  assert.equal(Date.parse(bodies.at(-1)!.captured_at) - one, 60_000);
 });

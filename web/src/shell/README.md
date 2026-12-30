@@ -15,3 +15,5 @@ An address that ends in `#report=<id>` opens that weekly report after the sign-i
 All tabs of a browser share one session. When one tab signs in, changes the site or signs out, every other tab clears itself. Each question names the session that its page shows, and the server refuses one from an earlier session with `session_changed`.
 
 The workspace locks after five minutes without a touch, a key or a scan. On a tablet that a manager set up, the care team can choose a 6-digit code. It opens their work again on that tablet only, for 12 hours after their full sign-in. Lock keeps the code, and Sign out removes it. See the [identity guide](../../../app/identity/README.md).
+
+A typed time goes through `moment(name, typed)` of `work.ts`, not through `new Date`. When the clocks go back, an hour comes twice, and the field asks which one it was. When they go forward, one never comes, and the field says so. In both cases there is no moment until the time is clear.

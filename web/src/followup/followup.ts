@@ -79,7 +79,7 @@ export function mountFollowUps(
     createIdempotencyKey: operations.createIdempotencyKey,
   });
   const { el, mark, button, input, choice, ownerFields, part } = work;
-  const { submit, invalid, result } = work;
+  const { submit, invalid, moment, result } = work;
   const now = operations.now ?? (() => Date.now());
   const iso = (): string => new Date(now()).toISOString();
   const clock = (at: string): string => new Date(at).toLocaleString();
@@ -228,12 +228,12 @@ export function mountFollowUps(
     const action = toCode(incident.action);
     if (picked.size === 0)
       return invalid("lost", "Choose at least one session.");
-    if (!reason || !action || !incident.owner || !incident.due)
+    const due_at = moment("due-incident", incident.due);
+    if (!reason || !action || !incident.owner || !due_at)
       return invalid(
         "lost",
         "Enter what happened, the next step, an owner and a due time.",
       );
-    const due_at = new Date(incident.due).toISOString();
     const body = {
       opened_at: iso(),
       reason,
@@ -255,13 +255,14 @@ export function mountFollowUps(
 
   function savePlan(follow: FollowUp): void {
     const action = toCode(next.action);
-    if (!action || !next.owner || !next.due)
+    const due_at = moment("due-next", next.due);
+    if (!action || !next.owner || !due_at)
       return invalid("detail", "Enter the next step, an owner and a due time.");
     const body = {
       planned_at: iso(),
       previous_revision: follow.revision,
       owner_id: next.owner,
-      due_at: new Date(next.due).toISOString(),
+      due_at,
       action,
       proposal: next.date
         ? { service_date: next.date, session_id: next.session || null }

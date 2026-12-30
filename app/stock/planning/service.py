@@ -45,7 +45,8 @@ _FOR_DAY = text(f"""
     GROUP BY l.item_id
 """)
 # A label that is ready for a use. One that belongs to a patient serves only their own
-# sessions. Of new ones, a lot has no more than what is there, whatever its labels say.
+# sessions. Of new ones, a lot has no more than what is there, whatever its labels say and
+# whoever they are for. Who has labels in several lots takes from the one with most to spare.
 _DIALYZERS = text(f"""
     WITH lots AS MATERIALIZED (SELECT * FROM public.lot_stock), kept AS (
         SELECT operator_id, site_id, entity_key, lot_id, sum(qty) AS qty
@@ -54,13 +55,17 @@ _DIALYZERS = text(f"""
           AND source_ref IN ({_SESSIONS})
         GROUP BY 1, 2, 3, 4
     ), ready AS (
-        SELECT s.operator_id, s.site_id, s.entity_key, s.lot_id,
+        SELECT s.id, s.lot_id,
                s.lot_id IS NOT NULL AND u.patient_ref IS NULL AS new,
                coalesce(s.patient_ref, u.patient_ref) AS patient,
-               l.on_hand - l.reserved - l.absent AS free
+               floor(greatest(
+                   l.on_hand - l.reserved - l.absent + coalesce(k.qty, 0), 0)) AS room
         FROM public.serial_unit s
         LEFT JOIN lots l
           ON (l.operator_id, l.site_id, l.entity_key, l.lot_id)
+             = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
+        LEFT JOIN kept k
+          ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
              = (s.operator_id, s.site_id, s.entity_key, s.lot_id)
         LEFT JOIN LATERAL (
             SELECT u.patient_ref FROM public.serial_use u
@@ -74,24 +79,24 @@ _DIALYZERS = text(f"""
           AND CASE WHEN u.patient_ref IS NULL THEN true
               ELSE public.reuse_block(s.id, clock_timestamp()) IS NULL END
     ), own AS (
-        SELECT least(r.labels, b.sessions) AS qty
-        FROM (SELECT patient, count(*) AS labels FROM ready
-              WHERE patient IS NOT NULL GROUP BY 1) r
+        SELECT r.*, row_number() OVER (
+                   PARTITION BY r.patient
+                   ORDER BY r.new, r.room - coalesce(a.labels, 0) DESC, r.id) AS turn
+        FROM ready r
+        LEFT JOIN (SELECT lot_id, count(*) AS labels FROM ready
+                   WHERE new AND patient IS NULL GROUP BY 1) a ON a.lot_id = r.lot_id
+        WHERE r.patient IS NOT NULL
+    ), wanted AS (
+        SELECT o.lot_id, o.new, o.room FROM own o
         JOIN (SELECT c.patient_ref, count(*) AS sessions FROM public.care_session c
-              WHERE c.id IN ({_SESSIONS}) GROUP BY 1) b ON b.patient_ref = r.patient
-    ), anybody AS (
-        SELECT CASE WHEN r.new
-               THEN least(r.labels, floor(greatest(r.free + coalesce(k.qty, 0), 0)))
-               ELSE r.labels END AS qty
-        FROM (SELECT operator_id, site_id, entity_key, lot_id, new, free,
-                     count(*) AS labels FROM ready
-              WHERE patient IS NULL GROUP BY 1, 2, 3, 4, 5, 6) r
-        LEFT JOIN kept k
-          ON (k.operator_id, k.site_id, k.entity_key, k.lot_id)
-             = (r.operator_id, r.site_id, r.entity_key, r.lot_id)
+              WHERE c.id IN ({_SESSIONS}) GROUP BY 1) b ON b.patient_ref = o.patient
+        WHERE o.turn <= b.sessions
+        UNION ALL
+        SELECT lot_id, new, room FROM ready WHERE patient IS NULL
     )
     SELECT CAST(coalesce(sum(qty), 0) AS integer)
-    FROM (SELECT qty FROM own UNION ALL SELECT qty FROM anybody) found
+    FROM (SELECT CASE WHEN new THEN least(count(*), room) ELSE count(*) END AS qty
+          FROM wanted GROUP BY lot_id, new, room) found
 """)
 # Something that was set aside stopped counting since then.
 _EXPIRED = text("""
