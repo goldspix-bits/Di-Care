@@ -80,6 +80,35 @@ test("a reading that nobody has stops every page of this browser", async () => {
   }
 });
 
+test("a full storage has kept some room, so every page still knows", () => {
+  const { page, state } = browser();
+  const [here, there] = [page(), page()];
+  assert.equal(here.waits(), false);
+  state.full = true;
+  for (const n of [1, 2, 3]) here.put(`a${n}`, request("80", `meter-${n}`));
+  assert.equal(there.list().length, 3);
+  assert.equal(page().list().length, 3);
+  // Without that room, the next one could be lost. So it is made before anybody starts.
+  state.full = false;
+  for (const { id } of there.list()) there.forget(id);
+  assert.equal(here.waits(), false);
+});
+
+test("a browser that can keep nothing starts nothing", () => {
+  const { page, state } = browser();
+  state.blind = true;
+  const here = page();
+  assert.equal(here.waits(), true);
+  here.put("a", request());
+  assert.equal(here.list().length, 1);
+  // It is written down as soon as that is possible.
+  state.blind = false;
+  assert.equal(here.waits(), true);
+  assert.equal(page().list().length, 1);
+  here.forget("a");
+  assert.equal(here.waits(), false);
+});
+
 test("one measurement stands there once, and is settled under any key", () => {
   const { page } = browser();
   const here = page();
@@ -333,7 +362,8 @@ test("a browser without room for a reading does not send it", async () => {
     for (const how of ["full", "blind"] as const) {
       state[how] = true;
       await assert.rejects(offline.sendOrSave("a", body, send, signal), no);
-      assert.equal(offline.readingsWait(), false);
+      // It could lose the next one, too, so nothing starts there.
+      assert.equal(offline.readingsWait(), true);
       state[how] = false;
     }
     assert.equal(sent, 0);
@@ -349,12 +379,15 @@ test("two readings of one moment each have their own place", () => {
   const [here, there] = [page(), page()];
   assert.equal(here.begin("a", request()), true);
   state.full = true;
-  // There is no room for the second one, so it does not go out.
-  assert.equal(there.begin("b", request("80", "meter-2")), false);
+  // Until there is no room for one more. That one does not go out.
+  let n = 0;
+  while (there.begin(`b${n}`, request("80", `meter-b${n}`))) n++;
+  assert.equal(page().list().length, n + 1);
+  assert.equal(there.waits(), true);
   // A repeat needs none, and another reading cannot take the number.
   assert.equal(there.begin("a", request("80.0")), true);
   assert.equal(there.begin("a", request("90")), false);
-  assert.equal(page().list().length, 1);
+  assert.equal(page().list().length, n + 1);
 });
 
 test("what nobody judged stays, and a first refusal does not", async () => {

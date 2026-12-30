@@ -37,6 +37,9 @@ export type UnsavedOptions = {
 export type UnsavedList = ReturnType<typeof createUnsaved>;
 
 const AGAIN = 15_000;
+// Room that is given up for a reading when the storage is full.
+const SPARE = "di-care-unsaved-spare";
+const ROOM = 20_000;
 // Longer than a request may take. Until then, its own page takes care of it.
 const UNDER_WAY = 15_000;
 /** One measurement, whatever the spelling of its value. */
@@ -54,6 +57,9 @@ export function createUnsaved(options: UnsavedOptions) {
   const { me, changed } = options;
   const now = options.now ?? Date.now;
   const start = `di-care-unsaved/${options.name}/`;
+  // What was sent without being written down, and the storage refused. Only this page
+  // knows of it.
+  const memory = new Map<string, Unsaved>();
   let next = 0;
   let sending: Promise<void> | null = null;
 
@@ -81,19 +87,19 @@ export function createUnsaved(options: UnsavedOptions) {
     return { id, me: "", request: null };
   }
   function list(): Unsaved[] {
-    const found: Unsaved[] = [];
+    const found = new Map(memory);
     try {
       const place = options.storage();
       for (let n = 0; n < place.length; n++) {
         const key = place.key(n);
         if (!key?.startsWith(start)) continue;
         const id = key.slice(start.length);
-        found.push(read(id, place.getItem(key)));
+        found.set(id, read(id, place.getItem(key)));
       }
     } catch {
       // This browser keeps nothing, and then no reading goes out.
     }
-    return found;
+    return [...found.values()];
   }
   /** What no page is just sending. The clock of this tablet can be set back. */
   const overdue = (): Unsaved[] =>
@@ -102,9 +108,28 @@ export function createUnsaved(options: UnsavedOptions) {
     );
   /** Whether it is written down, so that every page knows, also after this one. */
   function write({ id, ...rest }: Unsaved): boolean {
+    const text = JSON.stringify(rest);
     try {
-      options.storage().setItem(start + id, JSON.stringify(rest));
+      const place = options.storage();
+      try {
+        place.setItem(start + id, text);
+      } catch {
+        place.removeItem(SPARE);
+        place.setItem(start + id, text);
+      }
+      memory.delete(id);
       return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Without room for one more reading, nothing starts here. */
+  function prepared(): boolean {
+    const kept = [...memory.values()].every(write);
+    try {
+      const place = options.storage();
+      if (place.getItem(SPARE) === null) place.setItem(SPARE, "-".repeat(ROOM));
+      return kept;
     } catch {
       return false;
     }
@@ -112,6 +137,7 @@ export function createUnsaved(options: UnsavedOptions) {
   function drop(ids: string[]): void {
     if (!ids.length) return;
     for (const id of ids) {
+      memory.delete(id);
       try {
         options.storage().removeItem(start + id);
       } catch {
@@ -149,7 +175,8 @@ export function createUnsaved(options: UnsavedOptions) {
   return {
     list,
     overdue,
-    waits: (): boolean => list().length > 0,
+    /** Whether one is open, or the next one could get lost. */
+    waits: (): boolean => !prepared() || list().length > 0,
     /**
      * Before a reading goes out. Without this, nobody would know of it if this page is
      * closed. False if there is no room: then it may not go out.
@@ -172,7 +199,13 @@ export function createUnsaved(options: UnsavedOptions) {
     put(id: string, request: ReadingRequest, tablet = false): void {
       const there = list().find((one) => sameReading(one.request, request));
       if (there && there.at === undefined) return;
-      write({ id: there?.id ?? id, me, request, ...(tablet && { tablet }) });
+      const one = {
+        id: there?.id ?? id,
+        me,
+        request,
+        ...(tablet && { tablet }),
+      };
+      if (!write(one)) memory.set(one.id, one);
       changed();
     },
     /** The server or the store of this tablet has it now, perhaps under another key. */
@@ -217,9 +250,18 @@ export function mountUnsaved(
   function render(): void {
     if (work.closed()) return;
     const found = unsaved.overdue();
-    root.hidden = !found.length;
-    work.part("unsaved", found, (card) => {
+    const blind = !unsaved.list().length && unsaved.waits();
+    root.hidden = !found.length && !blind;
+    work.part("unsaved", [found, blind], (card) => {
       card.className = root.hidden ? "" : "dc-work-card";
+      if (blind) {
+        const text =
+          "This browser has no room to keep a water reading. No session starts, no loop is released and no reading is sent here. Free some storage or use another tablet.";
+        const alert = el("p", "dc-work-note dc-work-bad", text);
+        alert.setAttribute("role", "alert");
+        mark(alert, "unsaved-blind");
+        card.appendChild(alert);
+      }
       if (!found.length) return;
       const note = el(
         "p",
