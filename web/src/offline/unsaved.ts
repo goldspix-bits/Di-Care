@@ -17,8 +17,6 @@ export type Unsaved = {
   tablet?: true;
   // When its request went out. Not there once that has no answer.
   at?: number;
-  // Since when it goes out once more, or waits for the store. Nobody settles it then.
-  trying?: Record<string, number>;
   // Why the server did not take it. Then only a person can settle it.
   refused?: string;
 };
@@ -83,7 +81,6 @@ export function createUnsaved(options: UnsavedOptions) {
         refused,
         tablet,
         at,
-        trying,
       } = JSON.parse(text ?? "");
       if (typeof author === "string" && request?.meter_id)
         return {
@@ -92,7 +89,6 @@ export function createUnsaved(options: UnsavedOptions) {
           request,
           ...(tablet && { tablet }),
           ...(typeof at === "number" && { at }),
-          ...(trying && typeof trying === "object" && { trying }),
           ...(refused && { refused }),
         };
     } catch {
@@ -122,21 +118,21 @@ export function createUnsaved(options: UnsavedOptions) {
     );
   /** Whether it is written down, so that every page knows, also after this one. */
   function write({ id, ...rest }: Unsaved): boolean {
-    const text = JSON.stringify(rest);
+    if (!keep(start + id, JSON.stringify(rest))) return false;
+    memory.delete(id);
+    return true;
+  }
+  function keep(key: string, text: string): boolean {
     try {
       const place = options.storage();
       try {
-        place.setItem(start + id, text);
+        place.setItem(key, text);
       } catch {
         if (text.length > SMALL) return false;
         const spare = place.getItem(SPARE) ?? "";
-        place.setItem(
-          SPARE,
-          spare.slice(start.length + id.length + text.length),
-        );
-        place.setItem(start + id, text);
+        place.setItem(SPARE, spare.slice(key.length + text.length));
+        place.setItem(key, text);
       }
-      memory.delete(id);
       return true;
     } catch {
       return false;
@@ -188,7 +184,7 @@ export function createUnsaved(options: UnsavedOptions) {
       // Somebody can have settled it while another one was sent.
       if (list().every((other) => other.id !== id)) continue;
       try {
-        renew(request, "auto");
+        if (!renew(request, "auto")) continue;
         await options.send({ ...one, request });
         drop([id]);
       } catch (error) {
@@ -220,20 +216,35 @@ export function createUnsaved(options: UnsavedOptions) {
     if (!write(one)) memory.set(one.id, one);
     changed();
   }
-  /** Before it goes out again or into the store. False if somebody settled it. */
-  function renew(request: ReadingRequest, by: Try = "hand"): boolean {
-    const there = list().find((one) => sameReading(one.request, request));
-    if (there)
-      write({ ...there, trying: { ...tries(there), [by + page]: now() } });
-    return !!there;
+  // Each try has its own entry, so that no page writes over the mark of another.
+  const tries = `di-care-unsaved-try/${options.name}/`;
+  /** Whether it may still arrive. A try that takes longer than it may is over. */
+  function trying(id: string): boolean {
+    let found = false;
+    try {
+      const place = options.storage();
+      const keys = Array.from({ length: place.length }, (_, n) => place.key(n));
+      for (const key of keys) {
+        if (!key?.startsWith(`${tries}${id}/`)) continue;
+        const since = now() - Number(place.getItem(key));
+        if (since >= 0 && since <= TRYING) found = true;
+        else place.removeItem(key);
+      }
+    } catch {
+      // Then nothing goes out either.
+    }
+    return found;
   }
-  /** Those that may still arrive. One that takes longer than it may is over. */
-  const tries = ({ trying = {} }: Unsaved): Record<string, number> =>
-    Object.fromEntries(
-      Object.entries(trying).filter(
-        ([, since]) => now() >= since && now() - since <= TRYING,
-      ),
-    );
+  const same = (request: ReadingRequest) =>
+    list().find((one) => sameReading(one.request, request));
+  /** Before it goes out again or into the store. False if it may not. */
+  function renew(request: ReadingRequest, by: Try = "hand"): boolean {
+    const there = same(request);
+    if (!there) return false;
+    if (!keep(`${tries}${there.id}/${by}${page}`, `${now()}`)) return false;
+    // Somebody can have settled it before the mark was there.
+    return !!same(request);
+  }
   /**
    * It went out and got no answer. Somebody can have settled it meanwhile, and then it
    * stays settled.
@@ -243,12 +254,18 @@ export function createUnsaved(options: UnsavedOptions) {
     tablet = false,
     by: Try = "hand",
   ): void {
-    const there = list().find((one) => sameReading(one.request, request));
+    const there = same(request);
     if (!there) return;
-    const { at: _, ...rest } = there;
-    const { [by + page]: __, ...trying } = tries(there);
-    const one = { ...rest, trying, ...(tablet && { tablet }) };
-    if (!write(one)) memory.set(one.id, one);
+    const { at, ...rest } = there;
+    if (at !== undefined || (tablet && !there.tablet)) {
+      const one = { ...rest, ...(tablet && { tablet }) };
+      if (!write(one)) memory.set(one.id, one);
+    }
+    try {
+      options.storage().removeItem(`${tries}${there.id}/${by}${page}`);
+    } catch {
+      // It is over after a while.
+    }
     changed();
   }
   return {
@@ -258,8 +275,14 @@ export function createUnsaved(options: UnsavedOptions) {
     /** What a manager decides. False while it may still arrive: then it has to wait. */
     settle(id: string): boolean {
       const there = list().find((one) => one.id === id);
-      if (there && Object.keys(tries(there)).length) return false;
+      if (trying(id)) return false;
       drop([id]);
+      // One can have begun at this very moment.
+      if (there && trying(id)) {
+        if (!write(there)) memory.set(id, there);
+        changed();
+        return false;
+      }
       return true;
     },
     overdue,

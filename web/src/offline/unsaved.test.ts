@@ -54,7 +54,7 @@ function browser() {
       changed: () => undefined,
       now: () => state.time,
     });
-  return { page, state, kept };
+  return { page, state, kept, place };
 }
 
 test("a reading that nobody has stops every page of this browser", async () => {
@@ -381,13 +381,14 @@ test("two readings of one moment each have their own place", () => {
   const [here, there] = [page(), page()];
   assert.equal(here.begin("a", request()), true);
   state.full = true;
+  // A repeat needs hardly any room.
+  assert.equal(there.begin("a", request("80.0")), true);
   // Until there is no room for one more. That one does not go out.
   let n = 0;
   while (there.begin(`b${n}`, request("80", `meter-b${n}`))) n++;
   assert.equal(page().list().length, n + 1);
   assert.equal(there.waits(), true);
-  // A repeat needs none, and another reading cannot take the number.
-  assert.equal(there.begin("a", request("80.0")), true);
+  // Another reading cannot take the number.
   assert.equal(there.begin("a", request("90")), false);
   assert.equal(page().list().length, n + 1);
 });
@@ -629,4 +630,45 @@ test("one try that fails does not open a reading that another try still sends", 
   } finally {
     offline.useUnsaved(undefined);
   }
+});
+
+test("each try leaves its own mark, also for a large reading in a full storage", () => {
+  const { page, state, place } = browser();
+  const [here, twin, there] = [page(), page(), page(undefined, "manager")];
+  const large = {
+    ...request(),
+    known_holds: Array.from({ length: 100 }, (_, n) => `hold-${n}`.padEnd(36)),
+  };
+  here.put("a", large);
+  assert.equal(here.noRoom(), false);
+  state.full = true;
+  assert.equal(here.renew(large), true);
+  assert.equal(there.settle("a"), false);
+  // Both tabs look at the same moment. The first to fail takes away only its own mark.
+  const { getItem } = place;
+  let once = true;
+  place.getItem = (key) => {
+    const found = getItem(key);
+    if (once && key.endsWith("/a")) {
+      once = false;
+      here.renew(large);
+    }
+    return found;
+  };
+  assert.equal(twin.renew(large), true);
+  twin.failed(large);
+  assert.equal(there.settle("a"), false);
+  here.failed(large);
+  // A try that begins while a manager settles it wins, and the reading stays.
+  const { removeItem } = place;
+  place.removeItem = (key) => {
+    if (key.endsWith("/a")) here.renew(large);
+    removeItem(key);
+  };
+  assert.equal(there.settle("a"), false);
+  assert.equal(page().list().length, 1);
+  place.removeItem = removeItem;
+  here.failed(large);
+  assert.equal(there.settle("a"), true);
+  assert.equal(page().list().length, 0);
 });
