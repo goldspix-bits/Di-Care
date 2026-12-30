@@ -1950,3 +1950,28 @@ test("another meter needs a value of its own", async () => {
   const [one, two] = bodies.map((body) => Date.parse(body.captured_at));
   assert.ok(two! - one! >= 60_000);
 });
+
+test("a value typed first goes when the chosen meter is changed", async () => {
+  const bodies: { meter_id: string; captured_at: string }[] = [];
+  const { click, type, pass, at } = setup({
+    recordReading: async ({ body }: { body: (typeof bodies)[number] }) => {
+      bodies.push(body);
+      throw { status: 422, detail: { code: "wrong_unit" } };
+    },
+  });
+  await settle();
+  type("value", "9");
+  type("unit", "ppm");
+  type("meter", "meter-1");
+  assert.equal(at("field-value")?.value, "9");
+  await pass(60);
+  type("meter", "meter-2");
+  assert.equal(at("field-value")?.value, "");
+  type("value", "9");
+  await click("save-reading");
+  await settle();
+  assert.deepEqual(
+    bodies.map((body) => body.meter_id),
+    ["meter-2"],
+  );
+});
