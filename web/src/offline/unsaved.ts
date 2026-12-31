@@ -469,7 +469,7 @@ export function mountUnsaved(
       const note = el(
         "p",
         "dc-work-note dc-work-bad",
-        "Nobody knows whether the server has the water readings below. No session starts and no loop is released in this browser until each one is settled. They are sent again when whoever entered them is signed in here and the server answers. If a value was above the limit, follow the procedure for unsafe water now.",
+        "Nobody knows whether the server has the water readings below. No session starts and no loop is released in this browser until each one is settled. They are sent again when whoever entered them is signed in here and the server answers. If a value was above the limit, follow the procedure for unsafe water now. A reading that you go on without can still arrive. Then it counts, and a value above the limit puts the loop on hold.",
       );
       note.setAttribute("role", "alert");
       mark(note, "unsaved-note");

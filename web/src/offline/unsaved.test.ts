@@ -802,3 +802,21 @@ test("a settled reading stays settled, however long its form is open", async () 
   assert.equal(await here.begin("c", request("70", "meter-2")), "yes");
   assert.equal(await here.begin("a", request()), "settled_meanwhile");
 });
+
+test("whoever goes on without a reading is told that it can still arrive", () => {
+  const { page } = browser();
+  const here = page();
+  here.put("a", request());
+  const dom = createPage();
+  const view = mountUnsaved(dom.root as never, {
+    unsaved: here,
+    me: "manager",
+    canSettle: true,
+    canSee: true,
+  });
+  assert.match(
+    dom.page.textContent ?? "",
+    /can still arrive\. Then it counts, and a value above the limit puts the loop on hold/,
+  );
+  view.close();
+});
