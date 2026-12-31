@@ -48,13 +48,16 @@ export type Page = {
   render: () => void;
   // The choices of this page. They survive a refresh.
   picked: Map<string, string>;
-  // Centres that are not counted, because their figures are not ready.
+  // Centres that are not counted, because their figures are not ready. A card that is
+  // only about one centre sets it to 0.
   missing: number;
   open: (label: string) => void;
   lot: PageOperations["lot"];
 };
 type Card = {
   name: string;
+  // It asks the centres itself, so it does not depend on the figures.
+  live?: boolean;
   draw: (card: HTMLElement, both: Both, page: Page) => void;
 };
 
@@ -151,18 +154,19 @@ export function mountPage(
     });
     const found = both;
     if (!found) return;
-    page.missing = found.missing;
-    for (const { name, draw } of cards)
+    for (const { name, draw, live } of cards)
       part(name, [found.as_of, found.freshness, [...picked]], (card) => {
-        card.className = readable(found) ? "dc-work-card" : "";
-        if (!readable(found)) return;
+        const shows = live || readable(found);
+        card.className = shows ? "dc-work-card" : "";
+        if (!shows) return;
+        page.missing = live ? 0 : found.missing;
         draw(card, found, page);
-        if (found.missing)
+        if (page.missing)
           card.appendChild(
             el(
               "p",
               "dc-work-small",
-              `${found.missing === 1 ? "1 centre is" : `${found.missing} centres are`} not counted here, because the figures are not ready.`,
+              `${page.missing === 1 ? "1 centre is" : `${page.missing} centres are`} not counted here, because the figures are not ready.`,
             ),
           );
       });

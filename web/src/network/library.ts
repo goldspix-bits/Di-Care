@@ -894,6 +894,12 @@ export function combine(
     freshness: freshness(answers, places.length),
     missing: missingFrom(answers, places.length),
     uneven:
+      // Midnight can come between two answers, and with it a new week or month.
+      new Set(
+        answers.map((one) =>
+          [...one.weeks, ...one.months].map((period) => period.start).join(),
+        ),
+      ).size > 1 ||
       answers.some((one) => one.centres.length !== places.length) ||
       (answers.some((one) => one.oldest_at) &&
         new Set(answers.map((one) => one.as_of)).size > 1),

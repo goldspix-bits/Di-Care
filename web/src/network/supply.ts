@@ -259,6 +259,7 @@ const STATUS = {
 } as const;
 const lotCard: Card = {
   name: "lot",
+  live: true,
   draw: (card, _, page) => {
     const { el, mark, input, button } = page.work;
     const { picked, render } = page;

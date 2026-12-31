@@ -49,6 +49,8 @@ const about = (
   name: string,
   heading: string,
   draw: (card: HTMLElement, place: Place, both: Both, page: Page) => void,
+  // It says nothing about the other centres.
+  alone = true,
 ): Card => ({
   name,
   draw: (card, both, page) => {
@@ -57,6 +59,7 @@ const about = (
     card.appendChild(
       page.work.el("h2", undefined, `${heading}: ${place.name}`),
     );
+    if (alone) page.missing = 0;
     draw(card, place, both, page);
   },
 });
@@ -181,6 +184,7 @@ const compareCard = about(
       ),
     );
   },
+  false,
 );
 
 const trendCard = about(
@@ -239,6 +243,7 @@ const trendCard = about(
     });
     card.appendChild(el("p", "dc-work-small", "A gap means unknown."));
   },
+  false,
 );
 
 const stockCard = about("stock", "Stock", (card, place, _, page) => {

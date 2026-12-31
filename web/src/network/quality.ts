@@ -99,6 +99,7 @@ function chosen(page: Parameters<Card["draw"]>[2], both: Both) {
     ["", everyone(page.missing)],
     ...both.places.map((one): [string, string] => [one.id, one.name]),
   ]);
+  if (place) page.missing = 0;
   const list = now
     ? both.places
         .filter((one) => !place || one.id === place)

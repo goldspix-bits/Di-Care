@@ -108,7 +108,10 @@ export function mountNetwork(
         el(
           "p",
           undefined,
-          partly(network.waiting ?? 0, "Nothing waits for anybody."),
+          partly(
+            centre ? 0 : (network.waiting ?? 0),
+            "Nothing waits for anybody.",
+          ),
         ),
       );
     const list = el("ol", "dc-net-tasks");

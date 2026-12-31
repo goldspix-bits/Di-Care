@@ -787,3 +787,45 @@ test("a figure that is unknown never counts as reached", async () => {
   const one = table.find('[data-reference="catheters"]')[0]!;
   assert.match(one.textContent, /Unknown at Birch/);
 });
+
+test("answers from both sides of midnight are never put together", async () => {
+  // A new week began between two answers, so each starts one week later.
+  const { network, care } = data();
+  const next = supplies();
+  assert.equal(combine(network, care, next).uneven, false);
+  for (const which of ["weeks", "months"] as const) {
+    const late = structuredClone(next);
+    late[which] = [...late[which].slice(1), { ...late[which][2]!, start: "z" }];
+    assert.equal(combine(network, care, late).uneven, true);
+  }
+});
+
+test("what one centre or a search says does not depend on another centre", async () => {
+  const lots = await setup(mountSupply);
+  const { network, care, stock, paid } = lots.answers;
+  lose([network, care, stock, paid]);
+  lots.find("[data-refresh]")[0]!.click();
+  await settle();
+  const card = (of: typeof lots, heading: string) =>
+    of
+      .find("h2")
+      .filter((one) => one.textContent.startsWith(heading))
+      .map((one) => one.parentNode!.textContent);
+  const search = () => card(lots, "Which sessions used a lot?");
+  assert.equal(search().length, 1);
+  assert.doesNotMatch(search()[0]!, /not counted here/);
+  // The search asks the centres themselves, also when nothing is ready.
+  for (const one of [network, care, stock, paid]) one.centres.length = 0;
+  network.as_of = "2026-12-24T12:00:00Z";
+  lots.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(search().length, 1);
+
+  const page = await setup(mountOneCentre);
+  page.answers.network.actions = [];
+  lose(Object.values(page.answers));
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const [waits] = card(page, "What waits");
+  assert.match(waits!, /: AspenNothing waits for anybody\.$/);
+});

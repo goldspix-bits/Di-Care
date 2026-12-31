@@ -264,6 +264,7 @@ const payersCard: Card = {
     row.appendChild(field);
     row.appendChild(where);
     card.appendChild(row);
+    if (place) page.missing = 0;
     const list = both.places
       .filter((one) => !place || one.id === place)
       .map((one) => one[now.which][now.n]?.money);
