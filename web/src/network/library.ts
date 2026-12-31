@@ -40,7 +40,8 @@ export type Both = {
   freshness: string[];
   // Centres that are not in every answer yet.
   missing: number;
-  // The answers are about different centres, so nothing of them can be added up.
+  // The answers are about different centres, or ready figures of different moments. So
+  // they can contradict each other, and nothing of them can be put together.
   uneven: boolean;
   // When each answer was made. They are kept apart, so each can be newer than the rest.
   as_of: string[];
@@ -892,7 +893,10 @@ export function combine(
     places,
     freshness: freshness(answers, places.length),
     missing: missingFrom(answers, places.length),
-    uneven: answers.some((one) => one.centres.length !== places.length),
+    uneven:
+      answers.some((one) => one.centres.length !== places.length) ||
+      (answers.some((one) => one.oldest_at) &&
+        new Set(answers.map((one) => one.as_of)).size > 1),
     as_of: answers.map((one) => one.as_of),
     currency: currencies.size === 1 ? [...currencies][0]! : null,
   };

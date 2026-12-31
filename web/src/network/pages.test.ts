@@ -740,3 +740,24 @@ test("answers about different centres are never added up on one page", async () 
   assert.equal(page.find("table").length, 0);
   assert.match(page.text(), /being renewed/);
 });
+
+test("ready figures of two moments are never put together on one page", async () => {
+  const page = await setup(mountFinance);
+  const all = Object.values(page.answers) as {
+    as_of: string;
+    oldest_at?: string | null;
+  }[];
+  const refresh = async () => {
+    page.find("[data-refresh]")[0]!.click();
+    await settle();
+  };
+  for (const one of all)
+    Object.assign(one, { oldest_at: AT, as_of: "2026-12-24T10:00:00Z" });
+  await refresh();
+  assert.ok(page.find("table").length > 0);
+  // The overview still has the invoice as late, and the money page does not.
+  page.answers.paid.as_of = "2026-12-24T10:00:30Z";
+  await refresh();
+  assert.equal(page.find("table").length, 0);
+  assert.match(page.text(), /being renewed/);
+});

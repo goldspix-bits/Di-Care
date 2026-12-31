@@ -52,8 +52,10 @@ def test_an_answer_without_a_lost_centre_is_not_kept_for_those_who_have_it() -> 
     ]
     asked = iter([both, both[:1], both, both])
 
-    def places(*_: Any, bodies: bool) -> tuple[Any, list[Any]]:
-        return SimpleNamespace(today=date(2026, 12, 29)), next(asked)
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        return SimpleNamespace(today=date(2026, 12, 29)), dict.fromkeys(
+            given[3], next(asked)
+        )
 
     def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
         return SimpleNamespace(model_dump_json=lambda: str(len(rows)))
@@ -73,8 +75,10 @@ def test_an_answer_ends_when_the_day_ends_at_any_of_its_centres() -> None:
     east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
     made: list[int] = []
 
-    def places(*_: Any, bodies: bool) -> tuple[Any, list[Any]]:
-        return SimpleNamespace(today=date(2026, 12, 29)), [here, east]
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        return SimpleNamespace(today=date(2026, 12, 29)), dict.fromkeys(
+            given[3], [here, east]
+        )
 
     def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
         made.append(sum(row.current for row in rows))
@@ -107,8 +111,8 @@ def test_a_new_day_at_another_centre_gives_a_new_answer_and_loses_no_centre() ->
         [centres(old)] * 2 + [centres(new)] * 2 + [centres(old), centres(old, False)]
     )
 
-    def places(*_: Any, bodies: bool) -> tuple[Any, list[Any]]:
-        return SimpleNamespace(today=old), next(asked)
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        return SimpleNamespace(today=old), dict.fromkeys(given[3], next(asked))
 
     def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
         said = ",".join(f"{row.day.day}{'' if row.current else '?'}" for row in rows)
@@ -126,3 +130,31 @@ def test_a_new_day_at_another_centre_gives_a_new_answer_and_loses_no_centre() ->
         assert (read(), read()) == (b"29,29", b"29,30")
         shared._kept.clear()
         assert read() == b"29,29?"
+
+
+def test_the_four_pages_come_from_one_moment() -> None:
+    """The job can make new figures between the requests of one page."""
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
+    reads: list[tuple[str, ...]] = []
+
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        if bodies:
+            reads.append(tuple(given[3]))
+        return SimpleNamespace(today=date(2026, 12, 29)), dict.fromkeys(
+            given[3], [here]
+        )
+
+    def combined(page: Any, clock: Any, rows: list[Any]) -> Any:
+        return SimpleNamespace(model_dump_json=lambda: f"{page} {len(reads)}")
+
+    with (
+        patch.object(prepared, "_places", places),
+        patch.object(prepared, "_combined", combined),
+    ):
+        shared = Shared()
+        found = [
+            shared.read(access, "synthetic", BINDING, page) for page in prepared.PAGES
+        ]
+    assert found == [f"{page} 1".encode() for page in prepared.PAGES]
+    assert reads == [tuple(prepared.PAGES)]
