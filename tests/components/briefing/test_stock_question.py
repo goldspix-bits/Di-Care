@@ -22,8 +22,8 @@ NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
             {"A": ["-50.5", "100"], "B": []},
             "A has the largest open difference: INR 1.50",
         ),
-        # Something that costs nothing, and a centre before it without any amount.
-        ({"A": [None], "B": ["0"]}, "A has the largest open difference: INR 0.00"),
+        # A centre without any known amount is never named with a zero.
+        ({"A": [None], "B": ["0"]}, "B has the largest open difference: INR 0.00"),
     ],
 )
 def test_the_largest_difference_is_named(

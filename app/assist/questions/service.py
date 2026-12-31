@@ -168,7 +168,15 @@ def _stock(
     currencies = {name for *_, sums in found for name in sums}
     # Amounts in two currencies are never compared.
     single = next(iter(currencies)) if len(currencies) == 1 else None
-    order = sorted(found, key=lambda f: (-f[4].get(single or "", 0), f[0]))
+    # A centre whose amounts nobody knows comes last. Its value is not zero.
+    order = sorted(
+        found,
+        key=lambda f: (
+            single is not None and single not in f[4],
+            -f[4].get(single or "", 0),
+            f[0],
+        ),
+    )
     lines = tuple(
         AnswerLine(
             site_id=site,
@@ -190,8 +198,7 @@ def _stock(
     else:
         code, *_, worth = order[0]
         head = (
-            f"{code} has the largest open difference: "
-            f"{_money(worth.get(single, 0), single)}."
+            f"{code} has the largest open difference: {_money(worth[single], single)}."
         )
     return Answer(
         outcome="answered", topic="stock_difference", lines=lines, week_start=week,
