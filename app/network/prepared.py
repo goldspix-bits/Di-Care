@@ -165,11 +165,13 @@ class Shared:
                     name: _combined(name, clock, rows).model_dump_json().encode()
                     for name, rows in known.items()
                 }
-                if len(known[page]) < len(places):
-                    # The right to a centre ended just now. Others may still have it.
+                states = {kept_as(clock, rows) for rows in known.values()}
+                if len(states) > 1 or len(known[page]) < len(places):
+                    # The right to a centre, or its day, ended just now. Others may
+                    # still have it, and the four pages do not fit together.
                     return answers[page]
                 kept = monotonic() + self._seconds, answers
-                self._kept[kept_as(clock, known[page])] = kept
+                self._kept[states.pop()] = kept
                 # A few groups of readers. The oldest answers go first.
                 for old in list(self._kept)[:-KEPT]:
                     del self._kept[old]

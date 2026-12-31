@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -158,3 +159,36 @@ def test_the_four_pages_come_from_one_moment() -> None:
         ]
     assert found == [f"{page} 1".encode() for page in prepared.PAGES]
     assert reads == [tuple(prepared.PAGES)]
+
+
+@pytest.mark.parametrize("other", ["midnight", "lost"])
+def test_pages_that_do_not_fit_together_are_not_kept(other: str) -> None:
+    """Midnight or the end of a right can come between two of the four queries."""
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
+    east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
+    late = SimpleNamespace(site_id=2, entity_id=None, day=1, current=False)
+    then = [here] if other == "lost" else [here, late]
+    made: list[str] = []
+
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        found = dict.fromkeys(given[3], [here, east])
+        if bodies and not made:
+            found["money"] = then
+        return SimpleNamespace(today=date(2026, 12, 29)), found
+
+    def combined(page: Any, clock: Any, rows: list[Any]) -> Any:
+        made.append(page)
+        said = "".join("y" if row.current else "n" for row in rows)
+        return SimpleNamespace(model_dump_json=lambda: said)
+
+    with (
+        patch.object(prepared, "_places", places),
+        patch.object(prepared, "_combined", combined),
+    ):
+        shared = Shared()
+        assert shared.read(access, "one", BINDING, "network") == b"yy"
+        # Whoever has both gets a whole answer, and that one is kept.
+        assert shared.read(access, "two", BINDING, "money") == b"yy"
+        assert shared.read(access, "two", BINDING, "network") == b"yy"
+    assert len(made) == 8
