@@ -43,6 +43,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "INSERT INTO principal VALUES (%s,%s,'demo',%s)",
             (operator, person, str(person)),
         )
+        # Each centre counts by its own clock, so both sites need the same one here.
+        zones: dict[Any, str] = {
+            site: sql(
+                "SELECT timezone FROM site WHERE (operator_id, id) = (%s,%s)",
+                (operator, site),
+            ).scalar_one()
+            for site in (SITE, OTHER)
+        }
+        zoned = "UPDATE site SET timezone = %s WHERE (operator_id, id) = (%s,%s)"
+        sql(zoned, (zones[SITE], operator, OTHER))
         for n, (site, entity, stations) in enumerate(places):
             owner = (operator, site, entity)
             sql(
@@ -160,6 +170,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert places[1][1] not in {one.entity_id for one in network.centres}
     assert months(network, "station_days") == ([1, 2], 3)
     assert round(months(care, "fault_hours")[1]) == 60
+    with admin.begin() as conn:
+        conn.exec_driver_sql(zoned, (zones[OTHER], operator, OTHER))
     print(
         "Verified that a station of two billing entities is one station of the total."
     )
