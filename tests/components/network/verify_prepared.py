@@ -9,7 +9,7 @@ from typing import Any, cast
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
@@ -333,6 +333,37 @@ def verify_one_moment(
                         assert other.site_id not in {one.site_id for one in shown}
             finally:
                 revoke("NULL")
+    # It ends in the middle of the last check. One statement asks for all centres.
+    asked = Access.allowed
+
+    def last(self: Access, bindings: Any, action: str) -> Any:
+        found = asked(self, bindings, action)
+        revoke("now()")
+        return found
+
+    try:
+        with patch.object(Access, "allowed", last):
+            try:
+                supply.read_supply(access, me, here)
+            except Refused as refused:
+                assert refused.status == 503
+            else:
+                raise AssertionError("A right that had ended still counted")
+    finally:
+        revoke("NULL")
+    one_statement: list[str] = []
+
+    def noted(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        one_statement.append(statement)
+
+    places = supply.read_supply(access, me, here).centres
+    event.listen(access.engine, "before_cursor_execute", noted)
+    try:
+        service.still_allowed(access, me, here, places)
+    finally:
+        event.remove(access.engine, "before_cursor_execute", noted)
+    assert sum("network_figures" in one for one in one_statement) == 1
+    assert "network_figures" in one_statement[-1], one_statement[-1]
     if cover:
         with admin.begin() as conn:
             sql = conn.exec_driver_sql

@@ -86,6 +86,9 @@ _USED = text("""
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
 """)
+_ALLOWED_NOW = text(
+    "SELECT * FROM public.network_figures('network', :issuer, :subject, false)"
+)
 PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
                      ORDER BY revision DESC LIMIT 1), s.local_key) AS name,
@@ -163,20 +166,12 @@ def each_centre(
 def still_allowed(
     access: Access, subject: str, binding: Binding, places: Iterable[Any]
 ) -> None:
-    """Ask once more, when the answer is complete. It names centres read before others."""
-    shown = {(one.site_id, one.entity_id) for one in places}
+    """Ask once more, when the answer is complete. It names centres read before others.
 
-    def current(one: Binding) -> bool:
-        # Neither a file with the assignments nor their list in the database says that
-        # the right of a person ended for whom this one stands in.
-        try:
-            access.read(subject, one, READ)
-        except PermissionError:
-            return False
-        return True
-
-    now = {
-        (one.scope.site_id, one.scope.entity_id)
+    The database answers for all of them in one statement, as for the prepared pages.
+    """
+    allowed = {
+        one.scope.assignment_id
         for one in access.allowed(
             [
                 one
@@ -185,9 +180,16 @@ def still_allowed(
             ],
             READ,
         )
-        if (one.scope.site_id, one.scope.entity_id) in shown and current(one)
     }
-    if shown - now:
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        now = {
+            (row.site_id, row.entity_id)
+            for row in conn.execute(
+                _ALLOWED_NOW, {"issuer": access.issuer, "subject": subject}
+            )
+            if row.assignment_id in allowed
+        }
+    if any((one.site_id, one.entity_id) not in now for one in places):
         raise Refused(503, "access_changing", retry="later")
 
 
