@@ -20,6 +20,7 @@ from app.finance.expenses.contracts import Reference
 
 _ENTRY = "/api/resource/Journal Entry"
 _KEY = "/api/resource/Custom Field/Journal Entry-di_care_key"
+_ONCE = "/api/resource/Property Setter/Journal Entry-di_care_key-set_only_once"
 # What a draft, a submitted and a cancelled document mean for the line.
 _MEANS = {0: "delayed", 1: "accepted", 2: "rejected"}
 
@@ -88,16 +89,24 @@ class _Found(BaseModel):
 
 
 class _Field(BaseModel):
-    """The field for the key, as only it is safe: one of each, and nobody changes it."""
+    """The field for the key, as only it is safe."""
 
     unique: Literal[1]
     no_copy: Literal[1]
-    permlevel: int = Field(ge=1)
-    allow_on_submit: Literal[0]
 
 
 class _KeyField(BaseModel):
     data: _Field
+
+
+class _Rule(BaseModel):
+    """With this, ERPNext refuses every change of a key, whatever somebody's role is."""
+
+    value: Literal["1"]
+
+
+class _Once(BaseModel):
+    data: _Rule
 
 
 class _Read(BaseModel):
@@ -160,7 +169,8 @@ class ErpNext(httpx.BaseTransport):
         if known and found is None:
             # Somebody can have changed the key, or deleted the draft.
             found = self._named(known)
-        elif known and found and found.name != known:
+        elif known and found and found.name != known and self._named(known):
+            # Not so if the first draft was deleted and this one took its place.
             return httpx.Response(409)
         if isinstance(wanted, str):
             # By its name, because another entry could have its key by now.
@@ -205,17 +215,22 @@ class ErpNext(httpx.BaseTransport):
         return self._named(names[0].name)
 
     def _protected(self) -> bool:
-        """Whether ERPNext keeps others from changing a key.
+        """Whether ERPNext keeps everybody from changing a key.
 
         If the answer to a new entry is lost, only its key says that it is there.
         """
-        reply = self._erp.get(_KEY)
-        if reply.status_code != 200:
-            return False
-        try:
-            _KeyField.model_validate_json(reply.content)
-        except ValidationError:
-            return False
+        shapes: tuple[tuple[str, type[BaseModel]], ...] = (
+            (_KEY, _KeyField),
+            (_ONCE, _Once),
+        )
+        for path, shape in shapes:
+            reply = self._erp.get(path)
+            if reply.status_code != 200:
+                return False
+            try:
+                shape.model_validate_json(reply.content)
+            except ValidationError:
+                return False
         return True
 
     def _named(self, name: str) -> _Entry | None:

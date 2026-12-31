@@ -256,13 +256,15 @@ def test_a_reversal_does_not_count_when_the_original_was_cancelled() -> None:
 
 
 @pytest.mark.parametrize(
-    "change", [{"unique": 0}, {"permlevel": 0}, {"no_copy": 0}, {"allow_on_submit": 1}]
+    ("change", "once"),
+    [({"unique": 0}, "1"), ({"no_copy": 0}, "1"), ({}, "0"), ({}, None)],
 )
-def test_nothing_is_written_while_others_could_change_a_key(
-    change: dict[str, int],
+def test_nothing_is_written_while_anybody_could_change_a_key(
+    change: dict[str, int], once: str | None
 ) -> None:
     erp = Erp()
     erp.field |= change
+    erp.once = once
     # With a lost answer and a changed key, the next try would write it twice.
     assert send(erp, str(uuid4())).status_code == 503
     assert erp.entries == []
@@ -286,3 +288,24 @@ def test_a_reversal_goes_by_the_name_of_the_original_and_not_by_its_key() -> Non
         headers = {"Idempotency-Key": str(uuid4())}
         reply = ledger.post("/lines", headers=headers, json={**LINE, **change})
     assert reply.status_code == 422 and len(erp.entries) == 3
+
+
+def test_a_new_draft_for_a_deleted_one_is_found_after_a_lost_answer() -> None:
+    erp, key = Erp(), str(uuid4())
+    first = send(erp, key).json()["receiver_ref"]
+    erp.entries.clear()
+
+    def again() -> httpx.Response:
+        with client(erp) as ledger:
+            headers = {"Idempotency-Key": key, "Receiver-Ref": first}
+            return ledger.post("/lines", headers=headers, json=LINE)
+
+    erp.lose = True
+    with pytest.raises(httpx.ReadTimeout):
+        again()
+    erp.lose = False
+    # The job still knows only the name of the deleted one.
+    assert again().json() == {"status": "delayed", "receiver_ref": "ACC-JV-2"}
+    erp.entries[0]["docstatus"] = 1
+    assert again().json() == {"status": "accepted", "receiver_ref": "ACC-JV-2"}
+    assert len(erp.entries) == 1
