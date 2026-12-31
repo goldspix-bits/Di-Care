@@ -47,7 +47,9 @@ def test_a_prepared_page_is_the_kept_answer_and_never_stored() -> None:
 def test_an_answer_without_a_lost_centre_is_not_kept_for_those_who_have_it() -> None:
     """The right to one centre can end between the two questions of one request."""
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
-    both = [SimpleNamespace(site_id=n, entity_id=None, current=True) for n in (1, 2)]
+    both = [
+        SimpleNamespace(site_id=n, entity_id=None, day=1, current=True) for n in (1, 2)
+    ]
     asked = iter([both, both[:1], both, both])
 
     def places(*_: Any, bodies: bool) -> tuple[Any, list[Any]]:
@@ -67,8 +69,8 @@ def test_an_answer_without_a_lost_centre_is_not_kept_for_those_who_have_it() -> 
 
 def test_an_answer_ends_when_the_day_ends_at_any_of_its_centres() -> None:
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
-    here = SimpleNamespace(site_id=1, entity_id=None, current=True)
-    east = SimpleNamespace(site_id=2, entity_id=None, current=True)
+    here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
+    east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
     made: list[int] = []
 
     def places(*_: Any, bodies: bool) -> tuple[Any, list[Any]]:
@@ -88,3 +90,39 @@ def test_an_answer_ends_when_the_day_ends_at_any_of_its_centres() -> None:
         east.current = False
         answers.append(shared.read(access, "synthetic", BINDING, "supply"))
     assert answers == [b"2", b"2", b"1"]
+
+
+def test_a_new_day_at_another_centre_gives_a_new_answer_and_loses_no_centre() -> None:
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    old, new = date(2026, 12, 29), date(2026, 12, 30)
+
+    def centres(day: date, current: bool = True) -> list[Any]:
+        here = SimpleNamespace(site_id=1, entity_id=None, day=old, current=True)
+        east = SimpleNamespace(site_id=2, entity_id=None, day=day, current=current)
+        return [here, east]
+
+    # Its figures were made again before anybody asked. Then midnight comes between the
+    # two questions of one request.
+    asked = iter(
+        [centres(old)] * 2 + [centres(new)] * 2 + [centres(old), centres(old, False)]
+    )
+
+    def places(*_: Any, bodies: bool) -> tuple[Any, list[Any]]:
+        return SimpleNamespace(today=old), next(asked)
+
+    def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
+        said = ",".join(f"{row.day.day}{'' if row.current else '?'}" for row in rows)
+        return SimpleNamespace(model_dump_json=lambda: said)
+
+    with (
+        patch.object(prepared, "_places", places),
+        patch.object(prepared, "_combined", combined),
+    ):
+        shared = Shared()
+
+        def read() -> bytes:
+            return shared.read(access, "synthetic", BINDING, "supply")
+
+        assert (read(), read()) == (b"29,29", b"29,30")
+        shared._kept.clear()
+        assert read() == b"29,29?"

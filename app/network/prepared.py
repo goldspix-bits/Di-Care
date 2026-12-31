@@ -107,7 +107,7 @@ def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
 
 
 def _place(row: Any) -> tuple[Any, ...]:
-    return row.site_id, row.entity_id, row.current
+    return row.site_id, row.entity_id
 
 
 def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
@@ -127,12 +127,15 @@ class Shared:
         self._kept: dict[Any, tuple[float, bytes]] = {}
 
     def read(self, access: Access, subject: str, binding: Binding, page: Page) -> bytes:
+        def kept_as(clock: Any, rows: list[Any]) -> tuple[Any, ...]:
+            # Midnight comes to each centre at its own time, and then its figures change.
+            of = frozenset((*_place(row), row.day, row.current) for row in rows)
+            return page, binding.scope.operator_id, clock.today, of
+
         clock, rows = _places(access, subject, binding, page, bodies=False)
-        # Midnight comes to each centre at its own time, and then the answer is another one.
-        places = frozenset(map(_place, rows))
-        wanted = page, binding.scope.operator_id, clock.today, places
+        places = {_place(row) for row in rows}
         with self._locks[page]:
-            kept = self._kept.get(wanted)
+            kept = self._kept.get(kept_as(clock, rows))
             if kept is None or kept[0] < monotonic():
                 clock, rows = _places(access, subject, binding, page, bodies=True)
                 rows = [row for row in rows if _place(row) in places]
@@ -141,7 +144,7 @@ class Shared:
                     # The right to a centre ended just now. Others may still have it.
                     return answer
                 kept = monotonic() + self._seconds, answer
-                self._kept[wanted] = kept
+                self._kept[kept_as(clock, rows)] = kept
                 # A few groups of readers for each page. The oldest answer goes first.
                 for old in [one for one in self._kept if one[0] == page][:-KEPT]:
                     del self._kept[old]
