@@ -152,8 +152,12 @@ def each_centre(
             except PermissionError:
                 continue
             seen.add(place)
-            with scoped_transaction(access.engine, scope) as conn:
+            # Its figures belong together, so all of them are from one moment.
+            with scoped_transaction(access.engine, scope, one_moment=True) as conn:
                 yield conn, other
+            # That did not notice a right that ended meanwhile. This refuses then.
+            with scoped_transaction(access.engine, scope):
+                pass
 
     return clock, walk()
 

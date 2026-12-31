@@ -229,6 +229,65 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
     assert unsure() == before
 
 
+def verify_one_moment(admin: Engine, access: Access, me: str, here: Binding) -> None:
+    """The live pages read each centre as it was at one moment, and only with a right."""
+    seen: list[tuple[str, str]] = []
+
+    def meanwhile(real: Any) -> Any:
+        def call(conn: Any, *given: Any) -> Any:
+            def look() -> str:
+                found = conn.exec_driver_sql("SELECT pg_current_snapshot()::text")
+                return str(found.scalar_one())
+
+            before = look()
+            with admin.begin() as other:
+                other.exec_driver_sql("UPDATE site SET timezone = timezone")
+            seen.append((before, look()))
+            return real(conn, *given)
+
+        return call
+
+    with patch.object(supply, "stock_at", meanwhile(supply.stock_at)):
+        assert len(supply.read_supply(access, me, here).centres) == 5
+    with patch.object(supply, "_lots", meanwhile(supply._lots)):
+        supply.find_lot(access, me, here, "L0-SALINE")
+    assert len(seen) == 10 and all(one == two for one, two in seen), seen
+
+    # The right to a centre ends while that centre is read.
+    other = next(
+        one.scope
+        for one in access.held(me)
+        if one.role == "headoffice" and one.scope.site_id != here.scope.site_id
+    )
+
+    def revoke(value: str) -> None:
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                f"UPDATE assignment SET revoked_at = {value} WHERE id = %s",
+                (other.assignment_id,),
+            )
+
+    part = supply.part
+
+    def ends(conn: Any, binding: Binding, clock: Any) -> Any:
+        found = part(conn, binding, clock)
+        if binding.scope.assignment_id == other.assignment_id:
+            revoke("now()")
+        return found
+
+    try:
+        with patch.object(supply, "part", ends):
+            try:
+                supply.read_supply(access, me, here)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("A centre was shown without a right")
+    finally:
+        revoke("NULL")
+
+
 def verify(admin: Engine, runtime: Engine, role: str) -> None:
     access = Access(
         runtime, ISSUER, (), FixedRoles(), from_database=True,
@@ -237,6 +296,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     me = str(BY_LOGIN["headoffice"].id)
     here = next(one for one in access.held(me) if one.role == "headoffice")
     verify_disputed(admin, access, me, here)
+    verify_one_moment(admin, access, me, here)
 
     def read(page: Any, subject: str = me, binding: Any = here) -> Any:
         return prepared.read(access, subject, binding, page)
