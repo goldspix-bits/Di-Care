@@ -13,7 +13,7 @@ import type {
 } from "../generated/client.ts";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
-const { combine, figure, latestOfAll, library, shown } = await import(
+const { combine, figure, latest, latestOfAll, library, shown } = await import(
   "./library.ts"
 );
 const { behind } = await import("./page.ts");
@@ -957,4 +957,39 @@ test("an item is only in every kit where each centre has it so", async () => {
   await settle();
   assert.match(page.text(), /TUBE, each \(in every kit at Birch\)/);
   assert.match(page.text(), /SALT, each \(in every kit\)/);
+});
+
+test("a missing scan is no zero, wherever the figure stands", () => {
+  const { network, care } = structuredClone(data());
+  const [aspen, birch] = care.centres;
+  const own = kpi("uses_over_five");
+  for (const which of ["weeks", "months"] as const) {
+    for (const one of aspen!.trend[which]) Object.assign(one, { uses: 0 });
+    for (const one of birch!.trend[which]) Object.assign(one, { uses: 9 });
+  }
+  const all = combine(network, care, supplies());
+  assert.deepEqual(latest(all, own), [null, 0]);
+  // Nobody knows the sum either. A use that is recorded always counts.
+  assert.equal(latestOfAll(all, own), null);
+  for (const which of ["weeks", "months"] as const)
+    for (const one of birch!.trend[which]) one.uses_over_five = 1;
+  assert.equal(latestOfAll(combine(network, care, supplies()), own), 1);
+});
+
+test("only the newest search for a lot is shown", async () => {
+  const answers: ((found: Lots) => void)[] = [];
+  const page = await setup(mountSupply, {
+    lot: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  page.type("lot", "L7");
+  for (const _ of "12") {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  }
+  // The hold was lifted between the two, and the older answer comes last.
+  answers[1]!(await lotOf("L7", { status: "usable" }));
+  await settle();
+  answers[0]!(await lotOf("L7", { status: "held" }));
+  await settle();
+  assert.match(page.text(), /It is not on hold at Birch/);
 });

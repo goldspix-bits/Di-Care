@@ -278,6 +278,12 @@ const lotCard: Card = {
     );
     const find = async (): Promise<void> => {
       const code = (picked.get("lot") ?? "").trim();
+      const mine = `${Number(picked.get("lot_asked") ?? 0) + 1}`;
+      picked.set("lot_asked", mine);
+      // Somebody asked again, or for another lot, in the meantime.
+      const old = () =>
+        picked.get("lot_asked") !== mine ||
+        (picked.get("lot") ?? "").trim() !== code;
       picked.delete("lot_found");
       if (!code || !page.lot) {
         picked.set("lot_note", "Type a lot number first.");
@@ -288,12 +294,11 @@ const lotCard: Card = {
       render();
       try {
         const found = await page.lot(code);
-        // Somebody asked for another lot in the meantime.
-        if ((picked.get("lot") ?? "").trim() !== code) return;
+        if (old()) return;
         picked.set("lot_found", JSON.stringify(found));
         picked.delete("lot_note");
       } catch (error) {
-        if ((picked.get("lot") ?? "").trim() !== code) return;
+        if (old()) return;
         picked.set(
           "lot_note",
           refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
