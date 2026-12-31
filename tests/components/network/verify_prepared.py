@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -363,8 +364,8 @@ def verify_one_moment(
         service.still_true(access, me, here, places, [])
     finally:
         event.remove(access.engine, "before_cursor_execute", noted)
-    assert sum("network_figures" in one for one in one_statement) == 1
-    assert "network_figures" in one_statement[-1], one_statement[-1]
+    assert sum("statement_timestamp" in one for one in one_statement) == 1
+    assert "scope_active" in one_statement[-1], one_statement[-1]
     if cover:
         with admin.begin() as conn:
             sql = conn.exec_driver_sql
@@ -447,6 +448,34 @@ def before_midnight(access: Access, me: str, here: Binding) -> tuple[Binding, An
     return other, before
 
 
+def verify_filed(admin: Engine, access: Access, me: str, here: Binding) -> None:
+    """A file says itself which role somebody has. The database may call it otherwise."""
+    filed = Access(
+        access.engine, ISSUER,
+        tuple(
+            Binding(subject=one.subject, role=one.role, scope=replace(one.scope, relation=None))
+            for one in access.held(me)
+        ),
+        FixedRoles(), patients=PatientKeys(synthetic=True),
+    )  # fmt: skip
+    mine = next(one for one in filed.held(me) if one.scope == here.scope)
+
+    def call(relation: str) -> None:
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE assignment SET relation = %s WHERE principal_id = %s",
+                (relation, here.scope.principal_id),
+            )
+
+    call("manager")
+    try:
+        for _, live in LIVE:
+            assert len(live(filed, me, mine).centres) == 5
+    finally:
+        call("headoffice")
+
+
 def verify_midnight(access: Access, me: str, here: Binding) -> None:
     """Figures from before midnight are never given out as those of the new day."""
     _, before = before_midnight(access, me, here)
@@ -489,6 +518,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     here = next(one for one in access.held(me) if one.role == "headoffice")
     verify_disputed(admin, access, me, here)
     verify_own_clock(admin, access, me, here)
+    verify_filed(admin, access, me, here)
     verify_midnight(access, me, here)
     # The assignments come from the database, or from the file of an installation.
     listed = Access(

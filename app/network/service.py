@@ -1,5 +1,6 @@
 """Read every centre where the caller works for the head office. Nothing here writes."""
 
+import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -88,16 +89,24 @@ _USED = text("""
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
 """)
-_STILL_TRUE = text(
-    # One moment for the rights and for the days, at every centre.
-    """
-    SELECT f.assignment_id, f.site_id, f.entity_id,
+# One statement, so one moment for the rights and for the days at every centre. CASE
+# sets the scope of a row before its rule is asked. Nothing may follow in the transaction.
+_STILL_TRUE = text("""
+    SELECT w.n,
+           CASE WHEN num_nulls(
+               set_config('care.operator_id', w.scope->>'operator_id', true),
+               set_config('care.principal_id', w.scope->>'principal_id', true),
+               set_config('care.site_id', w.scope->>'site_id', true),
+               set_config('care.entity_id', coalesce(w.scope->>'entity_id', 'site'), true),
+               set_config('care.assignment_id', w.scope->>'assignment_id', true),
+               set_config('care.relation', w.scope->>'relation', true),
+               set_config('care.policy_model', w.scope->>'policy_model', true)
+           ) = 0 THEN public.scope_active() END AS active,
            ARRAY(SELECT timezone(u.zone, statement_timestamp())::date
                  FROM unnest(CAST(:zones AS text[])) WITH ORDINALITY u(zone, n)
                  ORDER BY n) AS days
-    FROM public.network_figures('network', :issuer, :subject, false) f
-    """
-)
+    FROM jsonb_array_elements(CAST(:scopes AS jsonb)) WITH ORDINALITY w(scope, n)
+""")
 PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
                      ORDER BY revision DESC LIMIT 1), s.local_key) AS name,
@@ -211,8 +220,8 @@ def still_true(
     is it still the day there for which its figures were made?
     """
     clocks = list(clocks)
-    allowed = {
-        one.scope.assignment_id
+    scopes = [
+        one.scope
         for one in access.allowed(
             [
                 one
@@ -221,17 +230,22 @@ def still_true(
             ],
             READ,
         )
-    }
+    ]
+    asked = [
+        {name: value and str(value) for name, value in one.keys().items()}
+        | {"relation": one.relation or "", "policy_model": one.policy_model or ""}
+        for one in scopes
+    ]
     with scoped_transaction(access.engine, binding.scope) as conn:
         rows = conn.execute(
             _STILL_TRUE,
-            {
-                "issuer": access.issuer,
-                "subject": subject,
-                "zones": [one.zone for one in clocks],
-            },
+            {"scopes": json.dumps(asked), "zones": [one.zone for one in clocks]},
         ).all()
-    now = {(row.site_id, row.entity_id) for row in rows if row.assignment_id in allowed}
+    now = {
+        (scopes[row.n - 1].site_id, scopes[row.n - 1].entity_id)
+        for row in rows
+        if row.active
+    }
     if any((one.site_id, one.entity_id) not in now for one in places) or any(
         row.days != [one.today for one in clocks] for row in rows
     ):
