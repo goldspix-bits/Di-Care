@@ -39,9 +39,13 @@ export type UnsavedList = ReturnType<typeof createUnsaved>;
 const AGAIN = 15_000;
 // Room that is given up for a reading when the storage is full.
 const SPARE = "di-care-unsaved-spare";
-const ROOM = 20_000;
+// In pieces, so that two pages that take one at the same moment take no more than that.
+const PIECES = Array.from({ length: 10 }, (_, n) => `${SPARE}/${n}`);
+const PIECE = "-".repeat(2_000);
 // Only a small entry may use it, so that every open form still finds room for a mark.
 const SMALL = 1_000;
+// How long a form can still hold a reading that somebody settled.
+const FORGOTTEN = 7 * 86_400_000;
 // Changes each time that one leaves this list, perhaps for the store of the tablet.
 const MOVES = "di-care-unsaved-moves";
 // Longer than a request may take. Until then, its own page takes care of it.
@@ -129,9 +133,17 @@ export function createUnsaved(options: UnsavedOptions) {
         place.setItem(key, text);
       } catch {
         if (text.length > SMALL) return false;
-        const spare = place.getItem(SPARE) ?? "";
-        place.setItem(SPARE, spare.slice(key.length + text.length));
-        place.setItem(key, text);
+        return PIECES.some((piece) => {
+          if (place.getItem(piece) === null) return false;
+          place.removeItem(piece);
+          try {
+            place.setItem(key, text);
+            return true;
+          } catch {
+            // Another page was faster.
+            return false;
+          }
+        });
       }
       return true;
     } catch {
@@ -146,15 +158,18 @@ export function createUnsaved(options: UnsavedOptions) {
       const place = options.storage();
       // A note that is there can always be changed for one of the same length.
       if (place.getItem(MOVES) === null) place.setItem(MOVES, note());
-      const left = place.getItem(SPARE)?.length ?? 0;
-      if (left < ROOM)
+      // An earlier version kept it in one piece.
+      place.removeItem(SPARE);
+      let left = 0;
+      for (const piece of PIECES)
         try {
-          place.setItem(SPARE, "-".repeat(ROOM));
+          if (place.getItem(piece) === null) place.setItem(piece, PIECE);
+          left++;
         } catch {
-          // Enough for the forms that are open now. No other one opens below that.
-          return kept && left >= ROOM / 2;
+          // It is full.
         }
-      return kept;
+      // Enough for the forms that are open now. No other one opens below that.
+      return kept && left >= PIECES.length / 2;
     } catch {
       return false;
     }
@@ -169,7 +184,11 @@ export function createUnsaved(options: UnsavedOptions) {
     for (const id of ids) {
       memory.delete(id);
       try {
-        options.storage().removeItem(start + id);
+        const place = options.storage();
+        place.removeItem(start + id);
+        // Another page can still be trying, so its mark stays until it is over.
+        for (const by of ["hand", "auto"])
+          place.removeItem(`${tries}${id}/${by}${page}`);
       } catch {
         // Then it was never there.
       }
@@ -225,13 +244,33 @@ export function createUnsaved(options: UnsavedOptions) {
       const place = options.storage();
       const keys = Array.from({ length: place.length }, (_, n) => place.key(n));
       for (const key of keys) {
-        if (!key?.startsWith(`${tries}${id}/`)) continue;
+        if (!key?.startsWith(tries)) continue;
         const since = now() - Number(place.getItem(key));
-        if (since >= 0 && since <= TRYING) found = true;
-        else place.removeItem(key);
+        // Somebody set the clock back, so nobody knows for how long it goes on.
+        if (since < 0) place.setItem(key, `${now()}`);
+        if (since > TRYING) place.removeItem(key);
+        else if (key.startsWith(`${tries}${id}/`)) found = true;
       }
     } catch {
       // Then nothing goes out either.
+    }
+    return found;
+  }
+  const done = `di-care-unsaved-done/${options.name}/`;
+  /** Whether somebody settled it. A form that is still open may not send it again. */
+  function gone(request: ReadingRequest): boolean {
+    let found = false;
+    try {
+      const place = options.storage();
+      const keys = Array.from({ length: place.length }, (_, n) => place.key(n));
+      for (const key of keys) {
+        if (!key?.startsWith(done)) continue;
+        const { since, ...one } = JSON.parse(place.getItem(key) ?? "{}");
+        if (sameReading(one, request)) found = true;
+        else if (now() - since > FORGOTTEN) place.removeItem(key);
+      }
+    } catch {
+      // Without the storage, nothing goes out.
     }
     return found;
   }
@@ -270,16 +309,23 @@ export function createUnsaved(options: UnsavedOptions) {
   }
   return {
     list,
+    gone,
     renew,
     failed,
     /** What a manager decides. False while it may still arrive: then it has to wait. */
     settle(id: string): boolean {
       const there = list().find((one) => one.id === id);
       if (trying(id)) return false;
+      if (there?.request) {
+        const { meter_id, unit, value, captured_at } = there.request;
+        const one = { meter_id, unit, value, captured_at, since: now() };
+        if (!keep(done + id, JSON.stringify(one))) return false;
+      }
       drop([id]);
       // One can have begun at this very moment.
       if (there && trying(id)) {
         if (!write(there)) memory.set(id, there);
+        options.storage().removeItem(done + id);
         changed();
         return false;
       }
@@ -346,6 +392,8 @@ export function createUnsaved(options: UnsavedOptions) {
     send(hurry = false): Promise<void> {
       if (!hurry && now() < next) return Promise.resolve();
       next = now() + AGAIN;
+      // What a page that was closed left behind.
+      trying("");
       sending ??= sendMine().finally(() => (sending = null));
       return sending;
     },

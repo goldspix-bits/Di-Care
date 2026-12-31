@@ -34,6 +34,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     refusals: {
       no_room:
         "This browser has no room to keep this reading if it gets lost, so nobody has it. Use another tablet or paper. If the value is above the limit, follow the procedure for unsafe water now.",
+      settled_meanwhile:
+        "Somebody settled this reading in the meantime, so it was not sent again. Read the meter again.",
       entry_refused:
         "The server got this reading before, and it did not count. See why above, and read the meter again.",
       not_set_up: "This tablet is not set up for this. Use paper.",
@@ -99,6 +101,10 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         }
         return { status: 409, detail: { code } };
       };
+      if (body.kind === "reading" && options.unsaved?.gone(body.request)) {
+        failed = failed.filter((one) => one.key !== key);
+        throw { status: 409, detail: { code: "settled_meanwhile" } };
+      }
       // The store of this tablet can fail, and then this page can be closed.
       if (
         body.kind === "reading" &&

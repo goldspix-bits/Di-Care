@@ -141,6 +141,11 @@ export async function sendOrSave<T extends object>(
   // The person may change while this waits.
   const store = tablet;
   const list = body.kind === "reading" ? unsaved : undefined;
+  if (body.kind === "reading" && list?.gone(body.request))
+    throw Object.assign(new Error("Somebody settled this reading"), {
+      status: 409,
+      detail: { code: "settled_meanwhile" },
+    });
   const before = list?.waits() && list.list().some((one) => one.id === key);
   // This page can be closed before the answer comes. So it is written down first.
   if (body.kind === "reading" && list && !list.begin(key, body.request))

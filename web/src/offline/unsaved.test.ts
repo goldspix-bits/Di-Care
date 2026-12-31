@@ -21,7 +21,7 @@ function browser() {
   const kept = new Map<string, string>();
   const state = { full: false, blind: false, time: 0 };
   const size = (map: Map<string, string>) =>
-    [...map.values()].reduce((sum, one) => sum + one.length, 0);
+    [...map].reduce((sum, one) => sum + one.join("").length, 0);
   let limit = Infinity;
   const place = {
     get length() {
@@ -672,4 +672,84 @@ test("each try leaves its own mark, also for a large reading in a full storage",
   here.failed(large);
   assert.equal(there.settle("a"), true);
   assert.equal(page().list().length, 0);
+});
+
+test("a form that is still open cannot send what a manager settled", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  const { signal } = new AbortController();
+  let sent = 0;
+  const send = () => Promise.reject(new Error(`timeout ${++sent}`));
+  offline.useUnsaved(here);
+  try {
+    await assert.rejects(offline.sendOrSave("a", body, send, signal));
+    assert.equal(there.settle("a"), true);
+    const no = { status: 409, detail: { code: "settled_meanwhile" } };
+    // Neither the same request nor the same reading with another number.
+    for (const key of ["a", "b"])
+      await assert.rejects(offline.sendOrSave(key, body, send, signal), no);
+    assert.deepEqual([sent, page().list().length], [1, 0]);
+    // A new look at the meter is another reading.
+    const next = {
+      ...body,
+      request: { ...request(), captured_at: "2026-12-24T11:45:00Z" },
+    };
+    await assert.rejects(offline.sendOrSave("c", next, send, signal));
+    assert.equal(sent, 2);
+  } finally {
+    offline.useUnsaved(undefined);
+  }
+});
+
+test("a clock that is set back does not end a try", () => {
+  const { page, state } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  state.time = 100_000;
+  here.put("a", request());
+  here.renew(request());
+  state.time = 10_000;
+  assert.equal(there.settle("a"), false);
+  // But it does not last until that time comes again.
+  state.time += 26_000;
+  assert.equal(there.settle("a"), true);
+});
+
+test("two pages that look for room at the same moment both find some", () => {
+  const { page, state, place } = browser();
+  const [here, there] = [page(), page()];
+  assert.equal(here.waits(), false);
+  state.full = true;
+  const known_holds = Array.from({ length: 100 }, () => "h".repeat(36));
+  const { getItem } = place;
+  let once = true;
+  place.getItem = (key) => {
+    const found = getItem(key);
+    // The other page takes its room right after this one looked.
+    if (once && key.startsWith("di-care-unsaved-spare")) {
+      once = false;
+      there.begin("b", { ...request("90"), known_holds });
+    }
+    return found;
+  };
+  here.begin("a", { ...request(), known_holds });
+  assert.equal(page().list().length, 2);
+});
+
+test("what a try leaves behind goes away", async () => {
+  const { page, state, kept } = browser();
+  const marks = () => [...kept.keys()].filter((key) => key.includes("-try/"));
+  const here = page(async () => ({}));
+  here.put("a", request());
+  await here.send(true);
+  assert.deepEqual(marks(), []);
+  // Also of a page that died.
+  const dead = page();
+  dead.put("b", request());
+  dead.renew(request());
+  dead.forget("c");
+  assert.equal(marks().length, 1);
+  here.settled(request());
+  state.time += 60_000;
+  await here.send(true);
+  assert.deepEqual(marks(), []);
 });
