@@ -270,24 +270,50 @@ def test_nothing_is_written_while_anybody_could_change_a_key(
     assert erp.entries == []
 
 
-def test_a_reversal_goes_by_the_name_of_the_original_and_not_by_its_key() -> None:
+def test_a_reversal_needs_the_very_entry_that_was_accepted() -> None:
     erp, first, second = Erp(), str(uuid4()), str(uuid4())
     send(erp, first)
     erp.entries[0]["docstatus"] = 1
-    # Another entry of the same amount has the key by now.
-    other = {**erp.entries[0], "name": "ACC-JV-9", "company": "Another Company"}
-    erp.entries[0]["di_care_key"] = None
-    erp.entries.append(other)
     change = {"kind": "reversal", "amount_minor": -123456, "reverses": first}
-    assert send(erp, second, **change).json()["status"] == "delayed"
-    taken = erp.entries[2]
-    assert taken["reversal_of"] == "ACC-JV-1"
-    assert taken["company"] == "Example Dialysis"
-    # Without that name, nobody knows what to take back.
+    good = {**erp.entries[0], "accounts": list(erp.entries[0]["accounts"])}
+    dollars = [{**a, "account_currency": "USD"} for a in good["accounts"]]
+    # Another installation can have the same name for something else.
+    for other in (
+        {"di_care_key": str(uuid4())},
+        {"di_care_key": None},
+        {"company": "Another Company"},
+        {"accounts": dollars},
+    ):
+        erp.entries[0] = {**good, **other}
+        assert send(erp, second, **change).status_code == 409, other
+        assert len(erp.entries) == 1
+    erp.entries[0] = good
+    # Without the name, nobody knows what to take back.
     with client(erp) as ledger:
-        headers = {"Idempotency-Key": str(uuid4())}
+        headers = {"Idempotency-Key": second}
         reply = ledger.post("/lines", headers=headers, json={**LINE, **change})
-    assert reply.status_code == 422 and len(erp.entries) == 3
+    assert reply.status_code == 422 and len(erp.entries) == 1
+    assert send(erp, second, **change).json()["status"] == "delayed"
+    assert erp.entries[1]["reversal_of"] == "ACC-JV-1"
+
+
+def test_a_reversal_is_for_the_same_supplier() -> None:
+    erp, first, second = Erp(), str(uuid4()), str(uuid4())
+    send(erp, first)
+    # The accountant may name the supplier of the bill.
+    erp.entries[0]["accounts"][1] |= {"party_type": "Supplier", "party": "A"}
+    erp.entries[0]["docstatus"] = 1
+    assert send(erp, first).json()["status"] == "accepted"
+    change = {"kind": "reversal", "amount_minor": -123456, "reverses": first}
+    send(erp, second, **change)
+    taken = erp.entries[1]
+    assert [a.get("party") for a in taken["accounts"]] == [None, "A"]
+    assert taken["accounts"][1]["party_type"] == "Supplier"
+    taken["docstatus"] = 1
+    taken["accounts"][1]["party"] = "B"
+    assert send(erp, second, **change).status_code == 409
+    taken["accounts"][1]["party"] = "A"
+    assert send(erp, second, **change).json()["status"] == "accepted"
 
 
 def test_a_new_draft_for_a_deleted_one_is_found_after_a_lost_answer() -> None:

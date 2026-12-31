@@ -68,6 +68,8 @@ class _Posting(BaseModel):
     account: str
     account_currency: str
     cost_center: str | None
+    party_type: str | None = None
+    party: str | None = None
     debit_in_account_currency: Decimal
     credit_in_account_currency: Decimal
 
@@ -76,6 +78,7 @@ class _Entry(BaseModel):
     name: Reference
     docstatus: Literal[0, 1, 2]
     company: str
+    di_care_key: str | None = None
     reversal_of: str | None = None
     accounts: list[_Posting]
 
@@ -173,10 +176,17 @@ class ErpNext(httpx.BaseTransport):
             # Not so if the first draft was deleted and this one took its place.
             return httpx.Response(409)
         if isinstance(wanted, str):
-            # By its name, because another entry could have its key by now.
             original = self._named(wanted)
             if original is None or (found is None and original.docstatus != 1):
                 return httpx.Response(503)
+            # The same name can mean something else, for example in another ERPNext.
+            if (original.di_care_key, original.company) != (
+                line.reverses,
+                self.settings.company,
+            ) or any(
+                one.account_currency != line.currency for one in original.accounts
+            ):
+                return httpx.Response(409)
             # A cancelled original is out of the books already. Taken back as well, it
             # would count twice.
             if found and found.docstatus != 2 and original.docstatus != 1:
@@ -288,7 +298,7 @@ class ErpNext(httpx.BaseTransport):
             "accounts": [
                 {
                     name: float(value) if isinstance(value, Decimal) else value
-                    for name, value in one.model_dump().items()
+                    for name, value in one.model_dump(exclude_none=True).items()
                 }
                 for one in wanted.accounts
             ],
@@ -319,5 +329,21 @@ def _taken_back(original: _Entry) -> _Entry:
 
 
 def _said(entry: _Entry) -> tuple[Any, ...]:
-    """What has to stay as it was approved. The order of the lines can change."""
-    return entry.company, entry.reversal_of or None, Counter(entry.accounts)
+    """What has to stay as it was approved. The order of the lines can change.
+
+    An accountant may name the supplier of a bill, and a reversal keeps that name.
+    """
+    named = entry.reversal_of or None
+    return (
+        entry.company,
+        named,
+        Counter(
+            one.model_copy(
+                update={
+                    "party_type": (named and one.party_type) or None,
+                    "party": (named and one.party) or None,
+                }
+            )
+            for one in entry.accounts
+        ),
+    )

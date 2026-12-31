@@ -64,9 +64,9 @@ A worker calls `export_pending` in `exporter.py` with an HTTP client for the led
 - `credit_account` cannot be an account of type Payable, because ERPNext then demands a supplier, and a line names none.
 - Use an own user in ERPNext that can only read and create journal entries and read custom fields and property setters, and cannot submit anything.
 - Only the currency of the company is sent. A bill in another currency, or of a category without an account, stays `pending`.
-- If somebody changes the company, an account, a cost centre, an amount or a side of the draft, the line stays as it was, `pending` or `delayed`, because the draft is no longer the approved bill. It goes on once the draft is as before, or was cancelled after it was submitted. The posting date and the remarks can be changed.
+- If somebody changes the company, an account, a cost centre, an amount or a side of the draft, the line stays as it was, `pending` or `delayed`, because the draft is no longer the approved bill. It goes on once the draft is as before, or was cancelled after it was submitted. The posting date and the remarks can be changed, and a supplier can be named.
 - The same holds if the accounts in `settings` change while a line waits for the accountant. So change them only when no line is `delayed`.
-- A reversal waits until the original is submitted, and does not count if the original is cancelled meanwhile. Cancel the reversal then as well. It takes back exactly the accounts of the original, whatever `settings` says by then.
+- A reversal waits until the original is submitted, and does not count if the original is cancelled meanwhile. Cancel the reversal then as well. It takes back exactly the accounts and suppliers of the original, whatever `settings` says by then. If the original has another key, company or currency by then, for example because `settings` names another ERPNext, nothing is written.
 
 The downgrade is refused once an expense exists.
 
