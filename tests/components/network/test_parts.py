@@ -29,7 +29,11 @@ def test_the_stations_of_a_centre_come_back_as_they_were() -> None:
         datetime(2026, 12, 14, 5, tzinfo=UTC),
     )
     one = Capacity(
-        UUID(int=1), frozenset({station}), frozenset({day}), {day: {station: [span]}}
+        UUID(int=1),
+        frozenset({station}),
+        frozenset({day}),
+        {day: {station: [span]}},
+        day,
     )
     assert parts.unpack(Capacity, json.loads(json.dumps(parts.pack(one)))) == one
 

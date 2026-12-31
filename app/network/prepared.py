@@ -22,7 +22,7 @@ PAGES: dict[Page, Any] = {
     "supply": supply,
 }
 # Raise it when a part changes its shape or its meaning.
-FORMAT = 1
+FORMAT = 2
 # Answers for different sets of centres that stay in memory, for each page.
 KEPT = 3
 _FIGURES = text(
@@ -106,6 +106,10 @@ def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
     )
 
 
+def _place(row: Any) -> tuple[Any, ...]:
+    return row.site_id, row.entity_id, row.current
+
+
 def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
     return _combined(page, *_places(access, subject, binding, page, bodies=True))
 
@@ -124,13 +128,14 @@ class Shared:
 
     def read(self, access: Access, subject: str, binding: Binding, page: Page) -> bytes:
         clock, rows = _places(access, subject, binding, page, bodies=False)
-        places = frozenset((row.site_id, row.entity_id) for row in rows)
+        # Midnight comes to each centre at its own time, and then the answer is another one.
+        places = frozenset(map(_place, rows))
         wanted = page, binding.scope.operator_id, clock.today, places
         with self._locks[page]:
             kept = self._kept.get(wanted)
             if kept is None or kept[0] < monotonic():
                 clock, rows = _places(access, subject, binding, page, bodies=True)
-                rows = [row for row in rows if (row.site_id, row.entity_id) in places]
+                rows = [row for row in rows if _place(row) in places]
                 answer: bytes = _combined(page, clock, rows).model_dump_json().encode()
                 if len(rows) < len(places):
                     # The right to a centre ended just now. Others may still have it.

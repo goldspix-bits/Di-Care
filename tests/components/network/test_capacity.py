@@ -22,14 +22,14 @@ def place(
     spans = [(station, at(start), at(end)) for station, start, end in faults]
     # Six hours of the last day have passed.
     days = by_day(spans, DAY, UTC)
-    return Capacity(site, frozenset(stations), frozenset(care), days, Decimal(6))
+    return Capacity(site, frozenset(stations), frozenset(care), days, NEXT, Decimal(6))
 
 
 def test_a_station_of_two_entities_is_one_station() -> None:
     first = place(SITE, {S, T}, {DAY, NEXT}, (S, 1, 5))
     second = place(SITE, {S, U}, {DAY}, (S, 3, 8), (U, 1, 2))
     elsewhere = place(OTHER, {S}, {DAY}, (S, 1, 5))
-    twice = counted_twice([first, second, elsewhere], NEXT)
+    twice = counted_twice([first, second, elsewhere])
     # On the first day both use it, on the next day only one of them does.
     assert twice[DAY].station_days == 1
     assert NEXT not in twice or twice[NEXT].station_days == 0
@@ -44,23 +44,33 @@ def test_a_station_of_two_entities_is_one_station() -> None:
 
 def test_nothing_is_taken_away_from_a_place_of_one_entity() -> None:
     places = [place(SITE, {S, T}, {DAY}, (S, 1, 5)), place(OTHER, {S}, {DAY})]
-    assert counted_twice(places, NEXT) == {}
+    assert counted_twice(places) == {}
 
 
 def test_a_station_counts_from_the_first_care_of_either_entity() -> None:
     early = place(SITE, {S}, {DAY})
     late = place(SITE, {S}, {NEXT})
-    twice = counted_twice([early, late], NEXT)
+    twice = counted_twice([early, late])
     assert [(day, one.station_hours) for day, one in twice.items()] == [
         (NEXT, Decimal(6))
     ]
 
 
 def test_a_shared_station_has_the_hours_of_the_later_look_and_no_other_has() -> None:
-    early = Capacity(SITE, frozenset({S, T}), frozenset({DAY}), {}, Decimal(6))
-    late = Capacity(SITE, frozenset({S, U}), frozenset({DAY}), {}, Decimal(10))
+    early = Capacity(SITE, frozenset({S, T}), frozenset({DAY}), {}, DAY, Decimal(6))
+    late = Capacity(SITE, frozenset({S, U}), frozenset({DAY}), {}, DAY, Decimal(10))
     # Six for T, ten for S and for U: 26 of 32.
-    assert counted_twice([early, late], DAY)[DAY].station_hours == 6
+    assert counted_twice([early, late])[DAY].station_hours == 6
+
+
+def test_a_site_where_it_is_still_yesterday_has_only_the_hours_that_passed() -> None:
+    # Elsewhere it is the next day already. Here both looked at eight in the evening.
+    west = [
+        Capacity(SITE, frozenset({S}), frozenset({DAY}), {}, DAY, Decimal(20))
+        for _ in range(2)
+    ]
+    twice = counted_twice([*west, place(OTHER, {T}, {NEXT})])
+    assert {day: one.station_hours for day, one in twice.items()} == {DAY: Decimal(20)}
 
 
 def test_two_faults_of_one_station_at_once_are_one_time_without_it() -> None:
