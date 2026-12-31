@@ -963,6 +963,25 @@ test("a reading that an earlier version kept is still there and can be settled",
   assert.equal(kept.has("di-care-unsaved/one/a"), false);
 });
 
+test("a reading that an earlier version kept waits for a person and is never sent", async () => {
+  const { page, kept } = browser();
+  const old = { me: "avery", request: request("20"), tablet: true };
+  kept.set("di-care-unsaved/one/a", JSON.stringify(old));
+  const sent: string[] = [];
+  const here = page(async (one) => sent.push(one.id));
+  // Nothing shows whether its value is still the one that was read.
+  for (const _ of "12") {
+    await here.send(true);
+    here.failed(request("20"));
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(here.waits(), true);
+  assert.equal(here.list()[0]?.refused, "unverified");
+  // Its author can go on without it after reading the meter again.
+  assert.equal(await here.settle("a"), true);
+  assert.equal(here.waits(), false);
+});
+
 test("one that got damaged can still be settled", async () => {
   const { page, kept } = browser();
   const here = page();

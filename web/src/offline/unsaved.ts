@@ -127,8 +127,10 @@ export function createUnsaved(options: UnsavedOptions) {
           ...(typeof at === "number" && { at }),
           ...(refused && { refused }),
         };
-        // An earlier version wrote no sum.
-        if (sum === undefined ? !summed : sum === sumOf(one)) return one;
+        if (sum === sumOf(one)) return one;
+        // An earlier version wrote no sum, so nobody knows whether it was changed.
+        if (sum === undefined && !summed)
+          return { ...one, refused: one.refused ?? "unverified" };
       }
     } catch {
       // It still stands for a reading.
@@ -560,9 +562,11 @@ export function mountUnsaved(
           one.refused && seen
             ? one.refused === "no_room"
               ? " It was not sent, because this browser had no room for it. Read the meter again."
-              : one.refused === "command_conflict"
-                ? " It was not taken, because its number belongs to another entry. Read the meter again."
-                : ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
+              : one.refused === "unverified"
+                ? " An earlier version of this page kept it, and nothing shows whether it was changed since. It is not sent. Read the meter again."
+                : one.refused === "command_conflict"
+                  ? " It was not taken, because its number belongs to another entry. Read the meter again."
+                  : ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
             : "";
         const row = el("li", "dc-work-item", what + why);
         mark(row, "unsaved", one.id);
