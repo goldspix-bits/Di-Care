@@ -24,7 +24,7 @@ from app.network.contracts import (
     SupplyTrend,
     UnsureLot,
 )
-from app.network.service import PLACE, each_centre
+from app.network.service import PLACE, each_centre, still_allowed
 from app.stock.availability.service import stock_at
 from app.stock.issue.service import load_kits
 
@@ -288,7 +288,9 @@ class Part:
 
 def read_supply(access: Access, subject: str, binding: Binding) -> NetworkSupply:
     clock, scopes = each_centre(access, subject, binding)
-    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+    page = combine([part(conn, other, clock) for conn, other in scopes], clock)
+    still_allowed(access, subject, binding, page.centres)
+    return page
 
 
 def combine(found: Iterable[Part], clock: Any) -> NetworkSupply:
@@ -418,6 +420,7 @@ def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSe
         for conn, other in scopes
         for row in _lots(conn, wanted)
     ]
+    still_allowed(access, subject, binding, found)
     return LotSearch(
         as_of=clock.now,
         lot_code=wanted,

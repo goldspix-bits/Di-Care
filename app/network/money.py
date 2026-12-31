@@ -21,7 +21,7 @@ from app.network.contracts import (
     Period,
     ReasonCount,
 )
-from app.network.service import PLACE, bill, each_centre
+from app.network.service import PLACE, bill, each_centre, still_allowed
 
 Late = Literal["to_7", "to_30", "over_30"]
 _LATE: tuple[Late, ...] = ("to_7", "to_30", "over_30")
@@ -106,7 +106,9 @@ class Part:
 
 def read_money(access: Access, subject: str, binding: Binding) -> NetworkMoney:
     clock, scopes = each_centre(access, subject, binding)
-    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+    page = combine([part(conn, other, clock) for conn, other in scopes], clock)
+    still_allowed(access, subject, binding, page.centres)
+    return page
 
 
 def part(conn: Connection, binding: Binding, clock: Any) -> Part:

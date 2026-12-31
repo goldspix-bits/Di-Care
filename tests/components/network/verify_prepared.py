@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -17,6 +17,8 @@ from app.jobs import network
 from app.jobs.network import due, make_due
 from app.network import care, money, prepared, service, supply
 from app.patients.keys import PatientKeys
+from app.sessions.lifecycle import Refused
+from app.stock.availability.service import stock_at
 from tools.ci.services.identity import denied, plain_owner
 from tools.demo.people import BY_LOGIN, ISSUER
 
@@ -247,13 +249,13 @@ def verify_one_moment(admin: Engine, access: Access, me: str, here: Binding) -> 
 
         return call
 
-    with patch.object(supply, "stock_at", meanwhile(supply.stock_at)):
+    with patch.object(supply, "stock_at", meanwhile(stock_at)):
         assert len(supply.read_supply(access, me, here).centres) == 5
     with patch.object(supply, "_lots", meanwhile(supply._lots)):
         supply.find_lot(access, me, here, "L0-SALINE")
     assert len(seen) == 10 and all(one == two for one, two in seen), seen
 
-    # The right to a centre ends while that centre is read.
+    # The right to a centre ends while that centre, or the last one, is read.
     other = next(
         one.scope
         for one in access.held(me)
@@ -268,24 +270,36 @@ def verify_one_moment(admin: Engine, access: Access, me: str, here: Binding) -> 
                 (other.assignment_id,),
             )
 
-    part = supply.part
+    for name, live in (
+        *LIVE,
+        ("lots", lambda *who: supply.find_lot(who[0], who[1], who[2], "L0-SALINE")),
+    ):
+        module: Any = supply if name == "lots" else prepared.PAGES[cast(Any, name)]
+        step = "_lots" if name == "lots" else "part"
+        real = getattr(module, step)
+        for at in (1, 5):
+            calls: list[int] = []
 
-    def ends(conn: Any, binding: Binding, clock: Any) -> Any:
-        found = part(conn, binding, clock)
-        if binding.scope.assignment_id == other.assignment_id:
-            revoke("now()")
-        return found
+            def ends(*given: Any, _real: Any = real, _at: int = at) -> Any:
+                found = _real(*given)
+                calls.append(1)
+                if len(calls) == _at:
+                    revoke("now()")
+                return found
 
-    try:
-        with patch.object(supply, "part", ends):
             try:
-                supply.read_supply(access, me, here)
-            except PermissionError:
-                pass
-            else:
-                raise AssertionError("A centre was shown without a right")
-    finally:
-        revoke("NULL")
+                with patch.object(module, step, ends):
+                    try:
+                        page: Any = live(access, me, here)
+                    except Refused as refused:
+                        assert (refused.status, refused.retry) == (503, "later")
+                    else:
+                        # It ended before its turn came.
+                        shown = page.found if name == "lots" else page.centres
+                        assert at == 1, name
+                        assert other.site_id not in {one.site_id for one in shown}
+            finally:
+                revoke("NULL")
 
 
 def verify(admin: Engine, runtime: Engine, role: str) -> None:

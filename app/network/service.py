@@ -27,6 +27,7 @@ from app.network.contracts import (
     Trend,
 )
 from app.network.rules import ROLES, Tally
+from app.sessions.lifecycle import Refused
 from app.stock.counts.service import cases_at
 
 READ = "network.read"
@@ -155,11 +156,27 @@ def each_centre(
             # Its figures belong together, so all of them are from one moment.
             with scoped_transaction(access.engine, scope, one_moment=True) as conn:
                 yield conn, other
-            # That did not notice a right that ended meanwhile. This refuses then.
-            with scoped_transaction(access.engine, scope):
-                pass
 
     return clock, walk()
+
+
+def still_allowed(
+    access: Access, subject: str, binding: Binding, places: Iterable[Any]
+) -> None:
+    """Ask once more, when the answer is complete. It names centres read before others."""
+    now = {
+        (one.scope.site_id, one.scope.entity_id)
+        for one in access.allowed(
+            [
+                one
+                for one in access.held(subject)
+                if one.scope.operator_id == binding.scope.operator_id
+            ],
+            READ,
+        )
+    }
+    if any((one.site_id, one.entity_id) not in now for one in places):
+        raise Refused(503, "access_changing", retry="later")
 
 
 def read_network(access: Access, subject: str, binding: Binding) -> Network:
@@ -168,7 +185,9 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
     If the access service gives no answer, the whole request fails.
     """
     clock, scopes = each_centre(access, subject, binding)
-    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+    page = combine([part(conn, other, clock) for conn, other in scopes], clock)
+    still_allowed(access, subject, binding, page.centres)
+    return page
 
 
 def combine(found: Iterable[Part], clock: Any) -> Network:
