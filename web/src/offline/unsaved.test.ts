@@ -1039,3 +1039,36 @@ test("nothing that stays after a decision tells what was measured", async () => 
   for (const word of ["80.25", "meter-77", "2026-12-24"])
     assert.equal(left.includes(word), false, word);
 });
+
+test("a settled reading never stands for another one", async () => {
+  const { page } = browser();
+  const here = page();
+  const meter_id = "12345678-1234-4234-8234-123456789abc";
+  const at = (value: string, captured_at: string) => ({
+    ...request(value, meter_id),
+    captured_at,
+  });
+  // These two once had the same short name.
+  const low = at("20", "2026-12-03T16:16:58.768Z");
+  const high = at("80", "2026-12-04T02:21:25.515Z");
+  here.put("a", low);
+  assert.equal(await here.settle("a"), true);
+  assert.equal(await here.begin("b", high), "yes");
+});
+
+test("a value that was changed in the storage is never sent", async () => {
+  const { page, kept } = browser();
+  const sent: string[] = [];
+  const here = page(async (one) => sent.push(one.id));
+  here.put("a", request("80"));
+  const [key, text] = [...kept].find(([one]) =>
+    one.startsWith("di-care-unsaved/one/a"),
+  )!;
+  kept.set(key, text.replace('"80"', '"20"'));
+  assert.equal(here.list()[0]?.request, null);
+  await here.send(true);
+  assert.deepEqual(sent, []);
+  assert.equal(here.waits(), true);
+  assert.equal(await here.settle(here.list()[0]!.id), true);
+  assert.equal(here.list().length, 0);
+});

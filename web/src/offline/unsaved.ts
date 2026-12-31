@@ -60,15 +60,25 @@ export const sameReading = (
 const textOf = ({ meter_id, unit, value, captured_at }: ReadingRequest) =>
   JSON.stringify([meter_id, unit, plainNumber(value), captured_at]);
 /**
- * A short name for a measurement. It stays here after somebody settled it, so it must not
- * tell what was measured. Many measurements share each name, and nobody can tell which
- * one it was. Two that meet here have the same one once in four thousand million.
+ * A name for a measurement that does not show what was measured. It stays here after
+ * somebody settled it. It is long enough that no two measurements share one, and it is
+ * no secret: who knows the meter and the time could still try every value.
  */
-function nameOf(request: ReadingRequest): string {
-  let sum = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(textOf(request)))
-    sum = Math.imul(sum ^ byte, 0x01000193);
-  return (sum >>> 0).toString(36);
+const nameOf = (request: ReadingRequest): string =>
+  [1, 2].map((seed) => mixed(textOf(request), seed).toString(36)).join("-");
+/** 53 bits of a text, by the public function cyrb53. */
+function mixed(text: string, seed: number): number {
+  let [one, two] = [0xdeadbeef ^ seed, 0x41c6ce57 ^ seed];
+  for (let n = 0; n < text.length; n++) {
+    const code = text.charCodeAt(n);
+    one = Math.imul(one ^ code, 2654435761);
+    two = Math.imul(two ^ code, 1597334677);
+  }
+  one = Math.imul(one ^ (one >>> 16), 2246822507);
+  one ^= Math.imul(two ^ (two >>> 13), 3266489909);
+  two = Math.imul(two ^ (two >>> 16), 2246822507);
+  two ^= Math.imul(one ^ (one >>> 13), 3266489909);
+  return 4294967296 * (2097151 & two) + (one >>> 0);
 }
 const whole = (request: ReadingRequest | null | undefined): boolean =>
   [
@@ -127,8 +137,9 @@ export function createUnsaved(options: UnsavedOptions) {
         if (!key?.startsWith(start)) continue;
         const own = key.slice(start.length);
         const one = read(own.split("|")[0] ?? own, place.getItem(key));
-        // What nobody can read is only known by its place.
-        if (!one.request) one.id = own;
+        // What nobody can read, or somebody changed, is only known by its place.
+        if (!one.request || (own.includes("|") && placeOf(one) !== own))
+          Object.assign(one, { id: own, me: "", request: null });
         found.set(placeOf(one), one);
       }
     } catch {
