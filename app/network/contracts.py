@@ -123,11 +123,12 @@ class Action(Model):
 
 
 class Prepared(Model):
-    """Set when a job keeps the figures ready. Live pages leave both as they are."""
+    """For a job that keeps the figures ready. A live page only sets `waiting`."""
 
     # The oldest figures of a centre on this page.
     oldest_at: datetime | None = None
-    # Centres that are not on this page, because their figures are not ready.
+    # Centres that are not on this page, because their figures are not ready, or because
+    # another week or month has begun there.
     waiting: int = 0
 
 

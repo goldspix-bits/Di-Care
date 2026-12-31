@@ -24,7 +24,7 @@ from app.network.contracts import (
     SupplyTrend,
     UnsureLot,
 )
-from app.network.service import PLACE, each_centre, still_allowed
+from app.network.service import PLACE, each_centre, each_part, still_allowed
 from app.stock.availability.service import stock_at
 from app.stock.issue.service import load_kits
 
@@ -287,8 +287,8 @@ class Part:
 
 
 def read_supply(access: Access, subject: str, binding: Binding) -> NetworkSupply:
-    clock, scopes = each_centre(access, subject, binding)
-    page = combine([part(conn, other, clock) for conn, other in scopes], clock)
+    clock, parts, waiting = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(update={"waiting": waiting})
     still_allowed(access, subject, binding, page.centres)
     return page
 

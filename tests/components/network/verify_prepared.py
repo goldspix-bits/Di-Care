@@ -380,6 +380,56 @@ def verify_one_moment(
             sql("DELETE FROM principal WHERE id = %s", (person,))
 
 
+def verify_own_clock(admin: Engine, access: Access, me: str, here: Binding) -> None:
+    """The day of a centre is its own, also when somebody looks from another zone."""
+    with admin.begin() as conn:
+        site, zone, far, day = conn.exec_driver_sql(
+            """SELECT s.id, s.timezone, z.name, timezone(z.name, now())::date
+               FROM site s, (VALUES ('Pacific/Midway'), ('Pacific/Kiritimati')) z(name)
+               WHERE s.id <> %s
+                 AND s.id IN (SELECT site_id FROM assignment WHERE principal_id = %s)
+                 AND timezone(z.name, now())::date <> timezone(s.timezone, now())::date
+               LIMIT 1""",
+            (here.scope.site_id, here.scope.principal_id),
+        ).one()
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql("UPDATE site SET timezone = %s WHERE id = %s", (far, site))
+    hours: dict[str, Any] = {}
+    part = care.part
+
+    def noted(conn: Any, binding: Binding, clock: Any) -> Any:
+        hours[str(binding.scope.site_id)] = clock.hours
+        return part(conn, binding, clock)
+
+    try:
+        with patch.object(care, "part", noted):
+            pages: list[Any] = [live(access, me, here) for _, live in LIVE]
+        for page in pages:
+            (own,) = (
+                (o for o in page.centres if o.site_id == site)
+                if (page.waiting == 0)
+                else (None,)
+            )
+            assert own is not None or len(page.centres) == 4
+            if own is not None and hasattr(own, "today"):
+                assert own.today == day, (own.today, day)
+        # Its day is not as old as that of the others.
+        if pages[1].waiting == 0:
+            assert abs(hours[str(site)] - hours[str(here.scope.site_id)]) > 1
+        # In another week or month, its figures would not fit into the columns.
+        with patch.object(service, "_periods", lambda clock: clock.today):
+            for _, live in LIVE:
+                page = live(access, me, here)
+                assert (len(page.centres), page.waiting) == (4, 1)
+                assert site not in {one.site_id for one in page.centres}
+    finally:
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE site SET timezone = %s WHERE id = %s", (zone, site)
+            )
+
+
 def verify(admin: Engine, runtime: Engine, role: str) -> None:
     access = Access(
         runtime, ISSUER, (), FixedRoles(), from_database=True,
@@ -388,6 +438,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     me = str(BY_LOGIN["headoffice"].id)
     here = next(one for one in access.held(me) if one.role == "headoffice")
     verify_disputed(admin, access, me, here)
+    verify_own_clock(admin, access, me, here)
     # The assignments come from the database, or from the file of an installation.
     listed = Access(
         runtime, ISSUER, access.held(me), FixedRoles(),

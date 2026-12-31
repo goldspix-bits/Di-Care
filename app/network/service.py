@@ -1,11 +1,11 @@
 """Read every centre where the caller works for the head office. Nothing here writes."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from sqlalchemy import Connection, text
 
@@ -31,6 +31,7 @@ from app.sessions.lifecycle import Refused
 from app.stock.counts.service import cases_at
 
 READ = "network.read"
+T = TypeVar("T")
 NOW = text("""
     SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
            extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours
@@ -163,6 +164,32 @@ def each_centre(
     return clock, walk()
 
 
+def _periods(clock: Any) -> Any:
+    return rules.weeks(clock.today), rules.months(clock.today)
+
+
+def each_part(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    part: Callable[[Connection, Binding, Any], T],
+) -> tuple[Any, list[T], int]:
+    """The part of each centre by its own clock, as the job makes them.
+
+    Where another week or month has begun already, or not yet, the figures do not fit
+    into the columns of this page. It only counts such a centre, for some hours.
+    """
+    clock, scopes = each_centre(access, subject, binding)
+    parts, waiting = [], 0
+    for conn, other in scopes:
+        own = conn.execute(NOW).one()
+        if _periods(own) == _periods(clock):
+            parts.append(part(conn, other, own))
+        else:
+            waiting += 1
+    return clock, parts, waiting
+
+
 def still_allowed(
     access: Access, subject: str, binding: Binding, places: Iterable[Any]
 ) -> None:
@@ -198,8 +225,8 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
 
     If the access service gives no answer, the whole request fails.
     """
-    clock, scopes = each_centre(access, subject, binding)
-    page = combine([part(conn, other, clock) for conn, other in scopes], clock)
+    clock, parts, waiting = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(update={"waiting": waiting})
     still_allowed(access, subject, binding, page.centres)
     return page
 
