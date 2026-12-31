@@ -993,3 +993,24 @@ test("only the newest search for a lot is shown", async () => {
   await settle();
   assert.match(page.text(), /It is not on hold at Birch/);
 });
+
+test("a refresh asks for the lot again", async () => {
+  let status: "held" | "usable" = "held";
+  const page = await setup(mountSupply, {
+    lot: (code) => lotOf(code, { status }),
+  });
+  page.type("lot", "L7");
+  page.find("[data-find-lot]")[0]!.click();
+  await settle();
+  assert.doesNotMatch(page.text(), /It is not on hold/);
+  // The centre lifts the hold.
+  status = "usable";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(page.text(), /It is not on hold at Birch/);
+  // Something else is typed by now, so the old result goes.
+  page.type("lot", "L8");
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.find("[data-lot-total]").length, 0);
+});

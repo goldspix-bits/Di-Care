@@ -262,12 +262,53 @@ const STATUS = {
   expired: "Expired",
   unknown: "Amount not known",
 } as const;
+async function findLot(page: Page): Promise<void> {
+  const { picked, render } = page;
+  const code = (picked.get("lot") ?? "").trim();
+  const mine = `${Number(picked.get("lot_asked") ?? 0) + 1}`;
+  picked.set("lot_asked", mine);
+  // Somebody asked again, or for another lot, in the meantime.
+  const old = () =>
+    picked.get("lot_asked") !== mine ||
+    (picked.get("lot") ?? "").trim() !== code;
+  picked.delete("lot_found");
+  if (!code || !page.lot) {
+    picked.set("lot_note", "Type a lot number first.");
+    render();
+    return;
+  }
+  picked.set("lot_note", "Looking at every centre.");
+  render();
+  try {
+    const found = await page.lot(code);
+    if (old()) return;
+    picked.set("lot_found", JSON.stringify(found));
+    picked.delete("lot_note");
+  } catch (error) {
+    if (old()) return;
+    picked.set(
+      "lot_note",
+      refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
+    );
+  }
+  if (!page.work.closed()) render();
+}
+
 const lotCard: Card = {
   name: "lot",
   live: true,
+  refresh: (page) => {
+    const { picked } = page;
+    const kept = picked.get("lot_found");
+    const code = kept && (JSON.parse(kept) as LotSearch).lot_code;
+    // A hold can be lifted since the search. Also one that still runs is too old.
+    if (kept ? code === picked.get("lot")?.trim() : picked.has("lot_note"))
+      void findLot(page);
+    else picked.delete("lot_found");
+  },
   draw: (card, _, page) => {
     const { el, mark, input, button } = page.work;
-    const { picked, render } = page;
+    const { picked } = page;
     card.appendChild(el("h2", undefined, "Which sessions used a lot?"));
     card.appendChild(
       el(
@@ -276,43 +317,15 @@ const lotCard: Card = {
         "For a recall. Type the lot number as it is printed on the box. You see how many sessions used it at each centre. The centre can look up the patients.",
       ),
     );
-    const find = async (): Promise<void> => {
-      const code = (picked.get("lot") ?? "").trim();
-      const mine = `${Number(picked.get("lot_asked") ?? 0) + 1}`;
-      picked.set("lot_asked", mine);
-      // Somebody asked again, or for another lot, in the meantime.
-      const old = () =>
-        picked.get("lot_asked") !== mine ||
-        (picked.get("lot") ?? "").trim() !== code;
-      picked.delete("lot_found");
-      if (!code || !page.lot) {
-        picked.set("lot_note", "Type a lot number first.");
-        render();
-        return;
-      }
-      picked.set("lot_note", "Looking at every centre.");
-      render();
-      try {
-        const found = await page.lot(code);
-        if (old()) return;
-        picked.set("lot_found", JSON.stringify(found));
-        picked.delete("lot_note");
-      } catch (error) {
-        if (old()) return;
-        picked.set(
-          "lot_note",
-          refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
-        );
-      }
-      if (!page.work.closed()) render();
-    };
     const row = el("div", "dc-work-row");
     row.appendChild(
       input("Lot number", "lot", picked.get("lot") ?? "", (value) =>
         picked.set("lot", value),
       ),
     );
-    row.appendChild(button("Find", "find-lot", "true", () => void find()));
+    row.appendChild(
+      button("Find", "find-lot", "true", () => void findLot(page)),
+    );
     card.appendChild(row);
     const note = picked.get("lot_note");
     if (note) {
