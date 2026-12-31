@@ -1,4 +1,5 @@
 // One centre for the head office: the same figures as on the other pages, no patient.
+import { everyone } from "./figures.js";
 import { moneyRows } from "./finance.js";
 import type { Span } from "./figures.js";
 import {
@@ -16,7 +17,6 @@ import {
   type Place,
 } from "./library.js";
 import {
-  ALL,
   behind,
   drawActions,
   mountPage,
@@ -49,6 +49,8 @@ const about = (
   name: string,
   heading: string,
   draw: (card: HTMLElement, place: Place, both: Both, page: Page) => void,
+  // It says nothing about the other centres.
+  alone = true,
 ): Card => ({
   name,
   draw: (card, both, page) => {
@@ -57,6 +59,7 @@ const about = (
     card.appendChild(
       page.work.el("h2", undefined, `${heading}: ${place.name}`),
     );
+    if (alone) page.missing = 0;
     draw(card, place, both, page);
   },
 });
@@ -107,7 +110,7 @@ const signalsCard: Card = {
           [
             spanOf(kpi) === "weeks" ? "Last full week" : "Last full month",
             change(only(both, place), kpi),
-            `${ALL}: ${shown(kpi, latestOfAll(both, kpi))}`,
+            `${everyone(page.missing)}: ${shown(kpi, latestOfAll(both, kpi))}`,
           ]
             .filter(Boolean)
             .join(". "),
@@ -147,7 +150,13 @@ const compareCard = about(
         page.work,
         card,
         AREAS[area],
-        ["Measure", place.name, ALL, "Best centre", "Period"],
+        [
+          "Measure",
+          place.name,
+          everyone(page.missing),
+          "Best centre",
+          "Period",
+        ],
         kpis.map((kpi) => {
           const values = latest(both, kpi);
           const best = behind(kpi, values, "first")[0];
@@ -175,6 +184,7 @@ const compareCard = about(
       ),
     );
   },
+  false,
 );
 
 const trendCard = about(
@@ -226,13 +236,14 @@ const trendCard = about(
       periods: both.network[which].slice(from, upTo),
       series: [
         { name: place.name, values: values([place]) },
-        { name: ALL, values: values(both.places) },
+        { name: everyone(page.missing), values: values(both.places) },
       ],
       show: (value) => shown(kpi, value),
       top: kpi.top,
     });
     card.appendChild(el("p", "dc-work-small", "A gap means unknown."));
   },
+  false,
 );
 
 const stockCard = about("stock", "Stock", (card, place, _, page) => {

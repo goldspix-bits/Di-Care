@@ -1,6 +1,13 @@
 // Four pages of the head office: what is measured, what is missing, how it compares
 // with published figures, and the view for the chief executive.
-import { inShort, lastIndex, measures, toDo } from "./figures.js";
+import {
+  everyone,
+  inShort,
+  lastIndex,
+  measures,
+  partly,
+  toDo,
+} from "./figures.js";
 import {
   AREAS,
   figure,
@@ -16,7 +23,6 @@ import {
   type Kpi,
 } from "./library.js";
 import {
-  ALL,
   behind,
   listed,
   mountPage,
@@ -89,7 +95,7 @@ const libraryCard: Card = {
           el(
             "span",
             "dc-work-small",
-            ` ${shown(kpi, value)} at all centres, ${when(kpi)}`,
+            ` ${shown(kpi, value)} at ${page.missing ? "the centres that are ready" : "all centres"}, ${when(kpi)}`,
           ),
         );
       box.appendChild(head);
@@ -148,6 +154,21 @@ const URGENCY = {
   3: "Later",
 } as const;
 
+/** The figure of each centre, but not a 0 that only stands for missing records. */
+const certain = (both: Both, kpi: Kpi): (number | null)[] => {
+  const which = spanOf(kpi);
+  const n = lastFull(both, which);
+  return latest(both, kpi).map((value, at) => {
+    const own = both.places[at]?.[which][n];
+    return value === 0 && kpi.sure && !(own && kpi.sure(own)) ? null : value;
+  });
+};
+const FAILS = {
+  least: (value: number, limit: number) => value < limit,
+  most: (value: number, limit: number) => value > limit,
+  under: (value: number, limit: number) => value >= limit,
+};
+
 /** The published values that a centre does not reach, in the last full period. */
 export function missed(
   both: Both,
@@ -157,11 +178,10 @@ export function missed(
     const kpi = all.find((one) => one.code === reference.kpi);
     const reach = reference.reach;
     if (!kpi || !reach) return [];
-    const values = latest(both, kpi);
+    const values = certain(both, kpi);
     const places = both.places.flatMap((one, n): [string, number][] => {
       const value = values[n];
-      return value != null &&
-        (reach.side === "least" ? value < reach.value : value > reach.value)
+      return value != null && FAILS[reach.side](value, reach.value)
         ? [[one.name, value]]
         : [];
     });
@@ -254,6 +274,20 @@ const registerCard: Card = {
   },
 };
 
+/** Where nobody knows whether a published figure is reached. */
+export function unknownReach(both: Both): { kpi: Kpi; places: string[] }[] {
+  const all = library(both.currency);
+  return REFERENCES.flatMap((reference) => {
+    const kpi = all.find((one) => one.code === reference.kpi);
+    if (!kpi || !reference.reach) return [];
+    const values = certain(both, kpi);
+    const places = both.places
+      .filter((_, n) => values[n] == null)
+      .map((one) => one.name);
+    return places.length ? [{ kpi, places }] : [];
+  });
+}
+
 const performanceCard: Card = {
   name: "performance",
   draw: (card, both, page) => {
@@ -262,6 +296,7 @@ const performanceCard: Card = {
     card.appendChild(el("h3", undefined, "Against a published figure"));
     const list = el("ul", "dc-work-list");
     const short = missed(both);
+    const unknown = unknownReach(both);
     for (const { reference, kpi, places } of short) {
       const item = el("li", "dc-work-item");
       mark(item, "missed", reference.code);
@@ -285,14 +320,31 @@ const performanceCard: Card = {
       list.appendChild(item);
     }
     if (!short.length)
-      list.appendChild(el("li", undefined, "Every centre reaches them."));
+      list.appendChild(
+        el(
+          "li",
+          undefined,
+          partly(
+            page.missing,
+            unknown.length
+              ? "No figure that is known falls short."
+              : "Every centre reaches them.",
+          ),
+        ),
+      );
     card.appendChild(list);
+    for (const { kpi, places } of unknown) {
+      const line = `${kpi.name}: unknown at ${listed(places)}.`;
+      const node = el("p", "dc-work-small", line);
+      mark(node, "unknown", kpi.code);
+      card.appendChild(node);
+    }
     card.appendChild(el("h3", undefined, "Furthest from the other centres"));
     drawTable(
       page.work,
       card,
       "Furthest from the other centres",
-      ["Measure", "Centre", "There", ALL, "Points apart"],
+      ["Measure", "Centre", "There", everyone(page.missing), "Points apart"],
       apart(both, 6).map(({ kpi, place, value, all, points }) => ({
         code: kpi.code,
         label: kpi.name,
@@ -378,7 +430,9 @@ export function mountGaps(
         `${many(inState("none") + inState("partly"), "measure has", "measures have")} no figure yet. ${urgent.length} of them should come first: ${listed(urgent.map((one) => one.name.toLowerCase()))}.`,
         short.length
           ? `At least one centre falls short of ${many(short.length, "published figure", "published figures")}.`
-          : "Every centre reaches the published figures that we can compare.",
+          : unknownReach(both).length
+            ? "No figure that is known falls short of a published one, but some are unknown."
+            : "Every centre reaches the published figures that we can compare.",
         ...(late.length
           ? [`${listed(late)} did not type the totals of last month.`]
           : []),
@@ -448,14 +502,19 @@ const publishedCard: Card = {
             .join(" · "),
         );
         if (reference.reach) {
-          const known = latest(both, kpi).filter((one) => one !== null).length;
+          const values = certain(both, kpi);
+          const known = values.filter((one) => one !== null).length;
+          const without = both.places
+            .filter((_, n) => values[n] == null)
+            .map((one) => one.name);
+          const rest = without.length ? ` · Unknown at ${listed(without)}` : "";
           add(
             "Result",
             !known
-              ? "Unknown at every centre"
+              ? partly(page.missing, "Unknown at every centre")
               : short
-                ? `▼ ${listed(short.places.map(([name]) => name))} ${short.places.length === 1 ? "does" : "do"} not reach it`
-                : `✓ Reached by all ${known} centres with a figure`,
+                ? `▼ ${listed(short.places.map(([name]) => name))} ${short.places.length === 1 ? "does" : "do"} not reach it${rest}`
+                : `✓ Reached by all ${known} centres with a figure${rest}`,
           );
         }
       } else if (reference.code === "size") {
@@ -518,7 +577,7 @@ const ownCard: Card = {
       page.work,
       card,
       "Our own benchmark",
-      ["Measure", ALL, "Best", "Furthest behind"],
+      ["Measure", everyone(page.missing), "Best", "Furthest behind"],
       rows,
     );
     card.appendChild(
@@ -641,7 +700,9 @@ const decisionsCard: Card = {
       .filter((one) => !kinds.has(one.kind) && kinds.add(one.kind))
       .slice(0, DECISIONS);
     if (!first.length)
-      card.appendChild(el("p", undefined, "Nothing waits for anybody."));
+      card.appendChild(
+        el("p", undefined, partly(page.missing, "Nothing waits for anybody.")),
+      );
     const list = el("ol", "dc-net-tasks");
     first.forEach((action, n) => {
       const same = actions.filter((one) => one.kind === action.kind);
@@ -734,7 +795,13 @@ const moneyCard: Card = {
         !(spent(one.code) && total && !one.value(total)),
     );
     if (!period || !rows.length) {
-      card.appendChild(el("p", undefined, "No invoice or rate is recorded."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(page.missing, "No invoice or rate is recorded."),
+        ),
+      );
       return;
     }
     card.appendChild(
@@ -748,7 +815,7 @@ const moneyCard: Card = {
       page.work,
       card,
       "Money in short",
-      ["Amount", ALL, ...both.places.map((one) => one.name)],
+      ["Amount", everyone(page.missing), ...both.places.map((one) => one.name)],
       rows.map((measure) => ({
         code: measure.code,
         label: measure.label,
@@ -765,7 +832,7 @@ const moneyCard: Card = {
       el(
         "p",
         "dc-work-small",
-        `${rows.some((one) => spent(one.code)) ? "" : "No expense was approved in this month. "}This is no profit. Pay, rent and payments that arrived are not recorded.`,
+        `${rows.some((one) => spent(one.code)) ? "" : `${partly(page.missing, "No expense was approved in this month.")} `}This is no profit. Pay, rent and payments that arrived are not recorded.`,
       ),
     );
   },

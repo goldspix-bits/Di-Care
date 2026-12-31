@@ -1,5 +1,6 @@
 // Two pages of the head office: patients and their journey, and clinical quality.
 import type { CauseCount } from "../generated/client.ts";
+import { everyone, partly } from "./figures.js";
 import {
   figure,
   lastFull,
@@ -10,7 +11,6 @@ import {
   type Numbers,
 } from "./library.js";
 import {
-  ALL,
   behind,
   CAUSES,
   countedCard,
@@ -96,9 +96,10 @@ const sum = (list: Numbers[], part: (one: Numbers) => number): number =>
 function chosen(page: Parameters<Card["draw"]>[2], both: Both) {
   const { field, now } = pickPeriod(page, both, "when");
   const [where, place] = pickOne(page, "Centre", "where", [
-    ["", ALL],
+    ["", everyone(page.missing)],
     ...both.places.map((one): [string, string] => [one.id, one.name]),
   ]);
+  if (place) page.missing = 0;
   const list = now
     ? both.places
         .filter((one) => !place || one.id === place)
@@ -188,7 +189,10 @@ const causesCard = (
           })),
           sorted[0]![1],
         );
-      else card.appendChild(el("p", undefined, "None in this period."));
+      else
+        card.appendChild(
+          el("p", undefined, partly(page.missing, "None in this period.")),
+        );
     }
     card.appendChild(
       el(

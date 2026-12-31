@@ -19,6 +19,29 @@ const share = (part: number, all: number): number | null =>
   all ? (100 * part) / all : null;
 const percent = (value: number): string => `${tenth(value)}%`;
 
+const many = (n: number): string => (n === 1 ? "1 centre" : `${n} centres`);
+/** A sentence about all centres. It must not speak for those that are not ready. */
+export const partly = (missing: number, text: string): string =>
+  missing
+    ? `Not counting ${many(missing)} whose figures are not ready: ${text}`
+    : text;
+/** The name for a sum over the centres. */
+export const everyone = (missing: number): string =>
+  missing ? "Centres that are ready" : "All centres";
+/** How many centres are not in every answer of a page. */
+export function missingFrom(
+  pages: { waiting?: number; centres?: unknown[] }[],
+  shown?: number,
+): number {
+  const some = Math.max(0, ...pages.map((one) => one.waiting ?? 0));
+  const all = pages.map(
+    (one) => (one.waiting ?? 0) + (one.centres?.length ?? 0),
+  );
+  return some && shown !== undefined
+    ? Math.max(some, ...all.map((n) => n - shown))
+    : some;
+}
+
 /** A job can keep the figures ready. Then the page says from when they are. */
 export function freshness(
   pages: {
@@ -30,14 +53,7 @@ export function freshness(
   shown?: number,
 ): string[] {
   const made = pages.flatMap((one) => one.oldest_at ?? []).map(Date.parse);
-  const some = Math.max(0, ...pages.map((one) => one.waiting ?? 0));
-  const all = pages.map(
-    (one) => (one.waiting ?? 0) + (one.centres?.length ?? 0),
-  );
-  const waiting =
-    some && shown !== undefined
-      ? Math.max(some, ...all.map((n) => n - shown))
-      : some;
+  const waiting = missingFrom(pages, shown);
   return [
     ...(made.length
       ? [
@@ -46,7 +62,7 @@ export function freshness(
       : []),
     ...(waiting
       ? [
-          `${waiting === 1 ? "1 centre is" : `${waiting} centres are`} not on this page yet, because the figures are not ready.`,
+          `${many(waiting)} ${waiting === 1 ? "is" : "are"} not on this page yet, because the figures are not ready.`,
         ]
       : []),
   ];

@@ -134,7 +134,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
 
     with patch.object(prepared, "_combined", noted), ThreadPoolExecutor(5) as pool:
         answers = set(pool.map(one_answer, range(10)))
-    assert len(answers) == 1 and made_up == ["network"]
+    assert len(answers) == 1 and made_up == list(prepared.PAGES)
     assert _still(json.loads(answers.pop())) == _still(
         read("network").model_dump(mode="json")
     )
@@ -223,6 +223,52 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
         )
     assert (len(sites()), read("supply").waiting) == (4, 1)
     assert make_due(access) == (1, 0) and read("supply").waiting == 0
+
+    # The pages of one centre become ready together, or none of them does.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE network_figure SET day = day - 1 WHERE site_id = %s",
+            (first.site_id,),
+        )
+
+    def broken(*_: Any) -> Any:
+        raise PermissionError
+
+    with patch.object(supply, "part", broken):
+        assert make_due(access) == (0, 1)
+    assert [read(page).waiting for page in prepared.PAGES] == [1] * 4
+    assert make_due(access) == (1, 0)
+    assert [read(page).waiting for page in prepared.PAGES] == [0] * 4
+
+    # What somebody writes while the figures are made is in all of them, or in none.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE network_figure SET day = day - 1 WHERE site_id = %s",
+            (first.site_id,),
+        )
+    moments_seen: list[str] = []
+    part = care.part
+
+    def look(conn: Any) -> None:
+        found = conn.exec_driver_sql("SELECT pg_current_snapshot()::text")
+        moments_seen.append(found.scalar_one())
+
+    def meanwhile(conn: Any, *given: Any) -> Any:
+        look(conn)
+        with admin.begin() as other:
+            other.exec_driver_sql("UPDATE network_figure SET format = format")
+        look(conn)
+        return part(conn, *given)
+
+    with patch.object(care, "part", meanwhile):
+        assert make_due(access) == (1, 0)
+    assert len(moments_seen) == 2 and len(set(moments_seen)) == 1, moments_seen
+    shared = prepared.Shared()
+    moments = {
+        json.loads(shared.read(access, me, here, page))["as_of"]
+        for page in prepared.PAGES
+    }
+    assert len(moments) == 1
 
     # The first account of a place can be refused. Then the next one makes the figures.
     with admin.begin() as conn:
