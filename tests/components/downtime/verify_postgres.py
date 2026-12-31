@@ -10,6 +10,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import SessionView, StartRequest
 from app.sessions.downtime.contracts import PaperRequest, ReviewRequest
 from app.sessions.downtime.service import enter_paper, list_paper, review_paper
@@ -77,8 +78,16 @@ def verify(admin: Engine, runtime: Engine) -> None:
                    loop_id) VALUES (%s,%s,%s,%s,%s)""",
             (operator, SITE, entity, station, loop),
         )
-    access = Access(runtime, "demo", (nurse, boss), FixedRoles())
-    alone = Access(runtime, "demo", (twin,), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, boss),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
+    alone = Access(
+        runtime, "demo", (twin,), FixedRoles(), patients=PatientKeys(synthetic=True)
+    )
 
     def now() -> datetime:
         return datetime.now(UTC)

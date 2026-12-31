@@ -295,6 +295,18 @@ def main() -> None:
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        isolation_checks, page_checks, ledger_checks, outage_checks = (
+            (ROOT / f"tests/components/{name}.py").read_text(encoding="utf-8")
+            for name in (
+                "isolation/verify_postgres",
+                "isolation/verify_pages",
+                "reconcile/verify_ledger",
+                "sync/verify_outage",
+            )
+        )
+        seal_checks = (ROOT / "tests/components/receipts/verify_seals.py").read_text(
+            encoding="utf-8"
+        )
         receipt_checks = (
             ROOT / "tests/components/receipts/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -421,6 +433,14 @@ places = {{"__name__": "place_check"}}
 exec(compile({place_checks!r}, "place_postgres.py", "exec"), places)
 reuse = {{"__name__": "reuse_check"}}
 exec(compile({reuse_checks!r}, "reuse_postgres.py", "exec"), reuse)
+isolation, pages = {{"__name__": "isolation_check"}}, {{"__name__": "page_check"}}
+ledger_check, outage = {{"__name__": "ledger_check"}}, {{"__name__": "outage_check"}}
+exec(compile({ledger_checks!r}, "ledger_postgres.py", "exec"), ledger_check)
+exec(compile({outage_checks!r}, "outage_postgres.py", "exec"), outage)
+exec(compile({isolation_checks!r}, "isolation_postgres.py", "exec"), isolation)
+exec(compile({page_checks!r}, "isolation_pages.py", "exec"), pages)
+seals = {{"__name__": "seal_check"}}
+exec(compile({seal_checks!r}, "seal_postgres.py", "exec"), seals)
 patients = {{"__name__": "patient_check"}}
 exec(compile({patient_checks!r}, "patient_postgres.py", "exec"), patients)
 opening = {{"__name__": "opening_check"}}
@@ -880,7 +900,6 @@ command.downgrade(cfg, "0029")
 command.upgrade(cfg, "0030")
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 reuse["verify"](admin, runtime)
-patients["verify"](admin, runtime)
 runtime.dispose()
 try:
     command.downgrade(cfg, "0029")
@@ -1153,6 +1172,25 @@ except Exception as error:
     assert "Devices have a proof" in str(error), error
 else:
     raise AssertionError("Downgrade erased the proof of a device")
+moved = ledger()
+command.upgrade(cfg, "0053")
+command.downgrade(cfg, "0052")
+command.upgrade(cfg, "0053")
+assert ledger() == moved
+runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
+patients["verify"](admin, runtime)
+seals["verify"](admin, runtime)
+outage["verify"](admin, runtime)
+ledger_check["verify"](admin, runtime)
+isolation["verify"](admin, runtime)
+pages["verify"](admin, runtime)
+runtime.dispose()
+try:
+    command.downgrade(cfg, "0052")
+except Exception as error:
+    assert "Key changes are recorded" in str(error), error
+else:
+    raise AssertionError("Downgrade erased the record of a key change")
 with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
     conn.exec_driver_sql("CREATE DATABASE scope_roster_restore")
 admin.dispose()

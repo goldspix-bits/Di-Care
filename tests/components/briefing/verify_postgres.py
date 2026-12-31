@@ -20,6 +20,7 @@ from app.assist.questions.contracts import Question
 from app.assist.questions.service import ask
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.reporting.digest.contracts import RevisionRequest
 from app.reporting.digest.service import read_digest, revise_digest
 from app.sessions.lifecycle import Refused
@@ -96,7 +97,13 @@ def seed(admin: Engine) -> dict[str, Binding]:
 
 def verify(admin: Engine, runtime: Engine) -> None:
     people = seed(admin)
-    access = Access(runtime, "demo", tuple(people.values()), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        tuple(people.values()),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     manager, nurse = people["manager"], people["nurse"]
     with admin.connect() as conn:
         today: date = conn.exec_driver_sql(

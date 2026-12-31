@@ -32,6 +32,7 @@ from app.centre.writer.service import blocks
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused, session_router
@@ -154,7 +155,9 @@ def verify(owner: URL) -> None:
     runtime = create_engine(migrate(owner), pool_size=5, max_overflow=0)
     admin = create_engine(owner)
     binding = Binding(subject=str(PRIMARY.principal_id), role="capture", scope=PRIMARY)
-    access = Access(runtime, "demo", (binding,), FixedRoles())
+    access = Access(
+        runtime, "demo", (binding,), FixedRoles(), patients=PatientKeys(synthetic=True)
+    )
     server, online = serve(access, binding)
     devices: list[Device] = []
     try:

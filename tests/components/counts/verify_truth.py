@@ -16,6 +16,7 @@ from app.centre.handover.service import read_shift
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.proof import Evidence, issue_proof
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.lifecycle import Refused
 from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import (
@@ -214,7 +215,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
     )
 
     def access(by: Binding) -> tuple[Access, str, Binding]:
-        return Access(runtime, "demo", (by,), FixedRoles()), by.subject, by
+        keys = PatientKeys(synthetic=True)
+        return (
+            Access(runtime, "demo", (by,), FixedRoles(), patients=keys),
+            by.subject,
+            by,
+        )
 
     def owner_sql(sql: str, *params: object) -> None:
         with admin.begin() as conn:

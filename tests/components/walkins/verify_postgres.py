@@ -11,6 +11,7 @@ from sqlalchemy import Engine, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.roster.walkins.contracts import MatchDecision, WalkInRequest, WalkIns
 from app.roster.walkins.service import add_walk_in, decide_match, read_walk_ins
 from app.sessions.contracts import UndeliveredRequest
@@ -69,7 +70,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
             " WHERE operator_id = %s AND id = %s",
             (operator, SITE),
         ).scalar_one()
-    access = Access(runtime, "demo", (nurse, manager), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, manager),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
 
     def now() -> datetime:
         return datetime.now(UTC)

@@ -8,6 +8,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope, scoped_transaction
+from app.patients.keys import PatientKeys
 from app.sessions.service import commit_roster, read_roster
 from app.stock.availability.contracts import (
     CancelRequest,
@@ -54,7 +55,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
                     now()-interval '1 hour',now()+interval '1 day')""",
                 (operator, held.scope.assignment_id, person, SITE, entity, held.role),
             )
-    access = Access(runtime, "demo", (nurse, stores), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, stores),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     who = (access, nurse.subject, nurse)
 
     def now() -> datetime:

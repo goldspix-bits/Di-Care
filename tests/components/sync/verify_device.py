@@ -30,6 +30,7 @@ from sqlalchemy.engine import URL
 
 from app.centre.writer.routes import loop_router
 from app.identity.access import Access, Binding, FixedRoles
+from app.patients.keys import PatientKeys
 from app.sessions.contracts import StartRequest
 from app.sessions.lifecycle import Refused
 from app.sessions.routes import refused
@@ -195,11 +196,26 @@ def verify(owner: URL) -> None:
         Binding(subject=str(PERSON), role=role, scope=PRIMARY)
         for role in ("capture", "manager")
     )
-    access = Access(runtime, "demo", (nurse, manager), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, manager),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     devices: list[Device] = []
     try:
         with (
-            served(Access(runtime, "demo", (nurse,), FixedRoles()), nurse) as online,
+            served(
+                Access(
+                    runtime,
+                    "demo",
+                    (nurse,),
+                    FixedRoles(),
+                    patients=PatientKeys(synthetic=True),
+                ),
+                nurse,
+            ) as online,
             tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder,
         ):
             for device in (ONE, TWO):

@@ -11,7 +11,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
-from app.patients.__main__ import new_key, reseal
+from app.patients.__main__ import new_key, reseal, status
 from app.patients.keys import SEALED, PatientKeyError, PatientKeys
 from app.roster.service import scoped_preview
 from app.sessions.lifecycle import Refused
@@ -82,6 +82,18 @@ def verify(admin: Engine, runtime: Engine) -> None:
                 ).scalars()
             )
 
+    def tables() -> dict[str, int]:
+        """How many rows the operator has in each table that a roster writes."""
+        names = ("import_batch", "import_row", "external_booking", "care_session",
+                 "observation", "command_receipt", "event_audit", "event_outbox")  # fmt: skip
+        with admin.connect() as conn:
+            return {
+                name: conn.exec_driver_sql(
+                    f"SELECT count(*) FROM {name} WHERE operator_id = %s", (operator,)
+                ).scalar_one()
+                for name in names
+            }
+
     def fails(kind: type[BaseException], call: Callable[[], object]) -> BaseException:
         try:
             call()
@@ -104,7 +116,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     plain = {
         booking.fingerprint
         for booking in scoped_preview(
-            replace(sealed, patients=PatientKeys()), nurse.subject, nurse,
+            replace(sealed, patients=PatientKeys(synthetic=True)), nurse.subject, nurse,
             file(("NEW", "MRN-771")), None,
         ).preview.accepted
     }  # fmt: skip
@@ -133,7 +145,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
     # Without the keys, or with others, nothing is shown and nothing is added.
     bare = replace(sealed, patients=PatientKeys())
     fails(PatientKeyError, lambda: patients(bare))
+    before = tables()
     fails(PatientKeyError, lambda: commit(bare, ("SEAL-4", "MRN-773")))
+    assert tables() == before
     for lost in (None, new_key()):
         other = replace(sealed, patients=ring(operator, "one", lost, one=first))
         error = fails(Refused, lambda: commit(other, ("SEAL-4", "MRN-773")))
@@ -146,7 +160,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     commit(changed, ("SEAL-4", "MRN-771"))
     assert patients(changed)["SEAL-4"] == seen["SEAL-1"]
     fails(SystemExit, lambda: reseal(runtime, both, operator))
-    assert (reseal(admin, both, operator), reseal(admin, both, operator)) == (3, 0)
+    assert status(admin, operator) == {("reference", "one"): 3, ("reference", "two"): 1}
+    assert (reseal(admin, both, operator), reseal(admin, both, operator)) == (
+        (3, 0), (0, 0),
+    )  # fmt: skip
+    assert status(admin, operator) == {("reference", "two"): 4}
     alone = replace(sealed, patients=ring(operator, "two", lookup, two=second))
     assert patients(alone) == seen | {"SEAL-4": seen["SEAL-1"]}
 

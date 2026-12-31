@@ -16,6 +16,7 @@ from sqlalchemy import Engine, event, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.patients.keys import PatientKeys
 from app.reporting.metrics.contracts import MetricRun, RunRequest
 from app.reporting.metrics.rules import METRICS, monday
 from app.reporting.metrics.service import (
@@ -106,7 +107,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
     site_only = Binding(
         subject=str(SITE_ONLY.principal_id), role="manager", scope=SITE_ONLY
     )
-    access = Access(runtime, "demo", (nurse, manager, foreign, site_only), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        (nurse, manager, foreign, site_only),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     ask = (access, manager.subject, manager)
     counter = iter(range(72_000, 79_000))
 

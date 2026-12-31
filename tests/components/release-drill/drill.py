@@ -27,6 +27,7 @@ class Drill:
     ) -> None:  # fmt: skip
         from app.identity.access import Access, Binding, FixedRoles
         from app.identity.scope import Scope
+        from app.patients.keys import PatientKeys
 
         self.admin, self.runtime, self.role = admin, runtime, role
         self.day, self.meter, self.header = day, UUID(meter), shift["HEADER"]
@@ -44,7 +45,11 @@ class Drill:
             scope=Scope(a, nurse, site, x, shift["GRANT"]),
         )
         self.access = Access(
-            runtime, self.issuer, (self.lead, self.nurse), FixedRoles()
+            runtime,
+            self.issuer,
+            (self.lead, self.nurse),
+            FixedRoles(),
+            patients=PatientKeys(synthetic=True),
         )
 
     def prepare(self) -> dict[str, Any]:

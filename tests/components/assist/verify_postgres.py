@@ -22,6 +22,7 @@ from app.assist.photos.service import (
 from app.finance.receipts.service import keep_file
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import Scope
+from app.patients.keys import PatientKeys
 from app.sessions.lifecycle import Refused
 from tools.ci.services.identity import BLAIR, PRIMARY
 
@@ -85,7 +86,13 @@ def label(serial: str, confidence: float = 0.9) -> bytes:
 def verify(admin: Engine, runtime: Engine) -> None:
     people = seed(admin)
     nurse, clerk, manager = people["nurse"], people["clerk"], people["manager"]
-    access = Access(runtime, "demo", tuple(people.values()), FixedRoles())
+    access = Access(
+        runtime,
+        "demo",
+        tuple(people.values()),
+        FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )
     reader = Counting()
 
     def now() -> datetime:
