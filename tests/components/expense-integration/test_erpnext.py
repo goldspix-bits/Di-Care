@@ -39,10 +39,12 @@ def client(erp: Erp, settings: Settings = SETTINGS) -> httpx.Client:
 
 
 def send(erp: Erp, key: str, **change: object) -> httpx.Response:
+    headers = {"Idempotency-Key": key}
+    if "reverses" in change:
+        # The job knows how the ledger called the original.
+        headers["Reverses-Ref"] = "ACC-JV-1"
     with client(erp) as ledger:
-        return ledger.post(
-            "/lines", headers={"Idempotency-Key": key}, json={**LINE, **change}
-        )
+        return ledger.post("/lines", headers=headers, json={**LINE, **change})
 
 
 def test_a_bill_becomes_one_balanced_draft_that_an_accountant_decides() -> None:
@@ -201,7 +203,7 @@ def test_a_reversal_takes_back_what_was_posted_whatever_is_set_up_now() -> None:
         with client(erp, now) as ledger:
             return ledger.post(
                 "/lines",
-                headers={"Idempotency-Key": second},
+                headers={"Idempotency-Key": second, "Reverses-Ref": "ACC-JV-1"},
                 json={**LINE, **change, **other},
             )
 
@@ -251,3 +253,36 @@ def test_a_reversal_does_not_count_when_the_original_was_cancelled() -> None:
         assert send(erp, second, **change).status_code == 409
     erp.entries[1]["docstatus"] = 2
     assert send(erp, second, **change).json()["status"] == "rejected"
+
+
+@pytest.mark.parametrize(
+    "change", [{"unique": 0}, {"permlevel": 0}, {"no_copy": 0}, {"allow_on_submit": 1}]
+)
+def test_nothing_is_written_while_others_could_change_a_key(
+    change: dict[str, int],
+) -> None:
+    erp = Erp()
+    erp.field |= change
+    # With a lost answer and a changed key, the next try would write it twice.
+    assert send(erp, str(uuid4())).status_code == 503
+    assert erp.entries == []
+
+
+def test_a_reversal_goes_by_the_name_of_the_original_and_not_by_its_key() -> None:
+    erp, first, second = Erp(), str(uuid4()), str(uuid4())
+    send(erp, first)
+    erp.entries[0]["docstatus"] = 1
+    # Another entry of the same amount has the key by now.
+    other = {**erp.entries[0], "name": "ACC-JV-9", "company": "Another Company"}
+    erp.entries[0]["di_care_key"] = None
+    erp.entries.append(other)
+    change = {"kind": "reversal", "amount_minor": -123456, "reverses": first}
+    assert send(erp, second, **change).json()["status"] == "delayed"
+    taken = erp.entries[2]
+    assert taken["reversal_of"] == "ACC-JV-1"
+    assert taken["company"] == "Example Dialysis"
+    # Without that name, nobody knows what to take back.
+    with client(erp) as ledger:
+        headers = {"Idempotency-Key": str(uuid4())}
+        reply = ledger.post("/lines", headers=headers, json={**LINE, **change})
+    assert reply.status_code == 422 and len(erp.entries) == 3

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.finance.expenses.contracts import Reference
 
 _ENTRY = "/api/resource/Journal Entry"
+_KEY = "/api/resource/Custom Field/Journal Entry-di_care_key"
 # What a draft, a submitted and a cancelled document mean for the line.
 _MEANS = {0: "delayed", 1: "accepted", 2: "rejected"}
 
@@ -86,6 +87,19 @@ class _Found(BaseModel):
     data: list[_Name] = Field(max_length=1)
 
 
+class _Field(BaseModel):
+    """The field for the key, as only it is safe: one of each, and nobody changes it."""
+
+    unique: Literal[1]
+    no_copy: Literal[1]
+    permlevel: int = Field(ge=1)
+    allow_on_submit: Literal[0]
+
+
+class _KeyField(BaseModel):
+    data: _Field
+
+
 class _Read(BaseModel):
     data: _Entry
 
@@ -119,13 +133,16 @@ class ErpNext(httpx.BaseTransport):
         try:
             line = _Line.model_validate_json(request.read())
             amount = self._amount(line)
-            back = line.kind == "reversal" and line.reverses
-            entry = None if back else self._expense(line, amount)
+            wanted = (
+                request.headers["Reverses-Ref"]
+                if line.kind == "reversal"
+                else self._expense(line, amount)
+            )
         except (ValidationError, KeyError):
             return httpx.Response(422)
         try:
             known = request.headers.get("Receiver-Ref")
-            return self._place(key, known, line, amount, entry)
+            return self._place(key, known, line, amount, wanted)
         except (ValidationError, ValueError):
             return httpx.Response(502)
 
@@ -135,7 +152,7 @@ class ErpNext(httpx.BaseTransport):
         known: str | None,
         line: _Line,
         amount: Decimal,
-        wanted: _Entry | None,
+        wanted: _Entry | str,
     ) -> httpx.Response:
         # ERPNext has no keys of its own, so look before writing. The field is unique
         # there, so of two tries at the same moment only one can write.
@@ -145,8 +162,9 @@ class ErpNext(httpx.BaseTransport):
             found = self._named(known)
         elif known and found and found.name != known:
             return httpx.Response(409)
-        if wanted is None:
-            original = self._find(line.reverses or "")
+        if isinstance(wanted, str):
+            # By its name, because another entry could have its key by now.
+            original = self._named(wanted)
             if original is None or (found is None and original.docstatus != 1):
                 return httpx.Response(503)
             # A cancelled original is out of the books already. Taken back as well, it
@@ -157,6 +175,8 @@ class ErpNext(httpx.BaseTransport):
         if sum(one.debit_in_account_currency for one in wanted.accounts) != amount:
             return httpx.Response(409)
         if found is None:
+            if not self._protected():
+                return httpx.Response(503)
             reply = self._erp.post(_ENTRY, json=self._draft(key, line, wanted))
             if reply.status_code != 200:
                 return httpx.Response(502)
@@ -183,6 +203,20 @@ class ErpNext(httpx.BaseTransport):
         if not names:
             return None
         return self._named(names[0].name)
+
+    def _protected(self) -> bool:
+        """Whether ERPNext keeps others from changing a key.
+
+        If the answer to a new entry is lost, only its key says that it is there.
+        """
+        reply = self._erp.get(_KEY)
+        if reply.status_code != 200:
+            return False
+        try:
+            _KeyField.model_validate_json(reply.content)
+        except ValidationError:
+            return False
+        return True
 
     def _named(self, name: str) -> _Entry | None:
         """The whole document, because only that has its lines."""

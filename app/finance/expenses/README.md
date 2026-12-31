@@ -52,17 +52,17 @@ Apply migration 0022, then give the runtime login:
 
 Add `expenses` with `limit_minor` and `currency` to the identity configuration. Load the authorization model with the relation `approver`, and give it to people who do not enter bills.
 
-A worker calls `export_pending` in `exporter.py` with an HTTP client for the ledger. No ledger address is configured in this repository. The ledger must keep one line for each `Idempotency-Key` and answer `POST /lines` with `status` and `receiver_ref`. A repeat also has the last `receiver_ref` in the header `Receiver-Ref`. `tests/doubles/receiver.py` shows the expected behaviour. Keep `seconds` longer than the timeout of the client.
+A worker calls `export_pending` in `exporter.py` with an HTTP client for the ledger. No ledger address is configured in this repository. The ledger must keep one line for each `Idempotency-Key` and answer `POST /lines` with `status` and `receiver_ref`. A repeat also has the last `receiver_ref` in the header `Receiver-Ref`, and a reversal has that of the original in `Reverses-Ref`. `tests/doubles/receiver.py` shows the expected behaviour. Keep `seconds` longer than the timeout of the client.
 
 ### ERPNext
 
 `erpnext.py` is an example of such a ledger. It turns each line into a draft of a Journal Entry in [ERPNext](https://docs.frappe.io/erpnext/user/manual/en/journal-entry), through its [REST API](https://docs.frappe.io/framework/user/en/api/rest). Give `export_pending` a client with `ErpNext(settings, "api_key:api_secret")` as its transport. It has only been tested with a stand-in, never with a real ERPNext.
 
 - An accountant submits or cancels the draft in ERPNext. Until then the line is `delayed`. Submitted means `accepted`, and cancelled means `rejected`. That is the end: if somebody cancels an entry after it was accepted, the line does not notice.
-- ERPNext needs a custom field `di_care_key` on Journal Entry: type Data, unique, and not copied to other documents. The translator looks for the key there before it writes. Give the field permission level 1, and let only the user of the translator write that level, so that nobody else can change a key. If a key is lost all the same, the entry is found by the name that ERPNext gave it, once the job has heard that name.
+- ERPNext needs a custom field `di_care_key` on Journal Entry: type Data, unique, and not copied to other documents. The translator looks for the key there before it writes. Give the field permission level 1, and let only the user of the translator write that level, so that nobody else can change a key. The translator reads these settings before it writes an entry, and writes none if they are missing. It cannot see who else may write that level. If a key is lost all the same, the entry is found by the name that ERPNext gave it, once the job has heard that name.
 - The posting date of the draft is the day on which it is made, in the time zone of the company. The accountant corrects it before submitting, if the bill belongs to another month.
 - `credit_account` cannot be an account of type Payable, because ERPNext then demands a supplier, and a line names none.
-- Use an own user in ERPNext that can only read and create journal entries, and cannot submit them.
+- Use an own user in ERPNext that can only read and create journal entries and read custom fields, and cannot submit anything.
 - Only the currency of the company is sent. A bill in another currency, or of a category without an account, stays `pending`.
 - If somebody changes the company, an account, a cost centre, an amount or a side of the draft, the line stays as it was, `pending` or `delayed`, because the draft is no longer the approved bill. It goes on once the draft is as before, or was cancelled after it was submitted. The posting date and the remarks can be changed.
 - The same holds if the accounts in `settings` change while a line waits for the accountant. So change them only when no line is `delayed`.

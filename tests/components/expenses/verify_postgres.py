@@ -327,6 +327,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert shown(fifth) == ("approved", "accepted", "ACC-JV-1")
     taken = undo(fifth)
     decide(taken)
+    # The original is known by its name, whatever became of its key.
+    erp.entries[0]["di_care_key"] = None
     assert post() == ["delayed"]
     erp.entries[1]["docstatus"] = 1
     assert post() == ["accepted"] and shown(fifth)[1] == "reversed"

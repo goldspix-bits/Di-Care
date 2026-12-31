@@ -14,12 +14,16 @@ class Erp:
 
     def __init__(self) -> None:
         self.entries: list[dict[str, Any]] = []
+        # How the field for the key is set up. Nobody else can change a key like this.
+        self.field = {"unique": 1, "no_copy": 1, "permlevel": 1, "allow_on_submit": 0}
         self.lose = False
         self.refuse = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = "/api/resource/Journal Entry"
         assert request.headers["authorization"] == "token key:secret"
+        if request.url.path == "/api/resource/Custom Field/Journal Entry-di_care_key":
+            return httpx.Response(200, json={"data": self.field})
         if request.method == "GET" and request.url.path != path:
             for one in self.entries:
                 if request.url.path == f"{path}/{one['name']}":
