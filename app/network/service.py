@@ -5,7 +5,6 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from functools import partial
 from typing import Any, TypeVar, cast
 
 from sqlalchemy import Connection, text
@@ -35,7 +34,8 @@ READ = "network.read"
 T = TypeVar("T")
 NOW = text("""
     SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
-           extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours
+           extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours,
+           timezone AS zone
     FROM public.site
 """)
 # The same day and the same meaning of a scan as in the weekly figures. A session
@@ -88,8 +88,15 @@ _USED = text("""
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
 """)
-_ALLOWED_NOW = text(
-    "SELECT * FROM public.network_figures('network', :issuer, :subject, false)"
+_STILL_TRUE = text(
+    # One moment for the rights and for the days, at every centre.
+    """
+    SELECT f.assignment_id, f.site_id, f.entity_id,
+           ARRAY(SELECT timezone(u.zone, statement_timestamp())::date
+                 FROM unnest(CAST(:zones AS text[])) WITH ORDINALITY u(zone, n)
+                 ORDER BY n) AS days
+    FROM public.network_figures('network', :issuer, :subject, false) f
+    """
 )
 PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
@@ -169,47 +176,41 @@ def _periods(clock: Any) -> Any:
     return rules.weeks(clock.today), rules.months(clock.today)
 
 
-def same_day(conn: Connection, make: Callable[[Any], T]) -> tuple[Any, T]:
-    """Make figures by the clock of the centre, and once more if midnight came between.
-
-    The rows are from one moment, but the views ask the clock itself.
-    """
-    while True:
-        clock = conn.execute(NOW).one()
-        found = make(clock)
-        if conn.execute(NOW).one().today == clock.today:
-            return clock, found
-
-
 def each_part(
     access: Access,
     subject: str,
     binding: Binding,
     part: Callable[[Connection, Binding, Any], T],
-) -> tuple[Any, list[T], int]:
+) -> tuple[Any, list[T], list[Any]]:
     """The part of each centre by its own clock, as the job makes them.
 
     Where another week or month has begun already, or not yet, the figures do not fit
     into the columns of this page. It only counts such a centre, for some hours.
+    The clocks of all centres are for `still_true`.
     """
     clock, scopes = each_centre(access, subject, binding)
-    parts, waiting = [], 0
+    parts, clocks = [], [clock]
     for conn, other in scopes:
-        own, found = same_day(conn, partial(part, conn, other))
+        own = conn.execute(NOW).one()
+        clocks.append(own)
         if _periods(own) == _periods(clock):
-            parts.append(found)
-        else:
-            waiting += 1
-    return clock, parts, waiting
+            parts.append(part(conn, other, own))
+    return clock, parts, clocks
 
 
-def still_allowed(
-    access: Access, subject: str, binding: Binding, places: Iterable[Any]
+def still_true(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    places: Iterable[Any],
+    clocks: Iterable[Any],
 ) -> None:
     """Ask once more, when the answer is complete. It names centres read before others.
 
-    The database answers for all of them in one statement, as for the prepared pages.
+    The database answers for all of them in one statement: may each still be shown, and
+    is it still the day there for which its figures were made?
     """
+    clocks = list(clocks)
     allowed = {
         one.scope.assignment_id
         for one in access.allowed(
@@ -222,14 +223,18 @@ def still_allowed(
         )
     }
     with scoped_transaction(access.engine, binding.scope) as conn:
-        now = {
-            (row.site_id, row.entity_id)
-            for row in conn.execute(
-                _ALLOWED_NOW, {"issuer": access.issuer, "subject": subject}
-            )
-            if row.assignment_id in allowed
-        }
-    if any((one.site_id, one.entity_id) not in now for one in places):
+        rows = conn.execute(
+            _STILL_TRUE,
+            {
+                "issuer": access.issuer,
+                "subject": subject,
+                "zones": [one.zone for one in clocks],
+            },
+        ).all()
+    now = {(row.site_id, row.entity_id) for row in rows if row.assignment_id in allowed}
+    if any((one.site_id, one.entity_id) not in now for one in places) or any(
+        row.days != [one.today for one in clocks] for row in rows
+    ):
         raise Refused(503, "access_changing", retry="later")
 
 
@@ -238,9 +243,11 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
 
     If the access service gives no answer, the whole request fails.
     """
-    clock, parts, waiting = each_part(access, subject, binding, part)
-    page = combine(parts, clock).model_copy(update={"waiting": waiting})
-    still_allowed(access, subject, binding, page.centres)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
     return page
 
 

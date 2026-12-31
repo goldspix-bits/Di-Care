@@ -3,13 +3,14 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, event
+from sqlalchemy import Engine, event, text
 
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
@@ -359,7 +360,7 @@ def verify_one_moment(
     places = supply.read_supply(access, me, here).centres
     event.listen(access.engine, "before_cursor_execute", noted)
     try:
-        service.still_allowed(access, me, here, places)
+        service.still_true(access, me, here, places, [])
     finally:
         event.remove(access.engine, "before_cursor_execute", noted)
     assert sum("network_figures" in one for one in one_statement) == 1
@@ -430,6 +431,55 @@ def verify_own_clock(admin: Engine, access: Access, me: str, here: Binding) -> N
             )
 
 
+def before_midnight(access: Access, me: str, here: Binding) -> tuple[Binding, Any]:
+    """Another centre, and a clock that still says the day before there."""
+    asked = str(service.NOW)
+    other = next(
+        one
+        for one in access.held(me)
+        if one.scope.site_id != here.scope.site_id and one.role == "headoffice"
+    )
+    place = other.scope.site_id
+    before = text(
+        asked.replace("::date AS today", f"::date - (id = '{place}')::integer AS today")
+    )
+    assert str(before) != asked
+    return other, before
+
+
+def verify_midnight(access: Access, me: str, here: Binding) -> None:
+    """Figures from before midnight are never given out as those of the new day."""
+    _, before = before_midnight(access, me, here)
+    with patch.object(service, "NOW", before):
+        for ask in (
+            *(partial(live, access, me, here) for _, live in LIVE),
+            lambda: supply.find_lot(access, me, here, "ANY"),
+        ):
+            try:
+                ask()
+            except Refused as refused:
+                assert refused.status == 503
+            else:
+                raise AssertionError("Figures of the day before were given out")
+
+
+def verify_job_at_midnight(access: Access, me: str, here: Binding) -> None:
+    """The job begins again, with what the database says by then."""
+    now = service.NOW
+    other, before = before_midnight(access, me, here)
+    begun: list[Any] = []
+    part = care.part
+
+    def noted(conn: Any, binding: Binding, clock: Any) -> Any:
+        begun.append(conn.scalar(text("SELECT now()")))
+        service.NOW = now
+        return part(conn, binding, clock)
+
+    with patch.object(service, "NOW", before), patch.object(care, "part", noted):
+        prepared.make(access, me, other)
+    assert len(set(begun)) == 2, begun
+
+
 def verify(admin: Engine, runtime: Engine, role: str) -> None:
     access = Access(
         runtime, ISSUER, (), FixedRoles(), from_database=True,
@@ -439,6 +489,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     here = next(one for one in access.held(me) if one.role == "headoffice")
     verify_disputed(admin, access, me, here)
     verify_own_clock(admin, access, me, here)
+    verify_midnight(access, me, here)
     # The assignments come from the database, or from the file of an installation.
     listed = Access(
         runtime, ISSUER, access.held(me), FixedRoles(),
@@ -583,6 +634,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
         )
     assert (len(sites()), read("supply").waiting) == (4, 1)
     assert make_due(access) == (1, 0) and read("supply").waiting == 0
+    verify_job_at_midnight(access, me, here)
 
     # The pages of one centre become ready together, or none of them does.
     with admin.begin() as conn:

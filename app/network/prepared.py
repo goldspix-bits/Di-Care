@@ -51,14 +51,16 @@ def make(access: Access, subject: str, binding: Binding) -> None:
     access.read(subject, binding, service.READ)
     scope = binding.scope
     # All of them from one moment, or two pages could contradict each other.
-    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
-        clock, bodies = service.same_day(
-            conn,
-            lambda now: {
-                page: json.dumps(parts.store(module.part(conn, binding, now)))
+    while True:
+        with scoped_transaction(access.engine, scope, one_moment=True) as conn:
+            clock = conn.execute(service.NOW).one()
+            bodies = {
+                page: json.dumps(parts.store(module.part(conn, binding, clock)))
                 for page, module in PAGES.items()
-            },
-        )
+            }
+            if conn.execute(service.NOW).one().today == clock.today:
+                break
+        # Midnight came between. The new day begins with what is recorded by now.
     with scoped_transaction(access.engine, scope) as conn:
         for page, body in bodies.items():
             conn.execute(

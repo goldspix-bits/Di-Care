@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
-from app.network import rules
+from app.network import rules, service
 from app.network.contracts import (
     ExpiringLot,
     LotAt,
@@ -24,7 +24,7 @@ from app.network.contracts import (
     SupplyTrend,
     UnsureLot,
 )
-from app.network.service import PLACE, each_centre, each_part, still_allowed
+from app.network.service import PLACE, each_centre, each_part, still_true
 from app.stock.availability.service import stock_at
 from app.stock.issue.service import load_kits
 
@@ -287,9 +287,11 @@ class Part:
 
 
 def read_supply(access: Access, subject: str, binding: Binding) -> NetworkSupply:
-    clock, parts, waiting = each_part(access, subject, binding, part)
-    page = combine(parts, clock).model_copy(update={"waiting": waiting})
-    still_allowed(access, subject, binding, page.centres)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
     return page
 
 
@@ -410,17 +412,19 @@ def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSe
     """Each centre that has the lot, with the number of sessions that used it."""
     clock, scopes = each_centre(access, subject, binding)
     wanted = code.strip()
-    found = [
-        LotAt(
-            site_id=other.scope.site_id,
-            entity_id=other.scope.entity_id,
-            name=conn.execute(PLACE).one().name,
-            **row,
-        )
-        for conn, other in scopes
-        for row in _lots(conn, wanted)
-    ]
-    still_allowed(access, subject, binding, found)
+    found, clocks = [], [clock]
+    for conn, other in scopes:
+        clocks.append(conn.execute(service.NOW).one())
+        found += [
+            LotAt(
+                site_id=other.scope.site_id,
+                entity_id=other.scope.entity_id,
+                name=conn.execute(PLACE).one().name,
+                **row,
+            )
+            for row in _lots(conn, wanted)
+        ]
+    still_true(access, subject, binding, found, clocks)
     return LotSearch(
         as_of=clock.now,
         lot_code=wanted,
