@@ -6,9 +6,11 @@ cancels it there, and the next try of the line reads that decision.
 """
 
 import json
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -58,14 +60,34 @@ class _Line(BaseModel):
     reverses: str | None
 
 
+class _Posting(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    account: str
+    account_currency: str
+    cost_center: str | None
+    debit_in_account_currency: Decimal
+    credit_in_account_currency: Decimal
+
+
 class _Entry(BaseModel):
     name: Reference
     docstatus: Literal[0, 1, 2]
-    total_debit: Decimal
+    company: str
+    reversal_of: str | None = None
+    accounts: list[_Posting]
+
+
+class _Name(BaseModel):
+    name: Reference
 
 
 class _Found(BaseModel):
-    data: list[_Entry] = Field(max_length=1)
+    data: list[_Name] = Field(max_length=1)
+
+
+class _Read(BaseModel):
+    data: _Entry
 
 
 class ErpNext(httpx.BaseTransport):
@@ -96,31 +118,39 @@ class ErpNext(httpx.BaseTransport):
             return httpx.Response(404)
         try:
             line = _Line.model_validate_json(request.read())
-            entry = self._entry(line)
+            amount = self._amount(line)
+            back = line.kind == "reversal" and line.reverses
+            entry = None if back else self._expense(line, amount)
         except (ValidationError, KeyError):
             return httpx.Response(422)
         try:
-            return self._place(key, line, entry)
+            return self._place(key, line, amount, entry)
         except (ValidationError, ValueError):
             return httpx.Response(502)
 
-    def _place(self, key: str, line: _Line, entry: dict[str, Any]) -> httpx.Response:
+    def _place(
+        self, key: str, line: _Line, amount: Decimal, wanted: _Entry | None
+    ) -> httpx.Response:
         # ERPNext has no keys of its own, so look before writing. The field is unique
         # there, so of two tries at the same moment only one can write.
         found = self._find(key)
+        if wanted is None:
+            original = self._find(line.reverses or "")
+            if original is None or (found is None and original.docstatus != 1):
+                return httpx.Response(503)
+            wanted = _taken_back(original)
+        if sum(one.debit_in_account_currency for one in wanted.accounts) != amount:
+            return httpx.Response(409)
         if found is None:
-            if line.reverses is not None:
-                original = self._find(line.reverses)
-                if original is None or original.docstatus != 1:
-                    return httpx.Response(503)
-                entry["reversal_of"] = original.name
-            reply = self._erp.post(_ENTRY, json=entry | {"di_care_key": key})
+            reply = self._erp.post(_ENTRY, json=self._draft(key, line, wanted))
             if reply.status_code != 200:
                 return httpx.Response(502)
             found = self._find(key)
             if found is None:
                 return httpx.Response(502)
-        if found.total_debit != self._amount(line):
+        # An accountant can change a draft. Then it is no longer the approved bill, and
+        # only a cancelled one says something about it: it is not in the books.
+        if found.docstatus != 2 and _said(found) != _said(wanted):
             return httpx.Response(409)
         return httpx.Response(
             200,
@@ -128,33 +158,57 @@ class ErpNext(httpx.BaseTransport):
         )
 
     def _find(self, key: str) -> _Entry | None:
-        reply = self._erp.get(
-            _ENTRY,
-            params={
-                "filters": json.dumps([["di_care_key", "=", key]]),
-                "fields": json.dumps(["name", "docstatus", "total_debit"]),
-            },
-        )
+        names = _Found.model_validate_json(
+            self._get(
+                _ENTRY,
+                filters=json.dumps([["di_care_key", "=", key]]),
+                fields=json.dumps(["name"]),
+            )
+        ).data
+        if not names:
+            return None
+        # Only the whole document has its lines.
+        path = f"{_ENTRY}/{quote(names[0].name, safe='')}"
+        return _Read.model_validate_json(self._get(path)).data
+
+    def _get(self, path: str, **params: str) -> bytes:
+        reply = self._erp.get(path, params=params)
         if reply.status_code != 200:
             raise ValueError("No usable answer")
-        found = _Found.model_validate_json(reply.content).data
-        return found[0] if found else None
+        return reply.content
 
     def _amount(self, line: _Line) -> Decimal:
         if line.currency != self.settings.currency:
             raise KeyError(line.currency)
         return Decimal(abs(line.amount_minor)).scaleb(-self.settings.decimals)
 
-    def _entry(self, line: _Line) -> dict[str, Any]:
-        amount = float(self._amount(line))
-        back = line.kind == "reversal"
+    def _expense(self, line: _Line, amount: Decimal) -> _Entry:
+        if line.kind != "expense" or line.reverses:
+            raise KeyError(line.kind)
         accounts = (
-            (self.settings.expense_accounts[line.category], not back),
-            (self.settings.credit_account, back),
+            (self.settings.expense_accounts[line.category], amount, Decimal(0)),
+            (self.settings.credit_account, Decimal(0), amount),
         )
-        return {
+        return _Entry(
+            name="new",
+            docstatus=0,
+            company=self.settings.company,
+            accounts=[
+                _Posting(
+                    account=account,
+                    account_currency=line.currency,
+                    cost_center=self.settings.cost_center,
+                    debit_in_account_currency=debit,
+                    credit_in_account_currency=credit,
+                )
+                for account, debit, credit in accounts
+            ],
+        )
+
+    def _draft(self, key: str, line: _Line, wanted: _Entry) -> dict[str, Any]:
+        entry = {
             "voucher_type": "Journal Entry",
-            "company": self.settings.company,
+            "company": wanted.company,
             # ERPNext demands a day, and a line has none. The accountant can correct it.
             "posting_date": datetime.now(ZoneInfo(self.settings.timezone))
             .date()
@@ -162,12 +216,37 @@ class ErpNext(httpx.BaseTransport):
             "user_remark": f"{line.kind} {line.source_ref}, evidence {line.evidence_ref}",
             "accounts": [
                 {
-                    "account": account,
-                    "account_currency": line.currency,
-                    "cost_center": self.settings.cost_center,
-                    "debit_in_account_currency": amount if debit else 0,
-                    "credit_in_account_currency": 0 if debit else amount,
+                    name: float(value) if isinstance(value, Decimal) else value
+                    for name, value in one.model_dump().items()
                 }
-                for account, debit in accounts
+                for one in wanted.accounts
             ],
+            "di_care_key": key,
         }
+        if wanted.reversal_of:
+            entry["reversal_of"] = wanted.reversal_of
+        return entry
+
+
+def _taken_back(original: _Entry) -> _Entry:
+    """The same accounts with their sides swapped, whatever is set up by now."""
+    return _Entry(
+        name="new",
+        docstatus=0,
+        company=original.company,
+        reversal_of=original.name,
+        accounts=[
+            one.model_copy(
+                update={
+                    "debit_in_account_currency": one.credit_in_account_currency,
+                    "credit_in_account_currency": one.debit_in_account_currency,
+                }
+            )
+            for one in original.accounts
+        ],
+    )
+
+
+def _said(entry: _Entry) -> tuple[Any, ...]:
+    """What has to stay as it was approved. The order of the lines can change."""
+    return entry.company, entry.reversal_of or None, Counter(entry.accounts)

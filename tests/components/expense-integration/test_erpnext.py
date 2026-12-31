@@ -136,3 +136,83 @@ def test_the_day_is_the_one_at_the_company(monkeypatch: pytest.MonkeyPatch) -> N
 def test_the_connection_has_to_be_encrypted() -> None:
     with pytest.raises(ValueError, match="https"):
         Settings.model_validate({**SETTINGS.model_dump(), "url": "http://erp.example"})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"account": "Travel - ED"},
+        {"cost_center": "Second - ED"},
+        {"account_currency": "USD"},
+        {"debit_in_account_currency": 0, "credit_in_account_currency": 1234.56},
+    ],
+)
+def test_an_entry_that_was_changed_is_not_the_approved_bill(
+    change: dict[str, object],
+) -> None:
+    erp, key = Erp(), str(uuid4())
+    send(erp, key)
+    (entry,) = erp.entries
+    entry["accounts"][0] |= change
+    # Even if both sides were swapped, and the total stayed as it was.
+    if "debit_in_account_currency" in change:
+        entry["accounts"][1] |= {
+            "debit_in_account_currency": 1234.56,
+            "credit_in_account_currency": 0,
+        }
+    entry["docstatus"] = 1
+    assert send(erp, key).status_code == 409
+    # It is not in the books any more.
+    entry["docstatus"] = 2
+    assert send(erp, key).json()["status"] == "rejected"
+
+
+def test_an_entry_of_another_company_or_with_one_more_line_is_not_accepted() -> None:
+    erp, key = Erp(), str(uuid4())
+    send(erp, key)
+    (entry,) = erp.entries
+    entry["docstatus"] = 1
+    entry["company"] = "Another Company"
+    assert send(erp, key).status_code == 409
+    entry["company"] = "Example Dialysis"
+    entry["accounts"].append({**entry["accounts"][0], "debit_in_account_currency": 0})
+    assert send(erp, key).status_code == 409
+    entry["accounts"].pop()
+    # What the accountant may change, and the order, say nothing about the bill.
+    entry["accounts"].reverse()
+    entry["posting_date"] = "2026-11-30"
+    assert send(erp, key).json()["status"] == "accepted"
+
+
+def test_a_reversal_takes_back_what_was_posted_whatever_is_set_up_now() -> None:
+    erp, first, second = Erp(), str(uuid4()), str(uuid4())
+    send(erp, first)
+    erp.entries[0]["docstatus"] = 1
+    now = SETTINGS.model_copy(
+        update={
+            "expense_accounts": {"maintenance": "Upkeep - ED"},
+            "credit_account": "Accrued - ED",
+            "cost_center": "Second - ED",
+        }
+    )
+    change = {"kind": "reversal", "amount_minor": -123456, "reverses": first}
+
+    def back(**other: object) -> httpx.Response:
+        with client(erp, now) as ledger:
+            return ledger.post(
+                "/lines",
+                headers={"Idempotency-Key": second},
+                json={**LINE, **change, **other},
+            )
+
+    assert back(amount_minor=-1).status_code == 409 and len(erp.entries) == 1
+    assert back().json()["status"] == "delayed"
+    taken = erp.entries[1]
+    assert [(a["account"], a["cost_center"]) for a in taken["accounts"]] == [
+        ("Repairs - ED", "Main - ED"),
+        ("Creditors - ED", "Main - ED"),
+    ]
+    taken["docstatus"] = 1
+    assert back().json()["status"] == "accepted"
+    taken["reversal_of"] = None
+    assert back().status_code == 409
