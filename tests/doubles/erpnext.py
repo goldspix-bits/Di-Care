@@ -21,10 +21,10 @@ class Erp:
         path = "/api/resource/Journal Entry"
         assert request.headers["authorization"] == "token key:secret"
         if request.method == "GET" and request.url.path != path:
-            (one,) = (
-                e for e in self.entries if request.url.path == f"{path}/{e['name']}"
-            )
-            return httpx.Response(200, json={"data": one})
+            for one in self.entries:
+                if request.url.path == f"{path}/{one['name']}":
+                    return httpx.Response(200, json={"data": one})
+            return httpx.Response(404, json={"exc_type": "DoesNotExistError"})
         assert request.url.path == path
         if request.method == "GET":
             ((field, sign, key),) = json.loads(request.url.params["filters"])

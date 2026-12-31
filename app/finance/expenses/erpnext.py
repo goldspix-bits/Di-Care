@@ -124,20 +124,35 @@ class ErpNext(httpx.BaseTransport):
         except (ValidationError, KeyError):
             return httpx.Response(422)
         try:
-            return self._place(key, line, amount, entry)
+            known = request.headers.get("Receiver-Ref")
+            return self._place(key, known, line, amount, entry)
         except (ValidationError, ValueError):
             return httpx.Response(502)
 
     def _place(
-        self, key: str, line: _Line, amount: Decimal, wanted: _Entry | None
+        self,
+        key: str,
+        known: str | None,
+        line: _Line,
+        amount: Decimal,
+        wanted: _Entry | None,
     ) -> httpx.Response:
         # ERPNext has no keys of its own, so look before writing. The field is unique
         # there, so of two tries at the same moment only one can write.
         found = self._find(key)
+        if known and found is None:
+            # Somebody can have changed the key, or deleted the draft.
+            found = self._named(known)
+        elif known and found and found.name != known:
+            return httpx.Response(409)
         if wanted is None:
             original = self._find(line.reverses or "")
             if original is None or (found is None and original.docstatus != 1):
                 return httpx.Response(503)
+            # A cancelled original is out of the books already. Taken back as well, it
+            # would count twice.
+            if found and found.docstatus != 2 and original.docstatus != 1:
+                return httpx.Response(409)
             wanted = _taken_back(original)
         if sum(one.debit_in_account_currency for one in wanted.accounts) != amount:
             return httpx.Response(409)
@@ -167,9 +182,16 @@ class ErpNext(httpx.BaseTransport):
         ).data
         if not names:
             return None
-        # Only the whole document has its lines.
-        path = f"{_ENTRY}/{quote(names[0].name, safe='')}"
-        return _Read.model_validate_json(self._get(path)).data
+        return self._named(names[0].name)
+
+    def _named(self, name: str) -> _Entry | None:
+        """The whole document, because only that has its lines."""
+        reply = self._erp.get(f"{_ENTRY}/{quote(name, safe='')}")
+        if reply.status_code == 404:
+            return None
+        if reply.status_code != 200:
+            raise ValueError("No usable answer")
+        return _Read.model_validate_json(reply.content).data
 
     def _get(self, path: str, **params: str) -> bytes:
         reply = self._erp.get(path, params=params)

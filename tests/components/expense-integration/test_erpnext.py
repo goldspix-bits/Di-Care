@@ -216,3 +216,38 @@ def test_a_reversal_takes_back_what_was_posted_whatever_is_set_up_now() -> None:
     assert back().json()["status"] == "accepted"
     taken["reversal_of"] = None
     assert back().status_code == 409
+
+
+def test_an_entry_that_lost_its_key_is_found_by_its_name() -> None:
+    erp, key = Erp(), str(uuid4())
+    name = send(erp, key).json()["receiver_ref"]
+
+    def again() -> httpx.Response:
+        with client(erp) as ledger:
+            headers = {"Idempotency-Key": key, "Receiver-Ref": name}
+            return ledger.post("/lines", headers=headers, json=LINE)
+
+    erp.entries[0] |= {"di_care_key": None, "docstatus": 1}
+    assert again().json() == {"status": "accepted", "receiver_ref": name}
+    assert len(erp.entries) == 1
+    # Another entry that got the key is not the one that was made for this bill.
+    erp.entries.append({**erp.entries[0], "name": "ACC-JV-9", "di_care_key": key})
+    assert again().status_code == 409
+    # A draft that was deleted is not in the books, so the bill gets a new one.
+    erp.entries.clear()
+    assert again().json()["status"] == "delayed" and len(erp.entries) == 1
+
+
+def test_a_reversal_does_not_count_when_the_original_was_cancelled() -> None:
+    erp, first, second = Erp(), str(uuid4()), str(uuid4())
+    change = {"kind": "reversal", "amount_minor": -123456, "reverses": first}
+    send(erp, first)
+    erp.entries[0]["docstatus"] = 1
+    assert send(erp, second, **change).json()["status"] == "delayed"
+    # The cancellation took the bill out of the books already.
+    erp.entries[0]["docstatus"] = 2
+    for status in (0, 1):
+        erp.entries[1]["docstatus"] = status
+        assert send(erp, second, **change).status_code == 409
+    erp.entries[1]["docstatus"] = 2
+    assert send(erp, second, **change).json()["status"] == "rejected"

@@ -34,7 +34,12 @@ _ANSWER: TypeAdapter[_Accepted | _Other] = TypeAdapter(
 )
 _OPEN = text("""
     SELECT l.id, l.key, l.kind, o.key AS original_key, e.source_ref, e.category,
-           e.amount_minor, e.currency, e.evidence_ref
+           e.amount_minor, e.currency, e.evidence_ref,
+           (SELECT k.receiver_ref FROM public.export_ack k
+            WHERE (k.operator_id, k.site_id, k.entity_key, k.line_id)
+                  = (l.operator_id, l.site_id, l.entity_key, l.id)
+              AND k.receiver_ref IS NOT NULL
+            ORDER BY k.observed_at DESC LIMIT 1) AS receiver_ref
     FROM public.export_line l
     JOIN public.expense e
       ON (e.operator_id, e.site_id, e.entity_key, e.id)
@@ -86,7 +91,9 @@ def export_pending(
         try:
             reply = client.post(
                 "/lines",
-                headers={"Idempotency-Key": str(line.key)},
+                # What the receiver called it before, in case the key was lost there.
+                headers={"Idempotency-Key": str(line.key)}
+                | ({"Receiver-Ref": line.receiver_ref} if line.receiver_ref else {}),
                 json={
                     "kind": line.kind,
                     "category": line.category,
