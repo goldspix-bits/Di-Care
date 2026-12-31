@@ -7,6 +7,7 @@ database that `tools.demo.build` has filled.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from math import ceil
 from time import perf_counter
 from typing import Any
 from uuid import UUID, uuid4
@@ -94,5 +95,5 @@ def burst(
         "tablets": len(full), "events": len(sent), "seconds": round(took, 1),
         "accepted": answers.count("accepted"), "stored": tuple(stored),
         "batch_p50": round(times[len(times) // 2], 2),
-        "batch_p95": round(times[int(len(times) * 0.95) - 1], 2),
+        "batch_p95": round(times[ceil(len(times) * 0.95) - 1], 2),
     }  # fmt: skip

@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID
@@ -12,6 +13,7 @@ from sqlalchemy import Engine
 
 from app.identity.access import Access, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.jobs import network
 from app.jobs.network import due, make_due
 from app.network import care, money, prepared, service, supply
 from app.patients.keys import PatientKeys
@@ -162,6 +164,9 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
             (first.operator_id, first.site_id, first.entity_id, first.principal_id),
         )
     assert [one.site_id for one in due(access)] == [first.site_id]
+    # Also for an ordinary owner, who needs a rule of its own to see a command.
+    with plain_owner(admin):
+        assert [one.site_id for one in due(access)] == [first.site_id]
     assert make_due(access) == (1, 0)
     assert read("care").oldest_at < read("care").as_of - timedelta(minutes=2)
 
@@ -209,6 +214,27 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     finally:
         end("NULL")
     assert len(sites()) == 5
+
+    # Stock that expired this morning was still usable in the figures of yesterday.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE network_figure SET day = day - 1 WHERE site_id = %s",
+            (first.site_id,),
+        )
+    assert (len(sites()), read("supply").waiting) == (4, 1)
+    assert make_due(access) == (1, 0) and read("supply").waiting == 0
+
+    # The first account of a place can be refused. Then the next one makes the figures.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE network_figure SET day = day - 1 WHERE site_id = %s",
+            (first.site_id,),
+        )
+    (place,) = due(access)
+    assert place.accounts == [me]
+    second = SimpleNamespace(**{**place._mapping, "accounts": ["nobody", me]})
+    with patch.object(network, "due", lambda _: [second]):
+        assert make_due(access) == (1, 0)
 
     # Figures of another version or of another week are not shown as today's.
     with admin.begin() as conn:

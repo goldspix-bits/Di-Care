@@ -86,12 +86,14 @@ def _places(
 
 
 def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
-    """A centre without figures for today's periods is not shown. The page counts it."""
+    """A centre without figures of its own today is not shown. The page counts it."""
     periods = rules.weeks(clock.today), rules.months(clock.today)
     ready = [
         row
         for row in rows
+        # What is usable or overdue can be different since midnight.
         if row.format == FORMAT
+        and row.current
         and (rules.weeks(row.day), rules.months(row.day)) == periods
     ]
     module = PAGES[page]

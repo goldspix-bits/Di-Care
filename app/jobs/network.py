@@ -37,15 +37,16 @@ def make_due(access: Access, workers: int = 1) -> tuple[int, int]:
 
 def _make(access: Access, place: Any) -> bool:
     where = (place.operator_id, place.site_id, place.entity_id)
-    try:
-        for binding in access.held(place.account):
-            scope = binding.scope
-            if (scope.operator_id, scope.site_id, scope.entity_id) == where:
-                make(access, place.account, binding)
-                return True
-    # One place must not stop the others. The next round tries again.
-    except (PermissionError, PolicyUnavailable, SQLAlchemyError):
-        pass
+    for account in place.accounts:
+        try:
+            for binding in access.held(account):
+                scope = binding.scope
+                if (scope.operator_id, scope.site_id, scope.entity_id) == where:
+                    make(access, account, binding)
+                    return True
+        # One account or place must not stop the others. The next round tries again.
+        except (PermissionError, PolicyUnavailable, SQLAlchemyError):
+            continue
     return False
 
 

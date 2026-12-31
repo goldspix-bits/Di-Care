@@ -56,6 +56,13 @@ def test_a_station_counts_from_the_first_care_of_either_entity() -> None:
     ]
 
 
+def test_a_shared_station_has_the_hours_of_the_later_look_and_no_other_has() -> None:
+    early = Capacity(SITE, frozenset({S, T}), frozenset({DAY}), {}, Decimal(6))
+    late = Capacity(SITE, frozenset({S, U}), frozenset({DAY}), {}, Decimal(10))
+    # Six for T, ten for S and for U: 26 of 32.
+    assert counted_twice([early, late], DAY)[DAY].station_hours == 6
+
+
 def test_two_faults_of_one_station_at_once_are_one_time_without_it() -> None:
     spans = [(S, at(1), at(5)), (S, at(2), at(3)), (S, at(6), at(7)), (T, at(1), at(2))]
     assert hours(by_day(spans, DAY, UTC)[DAY]) == 6

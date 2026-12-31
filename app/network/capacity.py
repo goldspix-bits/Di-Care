@@ -105,9 +105,15 @@ def counted_twice(places: Iterable[Capacity], today: date) -> dict[date, Twice]:
             length = {
                 id(one): one.hours if day == today else Decimal(24) for one in open_
             }
+            # Each entity was read at its own moment, so a shared one has the later one.
+            once: dict[UUID, Decimal] = {}
+            for one in open_:
+                for station in one.stations:
+                    known = once.get(station, Decimal(0))
+                    once[station] = max(known, length[id(one)])
             found[day].station_hours += sum(
                 (len(one.stations) * length[id(one)] for one in open_), Decimal(0)
-            ) - len(_all(open_)) * max(length.values(), default=Decimal(0))
+            ) - sum(once.values(), Decimal(0))
             busy = [one for one in same if day in one.care]
             found[day].station_days += sum(len(one.stations) for one in busy) - len(
                 _all(busy)

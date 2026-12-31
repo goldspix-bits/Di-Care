@@ -333,6 +333,7 @@ async function setup(mount: typeof mountJourney) {
   const opened: string[] = [];
   const asked: string[] = [];
   const all = data();
+  const stock = supplies();
   let fails = false;
   const unmount = mount(dom.root as unknown as HTMLElement, {
     read: async () => {
@@ -340,7 +341,7 @@ async function setup(mount: typeof mountJourney) {
       return all.network;
     },
     care: async () => all.care,
-    supply: async () => supplies(),
+    supply: async () => structuredClone(stock),
     money: async () => paidFor(),
     lot: async (lot_code) => {
       if (fails) throw new Error("offline");
@@ -381,6 +382,7 @@ async function setup(mount: typeof mountJourney) {
     asked,
     unmount,
     text: () => root.textContent ?? "",
+    change: (act: (stock: NetworkSupply) => void) => act(stock),
     fail: () => {
       fails = true;
     },
@@ -619,4 +621,57 @@ test("one centre stands beside all centres, and another can be chosen", async ()
   assert.deepEqual(page.row("TUBE/each").slice(1), ["5 · 2 days"]);
   assert.equal(page.find('[data-chart="Aspen"]').length, 0);
   assert.equal(page.find("[data-chart]").length, 2);
+});
+
+test("a station of two entities counts once in the total of their hours", () => {
+  const { network, care } = data();
+  // Two entities of one site share all four stations, and one was out of use.
+  for (const all of [network.centres, care.centres])
+    all.forEach((one, n) => {
+      one.site_id = "a";
+      one.entity_id = `e${n}`;
+    });
+  const stock = supplies();
+  stock.centres.forEach((one, n) => {
+    one.site_id = "a";
+    one.entity_id = `e${n}`;
+  });
+  const hours = (one: CareFigures, all: string, out: string): CareFigures => ({
+    ...one,
+    station_hours: all,
+    fault_hours: out,
+  });
+  for (const one of care.centres)
+    one.trend.weeks = one.trend.weeks.map((w) => hours(w, "200.0", "100.0"));
+  care.total.weeks = care.total.weeks.map((w) => hours(w, "200.0", "100.0"));
+  care.centres[1]!.trend.weeks = care.centres[1]!.trend.weeks.map((w) =>
+    hours(w, "100.0", "100.0"),
+  );
+  const found = combine(network, care, stock);
+  assert.equal(latestOfAll(found, kpi("availability")), 50);
+  assert.equal(change(found, kpi("availability")), "As in the week before");
+  // With only some of the entities, nobody knows what was counted twice.
+  const third = { ...care.centres[1]!, entity_id: "e2" };
+  const part = combine(
+    network,
+    { ...care, centres: [...care.centres, third] },
+    stock,
+  );
+  assert.equal(latestOfAll(part, kpi("availability")), null);
+  // One entity alone is what it is.
+  assert.equal(figure(kpi("availability"), [found.places[0]!.weeks[1]]), 50);
+});
+
+test("a new answer is drawn, also if only one page has one", async () => {
+  const page = await setup(mountSupply);
+  const { find, text } = page;
+  assert.doesNotMatch(text(), /Newtown/);
+  page.change((all) => {
+    all.as_of = "2026-12-24T09:59:00Z";
+    all.centres[1]!.name = "Newtown";
+    all.centres[1]!.machines[0]!.name = "Newtown bay";
+  });
+  find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(text(), /Newtown bay/);
 });
