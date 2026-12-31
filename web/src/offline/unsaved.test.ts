@@ -996,6 +996,31 @@ test("one that got damaged can still be settled", async () => {
   assert.equal(page().list().length, 0);
 });
 
+test("an entry with any damaged field is never sent", async () => {
+  // Whatever a first request and a refusal write down.
+  const made = async (field: string) => {
+    const one = browser();
+    const here = one.page(() => Promise.reject(failure(422, "wrong_unit")));
+    assert.equal(await here.begin("a", request(), true), "yes");
+    one.state.time = 60_000;
+    if (field === "refused") await here.send(true);
+    const [key, text] = [...one.kept].find(([key]) =>
+      key.startsWith("di-care-unsaved/one/a"),
+    )!;
+    return { ...one, key, text };
+  };
+  for (const field of ["me", "request", "tablet", "at", "refused", "sum"]) {
+    const { page, kept, key, text } = await made(field);
+    assert.ok(text.includes(`"${field}":`), field);
+    kept.set(key, text.replace(`"${field}":`, `"${field}e":`));
+    const sent: string[] = [];
+    const here = page(async (one) => sent.push(one.id));
+    await here.send(true);
+    assert.deepEqual(sent, [], field);
+    assert.equal(here.waits(), true, field);
+  }
+});
+
 test("a form that is still open cannot send what got damaged and was settled", async () => {
   for (const damaged of ["{", "null", '{"me":"casey"}']) {
     const { page, kept } = browser();

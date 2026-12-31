@@ -67,8 +67,8 @@ const textOf = ({ meter_id, unit, value, captured_at }: ReadingRequest) =>
 const nameOf = (request: ReadingRequest): string =>
   [1, 2].map((seed) => mixed(textOf(request), seed).toString(36)).join("-");
 /** Shows that an entry was changed or damaged, for example its author. It is no seal. */
-const sumOf = ({ id, me, request, tablet }: Unsaved): number =>
-  mixed(JSON.stringify([id, me, request, !!tablet]), 3);
+const sumOf = ({ id, me, request, tablet, at, refused }: Unsaved): number =>
+  mixed(JSON.stringify([id, me, request, !!tablet, at, refused]), 3);
 /** 53 bits of a text, by the public function cyrb53. */
 function mixed(text: string, seed: number): number {
   let [one, two] = [0xdeadbeef ^ seed, 0x41c6ce57 ^ seed];
