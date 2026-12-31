@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from app.network.money import figures, late, waited
+from app.network.service import same_day
 from app.network.supply import essential, expiring_soon, short_on
 
 MONDAY = date(2026, 12, 14)
@@ -81,6 +82,19 @@ def test_stock_that_nobody_is_sure_of_is_not_called_absent(
     item = Row(item_id="i", code="TUBE", base_unit="each", lots=[Row(**lot | change)])
     found, open_ones = expiring_soon([item], {}, {"open"}, MONDAY)
     assert (len(found), len(open_ones)) == (listed, unsure)
+
+
+def test_figures_that_midnight_interrupts_are_made_again() -> None:
+    days = iter([day(0), day(1), day(1), day(1)])
+    conn: Any = Row(execute=lambda _: Row(one=lambda: Row(today=next(days))))
+    made: list[date] = []
+
+    def make(now: Any) -> int:
+        made.append(now.today)
+        return len(made)
+
+    clock, found = same_day(conn, make)
+    assert (clock.today, found, made) == (day(1), 2, [day(0), day(1)])
 
 
 def test_essential_is_what_every_kit_contains() -> None:

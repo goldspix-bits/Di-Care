@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any, TypeVar, cast
 
 from sqlalchemy import Connection, text
@@ -168,6 +169,18 @@ def _periods(clock: Any) -> Any:
     return rules.weeks(clock.today), rules.months(clock.today)
 
 
+def same_day(conn: Connection, make: Callable[[Any], T]) -> tuple[Any, T]:
+    """Make figures by the clock of the centre, and once more if midnight came between.
+
+    The rows are from one moment, but the views ask the clock itself.
+    """
+    while True:
+        clock = conn.execute(NOW).one()
+        found = make(clock)
+        if conn.execute(NOW).one().today == clock.today:
+            return clock, found
+
+
 def each_part(
     access: Access,
     subject: str,
@@ -182,9 +195,9 @@ def each_part(
     clock, scopes = each_centre(access, subject, binding)
     parts, waiting = [], 0
     for conn, other in scopes:
-        own = conn.execute(NOW).one()
+        own, found = same_day(conn, partial(part, conn, other))
         if _periods(own) == _periods(clock):
-            parts.append(part(conn, other, own))
+            parts.append(found)
         else:
             waiting += 1
     return clock, parts, waiting

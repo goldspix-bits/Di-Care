@@ -184,16 +184,35 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
     card,
     "Stock that expires soon",
     ["Expires", ...places.map((one) => one.name)],
-    SPANS.map(([code, label, test]) => ({
+    [
+      ...SPANS,
+      ...(unsure.some(({ lot }) => !lot.expiry)
+        ? [["undated", "Date not known", () => false] as (typeof SPANS)[number]]
+        : []),
+    ].map(([code, label, test]) => ({
       code,
       label,
-      cells: places.map((place) => ({
-        text: worth(
-          lots
-            .filter((one) => one.place === place && test(one.days))
-            .map((one) => one.lot),
-        ),
-      })),
+      cells: places.map((place) => {
+        const known = lots
+          .filter((one) => one.place === place && test(one.days))
+          .map((one) => one.lot);
+        const open = unsure.filter(
+          (one) =>
+            one.place === place &&
+            (one.lot.expiry
+              ? test(left({ expiry: one.lot.expiry }, place.supply.today))
+              : code === "undated"),
+        ).length;
+        const doubt = `${number(open)} ${open === 1 ? "lot" : "lots"}, amount not known`;
+        // Nobody knows how much of these is left, so it is not zero.
+        return {
+          text: !open
+            ? worth(known)
+            : known.length
+              ? `${worth(known)} · ${doubt}`
+              : doubt,
+        };
+      }),
     })),
   );
   const all = page.picked.get("expiring") === "all";

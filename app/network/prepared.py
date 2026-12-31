@@ -52,11 +52,13 @@ def make(access: Access, subject: str, binding: Binding) -> None:
     scope = binding.scope
     # All of them from one moment, or two pages could contradict each other.
     with scoped_transaction(access.engine, scope, one_moment=True) as conn:
-        clock = conn.execute(service.NOW).one()
-        bodies = {
-            page: json.dumps(parts.store(module.part(conn, binding, clock)))
-            for page, module in PAGES.items()
-        }
+        clock, bodies = service.same_day(
+            conn,
+            lambda now: {
+                page: json.dumps(parts.store(module.part(conn, binding, now)))
+                for page, module in PAGES.items()
+            },
+        )
     with scoped_transaction(access.engine, scope) as conn:
         for page, body in bodies.items():
             conn.execute(

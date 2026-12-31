@@ -750,6 +750,31 @@ test("stock whose amount nobody knows is never called absent", async () => {
   assert.equal(undated, `SALT, lot L8${place}: date not known.`);
 });
 
+test("no cell says zero beside stock whose amount nobody knows", async () => {
+  const page = await setup(mountSupply);
+  const { stock } = page.answers;
+  const lot = { item_code: "TUBE", lot_code: "L7" };
+  stock.centres[0]!.expiring_unknown = [
+    { ...lot, expiry: "2026-12-01" },
+    { ...lot, expiry: null },
+  ];
+  stock.centres[1]!.expiring_unknown = [{ ...lot, expiry: "2026-12-01" }];
+  stock.as_of = "2026-12-24T12:00:00Z";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const table = page
+    .find("table")
+    .find((one) => one.textContent.includes("Already expired"))!;
+  const rows = (table.querySelectorAll("tr") as FakeElement[]).map((row) =>
+    (row.querySelectorAll("td") as FakeElement[]).map((one) => one.textContent),
+  );
+  const [, expired, soon, , undated] = rows;
+  assert.equal(expired![0], "1 lot, amount not known");
+  assert.match(expired![1]!, /1 lot · 1 lot, amount not known$/);
+  assert.equal(soon![0], "0");
+  assert.deepEqual(undated, ["1 lot, amount not known", "0"]);
+});
+
 test("no page says that there is nothing while a centre is not ready", async () => {
   const page = await setup(mountSupply);
   const { network, care, stock, paid } = page.answers;
