@@ -1,6 +1,8 @@
 """The route gives a kept answer as it is, and still asks who is reading."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -192,3 +194,34 @@ def test_pages_that_do_not_fit_together_are_not_kept(other: str) -> None:
         assert shared.read(access, "two", BINDING, "money") == b"yy"
         assert shared.read(access, "two", BINDING, "network") == b"yy"
     assert len(made) == 8
+
+
+def test_what_changed_while_a_reader_waited_counts() -> None:
+    """The right to a centre can end while somebody else makes the answer."""
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
+    east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
+    seen = {"one": [here, east], "two": [here, east]}
+    looked = Event()
+
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        rows = seen[given[1]]
+        if given[1] == "two":
+            looked.set()
+        return SimpleNamespace(today=date(2026, 12, 29)), dict.fromkeys(given[3], rows)
+
+    def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
+        return SimpleNamespace(model_dump_json=lambda: str(len(rows)))
+
+    with (
+        patch.object(prepared, "_places", places),
+        patch.object(prepared, "_combined", combined),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        shared = Shared()
+        assert shared.read(access, "one", BINDING, "care") == b"2"
+        with shared._lock:
+            waits = pool.submit(shared.read, access, "two", BINDING, "care")
+            assert looked.wait(5)
+            seen["two"] = [here]
+        assert waits.result(5) == b"1"

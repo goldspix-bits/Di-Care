@@ -58,6 +58,8 @@ type Card = {
   name: string;
   // It asks the centres itself, so it does not depend on the figures.
   live?: boolean;
+  // Somebody asked for the newest figures.
+  refresh?: (page: Page) => void;
   draw: (card: HTMLElement, both: Both, page: Page) => void;
 };
 
@@ -150,7 +152,12 @@ export function mountPage(
         for (const line of both.freshness)
           card.appendChild(el("p", "dc-work-small", line));
       } else if (!trouble) card.appendChild(el("p", undefined, "Loading."));
-      card.appendChild(button("Refresh", "refresh", "true", () => void look()));
+      card.appendChild(
+        button("Refresh", "refresh", "true", () => {
+          for (const one of cards) one.refresh?.(page);
+          void look();
+        }),
+      );
     });
     const found = both;
     if (!found) return;
