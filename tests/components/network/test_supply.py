@@ -56,7 +56,7 @@ def test_expired_stock_does_not_count_and_a_day_without_a_booking_says_nothing()
         ({"on_hand": "0", "status": "usable"}, 0, 0),
         # A count found some, and the difference is not settled.
         ({"on_hand": "0", "status": "unknown"}, 0, 1),
-        ({"on_hand": "4", "status": "unknown"}, 1, 1),
+        ({"on_hand": "4", "status": "unknown"}, 0, 1),
         ({"on_hand": None, "status": "unknown"}, 0, 1),
         ({"on_hand": "-2", "status": "unknown"}, 0, 1),
         ({"on_hand": "0", "status": "unknown", "expiry": day(91)}, 0, 0),
@@ -68,6 +68,8 @@ def test_expired_stock_does_not_count_and_a_day_without_a_booking_says_nothing()
         ({"on_hand": "0", "status": "expired", "expiry": day(-1)}, 0, 0),
         ({"on_hand": "0", "status": "held", "lot_id": "open"}, 0, 1),
         ({"on_hand": "0", "status": "expired", "lot_id": "open"}, 0, 1),
+        # Its amount on record is no amount to add up.
+        ({"on_hand": "4", "lot_id": "open"}, 0, 1),
     ],
 )
 def test_stock_that_nobody_is_sure_of_is_not_called_absent(
@@ -78,7 +80,7 @@ def test_stock_that_nobody_is_sure_of_is_not_called_absent(
     )  # fmt: skip
     item = Row(item_id="i", code="TUBE", base_unit="each", lots=[Row(**lot | change)])
     found, open_ones = expiring_soon([item], {}, {"open"}, MONDAY)
-    assert (len(found), open_ones) == (listed, unsure)
+    assert (len(found), len(open_ones)) == (listed, unsure)
 
 
 def test_essential_is_what_every_kit_contains() -> None:

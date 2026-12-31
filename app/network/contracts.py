@@ -347,6 +347,15 @@ class ExpiringLot(Model):
     currency: str | None
 
 
+class UnsureLot(Model):
+    """Stock that can expire within 90 days, or already did, if any of it is left."""
+
+    item_code: str
+    lot_code: str
+    # Null if nobody knows it.
+    expiry: date | None
+
+
 class Machine(Model):
     """A station or another device with a fault in the last 90 days, or one now."""
 
@@ -369,15 +378,14 @@ class SupplyCentre(Model):
     expiring: tuple[ExpiringLot, ...]
     machines: tuple[Machine, ...]
     expiring_unknown: Annotated[
-        int,
+        tuple[UnsureLot, ...],
         Field(
             exclude_if=lambda v: not v,
             description="Lots that can expire within 90 days, or already did, and whose"
             " amount or date is not known, for example while a count and the record"
-            " differ. Some can also stand in `expiring`, with the amount on record."
-            " Not there means none",
+            " differ. They are not in `expiring`. Not there means none",
         ),
-    ] = 0
+    ] = ()
 
 
 class NetworkSupply(Prepared):

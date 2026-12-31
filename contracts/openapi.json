@@ -15573,10 +15573,13 @@
             "type": "array"
           },
           "expiring_unknown": {
-            "default": 0,
-            "description": "Lots that can expire within 90 days, or already did, and whose amount or date is not known, for example while a count and the record differ. Some can also stand in `expiring`, with the amount on record. Not there means none",
+            "default": [],
+            "description": "Lots that can expire within 90 days, or already did, and whose amount or date is not known, for example while a count and the record differ. They are not in `expiring`. Not there means none",
+            "items": {
+              "$ref": "#/components/schemas/UnsureLot"
+            },
             "title": "Expiring Unknown",
-            "type": "integer"
+            "type": "array"
           },
           "items": {
             "items": {
@@ -16133,6 +16136,39 @@
           "currency"
         ],
         "title": "UnitCost",
+        "type": "object"
+      },
+      "UnsureLot": {
+        "additionalProperties": false,
+        "description": "Stock that can expire within 90 days, or already did, if any of it is left.",
+        "properties": {
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_code",
+          "lot_code",
+          "expiry"
+        ],
+        "title": "UnsureLot",
         "type": "object"
       },
       "UsageChoice": {

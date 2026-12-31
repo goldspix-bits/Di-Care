@@ -104,7 +104,7 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
 }
 
 const DAY = 86_400_000;
-const left = (lot: ExpiringLot, today: string): number =>
+const left = (lot: { expiry: string }, today: string): number =>
   Math.round((Date.parse(lot.expiry) - Date.parse(today)) / DAY);
 const SPANS: [string, string, (days: number) => boolean][] = [
   ["expired", "Already expired", (days) => days < 0],
@@ -129,9 +129,9 @@ export function worth(lots: ExpiringLot[]): string {
 /** Nobody may read "nothing expires" while the amount of a lot is not known. */
 function expiresSoon(places: Place[]): string {
   const lots = places.flatMap((one) => one.supply.expiring);
-  const unsure = places.filter((one) => one.supply.expiring_unknown);
+  const unsure = places.filter((one) => one.supply.expiring_unknown?.length);
   const count = unsure.reduce(
-    (sum, one) => sum + (one.supply.expiring_unknown ?? 0),
+    (sum, one) => sum + (one.supply.expiring_unknown?.length ?? 0),
     0,
   );
   const known = lots.length
@@ -156,10 +156,28 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
       })),
     )
     .sort((a, b) => a.days - b.days);
-  if (!lots.length || places.some((one) => one.supply.expiring_unknown))
+  const unsure = places.flatMap((place) =>
+    (place.supply.expiring_unknown ?? []).map((lot) => ({ place, lot })),
+  );
+  if (!lots.length || unsure.length)
     card.appendChild(
       el("p", undefined, partly(page.missing, expiresSoon(places))),
     );
+  if (unsure.length) {
+    const list = el("ul", "dc-work-list");
+    for (const { place, lot } of unsure) {
+      const item = el("li", "dc-work-item");
+      mark(item, "unsure", lot.lot_code);
+      const name = `${lot.item_code}, lot ${lot.lot_code}`;
+      item.appendChild(el("strong", undefined, name));
+      const when = !lot.expiry
+        ? "date not known."
+        : `amount not known. ${left({ expiry: lot.expiry }, place.supply.today) < 0 ? "Expired on" : "Expires on"} ${date(lot.expiry)}.`;
+      item.appendChild(el("p", undefined, `${place.name}: ${when}`));
+      list.appendChild(item);
+    }
+    card.appendChild(list);
+  }
   if (!lots.length) return;
   drawTable(
     page.work,

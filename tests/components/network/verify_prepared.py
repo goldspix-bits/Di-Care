@@ -85,7 +85,12 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
 
     def unsure() -> dict[UUID, int]:
         page = supply.read_supply(access, me, here)
-        return {one.site_id: one.expiring_unknown for one in page.centres}
+        return {one.site_id: len(one.expiring_unknown) for one in page.centres}
+
+    def usable() -> dict[str, Any]:
+        page = supply.read_supply(access, me, here)
+        (one,) = (one for one in page.centres if one.site_id == place)
+        return {item.code: item.usable for item in one.items}
 
     def recalled() -> tuple[str, bool, bool]:
         """What a recall of this lot says about it at its centre."""
@@ -122,8 +127,27 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
                     WHERE c.id = line_id)"""
         ).one()
     place, late = UUID(str(site)), uuid4()
+    with admin.connect() as conn:
+        code: str = conn.exec_driver_sql(
+            """SELECT i.code FROM stock_lot l JOIN stock_item i ON i.id = l.item_id
+               WHERE l.id = %s""",
+            (lot,),
+        ).scalar_one()
     expected = before | {place: before[place] + 1}
     try:
+        assert unsure() == expected
+        assert usable()[code] is None
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
+        whole = usable()[code]
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE count_line SET observed = observed - 1 WHERE id = %s", (line,)
+            )
+        # What a count did not find is not usable, also without a review.
+        assert usable()[code] == whole - 1
         assert unsure() == expected
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
@@ -145,7 +169,9 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
         assert recalled() == ("expired", True, True)
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
-            conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
+            conn.exec_driver_sql(
+                "UPDATE count_line SET observed = observed + 1 WHERE id = %s", (line,)
+            )
         assert unsure() == before
         assert recalled() == ("expired", True, False)
         # Too few for a review, but they were on the shelf and not on record.

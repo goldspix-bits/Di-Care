@@ -722,7 +722,10 @@ test("stock whose amount nobody knows is never called absent", async () => {
   const page = await setup(mountSupply);
   const { stock } = page.answers;
   for (const one of stock.centres) one.expiring = [];
-  stock.centres[1]!.expiring_unknown = 2;
+  stock.centres[1]!.expiring_unknown = [
+    { item_code: "TUBE", lot_code: "L7", expiry: "2027-01-10" },
+    { item_code: "SALT", lot_code: "L8", expiry: null },
+  ];
   stock.as_of = "2026-12-24T12:00:00Z";
   page.find("[data-refresh]")[0]!.click();
   await settle();
@@ -738,6 +741,13 @@ test("stock whose amount nobody knows is never called absent", async () => {
       ),
       said.join("|"),
     );
+  const [dated, undated] = page
+    .find("[data-unsure]")
+    .map((one) => one.textContent);
+  assert.ok(
+    dated!.startsWith(`TUBE, lot L7${place}: amount not known. Expires on `),
+  );
+  assert.equal(undated, `SALT, lot L8${place}: date not known.`);
 });
 
 test("no page says that there is nothing while a centre is not ready", async () => {

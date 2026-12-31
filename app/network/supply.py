@@ -22,6 +22,7 @@ from app.network.contracts import (
     SupplyFigures,
     SupplyItem,
     SupplyTrend,
+    UnsureLot,
 )
 from app.network.service import PLACE, each_centre
 from app.stock.availability.service import stock_at
@@ -236,9 +237,10 @@ def short_on(
 
 def expiring_soon(
     items: Iterable[Any], costs: dict[Any, Any], disputed: set[Any], today: date
-) -> tuple[list[ExpiringLot], int]:
-    """What expires soon by the record, and how many more lots nobody can be sure of."""
-    found, unsure = [], 0
+) -> tuple[list[ExpiringLot], list[UnsureLot]]:
+    """What expires soon, and the lots of which nobody can be sure."""
+    found: list[ExpiringLot] = []
+    unsure: list[UnsureLot] = []
     for item in items:
         cost = costs.get(item.item_id)
         for lot in item.lots:
@@ -252,8 +254,13 @@ def expiring_soon(
                 or quantity < 0
                 or lot.lot_id in disputed
             ):
-                unsure += 1
-            if lot.expiry is None or quantity <= 0:
+                unsure.append(
+                    UnsureLot(
+                        item_code=item.code, lot_code=lot.lot_code, expiry=lot.expiry
+                    )
+                )
+                continue
+            if quantity <= 0:
                 continue
             found.append(
                 ExpiringLot(
@@ -374,7 +381,7 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
         ),
         items=tuple(items),
         expiring=tuple(expiring),
-        expiring_unknown=unsure,
+        expiring_unknown=tuple(unsure),
         machines=tuple(
             Machine(
                 name=row.name,
