@@ -2,6 +2,7 @@ import type { ReadingRequest } from "../generated/client.ts";
 import { createWork } from "../shell/work.js";
 import { sameNumber } from "../shell/typed.js";
 import { fromCode } from "../shell/words.js";
+import { inTurn } from "./tablet.js";
 
 /**
  * A reading that is neither on the server nor in the store of this tablet, as far as
@@ -44,8 +45,6 @@ const PIECES = Array.from({ length: 10 }, (_, n) => `${SPARE}/${n}`);
 const PIECE = "-".repeat(2_000);
 // Only a small entry may use it, so that every open form still finds room for a mark.
 const SMALL = 1_000;
-// How long a form can still hold a reading that somebody settled.
-const FORGOTTEN = 7 * 86_400_000;
 // Changes each time that one leaves this list, perhaps for the store of the tablet.
 const MOVES = "di-care-unsaved-moves";
 // Longer than a request may take. Until then, its own page takes care of it.
@@ -257,7 +256,10 @@ export function createUnsaved(options: UnsavedOptions) {
     return found;
   }
   const done = `di-care-unsaved-done/${options.name}/`;
-  /** Whether somebody settled it. A form that is still open may not send it again. */
+  /**
+   * Whether somebody settled it. A form that is still open may not send it again, and it
+   * can stay open for as long as it likes.
+   */
   function gone(request: ReadingRequest): boolean {
     let found = false;
     try {
@@ -265,15 +267,17 @@ export function createUnsaved(options: UnsavedOptions) {
       const keys = Array.from({ length: place.length }, (_, n) => place.key(n));
       for (const key of keys) {
         if (!key?.startsWith(done)) continue;
-        const { since, ...one } = JSON.parse(place.getItem(key) ?? "{}");
+        const one = JSON.parse(place.getItem(key) ?? "null");
         if (sameReading(one, request)) found = true;
-        else if (now() - since > FORGOTTEN) place.removeItem(key);
       }
     } catch {
       // Without the storage, nothing goes out.
     }
     return found;
   }
+  // A repeat and a person who settles the same reading take turns, in all pages.
+  const turn = <T>(work: () => T): Promise<T> =>
+    inTurn(`di-care-unsaved/${options.name}`, async () => work());
   const same = (request: ReadingRequest) =>
     list().find((one) => sameReading(one.request, request));
   /** Before it goes out again or into the store. False if it may not. */
@@ -309,28 +313,28 @@ export function createUnsaved(options: UnsavedOptions) {
   }
   return {
     list,
-    gone,
     renew,
     failed,
     /** What a manager decides. False while it may still arrive: then it has to wait. */
-    settle(id: string): boolean {
-      const there = list().find((one) => one.id === id);
-      if (trying(id)) return false;
-      if (there?.request) {
-        const { meter_id, unit, value, captured_at } = there.request;
-        const one = { meter_id, unit, value, captured_at, since: now() };
-        if (!keep(done + id, JSON.stringify(one))) return false;
-      }
-      drop([id]);
-      // One can have begun at this very moment.
-      if (there && trying(id)) {
-        if (!write(there)) memory.set(id, there);
-        options.storage().removeItem(done + id);
-        changed();
-        return false;
-      }
-      return true;
-    },
+    settle: (id: string): Promise<boolean> =>
+      turn(() => {
+        const there = list().find((one) => one.id === id);
+        if (trying(id)) return false;
+        if (there?.request) {
+          const { meter_id, unit, value, captured_at } = there.request;
+          const one = { meter_id, unit, value, captured_at };
+          if (!keep(done + id, JSON.stringify(one))) return false;
+        }
+        drop([id]);
+        // One can have begun at this very moment.
+        if (there && trying(id)) {
+          if (!write(there)) memory.set(id, there);
+          options.storage().removeItem(done + id);
+          changed();
+          return false;
+        }
+        return true;
+      }),
     overdue,
     /** Whether closing this page would lose one. It tries once more to write it down. */
     onlyHere: (): boolean => {
@@ -351,32 +355,39 @@ export function createUnsaved(options: UnsavedOptions) {
     waits: (): boolean => !prepared() || list().length > 0,
     /**
      * Before a reading goes out. Without this, nobody would know of it if this page is
-     * closed. False if there is no room: then it may not go out.
+     * closed. Anything but "yes" says why it may not go out.
      */
-    begin(id: string, request: ReadingRequest, tablet = false): boolean {
-      const all = list();
-      const there = all.find((one) => sameReading(one.request, request));
-      // There can be room by now.
-      const again = there?.refused === "no_room";
-      if (there && !again) return renew(request);
-      if (!there && all.some((one) => one.id === id)) return false;
-      const kept = write({
-        id,
-        me,
-        request,
-        at: now(),
-        ...(tablet && { tablet }),
-      });
-      if (!kept) {
-        // It does not go out. What stands for it needs hardly any room.
-        const { known_holds: _, ...short } = request;
-        const one = { id, me, request: short, refused: "no_room" };
-        // One from an earlier try stays, because it is written down.
-        if (!there && !write(one)) memory.set(id, one);
-      } else if (there && there.id !== id) drop([there.id]);
-      changed();
-      return kept;
-    },
+    begin: (
+      id: string,
+      request: ReadingRequest,
+      tablet = false,
+    ): Promise<"yes" | "no_room" | "settled_meanwhile"> =>
+      turn(() => {
+        const all = list();
+        const there = all.find((one) => sameReading(one.request, request));
+        // There can be room by now.
+        const again = there?.refused === "no_room";
+        if (there && !again) return renew(request) ? "yes" : "no_room";
+        if (!there && gone(request)) return "settled_meanwhile";
+        if (!there && all.some((one) => one.id === id)) return "no_room";
+        const mark = `${tries}${id}/hand${page}`;
+        const one = { id, me, request, at: now(), ...(tablet && { tablet }) };
+        const kept = keep(mark, `${now()}`) && write(one);
+        if (!kept) {
+          // It does not go out. What stands for it needs hardly any room.
+          const { known_holds: _, ...short } = request;
+          const left = { id, me, request: short, refused: "no_room" };
+          // One from an earlier try stays, because it is written down.
+          if (!there && !write(left)) memory.set(id, left);
+          try {
+            options.storage().removeItem(mark);
+          } catch {
+            // It was never there.
+          }
+        } else if (there && there.id !== id) drop([there.id]);
+        changed();
+        return kept ? "yes" : "no_room";
+      }),
     /** It has no answer, so it is sent again. */
     put,
     /** The server or the store of this tablet has it now, perhaps under another key. */
@@ -487,10 +498,11 @@ export function mountUnsaved(
               "This meter was read again and entered. Go on without this one",
               "settle-unsaved",
               one.id,
-              () => {
-                wait = unsaved.settle(one.id) ? "" : one.id;
-                render();
-              },
+              () =>
+                void unsaved.settle(one.id).then((done) => {
+                  wait = done ? "" : one.id;
+                  render();
+                }),
             ),
           );
         if (wait === one.id)

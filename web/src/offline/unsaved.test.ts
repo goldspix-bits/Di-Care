@@ -376,21 +376,22 @@ test("a browser without room for a reading does not send it", async () => {
   }
 });
 
-test("two readings of one moment each have their own place", () => {
+test("two readings of one moment each have their own place", async () => {
   const { page, state } = browser();
   const [here, there] = [page(), page()];
   assert.equal(here.waits(), false);
-  assert.equal(here.begin("a", request()), true);
+  assert.equal(await here.begin("a", request()), "yes");
   state.full = true;
   // A repeat needs hardly any room.
-  assert.equal(there.begin("a", request("80.0")), true);
+  assert.equal(await there.begin("a", request("80.0")), "yes");
   // Until there is no room for one more. That one does not go out.
   let n = 0;
-  while (there.begin(`b${n}`, request("80", `meter-b${n}`))) n++;
+  while ((await there.begin(`b${n}`, request("80", `meter-b${n}`))) === "yes")
+    n++;
   assert.equal(page().list().length, n + 1);
   assert.equal(there.waits(), true);
   // Another reading cannot take the number.
-  assert.equal(there.begin("a", request("90")), false);
+  assert.equal(await there.begin("a", request("90")), "no_room");
   assert.equal(page().list().length, n + 1);
 });
 
@@ -430,17 +431,17 @@ test("what nobody judged stays, and a first refusal does not", async () => {
   }
 });
 
-test("a reading too large for the room that is left still stops", () => {
+test("a reading too large for the room that is left still stops", async () => {
   const { page, state } = browser();
   const here = page();
   assert.equal(here.waits(), false);
   state.full = true;
   const holds = Array.from({ length: 1000 }, (_, n) => `hold-${n}`.padEnd(36));
   const large = { ...request(), known_holds: holds };
-  assert.equal(here.begin("a", large), false);
+  assert.equal(await here.begin("a", large), "no_room");
   // The next try has another number, and less room than the first one had.
   state.blind = true;
-  assert.equal(here.begin("b", large), false);
+  assert.equal(await here.begin("b", large), "no_room");
   state.full = state.blind = false;
   // It was never sent. But somebody read the meter, and nobody has the value.
   const [left] = page().list();
@@ -453,7 +454,7 @@ test("a reading that moves into the store is seen in one of both places", async 
   const { page } = browser();
   const [here, there] = [page(), page()];
   assert.equal(here.waits(), false);
-  here.begin("a", request());
+  await here.begin("a", request());
   let stored = false;
   let seen = 0;
   let looks = 0;
@@ -482,22 +483,28 @@ test("a reading that moves into the store is seen in one of both places", async 
   }
 });
 
-test("a page is told of a move, however full the storage is", () => {
+test("a page is told of a move, however full the storage is", async () => {
   const { page, state } = browser();
   const [here, there] = [page(), page()];
   assert.equal(here.waits(), false);
   const holds = Array.from({ length: 500 }, (_, n) => `hold-${n}`.padEnd(36));
   state.full = true;
   // Its mark takes some of the room that was kept, and others take the rest.
-  assert.equal(here.begin("a", { ...request(), known_holds: holds }), false);
-  while (here.begin(`${Math.random()}`, request(`${Math.random()}`)));
+  assert.equal(
+    await here.begin("a", { ...request(), known_holds: holds }),
+    "no_room",
+  );
+  while (
+    (await here.begin(`${Math.random()}`, request(`${Math.random()}`))) ===
+    "yes"
+  );
   const before = there.moves();
   assert.notEqual(before, null);
   here.forget("a");
   assert.notEqual(there.moves(), before);
 });
 
-test("a page that alone knows of a reading warns before it closes", () => {
+test("a page that alone knows of a reading warns before it closes", async () => {
   const { page, state } = browser();
   const here = page();
   const place = new EventTarget();
@@ -508,7 +515,7 @@ test("a page that alone knows of a reading warns before it closes", () => {
   assert.equal(close(), true);
   // The browser stops giving access after the value was typed.
   state.blind = true;
-  assert.equal(here.begin("a", request()), false);
+  assert.equal(await here.begin("a", request()), "no_room");
   assert.equal(close(), false);
   // Once it is written down, every page knows.
   state.blind = false;
@@ -516,14 +523,14 @@ test("a page that alone knows of a reading warns before it closes", () => {
   assert.equal(page().list().length, 1);
 });
 
-test("a large reading leaves the kept room to the marks of others", () => {
+test("a large reading leaves the kept room to the marks of others", async () => {
   const { page, state } = browser();
   const [here, there] = [page(), page()];
   assert.equal(here.waits(), false);
   const holds = Array.from({ length: 500 }, (_, n) => `hold-${n}`.padEnd(36));
   state.full = true;
-  here.begin("a", { ...request(), known_holds: holds });
-  there.begin("b", { ...request("81"), known_holds: holds });
+  await here.begin("a", { ...request(), known_holds: holds });
+  await there.begin("b", { ...request("81"), known_holds: holds });
   assert.equal(page().list().length, 2);
   // And the next form, which is open already, still has room for its own.
   assert.equal(page().noRoom(), false);
@@ -561,7 +568,7 @@ test("nobody settles one while it goes out or waits for the store", async () => 
   const there = page(undefined, "manager");
   const settled: boolean[] = [];
   const here = page(async () => {
-    settled.push(there.settle("a"));
+    settled.push(await there.settle("a"));
     throw failure(0);
   });
   offline.useUnsaved(here);
@@ -575,7 +582,7 @@ test("nobody settles one while it goes out or waits for the store", async () => 
     ) => {
       // It waits for its turn, and is asked for once more then.
       state.time += 60_000;
-      const found = [still(), there.settle("a")];
+      const found = [still(), await there.settle("a")];
       there.forget("a");
       assert.deepEqual([...found, still()], [true, false, false]);
       throw failure(409);
@@ -590,7 +597,7 @@ test("nobody settles one while it goes out or waits for the store", async () => 
     await assert.rejects(offline.sendOrSave("a", body, send, signal));
     await here.send(true);
     assert.deepEqual(settled, [false]);
-    assert.equal(there.settle("a"), true);
+    assert.equal(await there.settle("a"), true);
     assert.equal(page().list().length, 0);
   } finally {
     offline.useTablet(undefined);
@@ -615,25 +622,25 @@ test("one try that fails does not open a reading that another try still sends", 
       signal,
     );
     await settle();
-    assert.equal(there.settle("a"), false);
+    assert.equal(await there.settle("a"), false);
     // Another tab of the same person tries, too, and fails at once.
     await twin.send(true);
-    assert.equal(there.settle("a"), false);
+    assert.equal(await there.settle("a"), false);
     fail(new Error("timeout"));
     await assert.rejects(again);
-    assert.equal(there.settle("a"), true);
+    assert.equal(await there.settle("a"), true);
     // A tab that died in the middle stops nobody for good.
     here.put("b", request());
     here.renew(request());
-    assert.equal(there.settle("b"), false);
+    assert.equal(await there.settle("b"), false);
     state.time += 26_000;
-    assert.equal(there.settle("b"), true);
+    assert.equal(await there.settle("b"), true);
   } finally {
     offline.useUnsaved(undefined);
   }
 });
 
-test("each try leaves its own mark, also for a large reading in a full storage", () => {
+test("each try leaves its own mark, also for a large reading in a full storage", async () => {
   const { page, state, place } = browser();
   const [here, twin, there] = [page(), page(), page(undefined, "manager")];
   const large = {
@@ -644,7 +651,7 @@ test("each try leaves its own mark, also for a large reading in a full storage",
   assert.equal(here.noRoom(), false);
   state.full = true;
   assert.equal(here.renew(large), true);
-  assert.equal(there.settle("a"), false);
+  assert.equal(await there.settle("a"), false);
   // Both tabs look at the same moment. The first to fail takes away only its own mark.
   const { getItem } = place;
   let once = true;
@@ -658,7 +665,7 @@ test("each try leaves its own mark, also for a large reading in a full storage",
   };
   assert.equal(twin.renew(large), true);
   twin.failed(large);
-  assert.equal(there.settle("a"), false);
+  assert.equal(await there.settle("a"), false);
   here.failed(large);
   // A try that begins while a manager settles it wins, and the reading stays.
   const { removeItem } = place;
@@ -666,11 +673,11 @@ test("each try leaves its own mark, also for a large reading in a full storage",
     if (key.endsWith("/a")) here.renew(large);
     removeItem(key);
   };
-  assert.equal(there.settle("a"), false);
+  assert.equal(await there.settle("a"), false);
   assert.equal(page().list().length, 1);
   place.removeItem = removeItem;
   here.failed(large);
-  assert.equal(there.settle("a"), true);
+  assert.equal(await there.settle("a"), true);
   assert.equal(page().list().length, 0);
 });
 
@@ -683,7 +690,7 @@ test("a form that is still open cannot send what a manager settled", async () =>
   offline.useUnsaved(here);
   try {
     await assert.rejects(offline.sendOrSave("a", body, send, signal));
-    assert.equal(there.settle("a"), true);
+    assert.equal(await there.settle("a"), true);
     const no = { status: 409, detail: { code: "settled_meanwhile" } };
     // Neither the same request nor the same reading with another number.
     for (const key of ["a", "b"])
@@ -701,20 +708,20 @@ test("a form that is still open cannot send what a manager settled", async () =>
   }
 });
 
-test("a clock that is set back does not end a try", () => {
+test("a clock that is set back does not end a try", async () => {
   const { page, state } = browser();
   const [here, there] = [page(), page(undefined, "manager")];
   state.time = 100_000;
   here.put("a", request());
   here.renew(request());
   state.time = 10_000;
-  assert.equal(there.settle("a"), false);
+  assert.equal(await there.settle("a"), false);
   // But it does not last until that time comes again.
   state.time += 26_000;
-  assert.equal(there.settle("a"), true);
+  assert.equal(await there.settle("a"), true);
 });
 
-test("two pages that look for room at the same moment both find some", () => {
+test("two pages that look for room at the same moment both find some", async () => {
   const { page, state, place } = browser();
   const [here, there] = [page(), page()];
   assert.equal(here.waits(), false);
@@ -722,16 +729,18 @@ test("two pages that look for room at the same moment both find some", () => {
   const known_holds = Array.from({ length: 100 }, () => "h".repeat(36));
   const { getItem } = place;
   let once = true;
+  let other: Promise<unknown> = Promise.resolve();
   place.getItem = (key) => {
     const found = getItem(key);
     // The other page takes its room right after this one looked.
     if (once && key.startsWith("di-care-unsaved-spare")) {
       once = false;
-      there.begin("b", { ...request("90"), known_holds });
+      other = there.begin("b", { ...request("90"), known_holds });
     }
     return found;
   };
-  here.begin("a", { ...request(), known_holds });
+  await here.begin("a", { ...request(), known_holds });
+  await other;
   assert.equal(page().list().length, 2);
 });
 
@@ -752,4 +761,44 @@ test("what a try leaves behind goes away", async () => {
   state.time += 60_000;
   await here.send(true);
   assert.deepEqual(marks(), []);
+});
+
+test("a first request is protected from the start, whatever the clock says", async () => {
+  const { page, state } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  state.time = 100_000;
+  await here.begin("a", request());
+  state.time = 10_000;
+  assert.equal(await there.settle("a"), false);
+  here.failed(request());
+  assert.equal(await there.settle("a"), true);
+});
+
+test("a repeat and a manager who settles it never both win", async () => {
+  for (const first of ["repeat", "manager"]) {
+    const { page } = browser();
+    const [here, there] = [page(), page(undefined, "manager")];
+    here.put("a", request());
+    const repeat = () => here.begin("a", request());
+    const settles = () => there.settle("a");
+    const [began, ended] =
+      first === "repeat"
+        ? await Promise.all([repeat(), settles()])
+        : (await Promise.all([settles(), repeat()])).reverse();
+    assert.deepEqual(
+      [began, ended],
+      first === "repeat" ? ["yes", false] : ["settled_meanwhile", true],
+    );
+    assert.equal(page().list().length, first === "repeat" ? 1 : 0);
+  }
+});
+
+test("a settled reading stays settled, however long its form is open", async () => {
+  const { page, state } = browser();
+  const here = page();
+  here.put("a", request());
+  assert.equal(await here.settle("a"), true);
+  state.time += 30 * 86_400_000;
+  assert.equal(await here.begin("c", request("70", "meter-2")), "yes");
+  assert.equal(await here.begin("a", request()), "settled_meanwhile");
 });

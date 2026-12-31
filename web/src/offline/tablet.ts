@@ -69,13 +69,16 @@ const synced = (entry: Seen): entry is Seen & { body: SyncBody } =>
 
 // Without locks there is one page only, as in a test. A browser without them keeps
 // nothing, see canStore.
-let line: Promise<unknown> = Promise.resolve();
+const lines = new Map<string, Promise<unknown>>();
 /** One after the other, in all pages of this browser. */
-function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
+export function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
   const locks = globalThis.navigator?.locks;
   if (locks) return locks.request(name, work) as Promise<T>;
-  const turn = line.then(work);
-  line = turn.catch(() => {});
+  const turn = (lines.get(name) ?? Promise.resolve()).then(work);
+  lines.set(
+    name,
+    turn.catch(() => {}),
+  );
   return turn;
 }
 type Change = (from: KeptCopy, turn: number) => KeptCopy | null;

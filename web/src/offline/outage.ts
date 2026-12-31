@@ -101,17 +101,11 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         }
         return { status: 409, detail: { code } };
       };
-      if (body.kind === "reading" && options.unsaved?.gone(body.request)) {
-        failed = failed.filter((one) => one.key !== key);
-        throw { status: 409, detail: { code: "settled_meanwhile" } };
-      }
       // The store of this tablet can fail, and then this page can be closed.
-      if (
-        body.kind === "reading" &&
-        options.unsaved &&
-        !options.unsaved.begin(key, body.request, true)
-      )
-        throw { status: 409, detail: { code: "no_room" } };
+      if (body.kind === "reading" && options.unsaved) {
+        const code = await options.unsaved.begin(key, body.request, true);
+        if (code !== "yes") throw { status: 409, detail: { code } };
+      }
       let stored: boolean;
       try {
         stored = await tablet.save(
