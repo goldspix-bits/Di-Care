@@ -66,6 +66,9 @@ const textOf = ({ meter_id, unit, value, captured_at }: ReadingRequest) =>
  */
 const nameOf = (request: ReadingRequest): string =>
   [1, 2].map((seed) => mixed(textOf(request), seed).toString(36)).join("-");
+/** Shows that an entry was changed or damaged, for example its author. It is no seal. */
+const sumOf = ({ id, me, request, tablet }: Unsaved): number =>
+  mixed(JSON.stringify([id, me, request, !!tablet]), 3);
 /** 53 bits of a text, by the public function cyrb53. */
 function mixed(text: string, seed: number): number {
   let [one, two] = [0xdeadbeef ^ seed, 0x41c6ce57 ^ seed];
@@ -105,7 +108,7 @@ export function createUnsaved(options: UnsavedOptions) {
   let next = 0;
   let sending: Promise<void> | null = null;
 
-  function read(id: string, text: string | null): Unsaved {
+  function read(id: string, text: string | null, summed = false): Unsaved {
     try {
       const {
         me: author,
@@ -113,9 +116,10 @@ export function createUnsaved(options: UnsavedOptions) {
         refused,
         tablet,
         at,
+        sum,
       } = JSON.parse(text ?? "");
-      if (typeof author === "string" && whole(request))
-        return {
+      if (typeof author === "string" && whole(request)) {
+        const one: Unsaved = {
           id,
           me: author,
           request,
@@ -123,6 +127,9 @@ export function createUnsaved(options: UnsavedOptions) {
           ...(typeof at === "number" && { at }),
           ...(refused && { refused }),
         };
+        // An earlier version wrote no sum.
+        if (sum === undefined ? !summed : sum === sumOf(one)) return one;
+      }
     } catch {
       // It still stands for a reading.
     }
@@ -136,9 +143,10 @@ export function createUnsaved(options: UnsavedOptions) {
         const key = place.key(n);
         if (!key?.startsWith(start)) continue;
         const own = key.slice(start.length);
-        const one = read(own.split("|")[0] ?? own, place.getItem(key));
+        const [id = own, name] = own.split("|");
+        const one = read(id, place.getItem(key), name !== undefined);
         // What nobody can read, or somebody changed, is only known by its place.
-        if (!one.request || (own.includes("|") && placeOf(one) !== own))
+        if (!one.request || (name !== undefined && placeOf(one) !== own))
           Object.assign(one, { id: own, me: "", request: null });
         found.set(placeOf(one), one);
       }
@@ -155,7 +163,8 @@ export function createUnsaved(options: UnsavedOptions) {
   /** Whether it is written down, so that every page knows, also after this one. */
   function write(one: Unsaved): boolean {
     const { id: _, ...rest } = one;
-    if (!keep(start + placeOf(one), JSON.stringify(rest))) return false;
+    const text = JSON.stringify({ ...rest, sum: sumOf(one) });
+    if (!keep(start + placeOf(one), text)) return false;
     memory.delete(placeOf(one));
     return true;
   }

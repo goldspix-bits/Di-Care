@@ -1072,3 +1072,26 @@ test("a value that was changed in the storage is never sent", async () => {
   assert.equal(await here.settle(here.list()[0]!.id), true);
   assert.equal(here.list().length, 0);
 });
+
+test("an entry whose author or tablet was changed is never sent", async () => {
+  for (const [from, to] of [
+    ['"me":"casey"', '"me":"avery"'],
+    [',"tablet":true', ""],
+  ] as const) {
+    const { page, kept } = browser();
+    const sent: string[] = [];
+    page(undefined, "casey").put("a", request(), true);
+    const [key, text] = [...kept].find(([one]) =>
+      one.startsWith("di-care-unsaved/one/a"),
+    )!;
+    assert.ok(text.includes(from));
+    kept.set(key, text.replace(from, to));
+    for (const me of ["avery", "casey"]) {
+      const here = page(async (one) => sent.push(one.id), me);
+      await here.send(true);
+      // It still stands for a reading, so everything stops.
+      assert.equal(here.waits(), true);
+    }
+    assert.deepEqual(sent, []);
+  }
+});
