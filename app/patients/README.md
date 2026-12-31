@@ -24,13 +24,13 @@ An operator that already has sessions can still add named keys, but no lookup ke
 1. Add a key with a new name: `python -m app.patients new /secure/patient-keys.json OPERATOR_ID 2028-01`.
 2. Restart the service. New rows use the new key, and the old key still opens older rows.
 3. With `DATABASE_URL` set to the account that maintains the tables, run `python -m app.patients reseal /secure/patient-keys.json OPERATOR_ID`. It can be stopped and repeated. It checks each file against the fingerprint from the day it was kept, and stops at one that differs. Each batch is recorded in `key_change`, with the name of the key and a count.
-4. `python -m app.patients status` with the same arguments counts what each key sealed, and changes nothing. Go on when only the new key is left.
+4. `python -m app.patients status` with the same arguments counts what each key sealed and what is not sealed, and changes nothing. Go on when only the new key is left.
 
 Keep an old key for as long as a backup from its time exists. After restoring such a backup, run `reseal` again.
 
 ## An installation that ran without keys
 
-What it stored before stays readable, and `status` counts it as `open`. Make a key, restart, and run `reseal`. PostgreSQL keeps old versions of a row until it cleans up, so then run `VACUUM FULL import_row, evidence_file` while nobody works. Backups from before still hold everything open: make a new one, and destroy the old ones when you no longer need them.
+What it stored before stays readable, and `status` counts it as not sealed. Make a key, restart, and run `reseal`. PostgreSQL keeps old versions of a row until it cleans up, so then run `VACUUM FULL import_row, evidence_file` while nobody works. Backups from before still hold everything open: make a new one, and destroy the old ones when you no longer need them.
 
 ## What stays readable
 
