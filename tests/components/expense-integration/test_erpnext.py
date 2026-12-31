@@ -236,9 +236,12 @@ def test_an_entry_with_a_known_name_and_another_key_is_not_taken() -> None:
     # Nor is another entry that has the key, while the first one is still there.
     erp.entries.append({**erp.entries[0], "name": "ACC-JV-9", "di_care_key": key})
     assert again().status_code == 409
-    # A draft that was deleted is not in the books, so the bill gets a new one.
-    erp.entries.clear()
-    assert again().json()["status"] == "delayed" and len(erp.entries) == 1
+    # Nobody can tell a deleted draft from another ERPNext, so nothing new is written.
+    kept, erp.entries = erp.entries[0] | {"di_care_key": key}, []
+    assert again().status_code == 409 and erp.entries == []
+    # It goes on when somebody restores the draft.
+    erp.entries = [kept]
+    assert again().json() == {"status": "accepted", "receiver_ref": name}
 
 
 def test_a_reversal_does_not_count_when_the_original_was_cancelled() -> None:
@@ -317,22 +320,21 @@ def test_a_reversal_is_for_the_same_supplier() -> None:
     assert send(erp, second, **change).json()["status"] == "accepted"
 
 
-def test_a_new_draft_for_a_deleted_one_is_found_after_a_lost_answer() -> None:
+def test_the_entry_that_is_read_is_the_one_that_was_found() -> None:
     erp, key = Erp(), str(uuid4())
-    first = send(erp, key).json()["receiver_ref"]
-    erp.entries.clear()
+    send(erp, key)
+    (entry,) = erp.entries
 
-    def again() -> httpx.Response:
-        with client(erp) as ledger:
-            headers = {"Idempotency-Key": key, "Receiver-Ref": first}
-            return ledger.post("/lines", headers=headers, json=LINE)
+    class Reused(Erp):
+        """Between two requests, the name goes to another entry."""
 
-    erp.lose = True
-    with pytest.raises(httpx.ReadTimeout):
-        again()
-    erp.lose = False
-    # The job still knows only the name of the deleted one.
-    assert again().json() == {"status": "delayed", "receiver_ref": "ACC-JV-2"}
-    erp.entries[0]["docstatus"] = 1
-    assert again().json() == {"status": "accepted", "receiver_ref": "ACC-JV-2"}
-    assert len(erp.entries) == 1
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/ACC-JV-1"):
+                other = {**entry, "di_care_key": str(uuid4()), "docstatus": status}
+                return httpx.Response(200, json={"data": other})
+            return super().__call__(request)
+
+    for status in (1, 2):
+        reused = Reused()
+        reused.entries = [entry]
+        assert send(reused, key).status_code == 502

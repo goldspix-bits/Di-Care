@@ -169,9 +169,9 @@ class ErpNext(httpx.BaseTransport):
         # ERPNext has no keys of its own, so look before writing. The field is unique
         # there, so of two tries at the same moment only one can write.
         found = self._find(key)
-        if known and (found is None or found.name != known) and self._named(known):
-            # What had this name before has another key, so this is not the ERPNext that
-            # answered then. If the draft was deleted, a new one can take its place.
+        if known and (found is None or found.name != known):
+            # Somebody deleted the draft, or this is not the ERPNext that answered then.
+            # A new entry could be the second one for this bill.
             return httpx.Response(409)
         if isinstance(wanted, str):
             original = self._named(wanted)
@@ -220,7 +220,10 @@ class ErpNext(httpx.BaseTransport):
         ).data
         if not names:
             return None
-        return self._named(names[0].name)
+        entry = self._named(names[0].name)
+        if entry is None or (entry.name, entry.di_care_key) != (names[0].name, key):
+            raise ValueError("The entry changed between two requests")
+        return entry
 
     def _protected(self) -> bool:
         """Whether ERPNext keeps everybody from changing a key.
