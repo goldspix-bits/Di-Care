@@ -12,7 +12,7 @@ import type {
   SupplyCentre,
   SupplyFigures,
 } from "../generated/client.ts";
-import { freshness, type Span } from "./figures.js";
+import { freshness, missingFrom, type Span } from "./figures.js";
 
 /** Everything known about one centre in one week or month. */
 export type Numbers = {
@@ -38,6 +38,11 @@ export type Both = {
   supply: NetworkSupply;
   places: Place[];
   freshness: string[];
+  // Centres that are not in every answer yet.
+  missing: number;
+  // The answers are about different centres, or ready figures of different moments. So
+  // they can contradict each other, and nothing of them can be put together.
+  uneven: boolean;
   // When each answer was made. They are kept apart, so each can be newer than the rest.
   as_of: string[];
   // The one currency of all centres. Null if there are none or several.
@@ -78,6 +83,8 @@ export type Kpi = {
   // It counts stations, which two entities of one site can share.
   shared?: true;
   parts?: (one: Numbers) => Parts;
+  // Whether a figure of 0 is certain, because no record is missing that could change it.
+  sure?: (one: Numbers) => boolean;
   // Without a whole, the part itself is the figure.
   scale?: number;
   show?: (value: number) => string;
@@ -664,6 +671,7 @@ export function library(currency: string | null): Kpi[] {
       from: "Scans of the labels",
       better: "less",
       parts: (one) => seen(one, one.care.uses_over_five, 1),
+      sure: ({ care, figures }) => care.uses > 0 && !figures.unrecorded,
       show: whole,
     },
     {
@@ -887,6 +895,17 @@ export function combine(
     supply,
     places,
     freshness: freshness(answers, places.length),
+    missing: missingFrom(answers, places.length),
+    uneven:
+      // Midnight can come between two answers, and with it a new week or month.
+      new Set(
+        answers.map((one) =>
+          [...one.weeks, ...one.months].map((period) => period.start).join(),
+        ),
+      ).size > 1 ||
+      answers.some((one) => one.centres.length !== places.length) ||
+      (answers.some((one) => one.oldest_at) &&
+        new Set(answers.map((one) => one.as_of)).size > 1),
     as_of: answers.map((one) => one.as_of),
     currency: currencies.size === 1 ? [...currencies][0]! : null,
   };

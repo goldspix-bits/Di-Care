@@ -124,7 +124,9 @@ class ErpNext(httpx.BaseTransport):
         settings: Settings,
         token: str,
         inner: httpx.BaseTransport | None = None,
-        timeout: float = 20,
+        # For each of up to seven requests. The lease of the job has to be longer than
+        # all of them together.
+        timeout: float = 8,
     ) -> None:
         self.settings = settings
         self._erp = httpx.Client(

@@ -3,10 +3,12 @@ import { createWork } from "../shell/work.js";
 import { refusal } from "../shell/words.js";
 import { drawTable, drawTrends, STYLES, title } from "./panels.js";
 import {
+  everyone,
   freshness,
   inShort,
   measures,
   money,
+  partly,
   toDo,
   type Measure,
   type Span,
@@ -15,7 +17,6 @@ import {
 export type NetworkOperations = { read: () => Promise<Network> };
 
 const PRIORITIES = { safety: "Safety", money: "Money", routine: "Routine" };
-const ALL = "All centres";
 // Enough to begin with. The comparison follows below.
 const FIRST = 6;
 
@@ -65,7 +66,7 @@ export function mountNetwork(
     }
     if (found) {
       for (const line of inShort(found)) {
-        const node = el("p", undefined, line);
+        const node = el("p", undefined, partly(found.waiting ?? 0, line));
         mark(node, "short");
         card.appendChild(node);
       }
@@ -92,7 +93,7 @@ export function mountNetwork(
         "Centre",
         "centre",
         centre,
-        [["", ALL], ...names],
+        [["", everyone(network.waiting ?? 0)], ...names],
         (value) => {
           centre = value;
           render();
@@ -103,7 +104,16 @@ export function mountNetwork(
       (one) => !centre || id(one) === centre,
     );
     if (!shown.length)
-      card.appendChild(el("p", undefined, "Nothing waits for anybody."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(
+            centre ? 0 : (network.waiting ?? 0),
+            "Nothing waits for anybody.",
+          ),
+        ),
+      );
     const list = el("ol", "dc-net-tasks");
     const first = whole ? shown : shown.slice(0, FIRST);
     first.forEach((action, n) => {
@@ -167,7 +177,13 @@ export function mountNetwork(
       periods.find((one) => one.period.complete) ??
       periods[0];
     if (!now) {
-      card.appendChild(el("p", undefined, "No centre has a booking yet."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(network.waiting ?? 0, "No centre has a booking yet."),
+        ),
+      );
       return;
     }
     card.appendChild(
@@ -186,7 +202,7 @@ export function mountNetwork(
       ),
     );
     const columns: [string, Figures | undefined][] = [
-      [ALL, network.total[now.which][now.n]],
+      [everyone(network.waiting ?? 0), network.total[now.which][now.n]],
       ...network.centres.map((one): [string, Figures | undefined] => [
         one.name,
         one.trend[now.which][now.n],
@@ -297,7 +313,9 @@ export function mountNetwork(
     const network = found;
     part("top", [found, trouble], drawTop);
     if (!network) return;
-    part("actions", [network.actions, centre, whole], (card) =>
+    // The centre that somebody chose can be missing in a newer answer.
+    if (network.centres.every((one) => id(one) !== centre)) centre = "";
+    part("actions", [network, centre, whole], (card) =>
       drawActions(card, network),
     );
     part("compare", [network, chosen], (card) => drawCompare(card, network));

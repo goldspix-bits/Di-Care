@@ -1,6 +1,7 @@
 """The translator to ERPNext, against a stand-in that knows only what it is told."""
 
 from datetime import UTC, datetime
+from inspect import signature
 from uuid import uuid4
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 
 from app.finance.expenses import erpnext
 from app.finance.expenses.erpnext import ErpNext, Settings
+from app.finance.expenses.exporter import export_pending
 from tests.doubles.erpnext import Erp
 
 SETTINGS = Settings(
@@ -338,3 +340,21 @@ def test_the_entry_that_is_read_is_the_one_that_was_found() -> None:
         reused = Reused()
         reused.entries = [entry]
         assert send(reused, key).status_code == 502
+
+
+def test_a_slow_ledger_answers_before_another_worker_may_start() -> None:
+    erp, waits = Erp(), []
+
+    class Slow(Erp):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            waits.append(request.extensions["timeout"]["read"])
+            return erp(request)
+
+    first = str(uuid4())
+    send(erp, first)
+    erp.entries[0]["docstatus"] = 1
+    change = {"kind": "reversal", "amount_minor": -123456, "reverses": first}
+    assert send(Slow(), str(uuid4()), **change).json()["status"] == "delayed"
+    # That is the longest way. The job lends the line to a worker for so long.
+    lease = signature(export_pending).parameters["seconds"].default
+    assert len(waits) == 7 and sum(waits) < lease

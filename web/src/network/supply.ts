@@ -5,7 +5,7 @@ import type {
   SupplyItem,
 } from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
-import { money } from "./figures.js";
+import { everyone, money, partly } from "./figures.js";
 import {
   figure,
   lastFull,
@@ -16,7 +16,6 @@ import {
   type Place,
 } from "./library.js";
 import {
-  ALL,
   countedCard,
   listed,
   missingCard,
@@ -62,7 +61,9 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
     ),
   );
   if (!items.size) {
-    card.appendChild(el("p", undefined, "No item is recorded."));
+    card.appendChild(
+      el("p", undefined, partly(page.missing, "No item is recorded.")),
+    );
     return;
   }
   drawTable(
@@ -76,10 +77,15 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
       );
       const days = each.map((one) => (one ? lasts(one) : null));
       const known = days.filter((one): one is number => one !== null);
+      const kits = places.filter((_, n) => each[n]?.essential);
+      const where =
+        kits.length === each.filter(Boolean).length
+          ? ""
+          : ` at ${listed(kits.map((one) => one.name))}`;
       const least = Math.min(...known);
       return {
         code,
-        label: `${first.code}, ${first.base_unit}${first.essential ? " (in every kit)" : ""}`,
+        label: `${first.code}, ${first.base_unit}${kits.length ? ` (in every kit${where})` : ""}`,
         cells: each.map((one, n) => ({
           text: one ? stockText(one) : "Not kept",
           low:
@@ -134,7 +140,11 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
     .sort((a, b) => a.days - b.days);
   if (!lots.length) {
     card.appendChild(
-      el("p", undefined, "Nothing in stock expires within 90 days."),
+      el(
+        "p",
+        undefined,
+        partly(page.missing, "Nothing in stock expires within 90 days."),
+      ),
     );
     return;
   }
@@ -195,7 +205,11 @@ export function drawMachines(page: Page, card: HTMLElement, places: Place[]) {
   );
   if (!rows.length) {
     card.appendChild(
-      el("p", undefined, "No machine had a fault in the last 90 days."),
+      el(
+        "p",
+        undefined,
+        partly(page.missing, "No machine had a fault in the last 90 days."),
+      ),
     );
     return;
   }
@@ -250,6 +264,7 @@ const STATUS = {
 } as const;
 const lotCard: Card = {
   name: "lot",
+  live: true,
   draw: (card, _, page) => {
     const { el, mark, input, button } = page.work;
     const { picked, render } = page;
@@ -278,6 +293,7 @@ const lotCard: Card = {
         picked.set("lot_found", JSON.stringify(found));
         picked.delete("lot_note");
       } catch (error) {
+        if ((picked.get("lot") ?? "").trim() !== code) return;
         picked.set(
           "lot_note",
           refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
@@ -313,16 +329,29 @@ const lotCard: Card = {
       card.appendChild(node);
       return;
     }
-    const total = found.reduce((sum, one) => sum + one.sessions, 0);
+    // One session can use two items with the same number, so each item has its own sum.
+    const totals = new Map<string, number>();
+    for (const one of found)
+      totals.set(
+        one.item_code,
+        (totals.get(one.item_code) ?? 0) + one.sessions,
+      );
+    const used = [...totals].map(
+      ([item, total]) =>
+        `${totals.size > 1 ? `${item}: ` : ""}${number(total)} ${total === 1 ? "session" : "sessions"} used it.`,
+    );
     const open = found.filter(
-      (one) => one.status !== "held" && Number(one.on_hand ?? 1) > 0,
+      (one) =>
+        one.status !== "held" &&
+        // The records can say that nothing is left, although a count found some.
+        (one.status === "unknown" || Number(one.on_hand ?? 1) > 0),
     );
     const says = el(
       "p",
       undefined,
-      `Lot ${lot_code}: ${number(total)} ${total === 1 ? "session" : "sessions"} used it.${open.length ? ` It is not on hold at ${listed([...new Set(open.map((one) => one.name))])}. A nurse or manager there can hold it on Stock moves.` : ""}`,
+      `Lot ${lot_code}${totals.size > 1 ? ". " : ": "}${used.join(" ")}${open.length ? ` It is not on hold at ${listed([...new Set(open.map((one) => one.name))])}. A nurse or manager there can hold it on Stock moves.` : ""}`,
     );
-    mark(says, "lot-total", `${total}`);
+    mark(says, "lot-total", [...totals.values()].join(" "));
     card.appendChild(says);
     drawTable(
       page.work,
@@ -359,7 +388,7 @@ const section = (
     const { el } = page.work;
     card.appendChild(el("h2", undefined, heading));
     const [field, place] = pickOne(page, "Centre", `${name}_at`, [
-      ["", ALL],
+      ["", everyone(page.missing)],
       ...both.places.map((one): [string, string] => [one.id, one.name]),
     ]);
     card.appendChild(field);
