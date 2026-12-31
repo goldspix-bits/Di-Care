@@ -11,7 +11,7 @@ from uuid import UUID
 
 from sqlalchemy import Engine
 
-from app.identity.access import Access, FixedRoles
+from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
 from app.jobs import network
 from app.jobs.network import due, make_due
@@ -80,6 +80,57 @@ def verify_lookups(admin: Engine, runtime: Engine) -> None:
     print("Verified that a centre finds its records without reading the others.")
 
 
+def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> None:
+    """A count that differs makes the stock that expires uncertain, also on hold."""
+
+    def unsure() -> dict[UUID, int]:
+        page = supply.read_supply(access, me, here)
+        return {one.site_id: one.expiring_unknown for one in page.centres}
+
+    before = unsure()
+    with admin.begin() as conn:
+        sql = conn.exec_driver_sql
+        # The made-up owner of a difference that a second count will settle.
+        sql("SET LOCAL session_replication_role = replica")
+        site, lot, case, expiry = sql(
+            """INSERT INTO variance_case (operator_id, site_id, entity_id, line_id,
+                   item_id, business_date, delta, owner, due_at, actor_id)
+               SELECT c.operator_id, c.site_id, c.entity_id, c.id, l.item_id,
+                      current_date, 5, c.actor_id, now(), c.actor_id
+               FROM count_line c
+               JOIN count_snapshot p ON p.id = c.snapshot_id
+               JOIN stock_lot l ON l.id = c.lot_id AND l.expiry < current_date + 80
+               WHERE NOT EXISTS (SELECT FROM variance_case v WHERE v.line_id = c.id)
+                 AND NOT EXISTS (
+                   SELECT FROM count_line n
+                   JOIN count_snapshot q ON q.id = n.snapshot_id
+                   WHERE n.lot_id = c.lot_id AND q.cutoff > p.cutoff)
+               LIMIT 1
+               RETURNING site_id, (SELECT lot_id FROM count_line WHERE id = line_id), id,
+                   (SELECT l.expiry FROM count_line c JOIN stock_lot l ON l.id = c.lot_id
+                    WHERE c.id = line_id)"""
+        ).one()
+    place = UUID(str(site))
+    expected = before | {place: before[place] + 1}
+    try:
+        assert unsure() == expected
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                "UPDATE stock_lot SET expiry = current_date - 9 WHERE id = %s", (lot,)
+            )
+        # It has expired by now, and its status says only that.
+        assert unsure() == expected
+    finally:
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
+            conn.exec_driver_sql(
+                "UPDATE stock_lot SET expiry = %s WHERE id = %s", (expiry, lot)
+            )
+    assert unsure() == before
+
+
 def verify(admin: Engine, runtime: Engine, role: str) -> None:
     access = Access(
         runtime, ISSUER, (), FixedRoles(), from_database=True,
@@ -87,6 +138,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     )  # fmt: skip
     me = str(BY_LOGIN["headoffice"].id)
     here = next(one for one in access.held(me) if one.role == "headoffice")
+    verify_disputed(admin, access, me, here)
 
     def read(page: Any, subject: str = me, binding: Any = here) -> Any:
         return prepared.read(access, subject, binding, page)

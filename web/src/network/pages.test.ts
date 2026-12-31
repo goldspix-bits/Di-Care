@@ -337,6 +337,7 @@ async function setup(
   const dom = createPage();
   const opened: string[] = [];
   const asked: string[] = [];
+  const slow: (() => void)[] = [];
   const all = data();
   const stock = supplies();
   const paid = paidFor();
@@ -352,6 +353,7 @@ async function setup(
     lot: async (lot_code) => {
       if (fails) throw new Error("offline");
       asked.push(lot_code);
+      if (lot_code === "SLOW") await new Promise<void>((go) => slow.push(go));
       return {
         as_of: AT,
         lot_code,
@@ -387,6 +389,7 @@ async function setup(
     find,
     opened,
     asked,
+    slow,
     unmount,
     text: () => root.textContent ?? "",
     change: (act: (stock: NetworkSupply) => void) => act(stock),
@@ -617,6 +620,29 @@ test("a lot is looked up at every centre, and no answer is not a zero", async ()
   assert.match(page.text(), /Nobody knows yet who used this lot/);
 });
 
+test("the answer about a lot is shown, also when somebody types on", async () => {
+  const page = await setup(mountSupply);
+  const find = async () => {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  };
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "SLOW2");
+  page.slow[0]!();
+  await settle();
+  assert.match(page.text(), /Lot SLOW: 7 sessions used it/);
+  assert.doesNotMatch(page.text(), /Looking at every centre/);
+  // A late answer never replaces the one that was asked for after it.
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "NONE");
+  await find();
+  page.slow[1]!();
+  await settle();
+  assert.match(page.text(), /No centre has a lot NONE/);
+});
+
 test("one centre stands beside all centres, and another can be chosen", async () => {
   const page = await setup(mountOneCentre);
   assert.match(page.text(), /What waits: Aspen/);
@@ -691,6 +717,28 @@ function lose(answers: { centres: unknown[]; waiting?: number }[]): void {
     one.waiting = 1;
   }
 }
+
+test("stock whose amount nobody knows is never called absent", async () => {
+  const page = await setup(mountSupply);
+  const { stock } = page.answers;
+  for (const one of stock.centres) one.expiring = [];
+  stock.centres[1]!.expiring_unknown = 2;
+  stock.as_of = "2026-12-24T12:00:00Z";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const place = stock.centres[1]!.name;
+  assert.doesNotMatch(page.text(), /Nothing in stock expires/);
+  for (const said of [
+    page.find("[data-short]").map((one) => one.textContent),
+    page.find("p").map((one) => one.textContent),
+  ])
+    assert.ok(
+      said.some((one) =>
+        one.includes(`2 lots whose amount or date is not known (${place})`),
+      ),
+      said.join("|"),
+    );
+});
 
 test("no page says that there is nothing while a centre is not ready", async () => {
   const page = await setup(mountSupply);

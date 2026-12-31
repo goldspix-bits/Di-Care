@@ -24,7 +24,7 @@ PAGES: dict[Page, Any] = {
     "supply": supply,
 }
 # Raise it when a part changes its shape or its meaning.
-FORMAT = 2
+FORMAT = 3
 # Answers for different sets of centres that stay in memory.
 KEPT = 3
 # How often the pages are read again when access changes between them.

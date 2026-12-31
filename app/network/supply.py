@@ -70,6 +70,18 @@ _REPAIRS = text("""
       AND timezone(w.timezone, o.occurred_at)::date >= :first
     GROUP BY 1
 """)
+# The last count of these lots found another amount, and nobody has settled it. A lot
+# that is on hold or expired does not say so in its status.
+_DISPUTED = text("""
+    SELECT last.lot_id FROM (
+        SELECT DISTINCT ON (c.lot_id) c.lot_id, c.id
+        FROM public.count_line c
+        JOIN public.count_snapshot p ON (p.operator_id, p.site_id, p.entity_key, p.id)
+             = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id)
+        ORDER BY c.lot_id, p.cutoff DESC, c.created_at DESC, c.id DESC
+    ) last
+    JOIN public.variance_case v ON v.line_id = last.id AND v.state = 'open'
+""")
 _MACHINES = text("""
     SELECT n.name, count(*) AS faults, count(o.event_id) AS repairs,
            coalesce(sum(extract(epoch FROM o.occurred_at - f.opened_at)) / 3600, 0)
@@ -185,6 +197,41 @@ def short_on(
     return found
 
 
+def expiring_soon(
+    items: Iterable[Any], costs: dict[Any, Any], disputed: set[Any], today: date
+) -> tuple[list[ExpiringLot], int]:
+    """What expires soon by the record, and how many more lots nobody can be sure of."""
+    found, unsure = [], 0
+    for item in items:
+        cost = costs.get(item.item_id)
+        for lot in item.lots:
+            if lot.expiry and lot.expiry > today + timedelta(days=SOON_DAYS):
+                continue
+            quantity = Decimal(lot.on_hand or 0)
+            if (
+                lot.status == "unknown"
+                or lot.on_hand is None
+                or quantity < 0
+                or lot.lot_id in disputed
+            ):
+                unsure += 1
+            if lot.expiry is None or quantity <= 0:
+                continue
+            found.append(
+                ExpiringLot(
+                    item_code=item.code,
+                    base_unit=item.base_unit,
+                    lot_code=lot.lot_code,
+                    expiry=lot.expiry,
+                    quantity=quantity,
+                    value_minor=None if cost is None else round(quantity * cost.cost),
+                    currency=None if cost is None else cost.currency,
+                )
+            )
+    found.sort(key=lambda one: (one.expiry, one.item_code, one.lot_code))
+    return found, unsure
+
+
 @dataclass
 class Part:
     """What one centre gives to the page."""
@@ -253,8 +300,9 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     by_week, by_month = _gather(days, weeks), _gather(days, months)
 
     costs = {row.item_id: row for row in conn.execute(_COSTS)}
-    items, expiring = [], []
-    for item in stock_at(conn, binding.scope.site_id).items:
+    items = []
+    stock = stock_at(conn, binding.scope.site_id).items
+    for item in stock:
         items.append(
             SupplyItem(
                 code=item.code,
@@ -273,26 +321,9 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
                 ),
             )
         )
-        cost = costs.get(item.item_id)
-        for lot in item.lots:
-            quantity = Decimal(lot.on_hand or 0)
-            if (
-                lot.expiry is None
-                or quantity <= 0
-                or lot.expiry > today + timedelta(days=SOON_DAYS)
-            ):
-                continue
-            expiring.append(
-                ExpiringLot(
-                    item_code=item.code,
-                    base_unit=item.base_unit,
-                    lot_code=lot.lot_code,
-                    expiry=lot.expiry,
-                    quantity=quantity,
-                    value_minor=None if cost is None else round(quantity * cost.cost),
-                    currency=None if cost is None else cost.currency,
-                )
-            )
+    expiring, unsure = expiring_soon(
+        stock, costs, set(conn.execute(_DISPUTED).scalars()), today
+    )
     place = conn.execute(PLACE).one()
     centre = SupplyCentre(
         site_id=binding.scope.site_id,
@@ -304,9 +335,8 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
             months=tuple(_sum([one]) for one in by_month),
         ),
         items=tuple(items),
-        expiring=tuple(
-            sorted(expiring, key=lambda one: (one.expiry, one.item_code, one.lot_code))
-        ),
+        expiring=tuple(expiring),
+        expiring_unknown=unsure,
         machines=tuple(
             Machine(
                 name=row.name,

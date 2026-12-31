@@ -2,8 +2,10 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
+
+from pydantic import Field
 
 from app.finance.comparison.rules import Reason
 from app.monthly.contracts import MonthRecord
@@ -366,6 +368,16 @@ class SupplyCentre(Model):
     items: tuple[SupplyItem, ...]
     expiring: tuple[ExpiringLot, ...]
     machines: tuple[Machine, ...]
+    expiring_unknown: Annotated[
+        int,
+        Field(
+            exclude_if=lambda v: not v,
+            description="Lots that can expire within 90 days, or already did, and whose"
+            " amount or date is not known, for example while a count and the record"
+            " differ. Some can also stand in `expiring`, with the amount on record."
+            " Not there means none",
+        ),
+    ] = 0
 
 
 class NetworkSupply(Prepared):

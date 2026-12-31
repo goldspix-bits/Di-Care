@@ -15560,6 +15560,12 @@
             "title": "Expiring",
             "type": "array"
           },
+          "expiring_unknown": {
+            "default": 0,
+            "description": "Lots that can expire within 90 days, or already did, and whose amount or date is not known, for example while a count and the record differ. Some can also stand in `expiring`, with the amount on record. Not there means none",
+            "title": "Expiring Unknown",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/SupplyItem"

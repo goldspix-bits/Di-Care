@@ -2235,6 +2235,7 @@ export type SupplyCentre = {
   items: Array<SupplyItem>;
   expiring: Array<ExpiringLot>;
   machines: Array<Machine>;
+  expiring_unknown?: number;
 };
 export type SupplyFigures = {
   stock_days: number;

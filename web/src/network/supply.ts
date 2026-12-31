@@ -126,6 +126,24 @@ export function worth(lots: ExpiringLot[]): string {
   ].join(" · ");
 }
 
+/** Nobody may read "nothing expires" while the amount of a lot is not known. */
+function expiresSoon(places: Place[]): string {
+  const lots = places.flatMap((one) => one.supply.expiring);
+  const unsure = places.filter((one) => one.supply.expiring_unknown);
+  const count = unsure.reduce(
+    (sum, one) => sum + (one.supply.expiring_unknown ?? 0),
+    0,
+  );
+  const known = lots.length
+    ? `Stock that expires within 90 days, or already did: ${worth(lots)}.`
+    : count
+      ? "No lot with a known amount and date expires within 90 days."
+      : "Nothing in stock expires within 90 days.";
+  return count
+    ? `${known} There ${count === 1 ? "is 1 lot" : `are ${number(count)} lots`} whose amount or date is not known (${listed(unsure.map((one) => one.name))}), so more can expire.`
+    : known;
+}
+
 const FIRST = 8;
 export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
   const { el, mark, button } = page.work;
@@ -138,16 +156,11 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
       })),
     )
     .sort((a, b) => a.days - b.days);
-  if (!lots.length) {
+  if (!lots.length || places.some((one) => one.supply.expiring_unknown))
     card.appendChild(
-      el(
-        "p",
-        undefined,
-        partly(page.missing, "Nothing in stock expires within 90 days."),
-      ),
+      el("p", undefined, partly(page.missing, expiresSoon(places))),
     );
-    return;
-  }
+  if (!lots.length) return;
   drawTable(
     page.work,
     card,
@@ -268,9 +281,7 @@ async function findLot(page: Page): Promise<void> {
   const mine = `${Number(picked.get("lot_asked") ?? 0) + 1}`;
   picked.set("lot_asked", mine);
   // Somebody asked again, or for another lot, in the meantime.
-  const old = () =>
-    picked.get("lot_asked") !== mine ||
-    (picked.get("lot") ?? "").trim() !== code;
+  const old = () => picked.get("lot_asked") !== mine;
   picked.delete("lot_found");
   if (!code || !page.lot) {
     picked.set("lot_note", "Type a lot number first.");
@@ -435,7 +446,6 @@ export function supplyInShort(both: Both): string[] {
   const [short, , , repair] = kpis();
   const total = both.supply.total.months[n];
   const at = both.places.filter((one) => one.months[n]?.supply.short_days);
-  const lots = both.places.flatMap((one) => one.supply.expiring);
   const out = both.places.flatMap((one) =>
     one.supply.machines.filter((machine) => machine.open_since),
   );
@@ -449,9 +459,7 @@ export function supplyInShort(both: Both): string[] {
         ? `In the last full month, ${listed(at.map((one) => `${one.name} (${shown(short!, figure(short!, [one.months[n]]))})`))} did not have an essential item for every booking on some mornings.`
         : "In the last full month, every centre had the essential items for its bookings on each morning."
       : "No centre has kits, bookings and deliveries for a full month yet.",
-    lots.length
-      ? `Stock that expires within 90 days, or already did: ${worth(lots)}.`
-      : "Nothing in stock expires within 90 days.",
+    expiresSoon(both.places),
     `${out.length ? `${number(out.length)} ${out.length === 1 ? "machine is" : "machines are"} out of use now.` : "No machine is out of use now."}${hours === null ? "" : ` A repair took ${shown(repair!, hours)} on average in the last full month.`}`,
   ];
 }
