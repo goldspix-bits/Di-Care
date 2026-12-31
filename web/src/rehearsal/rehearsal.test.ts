@@ -5,7 +5,7 @@ import type { RehearsalOperations } from "./rehearsal.ts";
 
 const { mountRehearsal } = await import("./rehearsal.ts");
 
-function setup() {
+function setup(problem: string | null = null) {
   const { page, root } = createPage();
   const sent: Record<string, never>[] = [];
   mountRehearsal(root, {
@@ -13,7 +13,7 @@ function setup() {
     share: async (body: never) => {
       sent.push(body);
       return {
-        lines: [{ problem: null }],
+        lines: [{ problem }],
         billed_share_minor: 60000,
         collected_share_minor: 54000,
         unresolved_minor: 30000,
@@ -68,4 +68,11 @@ test("a package shows what is left, and what was not counted", async () => {
   assert.equal((sent[0]!.moves as unknown[]).length, 4);
   assert.match(page.textContent, /2 used, 8 left, 0 expired/);
   assert.match(page.textContent, /REFUND-1 was not counted: it is more than/);
+});
+
+test("no share is shown when more came in than was billed", async () => {
+  const { page, click } = setup("more_than_billed");
+  await click("share");
+  assert.match(page.textContent, /More came in than was billed/);
+  assert.doesNotMatch(page.textContent, /If the contract counts|If it counts/);
 });

@@ -286,3 +286,21 @@ test("values that were read from another photo are not taken over", async () => 
   assert.equal(page.at("[data-field-amount]")!.value, "");
   assert.match(page.text(), /another photo/);
 });
+
+test("a photo that cannot be read is not called saved", async () => {
+  const page = await setup(["finance.expense.request"], undefined, {
+    shrink: async () => {
+      throw new Error("no picture");
+    },
+  });
+  const file = page.at("[data-field-photo]")! as unknown as {
+    files: unknown[];
+    dispatchEvent: (event: unknown) => void;
+  };
+  file.files = ["file"];
+  file.dispatchEvent({ type: "change" });
+  await settle();
+  assert.match(page.text(), /This photo cannot be read. Take it again/);
+  assert.equal(page.at("[data-saved]"), null);
+  assert.deepEqual(page.sent, []);
+});

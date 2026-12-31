@@ -194,14 +194,19 @@ export function mountRehearsal(
       if (!shared) return;
       const problem = shared.lines[0]?.problem;
       answers(card, "share", [
-        [
-          "billed",
-          `If the contract counts what was billed: ${money(shared.billed_share_minor)}`,
-        ],
-        [
-          "collected",
-          `If it counts what was collected: ${money(shared.collected_share_minor)}`,
-        ],
+        // The line was left out of the sums, so they would say zero.
+        ...(problem
+          ? []
+          : ([
+              [
+                "billed",
+                `If the contract counts what was billed: ${money(shared.billed_share_minor)}`,
+              ],
+              [
+                "collected",
+                `If it counts what was collected: ${money(shared.collected_share_minor)}`,
+              ],
+            ] as [string, string][])),
         [
           "unresolved",
           problem === "more_than_billed"

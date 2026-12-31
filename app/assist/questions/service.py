@@ -6,6 +6,7 @@ query and does nothing. Each list checks the rights of whoever asks, at each sit
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -139,7 +140,7 @@ def _stock(
         seen.add(place)
         # The week begins at midnight of each centre.
         zone = ZoneInfo(_today(access, other)[2])
-        sums: dict[str, int] = defaultdict(int)
+        sums: dict[str, Decimal] = defaultdict(Decimal)
         cases = unknown = 0
         cursor = None
         while True:
@@ -151,11 +152,19 @@ def _stock(
                 if case.exposure_minor is None or case.currency is None:
                     unknown += 1
                 else:
-                    sums[case.currency] += abs(int(case.exposure_minor))
+                    sums[case.currency] += abs(Decimal(case.exposure_minor))
             cursor = page.next_cursor
             if cursor is None:
                 break
-        found.append((code, scope.site_id, cases, unknown, dict(sums)))
+        found.append(
+            (
+                code,
+                scope.site_id,
+                cases,
+                unknown,
+                {c: round(v) for c, v in sums.items()},
+            )
+        )
     currencies = {name for *_, sums in found for name in sums}
     # Amounts in two currencies are never compared.
     single = next(iter(currencies)) if len(currencies) == 1 else None
@@ -180,9 +189,7 @@ def _stock(
         )
     else:
         code, *_, sums = order[0]
-        head = (
-            f"{code} has the largest open difference: {_money(sums[single], single)}."
-        )
+        head = f"{code} has the largest open difference: {_money(sums.get(single, 0), single)}."
     return Answer(
         outcome="answered", topic="stock_difference", lines=lines, week_start=week,
         text=f"{head} This is an estimate of what is open, not a confirmed loss.",

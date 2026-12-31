@@ -116,3 +116,21 @@ test("the page hears that somebody began to enter a code", async () => {
   await page.click('[data-person="Asha"]');
   assert.equal(begun, 1);
 });
+
+test("digits that are no longer shown are not sent either", async () => {
+  const sent: string[][] = [];
+  const page = using((root) =>
+    mountCode(root, {
+      name: null,
+      setCode: async (...given) => void sent.push(given),
+    }),
+  );
+  await page.click("[data-choose-code]");
+  page.fill("code-new", "271828");
+  page.fill("code-again", "271828");
+  await page.click("[data-save-code]");
+  assert.equal(page.at("[data-field-code-new]")!.value, "");
+  page.fill("code-name", "Asha");
+  await page.click("[data-save-code]");
+  assert.deepEqual(sent, []);
+});

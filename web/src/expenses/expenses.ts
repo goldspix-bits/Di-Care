@@ -100,6 +100,7 @@ export function mountExpenses(
       policy_missing: "No limit is set for this place. Ask the administrator.",
       billed_in_future: "The date of the bill is in the future.",
       unknown_file_type: "Use a photo (JPEG, PNG, WebP) or a PDF.",
+      photo_unreadable: "This photo cannot be read. Take it again.",
       file_too_large: "This file is too large. The most is 5 MB.",
       already_decided: "Somebody decided this before.",
       already_requested: "Taking this back waits for a decision already.",
@@ -162,7 +163,8 @@ export function mountExpenses(
         // A second try sends exactly the same bytes.
         small ??= await operations.shrink(file);
       } catch {
-        return "This photo cannot be read. Take it again.";
+        // Nothing went out, so this is a refusal and not a lost answer.
+        throw { status: 422, detail: { code: "photo_unreadable" } };
       }
       const { evidence } = await operations.keep({
         key,

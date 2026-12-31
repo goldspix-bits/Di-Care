@@ -73,7 +73,7 @@ By default the server file and the database decide. An optional `relationships` 
 
 1. Use a store for Di-Care alone. `python -m app.identity.sync --create-store https://fga.example` creates one with the model in `app/identity/model.json` and prints the object for the settings. Set `OPENFGA_API_TOKEN` if the service requires a preshared key.
 2. Run `python -m app.identity.sync` after every change of assignments, or keep it running with `--every 60`. Set `DATABASE_URL` to the login that provisions assignments, and `DI_CARE_IDENTITY_CONFIG` to the server file. The command makes the store match the assignments, removes everything else in it, reads it back and marks each assignment as synced. It locks no assignment while the service answers, so access can end at any time. What changed meanwhile is published in the next round.
-3. Set each assignment's `relation` to its role: `capture`, `billing` or `manager`. The command reports assignments with any other relation. They stay unusable.
+3. Set each assignment's `relation` to one of the roles in `app/identity/model.json`. The command reports assignments with any other relation. They stay unusable.
 4. Grant the identity login EXECUTE on `public.policy_synced(text, text)`.
 
 A role then counts only if the fixed role allows the action, the service confirms the person, role and scope with the pinned model, and the assignment is synced with that model. A relationship can take a role away and never adds an action. Changing the person, role or scope of an assignment blocks it until the next sync. If the service is down, slow or unclear, the answer is 503. No earlier answer is reused. The database still checks expiry, revocation and cover on every statement. Since migration 0052 it also checks there that the assignment still has the role, and the synced model, that the request was decided for.
@@ -86,7 +86,7 @@ A privileged command will need a proof that its person has just signed in with a
 2. The callback returns `proof_id` and `expires_at`. A login without the required `acr`, by another person or from before the request gives 403 `step_up_required`. Changing the context, switching or logging out cancels the request.
 3. The command spends the proof in its own transaction, through `use_proof` in `app/identity/proof.py`. A proof works once, for five minutes, for one person, assignment, action and object. A command that rolls back leaves it unused.
 
-Grant the identity login SELECT, INSERT and UPDATE (consumed_event) on `public.step_up_proof`. No role holds a privileged action yet, and no approval or clearance route exists, so this endpoint refuses everyone until those workflows arrive.
+Grant the identity login SELECT, INSERT and UPDATE (consumed_event) on `public.step_up_proof`. Commands such as the release of a loop, the approval of access and decisions about rates or reuse ask for such a proof.
 
 Downgrading from 0014 is refused once cover was ended or shortened, or a proof exists.
 

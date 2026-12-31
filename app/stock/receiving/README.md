@@ -18,7 +18,7 @@ Only the `warehouse` role adds items and receives. Everybody with `stock.read` c
 - A second delivery of a known lot adds to it. It must have the same expiry date.
 - `expiry: null` says that the package shows none. Such a lot is `unknown` and never usable.
 - With `serials`, the number of labels equals the number of single units. A label is unique for the whole operator.
-- Each labelled unit is for **one use**. Reuse needs an approved policy, and there is none in the product yet.
+- Each labelled unit is for **one use**, unless a [reuse policy](../reuse/README.md) was approved for its item.
 - Nothing is edited or deleted. Correct a wrong quantity with a count and its adjustment.
 
 | Code | Meaning |
