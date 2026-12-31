@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Engine
 
@@ -92,7 +92,7 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
         sql = conn.exec_driver_sql
         # The made-up owner of a difference that a second count will settle.
         sql("SET LOCAL session_replication_role = replica")
-        site, lot, case, expiry = sql(
+        site, lot, case, line, expiry = sql(
             """INSERT INTO variance_case (operator_id, site_id, entity_id, line_id,
                    item_id, business_date, delta, owner, due_at, actor_id)
                SELECT c.operator_id, c.site_id, c.entity_id, c.id, l.item_id,
@@ -107,10 +107,11 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
                    WHERE n.lot_id = c.lot_id AND q.cutoff > p.cutoff)
                LIMIT 1
                RETURNING site_id, (SELECT lot_id FROM count_line WHERE id = line_id), id,
+                   line_id,
                    (SELECT l.expiry FROM count_line c JOIN stock_lot l ON l.id = c.lot_id
                     WHERE c.id = line_id)"""
         ).one()
-    place = UUID(str(site))
+    place, late = UUID(str(site)), uuid4()
     expected = before | {place: before[place] + 1}
     try:
         assert unsure() == expected
@@ -121,10 +122,49 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
             )
         # It has expired by now, and its status says only that.
         assert unsure() == expected
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
+        assert unsure() == before
+        # Somebody corrected it after an older count, which nobody has seen on the shelf.
+        for kind, quantity in (("adjustment", 1), ("waste", -1)):
+            with admin.begin() as conn:
+                sql = conn.exec_driver_sql
+                sql("SET LOCAL session_replication_role = replica")
+                if kind == "waste":
+                    # Its difference is settled. Then something from before arrives.
+                    sql(
+                        """INSERT INTO variance_case (operator_id, site_id, entity_id, id,
+                               line_id, item_id, business_date, delta, owner, due_at,
+                               actor_id, state, confirmed_cause)
+                           SELECT operator_id, site_id, entity_id, %s, id, item_id,
+                               current_date, 5, actor_id, now(), actor_id, 'closed',
+                               'miscount'
+                           FROM count_line WHERE id = %s""",
+                        (case, line),
+                    )
+                sql(
+                    """INSERT INTO stock_movement (operator_id, site_id, entity_id, id,
+                           event_id, line, kind, lot_id, qty_signed, session_id,
+                           source_ref, created_at, actor_id)
+                       SELECT c.operator_id, c.site_id, c.entity_id, %s, %s, 1, %s,
+                           c.lot_id, %s, %s, c.id, p.cutoff - interval '1 hour', c.actor_id
+                       FROM count_line c JOIN count_snapshot p ON p.id = c.snapshot_id
+                       WHERE c.id = %s""",
+                    (late, uuid4(), kind, quantity,
+                     uuid4() if kind == "waste" else None, line),
+                )  # fmt: skip
+            assert unsure() == expected, kind
+            with admin.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+                conn.exec_driver_sql(
+                    "DELETE FROM stock_movement WHERE id = %s", (late,)
+                )
     finally:
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
             conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
+            conn.exec_driver_sql("DELETE FROM stock_movement WHERE id = %s", (late,))
             conn.exec_driver_sql(
                 "UPDATE stock_lot SET expiry = %s WHERE id = %s", (expiry, lot)
             )

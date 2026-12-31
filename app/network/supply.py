@@ -70,17 +70,39 @@ _REPAIRS = text("""
       AND timezone(w.timezone, o.occurred_at)::date >= :first
     GROUP BY 1
 """)
-# The last count of these lots found another amount, and nobody has settled it. A lot
-# that is on hold or expired does not say so in its status.
+# Nobody can be sure of the balance of these lots since their last count. The view of
+# the stock has the same rule, but shows a lot on hold or an expired one only as that.
 _DISPUTED = text("""
     SELECT last.lot_id FROM (
-        SELECT DISTINCT ON (c.lot_id) c.lot_id, c.id
+        SELECT DISTINCT ON (c.lot_id) c.*, p.cutoff
         FROM public.count_line c
         JOIN public.count_snapshot p ON (p.operator_id, p.site_id, p.entity_key, p.id)
              = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id)
         ORDER BY c.lot_id, p.cutoff DESC, c.created_at DESC, c.id DESC
     ) last
-    JOIN public.variance_case v ON v.line_id = last.id AND v.state = 'open'
+    LEFT JOIN public.variance_case v
+      ON (v.operator_id, v.site_id, v.entity_key, v.line_id)
+         = (last.operator_id, last.site_id, last.entity_key, last.id)
+    CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE m.kind <> 'adjustment') AS moved,
+               coalesce(sum(m.qty_signed) FILTER (WHERE m.kind = 'adjustment'), 0)
+                   AS corrected
+        FROM public.stock_movement m
+        LEFT JOIN public.observation o
+          ON (o.operator_id, o.event_id) = (m.operator_id, m.event_id)
+        WHERE (m.operator_id, m.site_id, m.entity_key, m.lot_id)
+              = (last.operator_id, last.site_id, last.entity_key, last.lot_id)
+          AND (m.kind = 'adjustment'
+               OR least(o.occurred_at, m.created_at) <= last.cutoff)
+          AND NOT EXISTS (
+              SELECT FROM public.snapshot_movement k
+              WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id,
+                     k.movement_id)
+                    = (m.operator_id, m.site_id, m.entity_key, last.snapshot_id, m.id))
+    ) late
+    WHERE v.state = 'open' OR v.id IS NOT NULL AND late.moved > 0
+       OR late.corrected <> CASE WHEN v.id IS NULL THEN 0
+                            ELSE last.observed - last.expected END
 """)
 _MACHINES = text("""
     SELECT n.name, count(*) AS faults, count(o.event_id) AS repairs,
@@ -210,6 +232,7 @@ def expiring_soon(
             quantity = Decimal(lot.on_hand or 0)
             if (
                 lot.status == "unknown"
+                or lot.expiry is None
                 or lot.on_hand is None
                 or quantity < 0
                 or lot.lot_id in disputed

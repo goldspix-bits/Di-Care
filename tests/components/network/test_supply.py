@@ -62,6 +62,7 @@ def test_expired_stock_does_not_count_and_a_day_without_a_booking_says_nothing()
         ({"on_hand": "0", "status": "unknown", "expiry": day(91)}, 0, 0),
         # Without a date, it can expire at any time.
         ({"on_hand": "4", "status": "unknown", "expiry": None}, 0, 1),
+        ({"on_hand": "4", "status": "held", "expiry": None}, 0, 1),
         # A lot that expired or is on hold says so, and no more that it is unknown.
         ({"on_hand": "-2", "status": "expired", "expiry": day(-1)}, 0, 1),
         ({"on_hand": "0", "status": "expired", "expiry": day(-1)}, 0, 0),
