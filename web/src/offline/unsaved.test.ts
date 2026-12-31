@@ -658,7 +658,7 @@ test("each try leaves its own mark, also for a large reading in a full storage",
   let once = true;
   place.getItem = (key) => {
     const found = getItem(key);
-    if (once && key.endsWith("/a")) {
+    if (once && key.startsWith("di-care-unsaved/one/a")) {
       once = false;
       here.renew(large);
     }
@@ -671,7 +671,7 @@ test("each try leaves its own mark, also for a large reading in a full storage",
   // A try that begins while a manager settles it wins, and the reading stays.
   const { removeItem } = place;
   place.removeItem = (key) => {
-    if (key.endsWith("/a")) here.renew(large);
+    if (key.startsWith("di-care-unsaved/one/a")) here.renew(large);
     removeItem(key);
   };
   assert.equal(await there.settle("a"), false);
@@ -907,4 +907,72 @@ test("a manager settles the reading that was shown, and no later one", async () 
   here.put("a", request("80"));
   assert.equal(await there.settle("a", request("20")), true);
   assert.equal(there.list()[0]?.request?.value, "80");
+});
+
+test("whoever removes one reading cannot remove another at the same moment", async () => {
+  const { page, place } = browser();
+  const [here, there] = [page(async () => ({})), page()];
+  here.put("a", request("20"));
+  // Just before the first page removes it, the number goes to another reading.
+  const { removeItem } = place;
+  let once = true;
+  place.removeItem = (key) => {
+    if (once && key.startsWith("di-care-unsaved/one/a")) {
+      once = false;
+      there.settled(request("20"));
+      there.put("a", request("80"));
+    }
+    removeItem(key);
+  };
+  await here.send(true);
+  assert.equal(once, false);
+  assert.deepEqual(
+    page()
+      .list()
+      .map((one) => one.request?.value),
+    ["80"],
+  );
+});
+
+test("each settled reading stays settled, also if two had one number", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  for (const value of ["20", "80"]) {
+    here.put("a", request(value));
+    assert.equal(await there.settle("a", request(value)), true);
+  }
+  for (const value of ["20", "80", "20.0"])
+    for (const id of ["a", "b"])
+      assert.equal(
+        await here.begin(id, request(value)),
+        "settled_meanwhile",
+        `${value} ${id}`,
+      );
+});
+
+test("a reading that an earlier version kept is still there and can be settled", async () => {
+  const { page, kept } = browser();
+  const old = { me: "avery", request: request() };
+  kept.set("di-care-unsaved/one/a", JSON.stringify(old));
+  const here = page();
+  assert.equal(here.list()[0]?.request?.value, "80");
+  here.failed(request());
+  assert.equal(here.list().length, 1);
+  assert.equal(await here.settle("a"), true);
+  assert.equal(page().list().length, 0);
+  assert.equal(kept.has("di-care-unsaved/one/a"), false);
+});
+
+test("one that got damaged can still be settled", async () => {
+  const { page, kept } = browser();
+  const here = page();
+  here.put("a", request());
+  const key = [...kept.keys()].find((one) =>
+    one.startsWith("di-care-unsaved/"),
+  );
+  kept.set(key!, "{");
+  const [left] = here.list();
+  assert.equal(left?.request, null);
+  assert.equal(await here.settle(left!.id), true);
+  assert.equal(page().list().length, 0);
 });

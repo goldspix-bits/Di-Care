@@ -1,6 +1,6 @@
 import type { ReadingRequest } from "../generated/client.ts";
 import { createWork } from "../shell/work.js";
-import { sameNumber } from "../shell/typed.js";
+import { plainNumber } from "../shell/typed.js";
 import { fromCode } from "../shell/words.js";
 import { inTurn } from "./tablet.js";
 
@@ -52,16 +52,16 @@ const UNDER_WAY = 15_000;
 // The same for a repeat, which may take longer.
 const TRYING = 25_000;
 type Try = "hand" | "auto";
+/** The same for every request of one measurement, whatever the spelling of its value. */
+const nameOf = ({ meter_id, unit, value, captured_at }: ReadingRequest) =>
+  encodeURIComponent(
+    JSON.stringify([meter_id, unit, plainNumber(value), captured_at]),
+  );
 /** One measurement, whatever the spelling of its value. */
 export const sameReading = (
   one: ReadingRequest | null,
   other: ReadingRequest,
-): boolean =>
-  one !== null &&
-  one.meter_id === other.meter_id &&
-  one.unit === other.unit &&
-  sameNumber(one.value, other.value) &&
-  one.captured_at === other.captured_at;
+): boolean => one !== null && nameOf(one) === nameOf(other);
 
 /** While one of these is open, no session starts and no loop is released here. */
 export function createUnsaved(options: UnsavedOptions) {
@@ -71,6 +71,10 @@ export function createUnsaved(options: UnsavedOptions) {
   // What was sent without being written down, and the storage refused. Only this page
   // knows of it.
   const memory = new Map<string, Unsaved>();
+  // Every reading has a place of its own, so nothing that happens to one can touch
+  // another that has the same number. An earlier version had one place for each number.
+  const placeOf = ({ id, request }: Pick<Unsaved, "id" | "request">): string =>
+    request ? `${id}|${nameOf(request)}` : id;
   // Each try of each page counts for itself, by hand or by itself.
   const page = `${Math.random()}`.slice(2, 10);
   let next = 0;
@@ -106,8 +110,11 @@ export function createUnsaved(options: UnsavedOptions) {
       for (let n = 0; n < place.length; n++) {
         const key = place.key(n);
         if (!key?.startsWith(start)) continue;
-        const id = key.slice(start.length);
-        found.set(id, read(id, place.getItem(key)));
+        const own = key.slice(start.length);
+        const one = read(own.split("|")[0] ?? own, place.getItem(key));
+        // What nobody can read is only known by its place.
+        if (!one.request) one.id = own;
+        found.set(placeOf(one), one);
       }
     } catch {
       // This browser keeps nothing, and then no reading goes out.
@@ -120,9 +127,10 @@ export function createUnsaved(options: UnsavedOptions) {
       ({ at }) => at === undefined || now() < at || now() - at > UNDER_WAY,
     );
   /** Whether it is written down, so that every page knows, also after this one. */
-  function write({ id, ...rest }: Unsaved): boolean {
-    if (!keep(start + id, JSON.stringify(rest))) return false;
-    memory.delete(id);
+  function write(one: Unsaved): boolean {
+    const { id: _, ...rest } = one;
+    if (!keep(start + placeOf(one), JSON.stringify(rest))) return false;
+    memory.delete(placeOf(one));
     return true;
   }
   function keep(key: string, text: string): boolean {
@@ -181,21 +189,26 @@ export function createUnsaved(options: UnsavedOptions) {
         (one.request ? sameReading(request, one.request) : request === null),
     );
   function drop(which: Pick<Unsaved, "id" | "request">[]): void {
-    const ids = which.filter(held).map((one) => one.id);
-    if (!ids.length) return;
+    const there = which.filter(held);
+    if (!there.length) return;
     try {
       options.storage().setItem(MOVES, note());
     } catch {
       // Then nothing could be written down here either.
     }
-    for (const id of ids) {
-      memory.delete(id);
+    for (const one of there) {
+      const own = placeOf(one);
+      memory.delete(own);
       try {
         const place = options.storage();
-        place.removeItem(start + id);
+        place.removeItem(start + own);
+        const old = start + one.id;
+        const text = place.getItem(old);
+        if (text !== null && placeOf(read(one.id, text)) === own)
+          place.removeItem(old);
         // Another page can still be trying, so its mark stays until it is over.
         for (const by of ["hand", "auto"])
-          place.removeItem(`${tries}${id}/${by}${page}`);
+          place.removeItem(`${tries}${own}/${by}${page}`);
       } catch {
         // Then it was never there.
       }
@@ -224,7 +237,7 @@ export function createUnsaved(options: UnsavedOptions) {
         if (![404, 409, 422].includes(status as number)) continue;
         if (code === "session_changed") return;
         // Another page can have settled it meanwhile.
-        if (held(one)) write({ ...one, refused: code });
+        await turn(() => held(one) && write({ ...one, refused: code }));
         changed();
       }
     }
@@ -238,13 +251,13 @@ export function createUnsaved(options: UnsavedOptions) {
       request,
       ...(tablet && { tablet }),
     };
-    if (!write(one)) memory.set(one.id, one);
+    if (!write(one)) memory.set(placeOf(one), one);
     changed();
   }
   // Each try has its own entry, so that no page writes over the mark of another.
   const tries = `di-care-unsaved-try/${options.name}/`;
   /** Whether it may still arrive. A try that takes longer than it may is over. */
-  function trying(id: string): boolean {
+  function trying(own: string): boolean {
     let found = false;
     try {
       const place = options.storage();
@@ -255,7 +268,7 @@ export function createUnsaved(options: UnsavedOptions) {
         // Somebody set the clock back, so nobody knows for how long it goes on.
         if (since < 0) place.setItem(key, `${now()}`);
         if (since > TRYING) place.removeItem(key);
-        else if (key.startsWith(`${tries}${id}/`)) found = true;
+        else if (key.startsWith(`${tries}${own}/`)) found = true;
       }
     } catch {
       // Then nothing goes out either.
@@ -268,19 +281,12 @@ export function createUnsaved(options: UnsavedOptions) {
    * can stay open for as long as it likes.
    */
   function gone(request: ReadingRequest): boolean {
-    let found = false;
     try {
-      const place = options.storage();
-      const keys = Array.from({ length: place.length }, (_, n) => place.key(n));
-      for (const key of keys) {
-        if (!key?.startsWith(done)) continue;
-        const one = JSON.parse(place.getItem(key) ?? "null");
-        if (sameReading(one, request)) found = true;
-      }
+      return options.storage().getItem(done + nameOf(request)) !== null;
     } catch {
       // Without the storage, nothing goes out.
+      return false;
     }
-    return found;
   }
   // A repeat and a person who settles the same reading take turns, in all pages.
   const turn = <T>(work: () => T): Promise<T> =>
@@ -291,7 +297,8 @@ export function createUnsaved(options: UnsavedOptions) {
   function renew(request: ReadingRequest, by: Try = "hand"): boolean {
     const there = same(request);
     if (!there) return false;
-    if (!keep(`${tries}${there.id}/${by}${page}`, `${now()}`)) return false;
+    if (!keep(`${tries}${placeOf(there)}/${by}${page}`, `${now()}`))
+      return false;
     // Somebody can have settled it before the mark was there.
     return !!same(request);
   }
@@ -309,10 +316,10 @@ export function createUnsaved(options: UnsavedOptions) {
     const { at, ...rest } = there;
     if (at !== undefined || (tablet && !there.tablet)) {
       const one = { ...rest, ...(tablet && { tablet }) };
-      if (!write(one)) memory.set(one.id, one);
+      if (!write(one)) memory.set(placeOf(one), one);
     }
     try {
-      options.storage().removeItem(`${tries}${there.id}/${by}${page}`);
+      options.storage().removeItem(`${tries}${placeOf(there)}/${by}${page}`);
     } catch {
       // It is over after a while.
     }
@@ -325,20 +332,20 @@ export function createUnsaved(options: UnsavedOptions) {
     /** What a manager decides. False while it may still arrive: then it has to wait. */
     settle: (id: string, shown?: ReadingRequest | null): Promise<boolean> =>
       turn(() => {
-        const there = list().find((one) => one.id === id);
-        // What was shown is gone, and nobody has looked at the one that is there now.
-        if (shown && !held({ id, request: shown })) return true;
-        if (trying(id)) return false;
-        if (there?.request) {
-          const { meter_id, unit, value, captured_at } = there.request;
-          const one = { meter_id, unit, value, captured_at };
-          if (!keep(done + id, JSON.stringify(one))) return false;
-        }
-        if (there) drop([there]);
+        const there = list().find(
+          (one) => one.id === id && (!shown || sameReading(one.request, shown)),
+        );
+        // What was shown is gone, and nobody has looked at another one.
+        if (!there) return true;
+        const own = placeOf(there);
+        if (trying(own)) return false;
+        const mark = there.request && done + nameOf(there.request);
+        if (mark && !keep(mark, "1")) return false;
+        drop([there]);
         // One can have begun at this very moment.
-        if (there && trying(id)) {
-          if (!write(there)) memory.set(id, there);
-          options.storage().removeItem(done + id);
+        if (trying(own)) {
+          if (!write(there)) memory.set(own, there);
+          if (mark) options.storage().removeItem(mark);
           changed();
           return false;
         }
@@ -390,21 +397,21 @@ export function createUnsaved(options: UnsavedOptions) {
             const refused = "command_conflict";
             const left = { id: other + page, me, request: short, refused };
             if (all.some((one) => one.id === left.id)) left.id += `~${note()}`;
-            if (!write(left)) memory.set(left.id, left);
+            if (!write(left)) memory.set(placeOf(left), left);
             changed();
           }
           return "command_conflict";
         }
         if (there && !again) return renew(request) ? "yes" : "no_room";
-        const mark = `${tries}${id}/hand${page}`;
         const one = { id, me, request, at: now(), ...(tablet && { tablet }) };
+        const mark = `${tries}${placeOf(one)}/hand${page}`;
         const kept = keep(mark, `${now()}`) && write(one);
         if (!kept) {
           // It does not go out. What stands for it needs hardly any room.
           const { known_holds: _, ...short } = request;
           const left = { id, me, request: short, refused: "no_room" };
           // One from an earlier try stays, because it is written down.
-          if (!there && !write(left)) memory.set(id, left);
+          if (!there && !write(left)) memory.set(placeOf(left), left);
           try {
             options.storage().removeItem(mark);
           } catch {
