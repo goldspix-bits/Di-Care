@@ -167,7 +167,8 @@ def still_allowed(
     shown = {(one.site_id, one.entity_id) for one in places}
 
     def current(one: Binding) -> bool:
-        # A file with the assignments does not know which of them ended.
+        # Neither a file with the assignments nor their list in the database says that
+        # the right of a person ended for whom this one stands in.
         try:
             access.read(subject, one, READ)
         except PermissionError:
@@ -184,8 +185,7 @@ def still_allowed(
             ],
             READ,
         )
-        if (one.scope.site_id, one.scope.entity_id) in shown
-        and (access.from_database or current(one))
+        if (one.scope.site_id, one.scope.entity_id) in shown and current(one)
     }
     if shown - now:
         raise Refused(503, "access_changing", retry="later")

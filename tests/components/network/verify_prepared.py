@@ -231,7 +231,9 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
     assert unsure() == before
 
 
-def verify_one_moment(admin: Engine, access: Access, me: str, here: Binding) -> None:
+def verify_one_moment(
+    admin: Engine, access: Access, me: str, here: Binding, cover: bool = False
+) -> None:
     """The live pages read each centre as it was at one moment, and only with a right."""
     seen: list[tuple[str, str]] = []
 
@@ -262,12 +264,43 @@ def verify_one_moment(admin: Engine, access: Access, me: str, here: Binding) -> 
         if one.role == "headoffice" and one.scope.site_id != here.scope.site_id
     )
 
+    ended = other.assignment_id
+    if cover:
+        # The reader only stands in for somebody whose own right ends.
+        ended, person = uuid4(), uuid4()
+        with admin.begin() as conn:
+            sql = conn.exec_driver_sql
+            sql("SET LOCAL session_replication_role = replica")
+            sql(
+                "INSERT INTO principal VALUES (%s, %s, 'demo', %s)",
+                (other.operator_id, person, str(person)),
+            )
+            sql(
+                """INSERT INTO assignment (operator_id, id, principal_id, site_id,
+                       entity_id, relation, model_version, starts_at, expires_at)
+                   SELECT operator_id, %s, %s, site_id, entity_id, relation,
+                       model_version, starts_at, expires_at
+                   FROM assignment WHERE id = %s""",
+                (ended, person, other.assignment_id),
+            )
+            sql(
+                "UPDATE assignment SET delegated_from = %s WHERE id = %s",
+                (ended, other.assignment_id),
+            )
+            sql(
+                """INSERT INTO cover_grant (operator_id, assignment_id, delegate_id,
+                       starts_at, ends_at)
+                   VALUES (%s, %s, %s, now() - interval '1 hour',
+                       now() + interval '1 hour')""",
+                (other.operator_id, other.assignment_id, other.principal_id),
+            )
+
     def revoke(value: str) -> None:
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
             conn.exec_driver_sql(
                 f"UPDATE assignment SET revoked_at = {value} WHERE id = %s",
-                (other.assignment_id,),
+                (ended,),
             )
 
     for name, live in (
@@ -300,6 +333,20 @@ def verify_one_moment(admin: Engine, access: Access, me: str, here: Binding) -> 
                         assert other.site_id not in {one.site_id for one in shown}
             finally:
                 revoke("NULL")
+    if cover:
+        with admin.begin() as conn:
+            sql = conn.exec_driver_sql
+            sql("SET LOCAL session_replication_role = replica")
+            sql(
+                "UPDATE assignment SET delegated_from = NULL WHERE id = %s",
+                (other.assignment_id,),
+            )
+            sql(
+                "DELETE FROM cover_grant WHERE assignment_id = %s",
+                (other.assignment_id,),
+            )
+            sql("DELETE FROM assignment WHERE id = %s", (ended,))
+            sql("DELETE FROM principal WHERE id = %s", (person,))
 
 
 def verify(admin: Engine, runtime: Engine, role: str) -> None:
@@ -317,6 +364,7 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     )  # fmt: skip
     for one in (access, listed):
         verify_one_moment(admin, one, me, here)
+    verify_one_moment(admin, access, me, here, cover=True)
 
     def read(page: Any, subject: str = me, binding: Any = here) -> Any:
         return prepared.read(access, subject, binding, page)
