@@ -12,7 +12,7 @@ import type {
   SupplyCentre,
   SupplyFigures,
 } from "../generated/client.ts";
-import { freshness, type Span } from "./figures.js";
+import { freshness, missingFrom, type Span } from "./figures.js";
 
 /** Everything known about one centre in one week or month. */
 export type Numbers = {
@@ -38,6 +38,10 @@ export type Both = {
   supply: NetworkSupply;
   places: Place[];
   freshness: string[];
+  // Centres that are not in every answer yet.
+  missing: number;
+  // The answers are about different centres, so nothing of them can be added up.
+  uneven: boolean;
   // When each answer was made. They are kept apart, so each can be newer than the rest.
   as_of: string[];
   // The one currency of all centres. Null if there are none or several.
@@ -887,6 +891,8 @@ export function combine(
     supply,
     places,
     freshness: freshness(answers, places.length),
+    missing: missingFrom(answers, places.length),
+    uneven: answers.some((one) => one.centres.length !== places.length),
     as_of: answers.map((one) => one.as_of),
     currency: currencies.size === 1 ? [...currencies][0]! : null,
   };

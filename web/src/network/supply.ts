@@ -5,7 +5,7 @@ import type {
   SupplyItem,
 } from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
-import { money } from "./figures.js";
+import { money, partly } from "./figures.js";
 import {
   figure,
   lastFull,
@@ -62,7 +62,9 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
     ),
   );
   if (!items.size) {
-    card.appendChild(el("p", undefined, "No item is recorded."));
+    card.appendChild(
+      el("p", undefined, partly(page.missing, "No item is recorded.")),
+    );
     return;
   }
   drawTable(
@@ -134,7 +136,11 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
     .sort((a, b) => a.days - b.days);
   if (!lots.length) {
     card.appendChild(
-      el("p", undefined, "Nothing in stock expires within 90 days."),
+      el(
+        "p",
+        undefined,
+        partly(page.missing, "Nothing in stock expires within 90 days."),
+      ),
     );
     return;
   }
@@ -195,7 +201,11 @@ export function drawMachines(page: Page, card: HTMLElement, places: Place[]) {
   );
   if (!rows.length) {
     card.appendChild(
-      el("p", undefined, "No machine had a fault in the last 90 days."),
+      el(
+        "p",
+        undefined,
+        partly(page.missing, "No machine had a fault in the last 90 days."),
+      ),
     );
     return;
   }

@@ -1,6 +1,6 @@
 // Four pages of the head office: what is measured, what is missing, how it compares
 // with published figures, and the view for the chief executive.
-import { inShort, lastIndex, measures, toDo } from "./figures.js";
+import { inShort, lastIndex, measures, partly, toDo } from "./figures.js";
 import {
   AREAS,
   figure,
@@ -641,7 +641,9 @@ const decisionsCard: Card = {
       .filter((one) => !kinds.has(one.kind) && kinds.add(one.kind))
       .slice(0, DECISIONS);
     if (!first.length)
-      card.appendChild(el("p", undefined, "Nothing waits for anybody."));
+      card.appendChild(
+        el("p", undefined, partly(page.missing, "Nothing waits for anybody.")),
+      );
     const list = el("ol", "dc-net-tasks");
     first.forEach((action, n) => {
       const same = actions.filter((one) => one.kind === action.kind);
@@ -734,7 +736,13 @@ const moneyCard: Card = {
         !(spent(one.code) && total && !one.value(total)),
     );
     if (!period || !rows.length) {
-      card.appendChild(el("p", undefined, "No invoice or rate is recorded."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(page.missing, "No invoice or rate is recorded."),
+        ),
+      );
       return;
     }
     card.appendChild(

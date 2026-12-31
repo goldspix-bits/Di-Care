@@ -7,6 +7,7 @@ import {
   inShort,
   measures,
   money,
+  partly,
   toDo,
   type Measure,
   type Span,
@@ -65,7 +66,7 @@ export function mountNetwork(
     }
     if (found) {
       for (const line of inShort(found)) {
-        const node = el("p", undefined, line);
+        const node = el("p", undefined, partly(found.waiting ?? 0, line));
         mark(node, "short");
         card.appendChild(node);
       }
@@ -103,7 +104,13 @@ export function mountNetwork(
       (one) => !centre || id(one) === centre,
     );
     if (!shown.length)
-      card.appendChild(el("p", undefined, "Nothing waits for anybody."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(network.waiting ?? 0, "Nothing waits for anybody."),
+        ),
+      );
     const list = el("ol", "dc-net-tasks");
     const first = whole ? shown : shown.slice(0, FIRST);
     first.forEach((action, n) => {
@@ -167,7 +174,13 @@ export function mountNetwork(
       periods.find((one) => one.period.complete) ??
       periods[0];
     if (!now) {
-      card.appendChild(el("p", undefined, "No centre has a booking yet."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(network.waiting ?? 0, "No centre has a booking yet."),
+        ),
+      );
       return;
     }
     card.appendChild(

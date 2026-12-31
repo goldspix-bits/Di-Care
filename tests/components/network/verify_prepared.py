@@ -224,6 +224,22 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     assert (len(sites()), read("supply").waiting) == (4, 1)
     assert make_due(access) == (1, 0) and read("supply").waiting == 0
 
+    # The pages of one centre become ready together, or none of them does.
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE network_figure SET day = day - 1 WHERE site_id = %s",
+            (first.site_id,),
+        )
+
+    def broken(*_: Any) -> Any:
+        raise PermissionError
+
+    with patch.object(supply, "part", broken):
+        assert make_due(access) == (0, 1)
+    assert [read(page).waiting for page in prepared.PAGES] == [1] * 4
+    assert make_due(access) == (1, 0)
+    assert [read(page).waiting for page in prepared.PAGES] == [0] * 4
+
     # The first account of a place can be refused. Then the next one makes the figures.
     with admin.begin() as conn:
         conn.exec_driver_sql(

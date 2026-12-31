@@ -1,6 +1,6 @@
 // The page for the finance lead: what care is worth, and what of it nobody asked for.
 import type { LateMoney, MoneyFigures } from "../generated/client.ts";
-import { measures, money, type Measure } from "./figures.js";
+import { measures, money, partly, type Measure } from "./figures.js";
 import {
   lastFull,
   library,
@@ -73,7 +73,13 @@ const compareCard: Card = {
     const { field, now } = pickPeriod(page, both);
     const rows = moneyRows(both);
     if (!now || !rows.length) {
-      card.appendChild(el("p", undefined, "No invoice or rate is recorded."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(page.missing, "No invoice or rate is recorded."),
+        ),
+      );
       return;
     }
     const note = el("p");
@@ -157,7 +163,9 @@ const lateCard: Card = {
       ),
     ].sort();
     if (!currencies.length) {
-      card.appendChild(el("p", undefined, "No invoice is late."));
+      card.appendChild(
+        el("p", undefined, partly(page.missing, "No invoice is late.")),
+      );
       return;
     }
     for (const currency of currencies)
@@ -236,7 +244,13 @@ const payersCard: Card = {
     card.appendChild(el("h2", undefined, "Who pays, and why invoices differ"));
     const { field, now } = pickPeriod(page, both, "when");
     if (!now) {
-      card.appendChild(el("p", undefined, "No centre has a booking yet."));
+      card.appendChild(
+        el(
+          "p",
+          undefined,
+          partly(page.missing, "No centre has a booking yet."),
+        ),
+      );
       return;
     }
     const [where, place] = pickOne(page, "Centre", "where", [
@@ -282,7 +296,11 @@ const payersCard: Card = {
       );
     else
       card.appendChild(
-        el("p", undefined, "No session has an agreed rate in this period."),
+        el(
+          "p",
+          undefined,
+          partly(page.missing, "No session has an agreed rate in this period."),
+        ),
       );
     card.appendChild(el("h3", undefined, "Why invoices differ"));
     const reasons = new Map<keyof typeof REASONS, number>();
@@ -301,7 +319,10 @@ const payersCard: Card = {
         })),
         sorted[0]![1],
       );
-    else card.appendChild(el("p", undefined, "No invoice differs."));
+    else
+      card.appendChild(
+        el("p", undefined, partly(page.missing, "No invoice differs.")),
+      );
     card.appendChild(
       el("p", "dc-work-small", "One invoice can differ for several reasons."),
     );

@@ -334,15 +334,16 @@ async function setup(mount: typeof mountJourney) {
   const asked: string[] = [];
   const all = data();
   const stock = supplies();
+  const paid = paidFor();
   let fails = false;
   const unmount = mount(dom.root as unknown as HTMLElement, {
     read: async () => {
       if (fails) throw new Error("offline");
-      return all.network;
+      return structuredClone(all.network);
     },
-    care: async () => all.care,
+    care: async () => structuredClone(all.care),
     supply: async () => structuredClone(stock),
-    money: async () => paidFor(),
+    money: async () => structuredClone(paid),
     lot: async (lot_code) => {
       if (fails) throw new Error("offline");
       asked.push(lot_code);
@@ -383,6 +384,7 @@ async function setup(mount: typeof mountJourney) {
     unmount,
     text: () => root.textContent ?? "",
     change: (act: (stock: NetworkSupply) => void) => act(stock),
+    answers: { ...all, stock, paid },
     fail: () => {
       fails = true;
     },
@@ -674,4 +676,65 @@ test("a new answer is drawn, also if only one page has one", async () => {
   find("[data-refresh]")[0]!.click();
   await settle();
   assert.match(text(), /Newtown bay/);
+});
+
+/** The last centre of each answer is not ready yet. */
+function lose(answers: { centres: unknown[]; waiting?: number }[]): void {
+  for (const one of answers) {
+    one.centres.pop();
+    one.waiting = 1;
+  }
+}
+
+test("no page says that there is nothing while a centre is not ready", async () => {
+  const page = await setup(mountSupply);
+  const { network, care, stock, paid } = page.answers;
+  for (const one of stock.centres) {
+    one.expiring = [];
+    one.machines = [];
+  }
+  lose([network, care, stock, paid]);
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const said = page.find("[data-short]").map((one) => one.textContent);
+  assert.equal(said.length, 3);
+  for (const line of said)
+    assert.match(line, /^Not counting 1 centre whose figures are not ready: /);
+  const lines = page.find("p").map((one) => one.textContent);
+  for (const nothing of ["Nothing in stock expires", "No machine had a fault"])
+    for (const line of lines.filter((one) => one.includes(nothing)))
+      assert.match(line, /^Not counting 1 centre/);
+  // Every card with figures says so as well.
+  assert.ok(
+    lines.filter((one) => one?.startsWith("1 centre is not counted here"))
+      .length > 3,
+  );
+});
+
+test("a page without any figures that are ready says nothing about the centres", async () => {
+  const page = await setup(mountSupply);
+  const { network, care, stock, paid } = page.answers;
+  for (const one of [network, care, stock, paid]) {
+    one.waiting = one.centres.length;
+    one.centres.length = 0;
+  }
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.find("[data-short]").length, 0);
+  assert.doesNotMatch(page.text(), /Nothing in stock|No machine/);
+  assert.match(page.text(), /No figures are ready yet/);
+});
+
+test("answers about different centres are never added up on one page", async () => {
+  const page = await setup(mountFinance);
+  const before = page.text();
+  assert.match(before, /late/);
+  // The stock of one centre is not ready, and its invoices are.
+  lose([page.answers.stock]);
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.find("[data-short]").length, 0);
+  assert.doesNotMatch(page.text(), /No invoice is late/);
+  assert.equal(page.find("table").length, 0);
+  assert.match(page.text(), /being renewed/);
 });

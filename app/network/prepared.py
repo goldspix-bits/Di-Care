@@ -40,12 +40,15 @@ _KEEP = text("""
 
 
 def make(access: Access, subject: str, binding: Binding) -> None:
-    """Make every page of one centre again, under the assignment of `subject`."""
+    """Make every page of one centre again, under the assignment of `subject`.
+
+    They appear together. Otherwise one page would count the centre and another not.
+    """
     access.read(subject, binding, service.READ)
     scope = binding.scope
-    for page, module in PAGES.items():
-        with scoped_transaction(access.engine, scope) as conn:
-            clock = conn.execute(service.NOW).one()
+    with scoped_transaction(access.engine, scope) as conn:
+        clock = conn.execute(service.NOW).one()
+        for page, module in PAGES.items():
             body = parts.store(module.part(conn, binding, clock))
             conn.execute(
                 _KEEP,
