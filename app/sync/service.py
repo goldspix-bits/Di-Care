@@ -101,6 +101,8 @@ _COPIED_METERS = text("""
     LEFT JOIN public.loop_check c
       ON (c.operator_id, c.site_id, c.entity_key, c.loop_id, c.revision, c.kind)
          = (m.operator_id, m.site_id, m.entity_key, m.loop_id, p.revision, m.kind)
+     -- A limit in another unit says nothing about this meter.
+     AND c.unit = m.unit
     ORDER BY m.kind, m.id LIMIT :limit
 """)
 _DEVICES = text("""
@@ -648,7 +650,9 @@ def read_copy(
         sessions = conn.execute(_RUNNING, limit | {"scanned": False}).mappings().all()
         serials = load_serials(
             conn,
+            # The policy can have ended, or become stricter, since the last test.
             """WHERE s.state = 'AVAILABLE' AND h.uses < s.max_uses
+                 AND public.reuse_block(s.id, clock_timestamp()) IS NULL
                ORDER BY s.normalized_serial COLLATE "C" LIMIT :limit""",
             limit,
         )
@@ -665,11 +669,15 @@ def read_copy(
             text("SELECT station_id FROM public.centre_station ORDER BY station_id")
         ).all()
         meters = conn.execute(_COPIED_METERS, limit).mappings().all()
+    # Somebody can have scanned for a session between the two looks.
+    late = {row["session_id"] for row in scanned}
     return WorkingCopy(
         taken_at=taken_at,
         timezone=timezone,
         sessions=tuple(
-            RunningSession(**_opened(row, access)) for row in sessions[:MAX_COPY]
+            RunningSession(**_opened(row, access))
+            for row in sessions[:MAX_COPY]
+            if row["session_id"] not in late
         ),
         kits=kits,
         serials=serials[:MAX_COPY],

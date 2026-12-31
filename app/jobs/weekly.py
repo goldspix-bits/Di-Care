@@ -26,19 +26,24 @@ def make_due(access: Access) -> tuple[int, int]:
             text("SELECT * FROM public.weekly_managers(:issuer)"),
             {"issuer": access.issuer},
         ).all()
-    made = waiting = 0
+    made = 0
+    stuck, settled = set(), set()
+    # Every manager of a place, one after the other, until one of them can do it.
     for place in places:
         where = (place.operator_id, place.site_id, place.entity_id)
+        if where in settled:
+            continue
         try:
             for binding in access.held(place.account):
                 scope = binding.scope
                 if (scope.operator_id, scope.site_id, scope.entity_id) == where:
                     if run_monday(access, place.account, binding):
                         made += 1
+                    settled.add(where)
         # One place must not stop the others. The next round tries again.
         except (PermissionError, PolicyUnavailable, SQLAlchemyError):
-            waiting += 1
-    return made, waiting
+            stuck.add(where)
+    return made, len(stuck - settled)
 
 
 def connect() -> Access:
