@@ -173,7 +173,7 @@ export async function sendOrSave<T extends object>(
           (status === 403 && !!before)));
     if (typeof status === "number" && status < 500 && !nobody) {
       // Only this request was judged, and not another one of the same moment.
-      list?.forget(key);
+      if (body.kind === "reading") list?.forget(key, body.request);
       throw error;
     }
     // Somebody can have settled it while this page was asleep. Then it stays settled.

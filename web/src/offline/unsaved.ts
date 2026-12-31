@@ -368,7 +368,6 @@ export function createUnsaved(options: UnsavedOptions) {
         // There can be room by now, or it has a number of its own.
         const again =
           there?.refused === "no_room" || there?.refused === "command_conflict";
-        if (there && !again) return renew(request) ? "yes" : "no_room";
         if (!there && gone(request)) return "settled_meanwhile";
         const other = `${id}~`;
         if (
@@ -387,6 +386,7 @@ export function createUnsaved(options: UnsavedOptions) {
           }
           return "command_conflict";
         }
+        if (there && !again) return renew(request) ? "yes" : "no_room";
         const mark = `${tries}${id}/hand${page}`;
         const one = { id, me, request, at: now(), ...(tablet && { tablet }) };
         const kept = keep(mark, `${now()}`) && write(one);
@@ -415,7 +415,10 @@ export function createUnsaved(options: UnsavedOptions) {
           .map((one) => one.id),
       );
     },
-    forget: (id: string): void => drop([id]),
+    /** The server refused this one. Another reading under the same number stays. */
+    forget(id: string, request?: ReadingRequest): void {
+      if (!request || same(request)?.id === id) drop([id]);
+    },
     /** Sends again what the signed-in person entered. */
     send(hurry = false): Promise<void> {
       if (!hurry && now() < next) return Promise.resolve();

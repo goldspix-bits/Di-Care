@@ -853,3 +853,24 @@ test("a manager can settle a reading whose number was taken", async () => {
   assert.equal(await there.settle(there.list()[0]!.id), true);
   assert.equal(here.waits(), false);
 });
+
+test("a reading that waits already cannot go out under the number of another", async () => {
+  const { page } = browser();
+  const here = page();
+  here.put("a", request("80"));
+  here.put("b", request("20"));
+  assert.equal(await here.begin("a", request("20")), "command_conflict");
+  assert.equal(here.list().length, 2);
+  // Under its own number it can.
+  assert.equal(await here.begin("b", request("20")), "yes");
+});
+
+test("a refusal forgets only the reading that was refused", () => {
+  const { page } = browser();
+  const here = page();
+  here.put("a", request("80"));
+  here.forget("a", request("20"));
+  assert.equal(here.list().length, 1);
+  here.forget("a", request("80"));
+  assert.equal(here.list().length, 0);
+});
