@@ -226,6 +226,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
         )
     refused("reuse_not_approved", lambda: tested(waiting))
     assert read_serial(*who, waiting).detail == "UNTESTED"
+    with admin.begin() as conn:
+        # That use has no event, and a backup with it could not be restored.
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "DELETE FROM serial_use WHERE session_id = %s", (sessions[f"{run}-3"],)
+        )
 
     # A limit in another unit says nothing about a meter.
     copied = {m.meter_id: m for m in read_copy(*who, device, "0" * 64).meters}
