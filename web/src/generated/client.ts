@@ -1038,6 +1038,8 @@ export type LotAt = {
   patients: number;
   first_day: string | null;
   last_day: string | null;
+  on_hold?: boolean;
+  amount_unknown?: boolean;
 };
 export type LotHold = {
   hold_id: string;

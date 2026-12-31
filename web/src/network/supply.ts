@@ -372,8 +372,11 @@ const lotCard: Card = {
     const open = found.filter(
       (one) =>
         one.status !== "held" &&
+        !one.on_hold &&
         // The records can say that nothing is left, although a count found some.
-        (one.status === "unknown" || Number(one.on_hand ?? 1) > 0),
+        (one.status === "unknown" ||
+          one.amount_unknown ||
+          Number(one.on_hand ?? 1) > 0),
     );
     const says = el(
       "p",
@@ -397,10 +400,12 @@ const lotCard: Card = {
           one.first_day && one.last_day
             ? `${date(one.first_day)} to ${date(one.last_day)}`
             : "Never",
-          one.on_hand == null
+          one.on_hand == null || one.amount_unknown
             ? null
             : `${number(Number(one.on_hand), 1)} ${one.base_unit}`,
-          STATUS[one.status],
+          one.on_hold && one.status !== "held"
+            ? `${STATUS[one.status]}, on hold`
+            : STATUS[one.status],
         ].map((text) => ({ text })),
       })),
     );

@@ -87,6 +87,16 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
         page = supply.read_supply(access, me, here)
         return {one.site_id: one.expiring_unknown for one in page.centres}
 
+    def recalled() -> tuple[str, bool, bool]:
+        """What a recall of this lot says about it at its centre."""
+        with admin.connect() as conn:
+            code: str = conn.exec_driver_sql(
+                "SELECT lot_code FROM stock_lot WHERE id = %s", (lot,)
+            ).scalar_one()
+        found = supply.find_lot(access, me, here, code).found
+        (one,) = (one for one in found if one.site_id == place)
+        return one.status, one.on_hold, one.amount_unknown
+
     before = unsure()
     with admin.begin() as conn:
         sql = conn.exec_driver_sql
@@ -122,10 +132,31 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
             )
         # It has expired by now, and its status says only that.
         assert unsure() == expected
+        assert recalled() == ("expired", False, True)
+        with admin.begin() as conn:
+            conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+            conn.exec_driver_sql(
+                """INSERT INTO stock_hold (operator_id, site_id, entity_id, event_id,
+                       lot_id, reason, actor_id)
+                   SELECT operator_id, site_id, entity_id, %s, lot_id, 'recall', actor_id
+                   FROM count_line WHERE id = %s""",
+                (late, line),
+            )
+        assert recalled() == ("expired", True, True)
         with admin.begin() as conn:
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
             conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
         assert unsure() == before
+        assert recalled() == ("expired", True, False)
+        # Too few for a review, but they were on the shelf and not on record.
+        for more in (2, -2):
+            with admin.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+                conn.exec_driver_sql(
+                    "UPDATE count_line SET observed = observed + %s WHERE id = %s",
+                    (more, line),
+                )
+            assert unsure() == (expected if more > 0 else before)
         # Somebody corrected it after an older count, which nobody has seen on the shelf.
         for kind, quantity in (("adjustment", 1), ("waste", -1)):
             with admin.begin() as conn:
@@ -165,6 +196,7 @@ def verify_disputed(admin: Engine, access: Access, me: str, here: Binding) -> No
             conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
             conn.exec_driver_sql("DELETE FROM variance_case WHERE id = %s", (case,))
             conn.exec_driver_sql("DELETE FROM stock_movement WHERE id = %s", (late,))
+            conn.exec_driver_sql("DELETE FROM stock_hold WHERE event_id = %s", (late,))
             conn.exec_driver_sql(
                 "UPDATE stock_lot SET expiry = %s WHERE id = %s", (expiry, lot)
             )

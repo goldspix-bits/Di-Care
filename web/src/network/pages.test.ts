@@ -929,6 +929,42 @@ test("a recalled lot that may be on the shelf is named as not on hold", async ()
   }
 });
 
+test("a hold and a count that differs are known whatever the state says", async () => {
+  for (const [change, warns, state] of [
+    [
+      { status: "expired", on_hand: "2", on_hold: true },
+      false,
+      "Expired, on hold",
+    ],
+    [{ status: "held", on_hand: "2", on_hold: true }, false, "On hold"],
+    // The last count found some that are not on record.
+    [
+      { status: "usable", on_hand: "0", amount_unknown: true },
+      true,
+      "Can be used",
+    ],
+    [
+      { status: "expired", on_hand: "0", amount_unknown: true },
+      true,
+      "Expired",
+    ],
+    [{ status: "expired", on_hand: "0" }, false, "Expired"],
+  ] as const) {
+    const page = await setup(mountSupply, {
+      lot: (code) => lotOf(code, change),
+    });
+    page.type("lot", "L7");
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+    const says = page.find("[data-lot-total]")[0]!.textContent;
+    assert.equal(says.includes("It is not on hold at Birch"), warns, says);
+    const cells = page.find("td").map((one) => one.textContent);
+    assert.ok(cells.includes(state), cells.join("|"));
+    const unknown = "amount_unknown" in change;
+    assert.equal(cells.includes("0 each"), !unknown && change.on_hand === "0");
+  }
+});
+
 test("sessions of two items with the same lot number are not added up", async () => {
   const page = await setup(mountSupply, {
     lot: (code) => lotOf(code, { sessions: 3 }, { item_code: "SALT" }),

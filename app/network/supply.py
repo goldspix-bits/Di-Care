@@ -78,6 +78,11 @@ _DISPUTED = text("""
         FROM public.count_line c
         JOIN public.count_snapshot p ON (p.operator_id, p.site_id, p.entity_key, p.id)
              = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id)
+        WHERE CAST(:code AS text) IS NULL OR EXISTS (
+            SELECT FROM public.stock_lot l
+            WHERE (l.operator_id, l.site_id, l.entity_key, l.id)
+                  = (c.operator_id, c.site_id, c.entity_key, c.lot_id)
+              AND l.lot_code = :code)
         ORDER BY c.lot_id, p.cutoff DESC, c.created_at DESC, c.id DESC
     ) last
     LEFT JOIN public.variance_case v
@@ -85,6 +90,8 @@ _DISPUTED = text("""
          = (last.operator_id, last.site_id, last.entity_key, last.id)
     CROSS JOIN LATERAL (
         SELECT count(*) FILTER (WHERE m.kind <> 'adjustment') AS moved,
+               coalesce(sum(m.qty_signed) FILTER (WHERE m.kind <> 'adjustment'), 0)
+                   AS qty,
                coalesce(sum(m.qty_signed) FILTER (WHERE m.kind = 'adjustment'), 0)
                    AS corrected
         FROM public.stock_movement m
@@ -101,6 +108,8 @@ _DISPUTED = text("""
                     = (m.operator_id, m.site_id, m.entity_key, last.snapshot_id, m.id))
     ) late
     WHERE v.state = 'open' OR v.id IS NOT NULL AND late.moved > 0
+       -- Too little for a review, but the balance is not what they counted.
+       OR v.id IS NULL AND last.expected + late.qty <> last.observed
        OR late.corrected <> CASE WHEN v.id IS NULL THEN 0
                             ELSE last.observed - last.expected END
 """)
@@ -125,6 +134,12 @@ _MACHINES = text("""
 # A dialyzer leaves the stock only once, so its later uses come from the scans.
 _LOT = text("""
     SELECT i.code AS item_code, i.base_unit, a.expiry, a.status, a.on_hand,
+           EXISTS (
+               SELECT FROM public.stock_hold h
+               WHERE (h.operator_id, h.site_id, h.entity_key, h.lot_id)
+                     = (a.operator_id, a.site_id, a.entity_key, a.lot_id)
+                 AND h.lift_event_id IS NULL) AS on_hold,
+           coalesce(a.on_hand < 0, true) OR a.lot_id = ANY(:disputed) AS amount_unknown,
            u.sessions, u.patients, u.first_day, u.last_day
     FROM public.lot_availability a
     JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
@@ -345,7 +360,7 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
             )
         )
     expiring, unsure = expiring_soon(
-        stock, costs, set(conn.execute(_DISPUTED).scalars()), today
+        stock, costs, set(conn.execute(_DISPUTED, {"code": None}).scalars()), today
     )
     place = conn.execute(PLACE).one()
     centre = SupplyCentre(
@@ -377,6 +392,11 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     return Part(centre, by_week, by_month)
 
 
+def _lots(conn: Connection, code: str) -> Sequence[Any]:
+    disputed: list[Any] = list(conn.execute(_DISPUTED, {"code": code}).scalars())
+    return conn.execute(_LOT, {"code": code, "disputed": disputed}).mappings().all()
+
+
 def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSearch:
     """Each centre that has the lot, with the number of sessions that used it."""
     clock, scopes = each_centre(access, subject, binding)
@@ -389,7 +409,7 @@ def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSe
             **row,
         )
         for conn, other in scopes
-        for row in conn.execute(_LOT, {"code": wanted}).mappings().all()
+        for row in _lots(conn, wanted)
     ]
     return LotSearch(
         as_of=clock.now,

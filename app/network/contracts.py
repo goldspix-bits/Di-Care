@@ -405,6 +405,22 @@ class LotAt(Model):
     patients: int
     first_day: date | None
     last_day: date | None
+    on_hold: Annotated[
+        bool,
+        Field(
+            exclude_if=lambda v: not v,
+            description="Nobody may use it until somebody lifts the hold. `status` says"
+            " only `expired` for a lot on hold that expired. Not there means no hold",
+        ),
+    ] = False
+    amount_unknown: Annotated[
+        bool,
+        Field(
+            exclude_if=lambda v: not v,
+            description="The last count found another amount than `on_hand`, so some can"
+            " be left although it says zero. Not there means that nothing says so",
+        ),
+    ] = False
 
 
 class LotSearch(Model):
