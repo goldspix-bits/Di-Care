@@ -976,3 +976,66 @@ test("one that got damaged can still be settled", async () => {
   assert.equal(await here.settle(left!.id), true);
   assert.equal(page().list().length, 0);
 });
+
+test("one entry that is only half there hides no other", async () => {
+  for (const change of [
+    { value: undefined },
+    { value: 80 },
+    { captured_at: null },
+    { unit: 1 },
+  ]) {
+    const { page, kept } = browser();
+    const half = { me: "avery", request: { ...request(), ...change } };
+    kept.set("di-care-unsaved/one/a", JSON.stringify(half));
+    const here = page();
+    here.put("b", request("90"));
+    assert.deepEqual(
+      here.list().map((one) => one.request?.value),
+      [undefined, "90"],
+    );
+    assert.equal(here.waits(), true);
+    assert.equal(await here.settle("a"), true);
+    assert.equal(here.list().length, 1);
+  }
+});
+
+test("a late failure does not bring back what a manager settled", async () => {
+  const { page, state, place, kept } = browser();
+  let sent = 0;
+  const here = page(async () => ({ sent: ++sent }));
+  const there = page(undefined, "manager");
+  await here.begin("a", request(), true);
+  state.time += 60_000;
+  const before = new Map(kept);
+  assert.equal(await there.settle("a"), true);
+  // The first page had looked just before that, and writes just after it.
+  const { getItem, key: keyOf, setItem } = place;
+  const length = Object.getOwnPropertyDescriptor(place, "length")!;
+  place.getItem = (key) => before.get(key) ?? null;
+  place.key = (n) => [...before.keys()][n] ?? null;
+  Object.defineProperty(place, "length", {
+    configurable: true,
+    get: () => before.size,
+  });
+  place.setItem = (key, value) => {
+    Object.assign(place, { getItem, key: keyOf, setItem });
+    Object.defineProperty(place, "length", length);
+    place.setItem(key, value);
+  };
+  here.failed(request(), true);
+  assert.equal(page().list().length, 0);
+  await here.send(true);
+  assert.equal(sent, 0);
+});
+
+test("nothing that stays after a decision tells what was measured", async () => {
+  const { page, kept } = browser();
+  const here = page();
+  here.put("a", request("80.25", "meter-77"));
+  here.renew(request("80.25", "meter-77"));
+  here.failed(request("80.25", "meter-77"));
+  assert.equal(await here.settle("a"), true);
+  const left = [...kept].flat().map(decodeURIComponent).join(" ");
+  for (const word of ["80.25", "meter-77", "2026-12-24"])
+    assert.equal(left.includes(word), false, word);
+});

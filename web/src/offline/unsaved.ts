@@ -52,16 +52,31 @@ const UNDER_WAY = 15_000;
 // The same for a repeat, which may take longer.
 const TRYING = 25_000;
 type Try = "hand" | "auto";
-/** The same for every request of one measurement, whatever the spelling of its value. */
-const nameOf = ({ meter_id, unit, value, captured_at }: ReadingRequest) =>
-  encodeURIComponent(
-    JSON.stringify([meter_id, unit, plainNumber(value), captured_at]),
-  );
 /** One measurement, whatever the spelling of its value. */
 export const sameReading = (
   one: ReadingRequest | null,
   other: ReadingRequest,
-): boolean => one !== null && nameOf(one) === nameOf(other);
+): boolean => one !== null && textOf(one) === textOf(other);
+const textOf = ({ meter_id, unit, value, captured_at }: ReadingRequest) =>
+  JSON.stringify([meter_id, unit, plainNumber(value), captured_at]);
+/**
+ * A short name for a measurement. It stays here after somebody settled it, so it must not
+ * tell what was measured. Many measurements share each name, and nobody can tell which
+ * one it was. Two that meet here have the same one once in four thousand million.
+ */
+function nameOf(request: ReadingRequest): string {
+  let sum = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(textOf(request)))
+    sum = Math.imul(sum ^ byte, 0x01000193);
+  return (sum >>> 0).toString(36);
+}
+const whole = (request: ReadingRequest | null | undefined): boolean =>
+  [
+    request?.meter_id,
+    request?.unit,
+    request?.value,
+    request?.captured_at,
+  ].every((one) => typeof one === "string");
 
 /** While one of these is open, no session starts and no loop is released here. */
 export function createUnsaved(options: UnsavedOptions) {
@@ -89,7 +104,7 @@ export function createUnsaved(options: UnsavedOptions) {
         tablet,
         at,
       } = JSON.parse(text ?? "");
-      if (typeof author === "string" && request?.meter_id)
+      if (typeof author === "string" && whole(request))
         return {
           id,
           me: author,
@@ -222,6 +237,10 @@ export function createUnsaved(options: UnsavedOptions) {
       if (one.me !== me || one.refused || !request) continue;
       // Somebody can have settled it while another one was sent.
       if (!held(one)) continue;
+      if (gone(request)) {
+        drop([one]);
+        continue;
+      }
       try {
         if (!renew(request, "auto")) continue;
         await options.send({ ...one, request });
@@ -317,6 +336,8 @@ export function createUnsaved(options: UnsavedOptions) {
     if (at !== undefined || (tablet && !there.tablet)) {
       const one = { ...rest, ...(tablet && { tablet }) };
       if (!write(one)) memory.set(placeOf(one), one);
+      // Somebody can have settled it between the look and this.
+      if (gone(request)) drop([one]);
     }
     try {
       options.storage().removeItem(`${tries}${placeOf(there)}/${by}${page}`);
