@@ -238,7 +238,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
         until=now() + timedelta(minutes=1), person=None, object_ref=None, patient=None,
         refused_only=False, before=None,
     ).rows  # fmt: skip
-    papers = {e.object_ref for e in found if e.operation == "session.entered_from_paper"}
+    papers = {
+        e.object_ref for e in found if e.operation == "session.entered_from_paper"
+    }
     assert papers == {str(sessions[f"{run}-{n}"]) for n in "01"}, papers
 
     # Cover that is over takes nobody's own access away.

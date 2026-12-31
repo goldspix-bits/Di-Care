@@ -787,6 +787,7 @@ runtime = create_engine(url.set(username="scope_reader", password=password), poo
 # The application asks this since 0052. Before that, no device had a proof.
 with admin.begin() as conn:
     conn.exec_driver_sql("CREATE FUNCTION public.device_proven(uuid, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'")
+    conn.exec_driver_sql("CREATE FUNCTION public.reuse_block(uuid, timestamptz) RETURNS text LANGUAGE sql AS 'SELECT NULL::text'")
 replay["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -919,6 +920,8 @@ except Exception as error:
     assert "Places were set up here" in str(error), error
 else:
     raise AssertionError("Downgrade erased how places were made")
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.reuse_block(uuid, timestamptz)")
 command.upgrade(cfg, "0030")
 command.downgrade(cfg, "0029")
 command.upgrade(cfg, "0030")
