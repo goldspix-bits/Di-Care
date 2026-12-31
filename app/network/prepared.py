@@ -14,6 +14,7 @@ from sqlalchemy import text
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.network import care, money, parts, rules, service, supply
+from app.sessions.lifecycle import Refused
 
 Page = Literal["network", "care", "money", "supply"]
 PAGES: dict[Page, Any] = {
@@ -26,6 +27,8 @@ PAGES: dict[Page, Any] = {
 FORMAT = 2
 # Answers for different sets of centres that stay in memory.
 KEPT = 3
+# How often the pages are read again when access changes between them.
+TRIES = 3
 _FIGURES = text(
     "SELECT * FROM public.network_figures(:page, :issuer, :subject, :bodies)"
 )
@@ -164,28 +167,25 @@ class Shared:
                 self._lock.release()
                 raise
         try:
-            places = {_place(row) for row in found["network"]}
             kept = self._kept.get(kept_as(clock, found["network"]))
-            if kept is None or kept[0] < monotonic():
+            if kept and kept[0] >= monotonic():
+                return kept[1][page]
+            for _ in range(TRIES):
                 clock, found = _places(access, subject, binding, PAGES, bodies=True)
-                known = {
-                    name: [row for row in rows if _place(row) in places]
-                    for name, rows in found.items()
-                }
+                states = {kept_as(clock, rows) for rows in found.values()}
+                if len(states) > 1:
+                    # A right or a day ended between two of the pages. An earlier one
+                    # can still count a centre that this reader may not see any more.
+                    continue
                 answers: dict[Page, bytes] = {
                     name: _combined(name, clock, rows).model_dump_json().encode()
-                    for name, rows in known.items()
+                    for name, rows in found.items()
                 }
-                states = {kept_as(clock, rows) for rows in known.values()}
-                if len(states) > 1 or len(known[page]) < len(places):
-                    # The right to a centre, or its day, ended just now. Others may
-                    # still have it, and the four pages do not fit together.
-                    return answers[page]
-                kept = monotonic() + self._seconds, answers
-                self._kept[states.pop()] = kept
+                self._kept[states.pop()] = monotonic() + self._seconds, answers
                 # A few groups of readers. The oldest answers go first.
                 for old in list(self._kept)[:-KEPT]:
                     del self._kept[old]
-            return kept[1][page]
+                return answers[page]
+            raise Refused(503, "access_changing", retry="later")
         finally:
             self._lock.release()

@@ -16,6 +16,7 @@ from app.identity.access import Access, Binding, FixedRoles
 from app.network import prepared
 from app.network.prepared import Shared
 from app.network.routes import network_router
+from app.sessions.lifecycle import Refused
 from tools.ci.services.identity import PRIMARY
 
 BINDING = Binding(subject="synthetic", role="headoffice", scope=PRIMARY)
@@ -164,23 +165,26 @@ def test_the_four_pages_come_from_one_moment() -> None:
 
 
 @pytest.mark.parametrize("other", ["midnight", "lost"])
-def test_pages_that_do_not_fit_together_are_not_kept(other: str) -> None:
+def test_pages_that_do_not_fit_together_are_never_shown(other: str) -> None:
     """Midnight or the end of a right can come between two of the four queries."""
     access = Access(create_engine("sqlite://"), "", (), FixedRoles())
     here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
     east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
     late = SimpleNamespace(site_id=2, entity_id=None, day=1, current=False)
     then = [here] if other == "lost" else [here, late]
-    made: list[str] = []
+    reads: list[str] = []
 
     def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
-        found = dict.fromkeys(given[3], [here, east])
-        if bodies and not made:
-            found["money"] = then
+        now = [here, east]
+        if bodies:
+            reads.append(given[1])
+            now = now if len(reads) == 1 else then
+        found = dict.fromkeys(given[3], now)
+        if bodies and len(reads) == 1:
+            found["money"] = found["supply"] = then
         return SimpleNamespace(today=date(2026, 12, 29)), found
 
     def combined(page: Any, clock: Any, rows: list[Any]) -> Any:
-        made.append(page)
         said = "".join("y" if row.current else "n" for row in rows)
         return SimpleNamespace(model_dump_json=lambda: said)
 
@@ -188,12 +192,39 @@ def test_pages_that_do_not_fit_together_are_not_kept(other: str) -> None:
         patch.object(prepared, "_places", places),
         patch.object(prepared, "_combined", combined),
     ):
+        # The first page was read before the end, and still shows nothing from then.
+        answer = Shared().read(access, "one", BINDING, "network")
+    assert answer == (b"y" if other == "lost" else b"yn")
+    assert reads == ["one"] * 2
+
+
+def test_no_page_is_shown_while_access_does_not_settle() -> None:
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
+    east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
+    settled = False
+
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        found = dict.fromkeys(given[3], [here, east])
+        if bodies and not settled:
+            found["money"] = [here]
+        return SimpleNamespace(today=date(2026, 12, 29)), found
+
+    def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
+        return SimpleNamespace(model_dump_json=lambda: str(len(rows)))
+
+    with (
+        patch.object(prepared, "_places", places),
+        patch.object(prepared, "_combined", combined),
+    ):
         shared = Shared()
-        assert shared.read(access, "one", BINDING, "network") == b"yy"
-        # Whoever has both gets a whole answer, and that one is kept.
-        assert shared.read(access, "two", BINDING, "money") == b"yy"
-        assert shared.read(access, "two", BINDING, "network") == b"yy"
-    assert len(made) == 8
+        with pytest.raises(Refused) as refused:
+            shared.read(access, "one", BINDING, "network")
+        assert (refused.value.status, refused.value.retry) == (503, "later")
+        assert not shared._kept
+        # It holds nobody else up.
+        settled = True
+        assert shared.read(access, "one", BINDING, "network") == b"2"
 
 
 def test_what_changed_while_a_reader_waited_counts() -> None:
