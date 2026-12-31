@@ -3,10 +3,10 @@ import { moneyRows } from "./finance.js";
 import type { Span } from "./figures.js";
 import {
   AREAS,
-  figure,
   lastFull,
   latest,
   latestOfAll,
+  together,
   library,
   placeId,
   shown,
@@ -218,12 +218,7 @@ const trendCard = about(
     const upTo = typed ? lastFull(both, which) + 1 : undefined;
     const values = (places: Place[]) =>
       both.network[which]
-        .map((_, n) =>
-          figure(
-            kpi,
-            places.map((one) => one[which][n]),
-          ),
-        )
+        .map((_, n) => together(both, kpi, places, which, n))
         .slice(from, upTo);
     drawTrends(page.work, card, {
       label: kpi.name,

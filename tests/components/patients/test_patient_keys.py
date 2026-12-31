@@ -10,6 +10,7 @@ from uuid import UUID, uuid5
 import pytest
 from pydantic import ValidationError
 
+from app.patients import __main__ as command
 from app.patients.__main__ import add_key, new_key
 from app.patients.keys import SEALED, PatientKeyError, PatientKeys, load_keys
 from app.roster.preview import ImportContext, preview_csv
@@ -169,3 +170,20 @@ def test_the_key_file_grows_and_never_loses_a_key(tmp_path: Path) -> None:
         with pytest.raises(SystemExit):
             add_key(path, A, name, lookup)
     assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+
+
+def test_the_count_never_takes_an_unsealed_record_for_a_sealed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "keys.json"
+    add_key(path, A, "open", lookup=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://nobody@127.0.0.1:1/none")
+    counts = {("file", ""): 2, ("file", "gone"): 1, ("file", "open"): 3}
+    monkeypatch.setattr(command, "status", lambda engine, operator: counts)
+    monkeypatch.setattr("sys.argv", ["patients", "status", str(path), str(A)])
+    command.main()
+    assert capsys.readouterr().out.splitlines() == [
+        "file: 2 (NOT SEALED)",
+        "file, key gone: 1 (THIS KEY IS MISSING)",
+        "file, key open: 3",
+    ]

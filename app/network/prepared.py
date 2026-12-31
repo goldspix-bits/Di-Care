@@ -22,7 +22,7 @@ PAGES: dict[Page, Any] = {
     "supply": supply,
 }
 # Raise it when a part changes its shape or its meaning.
-FORMAT = 1
+FORMAT = 2
 # Answers for different sets of centres that stay in memory, for each page.
 KEPT = 3
 _FIGURES = text(
@@ -86,12 +86,14 @@ def _places(
 
 
 def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
-    """A centre without figures for today's periods is not shown. The page counts it."""
+    """A centre without figures of its own today is not shown. The page counts it."""
     periods = rules.weeks(clock.today), rules.months(clock.today)
     ready = [
         row
         for row in rows
+        # What is usable or overdue can be different since midnight.
         if row.format == FORMAT
+        and row.current
         and (rules.weeks(row.day), rules.months(row.day)) == periods
     ]
     module = PAGES[page]
@@ -102,6 +104,10 @@ def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
             "waiting": len(rows) - len(ready),
         }
     )
+
+
+def _place(row: Any) -> tuple[Any, ...]:
+    return row.site_id, row.entity_id
 
 
 def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
@@ -121,20 +127,24 @@ class Shared:
         self._kept: dict[Any, tuple[float, bytes]] = {}
 
     def read(self, access: Access, subject: str, binding: Binding, page: Page) -> bytes:
+        def kept_as(clock: Any, rows: list[Any]) -> tuple[Any, ...]:
+            # Midnight comes to each centre at its own time, and then its figures change.
+            of = frozenset((*_place(row), row.day, row.current) for row in rows)
+            return page, binding.scope.operator_id, clock.today, of
+
         clock, rows = _places(access, subject, binding, page, bodies=False)
-        places = frozenset((row.site_id, row.entity_id) for row in rows)
-        wanted = page, binding.scope.operator_id, clock.today, places
+        places = {_place(row) for row in rows}
         with self._locks[page]:
-            kept = self._kept.get(wanted)
+            kept = self._kept.get(kept_as(clock, rows))
             if kept is None or kept[0] < monotonic():
                 clock, rows = _places(access, subject, binding, page, bodies=True)
-                rows = [row for row in rows if (row.site_id, row.entity_id) in places]
+                rows = [row for row in rows if _place(row) in places]
                 answer: bytes = _combined(page, clock, rows).model_dump_json().encode()
                 if len(rows) < len(places):
                     # The right to a centre ended just now. Others may still have it.
                     return answer
                 kept = monotonic() + self._seconds, answer
-                self._kept[wanted] = kept
+                self._kept[kept_as(clock, rows)] = kept
                 # A few groups of readers for each page. The oldest answer goes first.
                 for old in [one for one in self._kept if one[0] == page][:-KEPT]:
                     del self._kept[old]

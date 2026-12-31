@@ -7,6 +7,7 @@ import {
   lastFull,
   latest,
   latestOfAll,
+  together,
   library,
   shown,
   spanOf,
@@ -566,10 +567,7 @@ export function change(both: Both, kpi: Kpi): string {
   // Only centres with both figures, or a missing form would look like a change.
   const same = both.places.filter((_, at) => was[at] != null && is[at] != null);
   const [then, now] = [n - 1, n].map((at) =>
-    figure(
-      kpi,
-      same.map((one) => one[which][at]),
-    ),
+    together(both, kpi, same, which, at),
   );
   const before = which === "weeks" ? "the week before" : "the month before";
   if (now == null || then == null) return "";

@@ -36,7 +36,8 @@ class Capacity:
     stations: frozenset[UUID]
     care: frozenset[date]
     faults: dict[date, Spans]
-    # How much of today had passed when this was read.
+    # The day at the site when this was read, and how much of it had passed.
+    day: date
     hours: Decimal = Decimal(0)
 
 
@@ -92,7 +93,7 @@ def hours(day: Spans) -> Decimal:
     return Decimal(seconds) / 3600
 
 
-def counted_twice(places: Iterable[Capacity], today: date) -> dict[date, Twice]:
+def counted_twice(places: Iterable[Capacity]) -> dict[date, Twice]:
     sites: defaultdict[UUID, list[Capacity]] = defaultdict(list)
     for place in places:
         sites[place.site].append(place)
@@ -100,14 +101,24 @@ def counted_twice(places: Iterable[Capacity], today: date) -> dict[date, Twice]:
     for same in sites.values():
         if sum(len(one.stations) for one in same) == len(_all(same)):
             continue
-        for day in _days_until(same, today):
-            open_ = [one for one in same if one.care and min(one.care) <= day]
+        for day in _days_until(same):
+            open_ = [
+                one for one in same if one.care and min(one.care) <= day <= one.day
+            ]
             length = {
-                id(one): one.hours if day == today else Decimal(24) for one in open_
+                # Another site can have the next day already.
+                id(one): Decimal(24) if day < one.day else one.hours
+                for one in open_
             }
+            # Each entity was read at its own moment, so a shared one has the later one.
+            once: dict[UUID, Decimal] = {}
+            for one in open_:
+                for station in one.stations:
+                    known = once.get(station, Decimal(0))
+                    once[station] = max(known, length[id(one)])
             found[day].station_hours += sum(
                 (len(one.stations) * length[id(one)] for one in open_), Decimal(0)
-            ) - len(_all(open_)) * max(length.values(), default=Decimal(0))
+            ) - sum(once.values(), Decimal(0))
             busy = [one for one in same if day in one.care]
             found[day].station_days += sum(len(one.stations) for one in busy) - len(
                 _all(busy)
@@ -128,8 +139,9 @@ def _all(places: Iterable[Capacity]) -> frozenset[UUID]:
     return frozenset().union(*(one.stations for one in places))
 
 
-def _days_until(places: Iterable[Capacity], today: date) -> Iterator[date]:
+def _days_until(places: list[Capacity]) -> Iterator[date]:
     day = min((min(one.care) for one in places if one.care), default=None)
-    while day is not None and day <= today:
+    last = max(one.day for one in places)
+    while day is not None and day <= last:
         yield day
         day += timedelta(days=1)
