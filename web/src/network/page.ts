@@ -19,6 +19,7 @@ import {
   placeId,
   shown,
   STATES,
+  together,
   type Both,
   type Kpi,
 } from "./library.js";
@@ -102,7 +103,7 @@ export function mountPage(
   }
 
   function render(): void {
-    part("top", [both?.network.as_of, trouble], (card) => {
+    part("top", [both?.as_of, both?.freshness, trouble], (card) => {
       card.appendChild(el("h2", undefined, heading));
       if (trouble) {
         const node = el("p", "dc-work-note dc-work-bad", trouble);
@@ -119,7 +120,7 @@ export function mountPage(
           el(
             "p",
             "dc-work-small",
-            `As of ${new Date(both.network.as_of).toLocaleString()}. Only sums are shown here, and no patient.`,
+            `As of ${new Date(Math.min(...both.as_of.map(Date.parse))).toLocaleString()}. Only sums are shown here, and no patient.`,
           ),
         );
         for (const line of both.freshness)
@@ -130,9 +131,7 @@ export function mountPage(
     const found = both;
     if (!found) return;
     for (const { name, draw } of cards)
-      part(name, [found.network.as_of, [...picked]], (card) =>
-        draw(card, found, page),
-      );
+      part(name, [found.as_of, [...picked]], (card) => draw(card, found, page));
   }
 
   render();
@@ -228,7 +227,7 @@ export function drawCompare(
         code: kpi.code,
         label: kpi.name,
         cells: [
-          { text: textOf(kpi, figure(kpi, numbers)) },
+          { text: textOf(kpi, together(both, kpi, both.places, which, n)) },
           ...values.map((value, at) => ({
             text: textOf(kpi, value),
             low: last.includes(at),

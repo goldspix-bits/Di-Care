@@ -21,10 +21,23 @@ const percent = (value: number): string => `${tenth(value)}%`;
 
 /** A job can keep the figures ready. Then the page says from when they are. */
 export function freshness(
-  pages: { oldest_at?: string | null; waiting?: number }[],
+  pages: {
+    oldest_at?: string | null;
+    waiting?: number;
+    centres?: unknown[];
+  }[],
+  // A page shows only the centres that are in every answer.
+  shown?: number,
 ): string[] {
   const made = pages.flatMap((one) => one.oldest_at ?? []).map(Date.parse);
-  const waiting = Math.max(0, ...pages.map((one) => one.waiting ?? 0));
+  const some = Math.max(0, ...pages.map((one) => one.waiting ?? 0));
+  const all = pages.map(
+    (one) => (one.waiting ?? 0) + (one.centres?.length ?? 0),
+  );
+  const waiting =
+    some && shown !== undefined
+      ? Math.max(some, ...all.map((n) => n - shown))
+      : some;
   return [
     ...(made.length
       ? [

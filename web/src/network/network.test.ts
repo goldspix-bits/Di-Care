@@ -232,3 +232,13 @@ test("a failed refresh keeps the figures and says so", async () => {
   page.unmount();
   assert.equal(page.text(), "");
 });
+
+test("the warning counts each centre that is missing in any of the answers", () => {
+  const pages = [
+    { waiting: 1, centres: [{}, {}] },
+    { waiting: 1, centres: [{}, {}] },
+  ];
+  // Each answer lacks another one of three, so only one is shown.
+  assert.match(freshness(pages, 1)[0]!, /^2 centres are not on this page/);
+  assert.deepEqual(freshness([{ waiting: 0, centres: [{}] }], 1), []);
+});

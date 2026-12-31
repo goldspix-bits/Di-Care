@@ -34,6 +34,11 @@ CREATE POLICY owner_select ON public.network_figure FOR SELECT USING (
     current_user = pg_get_userbyid(
         (SELECT relowner FROM pg_class WHERE oid = 'public.network_figure'::regclass)));
 
+-- It also has to see whether a command came since. 0006 let nobody read these rows.
+CREATE POLICY owner_select ON public.event_audit FOR SELECT USING (
+    current_user = pg_get_userbyid(
+        (SELECT relowner FROM pg_class WHERE oid = 'public.event_audit'::regclass)));
+
 -- One page of every centre where the caller works for the head office at this moment.
 -- It goes from centre to centre with the rights of the caller, so the same rule as for
 -- every other table decides. A centre without figures gives a row without a body.
@@ -41,7 +46,7 @@ CREATE POLICY owner_select ON public.network_figure FOR SELECT USING (
 CREATE FUNCTION public.network_figures(
     wanted text, account_issuer text, account text, bodies boolean
 )
-RETURNS TABLE (assignment_id uuid, site_id uuid, entity_id uuid, format integer, day date, computed_at timestamptz, body jsonb)
+RETURNS TABLE (assignment_id uuid, site_id uuid, entity_id uuid, format integer, day date, computed_at timestamptz, current boolean, body jsonb)
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     held record;
@@ -63,7 +68,13 @@ BEGIN
             set_config('care.relation', held.relation, true);
         IF public.scope_active() THEN
             RETURN QUERY SELECT held.assignment_id, held.site_id, held.entity_id,
-                    f.format, f.day, f.computed_at, CASE WHEN bodies THEN f.body END
+                    f.format, f.day, f.computed_at,
+                    -- By the clock of the centre itself.
+                    f.day = (SELECT timezone(s.timezone, statement_timestamp())::date
+                             FROM public.site s
+                             WHERE (s.operator_id, s.id)
+                                 = (held.operator_id, held.site_id)),
+                    CASE WHEN bodies THEN f.body END
                 FROM (SELECT) one LEFT JOIN public.network_figure f
                   ON f.operator_id = held.operator_id AND f.site_id = held.site_id
                  AND f.entity_key = coalesce(held.entity_id::text, 'site')
@@ -78,22 +89,22 @@ END;
 $$;
 
 -- For the job only: places whose figures are missing, older than an hour, of another
--- day or version, or older than the last accepted command. The oldest come first.
+-- day or version, or older than the last accepted command. The oldest come first. Any of
+-- the accounts may be refused, so the job gets all of them.
 CREATE FUNCTION public.network_due(account_issuer text, current_format integer)
-RETURNS TABLE (account text, operator_id uuid, site_id uuid, entity_id uuid)
+RETURNS TABLE (accounts text[], operator_id uuid, site_id uuid, entity_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-    SELECT w.subject, w.operator_id, w.site_id, w.entity_id
+    SELECT w.accounts, w.operator_id, w.site_id, w.entity_id
     FROM (
-        SELECT DISTINCT ON (a.operator_id, a.site_id, coalesce(a.entity_id::text, 'site'))
-               p.subject, a.operator_id, a.site_id, a.entity_id
+        SELECT array_agg(p.subject ORDER BY a.starts_at, a.id) AS accounts,
+               a.operator_id, a.site_id, a.entity_id
         FROM public.assignment a
         JOIN public.principal p ON (p.operator_id, p.id) = (a.operator_id, a.principal_id)
         WHERE p.issuer = account_issuer AND a.relation = 'headoffice'
           AND a.delegated_from IS NULL AND a.revoked_at IS NULL
           AND a.starts_at <= statement_timestamp()
           AND statement_timestamp() < a.expires_at
-        ORDER BY a.operator_id, a.site_id, coalesce(a.entity_id::text, 'site'),
-                 a.starts_at, a.id
+        GROUP BY a.operator_id, a.site_id, a.entity_id
     ) w
     JOIN public.site s ON (s.operator_id, s.id) = (w.operator_id, w.site_id)
     CROSS JOIN LATERAL (

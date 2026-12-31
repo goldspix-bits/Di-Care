@@ -38,6 +38,8 @@ export type Both = {
   supply: NetworkSupply;
   places: Place[];
   freshness: string[];
+  // When each answer was made. They are kept apart, so each can be newer than the rest.
+  as_of: string[];
   // The one currency of all centres. Null if there are none or several.
   currency: string | null;
 };
@@ -73,6 +75,8 @@ export type Kpi = {
   better?: "more" | "less";
   // A week says too little about it, so its last full month is shown first.
   monthly?: true;
+  // It counts stations, which two entities of one site can share.
+  shared?: true;
   parts?: (one: Numbers) => Parts;
   // Without a whole, the part itself is the figure.
   scale?: number;
@@ -572,6 +576,7 @@ export function library(currency: string | null): Kpi[] {
     },
     {
       code: "availability",
+      shared: true,
       area: "safety",
       state: "counted",
       name: "Time in which stations work",
@@ -870,6 +875,7 @@ export function combine(
       },
     ];
   });
+  const answers = [network, care, supply, ...(money ? [money] : [])];
   const currencies = new Set(
     network.total.months
       .concat(network.total.weeks)
@@ -880,7 +886,8 @@ export function combine(
     care,
     supply,
     places,
-    freshness: freshness([network, care, supply, ...(money ? [money] : [])]),
+    freshness: freshness(answers, places.length),
+    as_of: answers.map((one) => one.as_of),
     currency: currencies.size === 1 ? [...currencies][0]! : null,
   };
 }
@@ -896,6 +903,29 @@ export function figure(kpi: Kpi, of: (Numbers | undefined)[]): number | null {
   if (kpi.scale === undefined && kpi.show !== hours) return part;
   const all = parts.reduce((sum, [, b]) => sum + b, 0);
   return all ? ((kpi.scale ?? 1) * part) / all : null;
+}
+/**
+ * One figure for several places in one period. Two entities of one site can share a
+ * station. The server counts it once in its total, so a sum of the entities is wrong.
+ */
+export function together(
+  both: Both,
+  kpi: Kpi,
+  places: Place[],
+  which: Span,
+  n: number,
+): number | null {
+  const of = places.map((one) => one[which][n]);
+  const sites = new Set(places.map((one) => one.id.split("/")[0]));
+  if (!kpi.shared || sites.size === places.length) return figure(kpi, of);
+  const { care } = both;
+  const start = both.network[which][n]?.start;
+  const total =
+    care.total[which][care[which].findIndex((one) => one.start === start)];
+  const known = of.find((one) => one);
+  // The total holds every centre of that answer, so with fewer nobody knows.
+  if (!total || !known || places.length !== care.centres.length) return null;
+  return figure(kpi, [{ ...known, care: total }]);
 }
 export const shown = (kpi: Kpi, value: number | null): string =>
   value === null ? "Unknown" : (kpi.show ?? whole)(value);
@@ -919,8 +949,5 @@ export function latest(both: Both, kpi: Kpi, back = 0): (number | null)[] {
 export function latestOfAll(both: Both, kpi: Kpi, back = 0): number | null {
   const which = spanOf(kpi);
   const n = lastFull(both, which) - back;
-  return figure(
-    kpi,
-    both.places.map((one) => one[which][n]),
-  );
+  return together(both, kpi, both.places, which, n);
 }
