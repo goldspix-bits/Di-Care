@@ -415,6 +415,8 @@ def verify_own_clock(admin: Engine, access: Access, me: str, here: Binding) -> N
             assert own is not None or len(page.centres) == 4
             if own is not None and hasattr(own, "today"):
                 assert own.today == day, (own.today, day)
+        # All clocks are read at one moment, so equal centres have equal hours.
+        assert len({one for at, one in hours.items() if at != str(site)}) == 1
         # Its day is not as old as that of the others.
         if pages[1].waiting == 0:
             assert abs(hours[str(site)] - hours[str(here.scope.site_id)]) > 1
@@ -442,8 +444,10 @@ def before_midnight(access: Access, me: str, here: Binding) -> tuple[Binding, An
     )
     place = other.scope.site_id
     before = text(
-        asked.replace("::date AS today", f"::date - (id = '{place}')::integer AS today")
-    )
+        asked.replace(
+            "::date AS today", f"::date - (s.id = '{place}')::integer AS today"
+        )
+    ).bindparams(at=None)
     assert str(before) != asked
     return other, before
 

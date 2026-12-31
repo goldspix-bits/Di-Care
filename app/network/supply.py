@@ -414,7 +414,7 @@ def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSe
     wanted = code.strip()
     found, clocks = [], [clock]
     for conn, other in scopes:
-        clocks.append(conn.execute(service.NOW).one())
+        clocks.append(conn.execute(service.NOW, {"at": clock.now}).one())
         found += [
             LotAt(
                 site_id=other.scope.site_id,

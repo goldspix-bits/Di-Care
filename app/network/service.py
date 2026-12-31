@@ -33,12 +33,15 @@ from app.stock.counts.service import cases_at
 
 READ = "network.read"
 T = TypeVar("T")
+# What the clock of this centre says now, or said at another moment.
 NOW = text("""
-    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
-           extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours,
-           timezone AS zone
-    FROM public.site
-""")
+    SELECT m.now, timezone(s.timezone, m.now)::date AS today,
+           extract(epoch FROM timezone(s.timezone, m.now)::time) / 3600 AS hours,
+           s.timezone AS zone
+    FROM public.site s,
+         (SELECT coalesce(CAST(:at AS timestamptz), clock_timestamp()) AS now
+          OFFSET 0) m
+""").bindparams(at=None)
 # The same day and the same meaning of a scan as in the weekly figures. A session
 # belongs to the day on which care started, or else to the day it was booked for.
 _SESSIONS = text("""
@@ -193,6 +196,8 @@ def each_part(
 ) -> tuple[Any, list[T], list[Any]]:
     """The part of each centre by its own clock, as the job makes them.
 
+    All clocks are read at one moment, so equal centres have equal hours.
+
     Where another week or month has begun already, or not yet, the figures do not fit
     into the columns of this page. It only counts such a centre, for some hours.
     The clocks of all centres are for `still_true`.
@@ -200,7 +205,7 @@ def each_part(
     clock, scopes = each_centre(access, subject, binding)
     parts, clocks = [], [clock]
     for conn, other in scopes:
-        own = conn.execute(NOW).one()
+        own = conn.execute(NOW, {"at": clock.now}).one()
         clocks.append(own)
         if _periods(own) == _periods(clock):
             parts.append(part(conn, other, own))
