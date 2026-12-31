@@ -54,7 +54,7 @@ def test_an_answer_without_a_lost_centre_is_not_kept_for_those_who_have_it() -> 
     both = [
         SimpleNamespace(site_id=n, entity_id=None, day=1, current=True) for n in (1, 2)
     ]
-    asked = iter([both, both[:1], both, both])
+    asked = iter([both, both[:1], both[:1]] + [both] * 3)
 
     def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
         return SimpleNamespace(today=date(2026, 12, 29)), dict.fromkeys(
@@ -112,7 +112,9 @@ def test_a_new_day_at_another_centre_gives_a_new_answer_and_loses_no_centre() ->
     # Its figures were made again before anybody asked. Then midnight comes between the
     # two questions of one request.
     asked = iter(
-        [centres(old)] * 2 + [centres(new)] * 2 + [centres(old), centres(old, False)]
+        [centres(old)] * 3
+        + [centres(new)] * 3
+        + [centres(old), centres(old, False), centres(old, False)]
     )
 
     def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
@@ -175,13 +177,11 @@ def test_pages_that_do_not_fit_together_are_never_shown(other: str) -> None:
     reads: list[str] = []
 
     def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
-        now = [here, east]
+        found = dict.fromkeys(given[3], then if reads else [here, east])
         if bodies:
+            if not reads:
+                found["money"] = found["supply"] = then
             reads.append(given[1])
-            now = now if len(reads) == 1 else then
-        found = dict.fromkeys(given[3], now)
-        if bodies and len(reads) == 1:
-            found["money"] = found["supply"] = then
         return SimpleNamespace(today=date(2026, 12, 29)), found
 
     def combined(page: Any, clock: Any, rows: list[Any]) -> Any:
@@ -196,6 +196,33 @@ def test_pages_that_do_not_fit_together_are_never_shown(other: str) -> None:
         answer = Shared().read(access, "one", BINDING, "network")
     assert answer == (b"y" if other == "lost" else b"yn")
     assert reads == ["one"] * 2
+
+
+def test_a_right_that_ends_while_the_answer_is_made_counts() -> None:
+    """With many centres, that takes seconds."""
+    access = Access(create_engine("sqlite://"), "", (), FixedRoles())
+    here = SimpleNamespace(site_id=1, entity_id=None, day=1, current=True)
+    east = SimpleNamespace(site_id=2, entity_id=None, day=1, current=True)
+    seen = [here, east]
+
+    def places(*given: Any, bodies: bool) -> tuple[Any, dict[Any, list[Any]]]:
+        return SimpleNamespace(today=date(2026, 12, 29)), dict.fromkeys(
+            given[3], list(seen)
+        )
+
+    def combined(_: Any, clock: Any, rows: list[Any]) -> Any:
+        said = str(len(rows))
+        seen[:] = [here]
+        return SimpleNamespace(model_dump_json=lambda: said)
+
+    with (
+        patch.object(prepared, "_places", places),
+        patch.object(prepared, "_combined", combined),
+    ):
+        shared = Shared()
+        assert shared.read(access, "one", BINDING, "network") == b"1"
+    ((_, answers),) = shared._kept.values()
+    assert set(answers.values()) == {b"1"}
 
 
 def test_no_page_is_shown_while_access_does_not_settle() -> None:

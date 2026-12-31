@@ -181,6 +181,10 @@ class Shared:
                     name: _combined(name, clock, rows).model_dump_json().encode()
                     for name, rows in found.items()
                 }
+                # That can take seconds, and a right can have ended meanwhile.
+                clock, now = look()
+                if states != {kept_as(clock, now["network"])}:
+                    continue
                 self._kept[states.pop()] = monotonic() + self._seconds, answers
                 # A few groups of readers. The oldest answers go first.
                 for old in list(self._kept)[:-KEPT]:
