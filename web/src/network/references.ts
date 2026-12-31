@@ -13,7 +13,7 @@ export type Reference = {
   caution: string;
   // The measure of ours that stands beside it, and the value that it should reach.
   kpi?: string;
-  reach?: { value: number; side: "least" | "most" };
+  reach?: { value: number; side: "least" | "most" | "under" };
 };
 
 const PROGRAMME = {
@@ -95,7 +95,7 @@ export const REFERENCES: Reference[] = [
     caution:
       "Centres that take many new patients have more catheters. The figure is typed by the centre.",
     kpi: "catheters",
-    reach: { value: 7, side: "most" },
+    reach: { value: 7, side: "under" },
   },
   {
     kind: "Study",

@@ -1,3 +1,4 @@
+import type { PageOperations } from "./page.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
@@ -23,6 +24,7 @@ const { REFERENCES } = await import("./references.ts");
 const {
   change,
   missed,
+  unknownReach,
   mountBenchmarks,
   mountExecutive,
   mountGaps,
@@ -328,7 +330,10 @@ const both = () => {
 };
 const kpi = (code: string) => library("INR").find((one) => one.code === code)!;
 
-async function setup(mount: typeof mountJourney) {
+async function setup(
+  mount: typeof mountJourney,
+  other: Partial<Parameters<typeof mountJourney>[1]> = {},
+) {
   const dom = createPage();
   const opened: string[] = [];
   const asked: string[] = [];
@@ -372,6 +377,7 @@ async function setup(mount: typeof mountJourney) {
       };
     },
     open: (label) => opened.push(label) > 0,
+    ...other,
   });
   await settle();
   const root = dom.root as unknown as FakeElement;
@@ -828,4 +834,127 @@ test("what one centre or a search says does not depend on another centre", async
   await settle();
   const [waits] = card(page, "What waits");
   assert.match(waits!, /: AspenNothing waits for anybody\.$/);
+});
+
+type Lots = Awaited<ReturnType<NonNullable<PageOperations["lot"]>>>;
+const lotOf = async (
+  lot_code: string,
+  ...rows: Partial<Lots["found"][number]>[]
+): Promise<Lots> => ({
+  as_of: AT,
+  lot_code,
+  found: rows.map((one) => ({
+    site_id: "b",
+    entity_id: null,
+    name: "Birch",
+    item_code: "TUBE",
+    base_unit: "each",
+    expiry: "2027-01-10",
+    status: "usable",
+    on_hand: "3",
+    sessions: 1,
+    patients: 1,
+    first_day: null,
+    last_day: null,
+    ...one,
+  })),
+});
+
+test("a recalled lot that may be on the shelf is named as not on hold", async () => {
+  // A count found some, although the records say that nothing is left.
+  for (const [status, on_hand, warns] of [
+    ["unknown", "0", true],
+    ["unknown", "-1", true],
+    ["unknown", null, true],
+    ["usable", "0", false],
+    ["expired", "2", true],
+    ["held", "2", false],
+  ] as const) {
+    const page = await setup(mountSupply, {
+      lot: (code) => lotOf(code, { status, on_hand }),
+    });
+    page.type("lot", "L7");
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+    const says = page.find("[data-lot-total]")[0]!.textContent;
+    assert.equal(says.includes("It is not on hold at Birch"), warns, says);
+  }
+});
+
+test("sessions of two items with the same lot number are not added up", async () => {
+  const page = await setup(mountSupply, {
+    lot: (code) => lotOf(code, { sessions: 3 }, { item_code: "SALT" }),
+  });
+  page.type("lot", "L7");
+  page.find("[data-find-lot]")[0]!.click();
+  await settle();
+  const says = page.find("[data-lot-total]").map((one) => one.textContent);
+  assert.match(says[0]!, /TUBE: 3 sessions used it.*SALT: 1 session used it/);
+});
+
+test("a late failure of an older search says nothing about the newer one", async () => {
+  let fail = (_: Error): void => {};
+  const page = await setup(mountSupply, {
+    lot: (code) =>
+      code === "L1"
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : lotOf(code, {}),
+  });
+  for (const code of ["L1", "L2"]) {
+    page.type("lot", code);
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  }
+  fail(new Error("offline"));
+  await settle();
+  assert.equal(page.find("[data-lot-note]").length, 0);
+  assert.match(page.text(), /Lot L2/);
+});
+
+test("no use after the fifth is only known if the uses are recorded", async () => {
+  const name = "Uses of a dialyzer after the fifth";
+  const places = (change: { uses: number; over: number; without: number }) => {
+    const { network, care } = structuredClone(data());
+    for (const one of care.centres)
+      for (const own of [...one.trend.weeks, ...one.trend.months])
+        Object.assign(own, { uses: change.uses, uses_over_five: change.over });
+    for (const one of network.centres)
+      for (const own of [...one.trend.weeks, ...one.trend.months])
+        own.unrecorded = change.without;
+    const all = combine(network, care, supplies());
+    return {
+      unknown: unknownReach(all).some((one) => one.kpi.name === name),
+      missed: missed(all).some((one) => one.kpi.name === name),
+    };
+  };
+  const [unknown, reached, short] = [
+    { unknown: true, missed: false },
+    { unknown: false, missed: false },
+    { unknown: false, missed: true },
+  ];
+  assert.deepEqual(places({ uses: 0, over: 0, without: 0 }), unknown);
+  assert.deepEqual(places({ uses: 9, over: 0, without: 1 }), unknown);
+  assert.deepEqual(places({ uses: 9, over: 0, without: 0 }), reached);
+  assert.deepEqual(places({ uses: 9, over: 1, without: 1 }), short);
+});
+
+test("less than a figure means less, and not the same", () => {
+  const { network, care } = structuredClone(data());
+  for (const one of care.centres)
+    for (const month of one.typed)
+      if (month) month.totals.catheter_patients = 7;
+  const short = missed(combine(network, care, supplies()));
+  assert.ok(short.some((one) => one.reference.code === "catheters"));
+});
+
+test("an item is only in every kit where each centre has it so", async () => {
+  const page = await setup(mountSupply);
+  page.answers.stock.centres[0]!.items[0]!.essential = false;
+  page.answers.stock.as_of = "2026-12-24T12:00:00Z";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(page.text(), /TUBE, each \(in every kit at Birch\)/);
+  assert.match(page.text(), /SALT, each \(in every kit\)/);
 });

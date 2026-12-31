@@ -83,6 +83,8 @@ export type Kpi = {
   // It counts stations, which two entities of one site can share.
   shared?: true;
   parts?: (one: Numbers) => Parts;
+  // Whether a figure of 0 is certain, because no record is missing that could change it.
+  sure?: (one: Numbers) => boolean;
   // Without a whole, the part itself is the figure.
   scale?: number;
   show?: (value: number) => string;
@@ -669,6 +671,7 @@ export function library(currency: string | null): Kpi[] {
       from: "Scans of the labels",
       better: "less",
       parts: (one) => seen(one, one.care.uses_over_five, 1),
+      sure: ({ care, figures }) => care.uses > 0 && !figures.unrecorded,
       show: whole,
     },
     {

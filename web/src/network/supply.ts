@@ -77,10 +77,15 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
       );
       const days = each.map((one) => (one ? lasts(one) : null));
       const known = days.filter((one): one is number => one !== null);
+      const kits = places.filter((_, n) => each[n]?.essential);
+      const where =
+        kits.length === each.filter(Boolean).length
+          ? ""
+          : ` at ${listed(kits.map((one) => one.name))}`;
       const least = Math.min(...known);
       return {
         code,
-        label: `${first.code}, ${first.base_unit}${first.essential ? " (in every kit)" : ""}`,
+        label: `${first.code}, ${first.base_unit}${kits.length ? ` (in every kit${where})` : ""}`,
         cells: each.map((one, n) => ({
           text: one ? stockText(one) : "Not kept",
           low:
@@ -288,6 +293,7 @@ const lotCard: Card = {
         picked.set("lot_found", JSON.stringify(found));
         picked.delete("lot_note");
       } catch (error) {
+        if ((picked.get("lot") ?? "").trim() !== code) return;
         picked.set(
           "lot_note",
           refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
@@ -323,16 +329,29 @@ const lotCard: Card = {
       card.appendChild(node);
       return;
     }
-    const total = found.reduce((sum, one) => sum + one.sessions, 0);
+    // One session can use two items with the same number, so each item has its own sum.
+    const totals = new Map<string, number>();
+    for (const one of found)
+      totals.set(
+        one.item_code,
+        (totals.get(one.item_code) ?? 0) + one.sessions,
+      );
+    const used = [...totals].map(
+      ([item, total]) =>
+        `${totals.size > 1 ? `${item}: ` : ""}${number(total)} ${total === 1 ? "session" : "sessions"} used it.`,
+    );
     const open = found.filter(
-      (one) => one.status !== "held" && Number(one.on_hand ?? 1) > 0,
+      (one) =>
+        one.status !== "held" &&
+        // The records can say that nothing is left, although a count found some.
+        (one.status === "unknown" || Number(one.on_hand ?? 1) > 0),
     );
     const says = el(
       "p",
       undefined,
-      `Lot ${lot_code}: ${number(total)} ${total === 1 ? "session" : "sessions"} used it.${open.length ? ` It is not on hold at ${listed([...new Set(open.map((one) => one.name))])}. A nurse or manager there can hold it on Stock moves.` : ""}`,
+      `Lot ${lot_code}${totals.size > 1 ? ". " : ": "}${used.join(" ")}${open.length ? ` It is not on hold at ${listed([...new Set(open.map((one) => one.name))])}. A nurse or manager there can hold it on Stock moves.` : ""}`,
     );
-    mark(says, "lot-total", `${total}`);
+    mark(says, "lot-total", [...totals.values()].join(" "));
     card.appendChild(says);
     drawTable(
       page.work,
