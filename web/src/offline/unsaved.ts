@@ -361,15 +361,32 @@ export function createUnsaved(options: UnsavedOptions) {
       id: string,
       request: ReadingRequest,
       tablet = false,
-    ): Promise<"yes" | "no_room" | "settled_meanwhile"> =>
+    ): Promise<"yes" | "no_room" | "settled_meanwhile" | "command_conflict"> =>
       turn(() => {
         const all = list();
         const there = all.find((one) => sameReading(one.request, request));
-        // There can be room by now.
-        const again = there?.refused === "no_room";
+        // There can be room by now, or it has a number of its own.
+        const again =
+          there?.refused === "no_room" || there?.refused === "command_conflict";
         if (there && !again) return renew(request) ? "yes" : "no_room";
         if (!there && gone(request)) return "settled_meanwhile";
-        if (!there && all.some((one) => one.id === id)) return "no_room";
+        const other = `${id}~`;
+        if (
+          there?.id.startsWith(other) ||
+          all.some((one) => one.id === id && one !== there)
+        ) {
+          // Something else has this number. What stands for this one has another, so
+          // that it still counts when the first one is settled.
+          if (!there) {
+            const { known_holds: _, ...short } = request;
+            const refused = "command_conflict";
+            const left = { id: other + page, me, request: short, refused };
+            if (all.some((one) => one.id === left.id)) left.id += `~${note()}`;
+            if (!write(left)) memory.set(left.id, left);
+            changed();
+          }
+          return "command_conflict";
+        }
         const mark = `${tries}${id}/hand${page}`;
         const one = { id, me, request, at: now(), ...(tablet && { tablet }) };
         const kept = keep(mark, `${now()}`) && write(one);
@@ -487,7 +504,9 @@ export function mountUnsaved(
           one.refused && seen
             ? one.refused === "no_room"
               ? " It was not sent, because this browser had no room for it. Read the meter again."
-              : ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
+              : one.refused === "command_conflict"
+                ? " It was not taken, because its number belongs to another entry. Read the meter again."
+                : ` The server did not take it: ${fromCode(one.refused).toLowerCase()}. Read the meter again.`
             : "";
         const row = el("li", "dc-work-item", what + why);
         mark(row, "unsaved", one.id);

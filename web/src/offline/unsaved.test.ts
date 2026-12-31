@@ -390,9 +390,10 @@ test("two readings of one moment each have their own place", async () => {
     n++;
   assert.equal(page().list().length, n + 1);
   assert.equal(there.waits(), true);
-  // Another reading cannot take the number.
-  assert.equal(await there.begin("a", request("90")), "no_room");
-  assert.equal(page().list().length, n + 1);
+  // Another reading cannot take the number, and still stops everything.
+  const before = there.list().length;
+  assert.equal(await there.begin("a", request("90")), "command_conflict");
+  assert.equal(there.list().length, before + 1);
 });
 
 test("what nobody judged stays, and a first refusal does not", async () => {
@@ -819,4 +820,36 @@ test("whoever goes on without a reading is told that it can still arrive", () =>
     /can still arrive\. Then it counts, and a value above the limit puts the loop on hold/,
   );
   view.close();
+});
+
+test("a second reading under a number that is taken stops until it is settled", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  assert.equal(await here.begin("a", request("20")), "yes");
+  assert.equal(await here.begin("a", request("80")), "command_conflict");
+  // The first one arrives. Every page still knows of the second.
+  here.settled(request("20"));
+  const [left, ...more] = there.list();
+  assert.deepEqual([left?.request?.value, more.length], ["80", 0]);
+  assert.equal(there.waits(), true);
+  assert.equal(there.overdue().length, 1);
+  // The server knows this number for something else, so it never goes out under it.
+  assert.equal(await here.begin("a", request("80")), "command_conflict");
+  assert.equal(there.list().length, 1);
+  // With a number of its own, it can go out.
+  assert.equal(await here.begin("b", request("80")), "yes");
+  assert.deepEqual(
+    there.list().map((one) => one.id),
+    ["b"],
+  );
+});
+
+test("a manager can settle a reading whose number was taken", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  await here.begin("a", request("20"));
+  await here.begin("a", request("80"));
+  here.settled(request("20"));
+  assert.equal(await there.settle(there.list()[0]!.id), true);
+  assert.equal(here.waits(), false);
 });
