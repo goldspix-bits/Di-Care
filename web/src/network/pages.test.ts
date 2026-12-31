@@ -761,3 +761,29 @@ test("ready figures of two moments are never put together on one page", async ()
   assert.equal(page.find("table").length, 0);
   assert.match(page.text(), /being renewed/);
 });
+
+test("a figure that is unknown never counts as reached", async () => {
+  const page = await setup(mountGaps);
+  const refresh = async () => {
+    page.find("[data-refresh]")[0]!.click();
+    await settle();
+  };
+  // Nobody typed the totals of the month, so the water tests are unknown.
+  for (const one of page.answers.care.centres) one.typed = [null, null, null];
+  page.answers.care.as_of = "2026-12-24T12:00:00Z";
+  await refresh();
+  assert.deepEqual(
+    page.find("[data-missed]").map((one) => one.textContent),
+    [],
+  );
+  assert.doesNotMatch(page.text(), /Every centre reaches/);
+  assert.match(page.text(), /No figure that is known falls short/);
+  const unknown = page.find("[data-unknown]").map((one) => one.textContent);
+  assert.ok(
+    unknown.some((one) => one?.includes("Aspen and Birch")),
+    `${unknown}`,
+  );
+  const table = await setup(mountBenchmarks);
+  const one = table.find('[data-reference="catheters"]')[0]!;
+  assert.match(one.textContent, /Unknown at Birch/);
+});

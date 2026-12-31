@@ -260,6 +260,20 @@ const registerCard: Card = {
   },
 };
 
+/** Where nobody knows whether a published figure is reached. */
+export function unknownReach(both: Both): { kpi: Kpi; places: string[] }[] {
+  const all = library(both.currency);
+  return REFERENCES.flatMap((reference) => {
+    const kpi = all.find((one) => one.code === reference.kpi);
+    if (!kpi || !reference.reach) return [];
+    const values = latest(both, kpi);
+    const places = both.places
+      .filter((_, n) => values[n] == null)
+      .map((one) => one.name);
+    return places.length ? [{ kpi, places }] : [];
+  });
+}
+
 const performanceCard: Card = {
   name: "performance",
   draw: (card, both, page) => {
@@ -268,6 +282,7 @@ const performanceCard: Card = {
     card.appendChild(el("h3", undefined, "Against a published figure"));
     const list = el("ul", "dc-work-list");
     const short = missed(both);
+    const unknown = unknownReach(both);
     for (const { reference, kpi, places } of short) {
       const item = el("li", "dc-work-item");
       mark(item, "missed", reference.code);
@@ -292,9 +307,24 @@ const performanceCard: Card = {
     }
     if (!short.length)
       list.appendChild(
-        el("li", undefined, partly(page.missing, "Every centre reaches them.")),
+        el(
+          "li",
+          undefined,
+          partly(
+            page.missing,
+            unknown.length
+              ? "No figure that is known falls short."
+              : "Every centre reaches them.",
+          ),
+        ),
       );
     card.appendChild(list);
+    for (const { kpi, places } of unknown) {
+      const line = `${kpi.name}: unknown at ${listed(places)}.`;
+      const node = el("p", "dc-work-small", line);
+      mark(node, "unknown", kpi.code);
+      card.appendChild(node);
+    }
     card.appendChild(el("h3", undefined, "Furthest from the other centres"));
     drawTable(
       page.work,
@@ -386,7 +416,9 @@ export function mountGaps(
         `${many(inState("none") + inState("partly"), "measure has", "measures have")} no figure yet. ${urgent.length} of them should come first: ${listed(urgent.map((one) => one.name.toLowerCase()))}.`,
         short.length
           ? `At least one centre falls short of ${many(short.length, "published figure", "published figures")}.`
-          : "Every centre reaches the published figures that we can compare.",
+          : unknownReach(both).length
+            ? "No figure that is known falls short of a published one, but some are unknown."
+            : "Every centre reaches the published figures that we can compare.",
         ...(late.length
           ? [`${listed(late)} did not type the totals of last month.`]
           : []),
@@ -456,14 +488,19 @@ const publishedCard: Card = {
             .join(" · "),
         );
         if (reference.reach) {
-          const known = latest(both, kpi).filter((one) => one !== null).length;
+          const values = latest(both, kpi);
+          const known = values.filter((one) => one !== null).length;
+          const without = both.places
+            .filter((_, n) => values[n] == null)
+            .map((one) => one.name);
+          const rest = without.length ? ` · Unknown at ${listed(without)}` : "";
           add(
             "Result",
             !known
               ? partly(page.missing, "Unknown at every centre")
               : short
-                ? `▼ ${listed(short.places.map(([name]) => name))} ${short.places.length === 1 ? "does" : "do"} not reach it`
-                : `✓ Reached by all ${known} centres with a figure`,
+                ? `▼ ${listed(short.places.map(([name]) => name))} ${short.places.length === 1 ? "does" : "do"} not reach it${rest}`
+                : `✓ Reached by all ${known} centres with a figure${rest}`,
           );
         }
       } else if (reference.code === "size") {
