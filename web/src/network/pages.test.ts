@@ -700,6 +700,8 @@ test("no page says that there is nothing while a centre is not ready", async () 
   assert.equal(said.length, 3);
   for (const line of said)
     assert.match(line, /^Not counting 1 centre whose figures are not ready: /);
+  for (const table of page.find("table"))
+    assert.doesNotMatch(table.textContent, /All centres/);
   const lines = page.find("p").map((one) => one.textContent);
   for (const nothing of ["Nothing in stock expires", "No machine had a fault"])
     for (const line of lines.filter((one) => one.includes(nothing)))

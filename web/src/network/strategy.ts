@@ -1,6 +1,13 @@
 // Four pages of the head office: what is measured, what is missing, how it compares
 // with published figures, and the view for the chief executive.
-import { inShort, lastIndex, measures, partly, toDo } from "./figures.js";
+import {
+  everyone,
+  inShort,
+  lastIndex,
+  measures,
+  partly,
+  toDo,
+} from "./figures.js";
 import {
   AREAS,
   figure,
@@ -16,7 +23,6 @@ import {
   type Kpi,
 } from "./library.js";
 import {
-  ALL,
   behind,
   listed,
   mountPage,
@@ -89,7 +95,7 @@ const libraryCard: Card = {
           el(
             "span",
             "dc-work-small",
-            ` ${shown(kpi, value)} at all centres, ${when(kpi)}`,
+            ` ${shown(kpi, value)} at ${page.missing ? "the centres that are ready" : "all centres"}, ${when(kpi)}`,
           ),
         );
       box.appendChild(head);
@@ -285,14 +291,16 @@ const performanceCard: Card = {
       list.appendChild(item);
     }
     if (!short.length)
-      list.appendChild(el("li", undefined, "Every centre reaches them."));
+      list.appendChild(
+        el("li", undefined, partly(page.missing, "Every centre reaches them.")),
+      );
     card.appendChild(list);
     card.appendChild(el("h3", undefined, "Furthest from the other centres"));
     drawTable(
       page.work,
       card,
       "Furthest from the other centres",
-      ["Measure", "Centre", "There", ALL, "Points apart"],
+      ["Measure", "Centre", "There", everyone(page.missing), "Points apart"],
       apart(both, 6).map(({ kpi, place, value, all, points }) => ({
         code: kpi.code,
         label: kpi.name,
@@ -452,7 +460,7 @@ const publishedCard: Card = {
           add(
             "Result",
             !known
-              ? "Unknown at every centre"
+              ? partly(page.missing, "Unknown at every centre")
               : short
                 ? `▼ ${listed(short.places.map(([name]) => name))} ${short.places.length === 1 ? "does" : "do"} not reach it`
                 : `✓ Reached by all ${known} centres with a figure`,
@@ -518,7 +526,7 @@ const ownCard: Card = {
       page.work,
       card,
       "Our own benchmark",
-      ["Measure", ALL, "Best", "Furthest behind"],
+      ["Measure", everyone(page.missing), "Best", "Furthest behind"],
       rows,
     );
     card.appendChild(
@@ -756,7 +764,7 @@ const moneyCard: Card = {
       page.work,
       card,
       "Money in short",
-      ["Amount", ALL, ...both.places.map((one) => one.name)],
+      ["Amount", everyone(page.missing), ...both.places.map((one) => one.name)],
       rows.map((measure) => ({
         code: measure.code,
         label: measure.label,
@@ -773,7 +781,7 @@ const moneyCard: Card = {
       el(
         "p",
         "dc-work-small",
-        `${rows.some((one) => spent(one.code)) ? "" : "No expense was approved in this month. "}This is no profit. Pay, rent and payments that arrived are not recorded.`,
+        `${rows.some((one) => spent(one.code)) ? "" : `${partly(page.missing, "No expense was approved in this month.")} `}This is no profit. Pay, rent and payments that arrived are not recorded.`,
       ),
     );
   },

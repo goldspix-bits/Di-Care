@@ -1,6 +1,6 @@
 // The page for the finance lead: what care is worth, and what of it nobody asked for.
 import type { LateMoney, MoneyFigures } from "../generated/client.ts";
-import { measures, money, partly, type Measure } from "./figures.js";
+import { everyone, measures, money, partly, type Measure } from "./figures.js";
 import {
   lastFull,
   library,
@@ -9,7 +9,6 @@ import {
   type Place,
 } from "./library.js";
 import {
-  ALL,
   drawActions,
   drawCompare,
   missingCard,
@@ -93,7 +92,7 @@ const compareCard: Card = {
       page.work,
       card,
       "Amounts",
-      ["Amount", ALL, ...both.places.map((one) => one.name)],
+      ["Amount", everyone(page.missing), ...both.places.map((one) => one.name)],
       [
         ...rows.map((measure): Row => {
           const values = [
@@ -173,7 +172,11 @@ const lateCard: Card = {
         page.work,
         card,
         `Late invoices, ${currency}`,
-        ["Since the due day", ALL, ...both.places.map((one) => one.name)],
+        [
+          "Since the due day",
+          everyone(page.missing),
+          ...both.places.map((one) => one.name),
+        ],
         AGES.map(([days, label]) => ({
           code: `${days}/${currency}`,
           label,
@@ -254,7 +257,7 @@ const payersCard: Card = {
       return;
     }
     const [where, place] = pickOne(page, "Centre", "where", [
-      ["", ALL],
+      ["", everyone(page.missing)],
       ...both.places.map((one): [string, string] => [one.id, one.name]),
     ]);
     const row = el("div", "dc-work-row");

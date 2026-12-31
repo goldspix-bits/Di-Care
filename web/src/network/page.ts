@@ -9,7 +9,7 @@ import type {
 } from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
 import { createWork } from "../shell/work.js";
-import { money, partly, toDo, type Span } from "./figures.js";
+import { everyone, money, partly, toDo, type Span } from "./figures.js";
 import {
   AREAS,
   combine,
@@ -42,7 +42,6 @@ export type PageOperations = {
   // Opens another page of the head office. False if there is none.
   open?: ((label: string) => boolean) | undefined;
 };
-export const ALL = "All centres";
 
 export type Page = {
   work: Work;
@@ -253,7 +252,7 @@ export function drawCompare(
     page.work,
     card,
     name,
-    ["Measure", ALL, ...both.places.map((one) => one.name)],
+    ["Measure", everyone(page.missing), ...both.places.map((one) => one.name)],
     kpis.map((kpi) => {
       const numbers = both.places.map((one) => one[which][n]);
       const values = numbers.map((one) => figure(kpi, [one]));

@@ -3,6 +3,7 @@ import { createWork } from "../shell/work.js";
 import { refusal } from "../shell/words.js";
 import { drawTable, drawTrends, STYLES, title } from "./panels.js";
 import {
+  everyone,
   freshness,
   inShort,
   measures,
@@ -16,7 +17,6 @@ import {
 export type NetworkOperations = { read: () => Promise<Network> };
 
 const PRIORITIES = { safety: "Safety", money: "Money", routine: "Routine" };
-const ALL = "All centres";
 // Enough to begin with. The comparison follows below.
 const FIRST = 6;
 
@@ -93,7 +93,7 @@ export function mountNetwork(
         "Centre",
         "centre",
         centre,
-        [["", ALL], ...names],
+        [["", everyone(network.waiting ?? 0)], ...names],
         (value) => {
           centre = value;
           render();
@@ -199,7 +199,7 @@ export function mountNetwork(
       ),
     );
     const columns: [string, Figures | undefined][] = [
-      [ALL, network.total[now.which][now.n]],
+      [everyone(network.waiting ?? 0), network.total[now.which][now.n]],
       ...network.centres.map((one): [string, Figures | undefined] => [
         one.name,
         one.trend[now.which][now.n],
@@ -310,7 +310,9 @@ export function mountNetwork(
     const network = found;
     part("top", [found, trouble], drawTop);
     if (!network) return;
-    part("actions", [network.actions, centre, whole], (card) =>
+    // The centre that somebody chose can be missing in a newer answer.
+    if (network.centres.every((one) => id(one) !== centre)) centre = "";
+    part("actions", [network, centre, whole], (card) =>
       drawActions(card, network),
     );
     part("compare", [network, chosen], (card) => drawCompare(card, network));

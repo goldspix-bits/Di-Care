@@ -5,7 +5,7 @@ import type {
   SupplyItem,
 } from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
-import { money, partly } from "./figures.js";
+import { everyone, money, partly } from "./figures.js";
 import {
   figure,
   lastFull,
@@ -16,7 +16,6 @@ import {
   type Place,
 } from "./library.js";
 import {
-  ALL,
   countedCard,
   listed,
   missingCard,
@@ -369,7 +368,7 @@ const section = (
     const { el } = page.work;
     card.appendChild(el("h2", undefined, heading));
     const [field, place] = pickOne(page, "Centre", `${name}_at`, [
-      ["", ALL],
+      ["", everyone(page.missing)],
       ...both.places.map((one): [string, string] => [one.id, one.name]),
     ]);
     card.appendChild(field);

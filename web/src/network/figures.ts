@@ -25,6 +25,9 @@ export const partly = (missing: number, text: string): string =>
   missing
     ? `Not counting ${many(missing)} whose figures are not ready: ${text}`
     : text;
+/** The name for a sum over the centres. */
+export const everyone = (missing: number): string =>
+  missing ? "Centres that are ready" : "All centres";
 /** How many centres are not in every answer of a page. */
 export function missingFrom(
   pages: { waiting?: number; centres?: unknown[] }[],
