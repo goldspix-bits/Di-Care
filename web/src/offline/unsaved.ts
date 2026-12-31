@@ -382,7 +382,9 @@ export function createUnsaved(options: UnsavedOptions) {
         if (!there) return true;
         const own = placeOf(there);
         if (trying(own)) return false;
-        const mark = there.request && done + nameOf(there.request);
+        // The place of one that got damaged still has the name of its measurement.
+        const name = there.request ? nameOf(there.request) : own.split("|")[1];
+        const mark = name && done + name;
         if (mark && !keep(mark, "1")) return false;
         drop([there]);
         // One can have begun at this very moment.

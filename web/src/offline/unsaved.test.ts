@@ -996,6 +996,26 @@ test("one that got damaged can still be settled", async () => {
   assert.equal(page().list().length, 0);
 });
 
+test("a form that is still open cannot send what got damaged and was settled", async () => {
+  for (const damaged of ["{", "null", '{"me":"casey"}']) {
+    const { page, kept } = browser();
+    const form = page();
+    assert.equal(await form.begin("a", request()), "yes");
+    form.failed(request());
+    const key = [...kept.keys()].find((one) =>
+      one.startsWith("di-care-unsaved/one/"),
+    )!;
+    kept.set(key, damaged);
+    const manager = page(undefined, "casey");
+    assert.equal(await manager.settle(manager.list()[0]!.id, null), true);
+    assert.equal(manager.waits(), false);
+    assert.equal(await form.begin("a", request()), "settled_meanwhile");
+    assert.equal(form.renew(request()), false);
+    // Another measurement is still welcome.
+    assert.equal(await form.begin("b", request("90")), "yes");
+  }
+});
+
 test("one entry that is only half there hides no other", async () => {
   for (const change of [
     { value: undefined },
