@@ -37,5 +37,6 @@ def downgrade() -> None:
         DROP FUNCTION public.network_due(text, integer);
         DROP FUNCTION public.network_figures(text, text, text, boolean);
         DROP TABLE public.network_figure;
+        DROP POLICY owner_select ON public.event_audit;
     """)
     op.execute(_scope_active())

@@ -9,7 +9,7 @@ import type {
 } from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
 import { createWork } from "../shell/work.js";
-import { money, toDo, type Span } from "./figures.js";
+import { everyone, money, partly, toDo, type Span } from "./figures.js";
 import {
   AREAS,
   combine,
@@ -19,6 +19,7 @@ import {
   placeId,
   shown,
   STATES,
+  together,
   type Both,
   type Kpi,
 } from "./library.js";
@@ -41,20 +42,30 @@ export type PageOperations = {
   // Opens another page of the head office. False if there is none.
   open?: ((label: string) => boolean) | undefined;
 };
-export const ALL = "All centres";
 
 export type Page = {
   work: Work;
   render: () => void;
   // The choices of this page. They survive a refresh.
   picked: Map<string, string>;
+  // Centres that are not counted, because their figures are not ready. A card that is
+  // only about one centre sets it to 0.
+  missing: number;
   open: (label: string) => void;
   lot: PageOperations["lot"];
 };
 type Card = {
   name: string;
+  // It asks the centres itself, so it does not depend on the figures.
+  live?: boolean;
+  // Somebody asked for the newest figures.
+  refresh?: (page: Page) => void;
   draw: (card: HTMLElement, both: Both, page: Page) => void;
 };
+
+/** Whether there is anything to say, and all of it is about the same centres. */
+const readable = (both: Both): boolean =>
+  !both.uneven && !(both.missing && !both.places.length);
 
 /** One page of the head office: a heading, then its cards. It changes nothing. */
 export function mountPage(
@@ -74,6 +85,7 @@ export function mountPage(
     work,
     render,
     picked,
+    missing: 0,
     open: (label) => void operations.open?.(label),
     lot: operations.lot,
   };
@@ -82,17 +94,23 @@ export function mountPage(
   for (const { name } of [{ name: "top" }, ...cards])
     work.add(name, "dc-work-card");
 
-  async function look(): Promise<void> {
-    const mine = ++latest;
-    try {
-      const [network, care, supply, paid] = await Promise.all([
+  const ask = async (): Promise<Both> =>
+    combine(
+      ...(await Promise.all([
         operations.read(),
         operations.care(),
         operations.supply(),
         operations.money?.(),
-      ]);
+      ])),
+    );
+  async function look(): Promise<void> {
+    const mine = ++latest;
+    try {
+      let found = await ask();
+      // A centre can become ready between two of the answers. Then they fit next time.
+      if (found.uneven) found = await ask();
       if (work.closed() || mine !== latest) return;
-      both = combine(network, care, supply, paid);
+      both = found;
       trouble = null;
     } catch (error) {
       if (work.closed() || mine !== latest) return;
@@ -102,7 +120,7 @@ export function mountPage(
   }
 
   function render(): void {
-    part("top", [both?.network.as_of, trouble], (card) => {
+    part("top", [both?.as_of, both?.freshness, trouble], (card) => {
       card.appendChild(el("h2", undefined, heading));
       if (trouble) {
         const node = el("p", "dc-work-note dc-work-bad", trouble);
@@ -110,8 +128,17 @@ export function mountPage(
         card.appendChild(node);
       }
       if (both) {
-        for (const line of intro(both)) {
-          const node = el("p", undefined, line);
+        const none = !both.places.length && both.missing;
+        if (both.uneven || none) {
+          const why = none
+            ? "No figures are ready yet. Refresh this page in a few minutes."
+            : "The figures of some centres are just being renewed. Refresh this page in a minute.";
+          const node = el("p", "dc-work-note", why);
+          node.setAttribute("role", "status");
+          card.appendChild(node);
+        }
+        for (const line of readable(both) ? intro(both) : []) {
+          const node = el("p", undefined, partly(both.missing, line));
           mark(node, "short");
           card.appendChild(node);
         }
@@ -119,20 +146,37 @@ export function mountPage(
           el(
             "p",
             "dc-work-small",
-            `As of ${new Date(both.network.as_of).toLocaleString()}. Only sums are shown here, and no patient.`,
+            `As of ${new Date(Math.min(...both.as_of.map(Date.parse))).toLocaleString()}. Only sums are shown here, and no patient.`,
           ),
         );
         for (const line of both.freshness)
           card.appendChild(el("p", "dc-work-small", line));
       } else if (!trouble) card.appendChild(el("p", undefined, "Loading."));
-      card.appendChild(button("Refresh", "refresh", "true", () => void look()));
+      card.appendChild(
+        button("Refresh", "refresh", "true", () => {
+          for (const one of cards) one.refresh?.(page);
+          void look();
+        }),
+      );
     });
     const found = both;
     if (!found) return;
-    for (const { name, draw } of cards)
-      part(name, [found.network.as_of, [...picked]], (card) =>
-        draw(card, found, page),
-      );
+    for (const { name, draw, live } of cards)
+      part(name, [found.as_of, found.freshness, [...picked]], (card) => {
+        const shows = live || readable(found);
+        card.className = shows ? "dc-work-card" : "";
+        if (!shows) return;
+        page.missing = live ? 0 : found.missing;
+        draw(card, found, page);
+        if (page.missing)
+          card.appendChild(
+            el(
+              "p",
+              "dc-work-small",
+              `${page.missing === 1 ? "1 centre is" : `${page.missing} centres are`} not counted here, because the figures are not ready.`,
+            ),
+          );
+      });
   }
 
   render();
@@ -219,7 +263,7 @@ export function drawCompare(
     page.work,
     card,
     name,
-    ["Measure", ALL, ...both.places.map((one) => one.name)],
+    ["Measure", everyone(page.missing), ...both.places.map((one) => one.name)],
     kpis.map((kpi) => {
       const numbers = both.places.map((one) => one[which][n]);
       const values = numbers.map((one) => figure(kpi, [one]));
@@ -228,7 +272,7 @@ export function drawCompare(
         code: kpi.code,
         label: kpi.name,
         cells: [
-          { text: textOf(kpi, figure(kpi, numbers)) },
+          { text: textOf(kpi, together(both, kpi, both.places, which, n)) },
           ...values.map((value, at) => ({
             text: textOf(kpi, value),
             low: last.includes(at),
@@ -269,14 +313,16 @@ export const CAUSES: Record<CauseCount["cause"], string> = {
 
 /** Everything of this list that waits, each with who has to act. */
 export function drawActions(
-  { work }: Page,
+  { work, missing }: Page,
   card: HTMLElement,
   both: Both,
   actions: Action[],
 ): void {
   const { el, mark } = work;
   if (!actions.length) {
-    card.appendChild(el("p", undefined, "Nothing waits for anybody."));
+    card.appendChild(
+      el("p", undefined, partly(missing, "Nothing waits for anybody.")),
+    );
     return;
   }
   const list = el("ol", "dc-net-tasks");
@@ -336,7 +382,14 @@ export function typedCard(kpis: Kpi[]): Card {
         .reverse();
       if (!months.length) {
         card.appendChild(
-          el("p", undefined, "No centre has typed the totals of a month yet."),
+          el(
+            "p",
+            undefined,
+            partly(
+              page.missing,
+              "No centre has typed the totals of a month yet.",
+            ),
+          ),
         );
         return;
       }
@@ -371,7 +424,13 @@ export function countedCard(kpis: Kpi[]): Card {
       card.appendChild(el("h2", undefined, "Centres side by side"));
       const { field, now } = pickPeriod(page, both);
       if (!now) {
-        card.appendChild(el("p", undefined, "No centre has a booking yet."));
+        card.appendChild(
+          el(
+            "p",
+            undefined,
+            partly(page.missing, "No centre has a booking yet."),
+          ),
+        );
         return;
       }
       const note = el("p");

@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from threading import Event, Lock
+from time import monotonic, sleep
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID
@@ -157,6 +158,10 @@ def test_many_tablets_at_once_leave_room_for_everybody_else() -> None:
             for _ in range(60)
         ]
         try:
+            until = monotonic() + 20
+            while most < 2 and monotonic() < until:
+                sleep(0.01)
+            assert most == 2
             other = pool.submit(http.get, "/api/v1/sync/quarantine")
             assert other.result(timeout=5).status_code == 200
         finally:

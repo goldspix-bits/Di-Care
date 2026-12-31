@@ -4,6 +4,7 @@ The job and the live pages use the same code for the part of one centre and for 
 """
 
 import json
+from collections.abc import Iterable
 from threading import Lock
 from time import monotonic
 from typing import Any, Literal
@@ -22,8 +23,8 @@ PAGES: dict[Page, Any] = {
     "supply": supply,
 }
 # Raise it when a part changes its shape or its meaning.
-FORMAT = 1
-# Answers for different sets of centres that stay in memory, for each page.
+FORMAT = 2
+# Answers for different sets of centres that stay in memory.
 KEPT = 3
 _FIGURES = text(
     "SELECT * FROM public.network_figures(:page, :issuer, :subject, :bodies)"
@@ -40,13 +41,21 @@ _KEEP = text("""
 
 
 def make(access: Access, subject: str, binding: Binding) -> None:
-    """Make every page of one centre again, under the assignment of `subject`."""
+    """Make every page of one centre again, under the assignment of `subject`.
+
+    They appear together. Otherwise one page would count the centre and another not.
+    """
     access.read(subject, binding, service.READ)
     scope = binding.scope
-    for page, module in PAGES.items():
-        with scoped_transaction(access.engine, scope) as conn:
-            clock = conn.execute(service.NOW).one()
-            body = parts.store(module.part(conn, binding, clock))
+    # All of them from one moment, or two pages could contradict each other.
+    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
+        clock = conn.execute(service.NOW).one()
+        bodies = {
+            page: json.dumps(parts.store(module.part(conn, binding, clock)))
+            for page, module in PAGES.items()
+        }
+    with scoped_transaction(access.engine, scope) as conn:
+        for page, body in bodies.items():
             conn.execute(
                 _KEEP,
                 dict(
@@ -57,14 +66,14 @@ def make(access: Access, subject: str, binding: Binding) -> None:
                     format=FORMAT,
                     day=clock.today,
                     at=clock.now,
-                    body=json.dumps(body),
+                    body=body,
                 ),
             )
 
 
 def _places(
-    access: Access, subject: str, binding: Binding, page: Page, bodies: bool
-) -> tuple[Any, list[Any]]:
+    access: Access, subject: str, binding: Binding, pages: Iterable[Page], bodies: bool
+) -> tuple[Any, dict[Page, list[Any]]]:
     """Each centre needs its own valid assignment at this moment."""
     access.read(subject, binding, service.READ)
     allowed = {
@@ -78,20 +87,29 @@ def _places(
             service.READ,
         )
     }
-    given = dict(page=page, issuer=access.issuer, subject=subject, bodies=bodies)
-    with scoped_transaction(access.engine, binding.scope) as conn:
+    given = dict(issuer=access.issuer, subject=subject, bodies=bodies)
+    with scoped_transaction(access.engine, binding.scope, one_moment=True) as conn:
         clock = conn.execute(service.NOW).one()
-        rows = list(conn.execute(_FIGURES, given))
-    return clock, [row for row in rows if row.assignment_id in allowed]
+        found = {
+            page: [
+                row
+                for row in conn.execute(_FIGURES, given | {"page": page})
+                if row.assignment_id in allowed
+            ]
+            for page in pages
+        }
+    return clock, found
 
 
 def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
-    """A centre without figures for today's periods is not shown. The page counts it."""
+    """A centre without figures of its own today is not shown. The page counts it."""
     periods = rules.weeks(clock.today), rules.months(clock.today)
     ready = [
         row
         for row in rows
+        # What is usable or overdue can be different since midnight.
         if row.format == FORMAT
+        and row.current
         and (rules.weeks(row.day), rules.months(row.day)) == periods
     ]
     module = PAGES[page]
@@ -104,38 +122,70 @@ def _combined(page: Page, clock: Any, rows: list[Any]) -> Any:
     )
 
 
+def _place(row: Any) -> tuple[Any, ...]:
+    return row.site_id, row.entity_id
+
+
 def read(access: Access, subject: str, binding: Binding, page: Page) -> Any:
-    return _combined(page, *_places(access, subject, binding, page, bodies=True))
+    clock, found = _places(access, subject, binding, [page], bodies=True)
+    return _combined(page, clock, found[page])
 
 
 class Shared:
     """One answer for everybody who may see exactly the same centres, for a minute.
 
     With hundreds of centres, adding them up takes seconds. Whoever asks meanwhile
-    waits for that one answer. Who may see what is still asked for each person.
+    waits for that one answer. Who may see what is still asked for each person. The
+    four pages are made together, because the browser joins them.
     """
 
     def __init__(self, seconds: float = 60) -> None:
         self._seconds = seconds
-        self._locks = {page: Lock() for page in PAGES}
-        self._kept: dict[Any, tuple[float, bytes]] = {}
+        self._lock = Lock()
+        self._kept: dict[Any, tuple[float, dict[Page, bytes]]] = {}
 
     def read(self, access: Access, subject: str, binding: Binding, page: Page) -> bytes:
-        clock, rows = _places(access, subject, binding, page, bodies=False)
-        places = frozenset((row.site_id, row.entity_id) for row in rows)
-        wanted = page, binding.scope.operator_id, clock.today, places
-        with self._locks[page]:
-            kept = self._kept.get(wanted)
+        def kept_as(clock: Any, rows: list[Any]) -> tuple[Any, ...]:
+            # Midnight comes to each centre at its own time, and then its figures change.
+            of = frozenset((*_place(row), row.day, row.current) for row in rows)
+            return binding.scope.operator_id, clock.today, of
+
+        # The pages of one centre are always stored together, so one tells enough.
+        def look() -> tuple[Any, dict[Page, list[Any]]]:
+            return _places(access, subject, binding, ["network"], bodies=False)
+
+        clock, found = look()
+        if not self._lock.acquire(blocking=False):
+            self._lock.acquire()
+            try:
+                # A right or a day can have ended while this reader waited.
+                clock, found = look()
+            except BaseException:
+                self._lock.release()
+                raise
+        try:
+            places = {_place(row) for row in found["network"]}
+            kept = self._kept.get(kept_as(clock, found["network"]))
             if kept is None or kept[0] < monotonic():
-                clock, rows = _places(access, subject, binding, page, bodies=True)
-                rows = [row for row in rows if (row.site_id, row.entity_id) in places]
-                answer: bytes = _combined(page, clock, rows).model_dump_json().encode()
-                if len(rows) < len(places):
-                    # The right to a centre ended just now. Others may still have it.
-                    return answer
-                kept = monotonic() + self._seconds, answer
-                self._kept[wanted] = kept
-                # A few groups of readers for each page. The oldest answer goes first.
-                for old in [one for one in self._kept if one[0] == page][:-KEPT]:
+                clock, found = _places(access, subject, binding, PAGES, bodies=True)
+                known = {
+                    name: [row for row in rows if _place(row) in places]
+                    for name, rows in found.items()
+                }
+                answers: dict[Page, bytes] = {
+                    name: _combined(name, clock, rows).model_dump_json().encode()
+                    for name, rows in known.items()
+                }
+                states = {kept_as(clock, rows) for rows in known.values()}
+                if len(states) > 1 or len(known[page]) < len(places):
+                    # The right to a centre, or its day, ended just now. Others may
+                    # still have it, and the four pages do not fit together.
+                    return answers[page]
+                kept = monotonic() + self._seconds, answers
+                self._kept[states.pop()] = kept
+                # A few groups of readers. The oldest answers go first.
+                for old in list(self._kept)[:-KEPT]:
                     del self._kept[old]
-            return kept[1]
+            return kept[1][page]
+        finally:
+            self._lock.release()

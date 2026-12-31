@@ -232,3 +232,48 @@ test("a failed refresh keeps the figures and says so", async () => {
   page.unmount();
   assert.equal(page.text(), "");
 });
+
+test("the warning counts each centre that is missing in any of the answers", () => {
+  const pages = [
+    { waiting: 1, centres: [{}, {}] },
+    { waiting: 1, centres: [{}, {}] },
+  ];
+  // Each answer lacks another one of three, so only one is shown.
+  assert.match(freshness(pages, 1)[0]!, /^2 centres are not on this page/);
+  assert.deepEqual(freshness([{ waiting: 0, centres: [{}] }], 1), []);
+});
+
+test("a centre that stops being ready is never spoken for", async () => {
+  const now = network();
+  now.actions = [];
+  const page = await setup(async () => structuredClone(now));
+  assert.match(page.text(), /Nothing waits for anybody/);
+  assert.match(page.all("table")[0]!.textContent, /All centres/);
+  // Only the number that waits is another one. There are no actions, as before.
+  now.waiting = 1;
+  now.centres.pop();
+  page.all("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(
+    page.text(),
+    /Not counting 1 centre whose figures are not ready: Nothing waits/,
+  );
+  const table = page.all("table")[0]!.textContent;
+  assert.match(table, /Centres that are ready/);
+  assert.doesNotMatch(table, /All centres/);
+  page.unmount();
+});
+
+test("the choice of a centre ends when it is not on the page any more", async () => {
+  const now = network();
+  now.actions = now.actions.filter((one) => one.site_id === "b");
+  const page = await setup(async () => structuredClone(now));
+  await page.choose("centre", "a/");
+  assert.equal(page.all("[data-action]").length, 0);
+  now.waiting = 1;
+  now.centres.shift();
+  page.all("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.all("[data-action]").length, 1);
+  page.unmount();
+});

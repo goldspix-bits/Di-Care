@@ -174,7 +174,7 @@ def combine(found: Iterable[Part], clock: Any) -> Network:
     twice = {
         day: Tally(station_days=-one.station_days, fault_hours=-one.fault_hours)
         for day, one in capacity.counted_twice(
-            (one.capacity for one in centres), clock.today
+            (one.capacity for one in centres)
         ).items()
     }
 
@@ -225,7 +225,9 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     )
     actions = _actions(conn, binding, now, reviews, by_week)
     care = frozenset(day for day, one in days.items() if one.delivered)
-    shared = Capacity(binding.scope.site_id, has, care, faults, Decimal(clock.hours))
+    shared = Capacity(
+        binding.scope.site_id, has, care, faults, clock.today, Decimal(clock.hours)
+    )
     return Part(centre, actions, by_week, by_month, shared)
 
 
