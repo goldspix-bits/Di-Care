@@ -84,7 +84,7 @@ export type Kpi = {
   shared?: true;
   parts?: (one: Numbers) => Parts;
   // Whether a figure of 0 is certain, because no record is missing that could change it.
-  sure?: (one: Numbers) => boolean;
+  sure?: (of: Numbers[]) => boolean;
   // Without a whole, the part itself is the figure.
   scale?: number;
   show?: (value: number) => string;
@@ -671,7 +671,12 @@ export function library(currency: string | null): Kpi[] {
       from: "Scans of the labels",
       better: "less",
       parts: (one) => seen(one, one.care.uses_over_five, 1),
-      sure: ({ care, figures }) => care.uses > 0 && !figures.unrecorded,
+      sure: (of) =>
+        of.some((one) => one.care.uses > 0) &&
+        of.every(
+          ({ care, figures }) =>
+            !figures.unrecorded && (care.uses > 0 || !care.delivered),
+        ),
       show: whole,
     },
     {
@@ -919,6 +924,8 @@ export function figure(kpi: Kpi, of: (Numbers | undefined)[]): number | null {
   });
   if (!parts.length) return null;
   const part = parts.reduce((sum, [a]) => sum + a, 0);
+  const given = of.filter((one): one is Numbers => !!one);
+  if (!part && kpi.sure && !kpi.sure(given)) return null;
   if (kpi.scale === undefined && kpi.show !== hours) return part;
   const all = parts.reduce((sum, [, b]) => sum + b, 0);
   return all ? ((kpi.scale ?? 1) * part) / all : null;

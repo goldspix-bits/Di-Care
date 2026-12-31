@@ -154,15 +154,6 @@ const URGENCY = {
   3: "Later",
 } as const;
 
-/** The figure of each centre, but not a 0 that only stands for missing records. */
-const certain = (both: Both, kpi: Kpi): (number | null)[] => {
-  const which = spanOf(kpi);
-  const n = lastFull(both, which);
-  return latest(both, kpi).map((value, at) => {
-    const own = both.places[at]?.[which][n];
-    return value === 0 && kpi.sure && !(own && kpi.sure(own)) ? null : value;
-  });
-};
 const FAILS = {
   least: (value: number, limit: number) => value < limit,
   most: (value: number, limit: number) => value > limit,
@@ -178,7 +169,7 @@ export function missed(
     const kpi = all.find((one) => one.code === reference.kpi);
     const reach = reference.reach;
     if (!kpi || !reach) return [];
-    const values = certain(both, kpi);
+    const values = latest(both, kpi);
     const places = both.places.flatMap((one, n): [string, number][] => {
       const value = values[n];
       return value != null && FAILS[reach.side](value, reach.value)
@@ -280,7 +271,7 @@ export function unknownReach(both: Both): { kpi: Kpi; places: string[] }[] {
   return REFERENCES.flatMap((reference) => {
     const kpi = all.find((one) => one.code === reference.kpi);
     if (!kpi || !reference.reach) return [];
-    const values = certain(both, kpi);
+    const values = latest(both, kpi);
     const places = both.places
       .filter((_, n) => values[n] == null)
       .map((one) => one.name);
@@ -502,7 +493,7 @@ const publishedCard: Card = {
             .join(" · "),
         );
         if (reference.reach) {
-          const values = certain(both, kpi);
+          const values = latest(both, kpi);
           const known = values.filter((one) => one !== null).length;
           const without = both.places
             .filter((_, n) => values[n] == null)

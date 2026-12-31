@@ -151,9 +151,20 @@ class Shared:
             return binding.scope.operator_id, clock.today, of
 
         # The pages of one centre are always stored together, so one tells enough.
-        clock, found = _places(access, subject, binding, ["network"], bodies=False)
-        places = {_place(row) for row in found["network"]}
-        with self._lock:
+        def look() -> tuple[Any, dict[Page, list[Any]]]:
+            return _places(access, subject, binding, ["network"], bodies=False)
+
+        clock, found = look()
+        if not self._lock.acquire(blocking=False):
+            self._lock.acquire()
+            try:
+                # A right or a day can have ended while this reader waited.
+                clock, found = look()
+            except BaseException:
+                self._lock.release()
+                raise
+        try:
+            places = {_place(row) for row in found["network"]}
             kept = self._kept.get(kept_as(clock, found["network"]))
             if kept is None or kept[0] < monotonic():
                 clock, found = _places(access, subject, binding, PAGES, bodies=True)
@@ -176,3 +187,5 @@ class Shared:
                 for old in list(self._kept)[:-KEPT]:
                     del self._kept[old]
             return kept[1][page]
+        finally:
+            self._lock.release()
