@@ -874,3 +874,37 @@ test("a refusal forgets only the reading that was refused", () => {
   here.forget("a", request("80"));
   assert.equal(here.list().length, 0);
 });
+
+test("a late answer to one reading leaves another under its number alone", async () => {
+  for (const late of ["taken", "refused"]) {
+    const { page } = browser();
+    let answer = () => {};
+    const waits = new Promise<void>((yes, no) => {
+      answer = () => (late === "taken" ? yes() : no(failure(409, "stale")));
+    });
+    const here = page(() => waits);
+    const there = page();
+    here.put("a", request("20"));
+    const sent = here.send(true);
+    await Promise.resolve();
+    // A try by hand was faster, and the number is free for another reading.
+    there.settled(request("20"));
+    assert.equal(await there.begin("a", request("80")), "yes");
+    answer();
+    await sent;
+    const [left, ...more] = there.list();
+    assert.equal(more.length, 0);
+    assert.equal(left?.request?.value, "80");
+    assert.equal(left?.refused, undefined);
+  }
+});
+
+test("a manager settles the reading that was shown, and no later one", async () => {
+  const { page } = browser();
+  const [here, there] = [page(), page(undefined, "manager")];
+  here.put("a", request("20"));
+  here.settled(request("20"));
+  here.put("a", request("80"));
+  assert.equal(await there.settle("a", request("20")), true);
+  assert.equal(there.list()[0]?.request?.value, "80");
+});

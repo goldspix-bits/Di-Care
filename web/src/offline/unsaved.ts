@@ -173,7 +173,15 @@ export function createUnsaved(options: UnsavedOptions) {
       return false;
     }
   }
-  function drop(ids: string[]): void {
+  /** Whether it is still there. Another reading can have its number by now. */
+  const held = (one: Pick<Unsaved, "id" | "request">): boolean =>
+    list().some(
+      ({ id, request }) =>
+        id === one.id &&
+        (one.request ? sameReading(request, one.request) : request === null),
+    );
+  function drop(which: Pick<Unsaved, "id" | "request">[]): void {
+    const ids = which.filter(held).map((one) => one.id);
     if (!ids.length) return;
     try {
       options.storage().setItem(MOVES, note());
@@ -197,14 +205,14 @@ export function createUnsaved(options: UnsavedOptions) {
 
   async function sendMine(): Promise<void> {
     for (const one of overdue()) {
-      const { id, request } = one;
+      const { request } = one;
       if (one.me !== me || one.refused || !request) continue;
       // Somebody can have settled it while another one was sent.
-      if (list().every((other) => other.id !== id)) continue;
+      if (!held(one)) continue;
       try {
         if (!renew(request, "auto")) continue;
         await options.send({ ...one, request });
-        drop([id]);
+        drop([one]);
       } catch (error) {
         const { status, detail } = (error ?? {}) as {
           status?: unknown;
@@ -216,8 +224,7 @@ export function createUnsaved(options: UnsavedOptions) {
         if (![404, 409, 422].includes(status as number)) continue;
         if (code === "session_changed") return;
         // Another page can have settled it meanwhile.
-        if (list().some((other) => other.id === id))
-          write({ ...one, refused: code });
+        if (held(one)) write({ ...one, refused: code });
         changed();
       }
     }
@@ -316,16 +323,18 @@ export function createUnsaved(options: UnsavedOptions) {
     renew,
     failed,
     /** What a manager decides. False while it may still arrive: then it has to wait. */
-    settle: (id: string): Promise<boolean> =>
+    settle: (id: string, shown?: ReadingRequest | null): Promise<boolean> =>
       turn(() => {
         const there = list().find((one) => one.id === id);
+        // What was shown is gone, and nobody has looked at the one that is there now.
+        if (shown && !held({ id, request: shown })) return true;
         if (trying(id)) return false;
         if (there?.request) {
           const { meter_id, unit, value, captured_at } = there.request;
           const one = { meter_id, unit, value, captured_at };
           if (!keep(done + id, JSON.stringify(one))) return false;
         }
-        drop([id]);
+        if (there) drop([there]);
         // One can have begun at this very moment.
         if (there && trying(id)) {
           if (!write(there)) memory.set(id, there);
@@ -401,7 +410,7 @@ export function createUnsaved(options: UnsavedOptions) {
           } catch {
             // It was never there.
           }
-        } else if (there && there.id !== id) drop([there.id]);
+        } else if (there && there.id !== id) drop([there]);
         changed();
         return kept ? "yes" : "no_room";
       }),
@@ -409,15 +418,11 @@ export function createUnsaved(options: UnsavedOptions) {
     put,
     /** The server or the store of this tablet has it now, perhaps under another key. */
     settled(request: ReadingRequest): void {
-      drop(
-        list()
-          .filter((one) => sameReading(one.request, request))
-          .map((one) => one.id),
-      );
+      drop(list().filter((one) => sameReading(one.request, request)));
     },
     /** The server refused this one. Another reading under the same number stays. */
     forget(id: string, request?: ReadingRequest): void {
-      if (!request || same(request)?.id === id) drop([id]);
+      drop(request ? [{ id, request }] : list().filter((one) => one.id === id));
     },
     /** Sends again what the signed-in person entered. */
     send(hurry = false): Promise<void> {
@@ -521,7 +526,7 @@ export function mountUnsaved(
               "settle-unsaved",
               one.id,
               () =>
-                void unsaved.settle(one.id).then((done) => {
+                void unsaved.settle(one.id, request).then((done) => {
                   wait = done ? "" : one.id;
                   render();
                 }),
