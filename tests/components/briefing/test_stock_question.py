@@ -30,7 +30,7 @@ def test_the_largest_difference_is_named(
     amounts: dict[str, list[str | None]], head: str
 ) -> None:
     operator = uuid4()
-    held = [
+    held: list[Any] = [
         Row(name=name, scope=Row(operator_id=operator, site_id=uuid4(), entity_id=None))
         for name in amounts
     ]
@@ -47,5 +47,5 @@ def test_the_largest_difference_is_named(
         patch.object(service, "read_cases", cases),
         patch.object(service, "_today", lambda *_: (WEEK, NOW, "UTC")),
     ):
-        answer = service._stock(access, "me", held[0], "model", WEEK, NOW)  # type: ignore[arg-type]
+        answer = service._stock(access, "me", held[0], "model", WEEK, NOW)
     assert answer.text.startswith(head), answer.text
