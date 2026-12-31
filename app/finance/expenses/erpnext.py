@@ -169,11 +169,9 @@ class ErpNext(httpx.BaseTransport):
         # ERPNext has no keys of its own, so look before writing. The field is unique
         # there, so of two tries at the same moment only one can write.
         found = self._find(key)
-        if known and found is None:
-            # Somebody can have changed the key, or deleted the draft.
-            found = self._named(known)
-        elif known and found and found.name != known and self._named(known):
-            # Not so if the first draft was deleted and this one took its place.
+        if known and (found is None or found.name != known) and self._named(known):
+            # What had this name before has another key, so this is not the ERPNext that
+            # answered then. If the draft was deleted, a new one can take its place.
             return httpx.Response(409)
         if isinstance(wanted, str):
             original = self._named(wanted)

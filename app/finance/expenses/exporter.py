@@ -100,7 +100,7 @@ def export_pending(
                     for name, value in (
                         ("Idempotency-Key", str(line.key)),
                         # What the receiver called it before, and the original of a
-                        # reversal, in case a key was lost there.
+                        # reversal. So it can tell whether it still is the same one.
                         ("Receiver-Ref", line.receiver_ref),
                         ("Reverses-Ref", line.reverses_ref),
                     )

@@ -318,10 +318,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
     erp.lose = False
     assert post() == ["delayed"] and shown(fifth)[1] == "delayed"
     refused("not_accepted", lambda: undo(fifth))
-    # The job names the entry that it heard of, so a lost key makes no second one.
+    # The job names the entry that it heard of. With another key it is not taken, and
+    # no second one is made.
     lost = erp.entries[0]["di_care_key"]
     erp.entries[0]["di_care_key"] = None
-    assert post() == ["delayed"] and len(erp.entries) == 1
+    assert post() == ["unknown"] and len(erp.entries) == 1
     erp.entries[0] |= {"di_care_key": lost, "docstatus": 1}
     assert post() == ["accepted"]
     assert shown(fifth) == ("approved", "accepted", "ACC-JV-1")

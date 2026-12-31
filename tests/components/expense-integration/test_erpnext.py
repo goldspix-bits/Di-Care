@@ -220,7 +220,7 @@ def test_a_reversal_takes_back_what_was_posted_whatever_is_set_up_now() -> None:
     assert back().status_code == 409
 
 
-def test_an_entry_that_lost_its_key_is_found_by_its_name() -> None:
+def test_an_entry_with_a_known_name_and_another_key_is_not_taken() -> None:
     erp, key = Erp(), str(uuid4())
     name = send(erp, key).json()["receiver_ref"]
 
@@ -229,10 +229,11 @@ def test_an_entry_that_lost_its_key_is_found_by_its_name() -> None:
             headers = {"Idempotency-Key": key, "Receiver-Ref": name}
             return ledger.post("/lines", headers=headers, json=LINE)
 
-    erp.entries[0] |= {"di_care_key": None, "docstatus": 1}
-    assert again().json() == {"status": "accepted", "receiver_ref": name}
-    assert len(erp.entries) == 1
-    # Another entry that got the key is not the one that was made for this bill.
+    # Another ERPNext can have the same name for the same amount of somebody else.
+    for other in (str(uuid4()), None):
+        erp.entries[0] |= {"di_care_key": other, "docstatus": 1}
+        assert again().status_code == 409 and len(erp.entries) == 1
+    # Nor is another entry that has the key, while the first one is still there.
     erp.entries.append({**erp.entries[0], "name": "ACC-JV-9", "di_care_key": key})
     assert again().status_code == 409
     # A draft that was deleted is not in the books, so the bill gets a new one.
