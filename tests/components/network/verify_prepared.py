@@ -310,7 +310,13 @@ def verify(admin: Engine, runtime: Engine, role: str) -> None:
     me = str(BY_LOGIN["headoffice"].id)
     here = next(one for one in access.held(me) if one.role == "headoffice")
     verify_disputed(admin, access, me, here)
-    verify_one_moment(admin, access, me, here)
+    # The assignments come from the database, or from the file of an installation.
+    listed = Access(
+        runtime, ISSUER, access.held(me), FixedRoles(),
+        patients=PatientKeys(synthetic=True),
+    )  # fmt: skip
+    for one in (access, listed):
+        verify_one_moment(admin, one, me, here)
 
     def read(page: Any, subject: str = me, binding: Any = here) -> Any:
         return prepared.read(access, subject, binding, page)

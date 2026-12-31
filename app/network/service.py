@@ -164,6 +164,16 @@ def still_allowed(
     access: Access, subject: str, binding: Binding, places: Iterable[Any]
 ) -> None:
     """Ask once more, when the answer is complete. It names centres read before others."""
+    shown = {(one.site_id, one.entity_id) for one in places}
+
+    def current(one: Binding) -> bool:
+        # A file with the assignments does not know which of them ended.
+        try:
+            access.read(subject, one, READ)
+        except PermissionError:
+            return False
+        return True
+
     now = {
         (one.scope.site_id, one.scope.entity_id)
         for one in access.allowed(
@@ -174,8 +184,10 @@ def still_allowed(
             ],
             READ,
         )
+        if (one.scope.site_id, one.scope.entity_id) in shown
+        and (access.from_database or current(one))
     }
-    if any((one.site_id, one.entity_id) not in now for one in places):
+    if shown - now:
         raise Refused(503, "access_changing", retry="later")
 
 
