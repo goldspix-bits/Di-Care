@@ -188,8 +188,11 @@ def _stock(
             else "No open difference of this week has a known value."
         )
     else:
-        code, *_, sums = order[0]
-        head = f"{code} has the largest open difference: {_money(sums.get(single, 0), single)}."
+        code, *_, worth = order[0]
+        head = (
+            f"{code} has the largest open difference: "
+            f"{_money(worth.get(single, 0), single)}."
+        )
     return Answer(
         outcome="answered", topic="stock_difference", lines=lines, week_start=week,
         text=f"{head} This is an estimate of what is open, not a confirmed loss.",
