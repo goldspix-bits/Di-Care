@@ -150,10 +150,12 @@ export function measures(network: Network): Measure[] {
           code: `${code}/${currency}`,
           label: currencies.length > 1 ? `${label}, ${currency}` : label,
           value: (one) => {
+            if (!one.centres) return null;
             const cash = one.money.find((row) => row.currency === currency);
-            if (cash) return cash[code];
-            // Care with no agreed amount is not worth zero.
-            return !one.centres || one.billing_unknown ? null : 0;
+            // An invoice or an expense can open this currency. Its expected
+            // amount is then only the priced sessions, or zero.
+            if (code === "expected_minor" && one.billing_unknown) return null;
+            return cash ? cash[code] : 0;
           },
           show: (value) => money(value, currency),
           chart: code !== "invoiced_minor",

@@ -180,11 +180,37 @@ test("centres stand side by side, and nothing recorded is not zero", async () =>
     delivered: 2,
     billing_unknown: 2,
   };
-  const worth = measures(network()).find(
-    (one) => one.code === "expected_minor/INR",
-  )!;
+  const row = (code: string) =>
+    measures(network()).find((one) => one.code === code)!;
+  const worth = row("expected_minor/INR");
   assert.equal(worth.value(unpriced), null);
+  // No invoice and no expense is a known zero. The agreed rate is not.
+  assert.equal(row("expenses_minor/INR").value(unpriced), 0);
+  assert.equal(row("invoiced_minor/INR").value(unpriced), 0);
+  const priced = week(1, 1).money[0]!;
+  // An invoice or an expense gives the currency a row. Its expected amount is
+  // only the sessions that have a price, or zero, and that is not the whole.
+  const mixed: Figures = {
+    ...unpriced,
+    money: [{ ...priced, expected_minor: 500000, expenses_minor: 25000 }],
+  };
+  const zero: Figures = {
+    ...unpriced,
+    money: [{ ...priced, expected_minor: 0, invoiced_minor: 120000 }],
+  };
+  assert.equal(worth.value(mixed), null);
+  assert.equal(worth.value(zero), null);
+  assert.equal(row("invoiced_minor/INR").value(mixed), priced.invoiced_minor);
+  assert.equal(row("invoiced_minor/INR").value(zero), 120000);
+  assert.equal(row("late_minor/INR").value(mixed), priced.late_minor);
+  assert.equal(row("under_minor/INR").value(mixed), priced.under_minor);
+  assert.equal(row("over_minor/INR").value(mixed), priced.over_minor);
+  assert.equal(row("expenses_minor/INR").value(mixed), 25000);
+  assert.equal(row("expenses_minor/INR").value(zero), priced.expenses_minor);
   assert.equal(worth.value(week(1, 1)), 500000);
+  const closed = { ...none, billing_unknown: 1 };
+  assert.equal(worth.value(closed), null);
+  assert.equal(row("expenses_minor/INR").value(closed), null);
 });
 
 test("each centre has a chart on the same scale", async () => {
