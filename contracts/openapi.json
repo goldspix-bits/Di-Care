@@ -4928,6 +4928,12 @@
             "title": "Lot Code",
             "type": "string"
           },
+          "on_hold": {
+            "default": false,
+            "description": "Nobody may issue it or send it to another centre. An expired lot on hold has this set, because its status is only expired. Not there means no hold",
+            "title": "On Hold",
+            "type": "boolean"
+          },
           "quantity": {
             "title": "Quantity",
             "type": "string"

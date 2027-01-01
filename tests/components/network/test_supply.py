@@ -84,10 +84,33 @@ def test_stock_that_nobody_is_sure_of_is_not_called_absent(
 
 
 def test_stock_on_hold_is_not_stock_that_can_move() -> None:
-    lot = dict(lot_id="lot", lot_code="L", expiry=day(30), status="held", on_hand="4")
-    item = Row(item_id="i", code="TUBE", base_unit="each", lots=[Row(**lot)])
-    found, open_ones = expiring_soon([item], {}, set(), MONDAY)
-    assert (found, open_ones) == ([], [])
+    def item(lot_id: str, code: str, **change: Any) -> Any:
+        lot = dict(
+            lot_id=lot_id, lot_code=code, expiry=day(30), status="held", on_hand="4"
+        )
+        return Row(
+            item_id="i", code="TUBE", base_unit="each", lots=[Row(**(lot | change))]
+        )
+
+    # An expired lot is reported as expired, so the hold has to be named apart.
+    found, open_ones = expiring_soon(
+        [
+            item("lot", "L"),
+            item("gone", "G", expiry=day(-1), status="expired"),
+            item("free", "F", status="usable", expiry=day(10)),
+        ],
+        {"i": Row(cost=100, currency="INR")},
+        set(),
+        MONDAY,
+        {"lot", "gone"},
+    )
+    assert open_ones == []
+    assert [(one.lot_code, one.on_hold, one.value_minor) for one in found] == [
+        ("G", True, 400),
+        ("F", False, 400),
+        ("L", True, 400),
+    ]
+    assert [one for one in found if not one.on_hold] == [found[1]]
 
 
 def test_essential_is_what_every_kit_contains() -> None:

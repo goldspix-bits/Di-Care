@@ -720,7 +720,7 @@ export function library(currency: string | null): Kpi[] {
       area: "supply",
       state: "counted",
       name: "Stock that expires soon",
-      what: "While there is time, stock can move to a busier centre.",
+      what: "While there is time, stock that is not on hold can move to a busier centre.",
       formula: "Units and value that expire within 90 days, or already did",
       owner: "Purchasing lead",
       review: "Every month",

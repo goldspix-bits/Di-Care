@@ -599,6 +599,65 @@ test("stock says how long it lasts and what expires, and never guesses", async (
   assert.deepEqual(page.row("stock_short").slice(1), ["8.3%", "0%", "16.7%"]);
 });
 
+test("held stock is shown as expiring and is not stock that can move", async () => {
+  const lot = (
+    lot_code: string,
+    expiry: string,
+    value_minor: number,
+    on_hold = false,
+  ) => ({
+    item_code: "TUBE",
+    base_unit: "each",
+    lot_code,
+    expiry,
+    quantity: "4",
+    value_minor,
+    currency: "INR",
+    on_hold,
+  });
+  const summary = (page: Awaited<ReturnType<typeof setup>>) =>
+    page
+      .find("[data-short]")
+      .map((one) => one.textContent)
+      .join("\n");
+  const held = await setup(mountSupply);
+  held.change((stock) => {
+    for (const one of stock.centres) one.expiring = [];
+    stock.centres[0]!.expiring = [
+      lot("HELD", "2026-12-20", 40000, true),
+      lot("GONE", "2026-12-01", 20000, true),
+    ];
+    stock.as_of = "2026-12-24T12:00:00Z";
+  });
+  held.find("[data-refresh]")[0]!.click();
+  await settle();
+  const only = summary(held);
+  assert.doesNotMatch(only, /Nothing in stock expires/);
+  assert.match(only, /cannot move/);
+  assert.doesNotMatch(only, /₹/);
+  assert.match(held.text(), /HELD/);
+  assert.match(held.text(), /GONE/);
+  assert.match(held.text(), /On hold, so it cannot move/);
+  assert.match(held.row("expired").slice(1).join(" "), /on hold/);
+  assert.doesNotMatch(held.row("expired").join(" "), /₹/);
+  held.unmount();
+
+  const mixed = await setup(mountSupply);
+  mixed.change((stock) => {
+    for (const one of stock.centres) one.expiring = [];
+    stock.centres[0]!.expiring = [lot("HELD", "2026-12-20", 40000, true)];
+    stock.centres[1]!.expiring = [lot("FREE", "2027-01-10", 10000)];
+    stock.as_of = "2026-12-24T12:00:00Z";
+  });
+  mixed.find("[data-refresh]")[0]!.click();
+  await settle();
+  const both = summary(mixed);
+  assert.match(both, /₹100/);
+  assert.match(both, /cannot move/);
+  assert.doesNotMatch(both, /₹500|₹400/);
+  mixed.unmount();
+});
+
 test("a lot is looked up at every centre, and no answer is not a zero", async () => {
   const page = await setup(mountSupply);
   const find = async () => {

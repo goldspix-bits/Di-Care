@@ -126,22 +126,34 @@ export function worth(lots: ExpiringLot[]): string {
   ].join(" · ");
 }
 
-/** Nobody may read "nothing expires" while the amount of a lot is not known. */
+/** A hold is still stock that expires. It is not stock that can move. */
+function heldLine(lots: ExpiringLot[]): string {
+  const held = lots.filter((lot) => lot.on_hold).length;
+  if (!held) return "";
+  return held === 1
+    ? "1 lot is on hold and cannot move, and it expires within 90 days or already did."
+    : `${number(held)} lots are on hold and cannot move, and they expire within 90 days or already did.`;
+}
+
+/** Nobody may read "nothing expires" while a lot is on hold or its amount is not known. */
 function expiresSoon(places: Place[]): string {
   const lots = places.flatMap((one) => one.supply.expiring);
+  const free = lots.filter((lot) => !lot.on_hold);
   const unsure = places.filter((one) => one.supply.expiring_unknown?.length);
   const count = unsure.reduce(
     (sum, one) => sum + (one.supply.expiring_unknown?.length ?? 0),
     0,
   );
-  const known = lots.length
-    ? `Stock that expires within 90 days, or already did: ${worth(lots)}.`
-    : count
+  const hold = heldLine(lots);
+  const known = free.length
+    ? `Stock that expires within 90 days, or already did: ${worth(free)}.`
+    : count && !hold
       ? "No lot with a known amount and date expires within 90 days."
-      : "Nothing in stock expires within 90 days.";
-  return count
-    ? `${known} There ${count === 1 ? "is 1 lot" : `are ${number(count)} lots`} whose amount or date is not known (${listed(unsure.map((one) => one.name))}), so more can expire.`
-    : known;
+      : hold || "Nothing in stock expires within 90 days.";
+  const more = count
+    ? ` There ${count === 1 ? "is 1 lot" : `are ${number(count)} lots`} whose amount or date is not known (${listed(unsure.map((one) => one.name))}), so more can expire.`
+    : "";
+  return `${known}${free.length && hold ? ` ${hold}` : ""}${more}`;
 }
 
 const FIRST = 8;
@@ -196,6 +208,8 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
         const known = lots
           .filter((one) => one.place === place && test(one.days))
           .map((one) => one.lot);
+        const free = known.filter((lot) => !lot.on_hold);
+        const held = known.length - free.length;
         const open = unsure.filter(
           (one) =>
             one.place === place &&
@@ -204,14 +218,14 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
               : code === "undated"),
         ).length;
         const doubt = `${number(open)} ${open === 1 ? "lot" : "lots"}, amount not known`;
-        // Nobody knows how much of these is left, so it is not zero.
-        return {
-          text: !open
-            ? worth(known)
-            : known.length
-              ? `${worth(known)} · ${doubt}`
-              : doubt,
-        };
+        const aside = held
+          ? `${number(held)} ${held === 1 ? "lot" : "lots"} on hold`
+          : "";
+        // A hold cannot move, and an unknown amount is not zero.
+        const text = [free.length ? worth(free) : "", aside, open ? doubt : ""]
+          .filter(Boolean)
+          .join(" · ");
+        return { text: text || "0" };
       }),
     })),
   );
@@ -227,7 +241,7 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
       el(
         "p",
         undefined,
-        `${place.name}: ${number(Number(lot.quantity), 1)} ${lot.base_unit}${lot.value_minor != null && lot.currency ? `, ${money(lot.value_minor, lot.currency)}` : ""}. ${days < 0 ? "Expired on" : "Expires on"} ${date(lot.expiry)}.`,
+        `${place.name}: ${number(Number(lot.quantity), 1)} ${lot.base_unit}${lot.value_minor != null && lot.currency ? `, ${money(lot.value_minor, lot.currency)}` : ""}. ${days < 0 ? "Expired on" : "Expires on"} ${date(lot.expiry)}.${lot.on_hold ? " On hold, so it cannot move." : ""}`,
       ),
     );
     list.appendChild(item);

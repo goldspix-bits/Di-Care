@@ -723,6 +723,7 @@ export type ExpiringLot = {
   quantity: string;
   value_minor: number | null;
   currency: string | null;
+  on_hold?: boolean;
 };
 export type Exposure = { currency: string; minor: string };
 export type Fault = {

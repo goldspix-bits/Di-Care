@@ -346,6 +346,15 @@ class ExpiringLot(Model):
     # From the last count that gave a cost. Null means that none did.
     value_minor: int | None
     currency: str | None
+    on_hold: Annotated[
+        bool,
+        Field(
+            exclude_if=lambda v: not v,
+            description="Nobody may issue it or send it to another centre. An expired"
+            " lot on hold has this set, because its status is only expired. Not there"
+            " means no hold",
+        ),
+    ] = False
 
 
 class UnsureLot(Model):

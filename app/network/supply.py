@@ -71,6 +71,10 @@ _REPAIRS = text("""
       AND timezone(w.timezone, o.occurred_at)::date >= :first
     GROUP BY 1
 """)
+# A lot on hold cannot be issued or sent. An expired one is not also called held.
+_HELD = text("""
+    SELECT lot_id FROM public.stock_hold WHERE lift_event_id IS NULL
+""")
 # Nobody can be sure of the balance of these lots since their last count. The view of
 # the stock has the same rule, but shows a lot on hold or an expired one only as that.
 _DISPUTED = text("""
@@ -236,9 +240,18 @@ def short_on(
 
 
 def expiring_soon(
-    items: Iterable[Any], costs: dict[Any, Any], disputed: set[Any], today: date
+    items: Iterable[Any],
+    costs: dict[Any, Any],
+    disputed: set[Any],
+    today: date,
+    held: set[Any] | None = None,
 ) -> tuple[list[ExpiringLot], list[UnsureLot]]:
-    """What expires soon, and the lots of which nobody can be sure."""
+    """What expires soon, and the lots of which nobody can be sure.
+
+    `held` is every lot with an open hold. An expired lot is not marked held by
+    its status, so the hold has to be named here.
+    """
+    on_hold = held or set()
     found: list[ExpiringLot] = []
     unsure: list[UnsureLot] = []
     for item in items:
@@ -260,9 +273,7 @@ def expiring_soon(
                     )
                 )
                 continue
-            # A hold cannot be issued or sent to another centre.
-            if lot.status == "held":
-                continue
+            kept = lot.status == "held" or lot.lot_id in on_hold
             if quantity <= 0:
                 continue
             found.append(
@@ -274,6 +285,7 @@ def expiring_soon(
                     quantity=quantity,
                     value_minor=None if cost is None else round(quantity * cost.cost),
                     currency=None if cost is None else cost.currency,
+                    on_hold=kept,
                 )
             )
     found.sort(key=lambda one: (one.expiry, one.item_code, one.lot_code))
@@ -374,7 +386,11 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
             )
         )
     expiring, unsure = expiring_soon(
-        stock, costs, set(conn.execute(_DISPUTED, {"code": None}).scalars()), today
+        stock,
+        costs,
+        set(conn.execute(_DISPUTED, {"code": None}).scalars()),
+        today,
+        set(conn.execute(_HELD).scalars()),
     )
     place = conn.execute(PLACE).one()
     centre = SupplyCentre(
