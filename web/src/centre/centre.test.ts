@@ -2080,3 +2080,22 @@ test("a time that came twice is chosen for its own shift only", async () => {
     else process.env.TZ = zone;
   }
 });
+
+test("without room for a reading, none can be entered", async () => {
+  let room = false;
+  const { at, type, pass, page } = setup({ noRoom: () => !room });
+  await settle();
+  assert.match(page.textContent, /no water reading can be entered here/);
+  assert.equal(at("field-value"), null);
+  room = true;
+  await pass(10);
+  assert.ok(at("field-value"));
+  // Not even one that is typed already, and it is still there afterwards.
+  type("value", "80");
+  room = false;
+  await pass(10);
+  assert.equal(at("field-value"), null);
+  room = true;
+  await pass(10);
+  assert.equal(at("field-value")!.value, "80");
+});

@@ -105,7 +105,19 @@ _COPIED_METERS = text("""
      AND c.unit = m.unit
     ORDER BY m.kind, m.id LIMIT :limit
 """)
-_DEVICES = text("""
+# A copy that was refused although its first request counts. Then nobody has to look.
+_COUNTS = """EXISTS (
+    SELECT FROM public.observation o
+    WHERE (o.operator_id, o.event_id, o.actor_id, o.occurred_at)
+          = (r.operator_id, r.event_id, r.recorded_by, r.occurred_at)
+      AND CASE o.event_type
+          WHEN 'reading.recorded' THEN r.body->>'kind' = 'reading'
+              AND o.payload = r.body->'request'
+          WHEN 'session.use_recorded' THEN r.body->>'kind' = 'use'
+              AND o.payload - 'version' = (r.body->'request') - 'occurred_at'
+                  || jsonb_build_object('session_id', r.body->'session_id')
+          ELSE false END)"""
+_DEVICES = text(f"""
     SELECT d.device_id, o.received_at AS enrolled_at, d.actor_id AS enrolled_by,
            d.revoked_at, e.last_received_at, e.quarantined
     FROM public.sync_device d
@@ -114,13 +126,15 @@ _DEVICES = text("""
       ON (o.operator_id, o.event_id) = (d.operator_id, d.enrolled_event_id)
     CROSS JOIN LATERAL (
         SELECT max(received_at) AS last_received_at,
-               count(*) FILTER (WHERE status = 'quarantined') AS quarantined
+               count(*) FILTER (WHERE status = 'quarantined' AND NOT {_COUNTS})
+                   AS quarantined
         FROM public.sync_result r
         WHERE (r.operator_id, r.device_id) = (d.operator_id, d.device_id)
     ) e
     ORDER BY d.revoked_at IS NOT NULL, o.received_at DESC, d.device_id LIMIT :limit
 """)
 _DEVICE = "SELECT revoked_at FROM public.sync_device WHERE device_id = :device"
+_AUTHOR = text("SELECT actor_id FROM public.observation WHERE event_id = :event")
 _ARRIVED = text("SELECT received_at FROM public.observation WHERE event_id = :event")
 _ENROL = text("""
     INSERT INTO public.sync_device
@@ -167,6 +181,13 @@ _SETTLE = text("""
     SET status = :status, reason = :reason, settled_at = clock_timestamp()
     WHERE device_id = :device AND sequence = :sequence AND status = 'received'
 """)
+# Waits for a request with this number that is just being saved. It is undone at once.
+_SAVING = text("""
+    INSERT INTO public.command_receipt
+        (operator_id, site_id, entity_id, actor_id, command_key, request_hash, event_id)
+    VALUES (:operator, :site, :entity, :actor, :event, decode(:hash, 'hex'), :event)
+    ON CONFLICT DO NOTHING
+""")
 # What one event did, whoever carried it out.
 _EFFECTS = {
     "use": text("""
@@ -179,17 +200,18 @@ _EFFECTS = {
         SELECT 'accepted' AS decision, NULL AS reason FROM public.loop_hold
         WHERE id = :event AND loop_id = :target"""),
 }
-_QUARANTINED = text("""
+_QUARANTINED = text(f"""
     SELECT device_id, sequence, event_id, body ->> 'kind' AS kind, recorded_by,
            occurred_at, received_at, reason
-    FROM public.sync_result WHERE status = 'quarantined'
+    FROM public.sync_result r WHERE status = 'quarantined' AND NOT {_COUNTS}
     ORDER BY received_at, device_id, sequence LIMIT 200
 """)
-_OPEN = text("""
+_OPEN = text(f"""
     SELECT count(*) FILTER (WHERE status = 'quarantined') AS total,
            count(*) FILTER (WHERE status = 'received') AS waiting,
            min(received_at) AS oldest
-    FROM public.sync_result WHERE status IN ('received', 'quarantined')
+    FROM public.sync_result r WHERE status = 'received'
+       OR status = 'quarantined' AND NOT {_COUNTS}
 """)
 
 
@@ -362,6 +384,11 @@ def _readers(event: DeviceEvent) -> frozenset[UUID]:
     return frozenset(name for name in names if name is not None)
 
 
+def _own(event: DeviceEvent, person: UUID) -> bool:
+    """Whether its first request can have gone out online, signed in as this person."""
+    return event.recorded_by == person and not isinstance(event.body, HoldEvent)
+
+
 def _receive(
     access: Access, binding: Binding, device_id: UUID, event: DeviceEvent
 ) -> Row[Any] | EventResult:
@@ -378,13 +405,22 @@ def _receive(
         reason = _doubt(conn, binding, event, device.revoked_at is not None)
         # Its first request can have arrived, and only the answer was lost. Then this
         # copy of it takes the outcome of that one, whatever is doubtful about the copy.
-        if (
-            reason is not None
-            and event.recorded_by == scope.principal_id
-            and not isinstance(event.body, HoldEvent)
-            and _done(conn, event) is not None
-        ):
-            reason = None
+        if reason is not None and _own(event, scope.principal_id):
+            saving = conn.begin_nested()
+            conn.execute(
+                _SAVING,
+                dict(
+                    operator=scope.operator_id,
+                    site=scope.site_id,
+                    entity=scope.entity_id,
+                    actor=scope.principal_id,
+                    event=event.event_id,
+                    hash=checksum,
+                ),
+            )
+            saving.rollback()
+            if _done(conn, event) is not None:
+                reason = None
         conn.execute(
             _SAVE,
             dict(
@@ -504,6 +540,11 @@ def _done(conn: Connection, event: DeviceEvent) -> tuple[str, str | None] | None
     done = conn.execute(
         _EFFECTS[body.kind], {"event": event.event_id, "target": target}
     ).one_or_none()
+    if not isinstance(body, HoldEvent) and event.recorded_by != conn.scalar(
+        _AUTHOR, {"event": event.event_id}
+    ):
+        # The same content of somebody else is not this event either.
+        return None
     saved = read_saved(conn, event.event_id)
     kind, at, content = _content(event)
     # Something else under the same number is not this event.
@@ -583,6 +624,10 @@ def sync(
             else:
                 # Only the person who recorded it can finish what was interrupted.
                 status, reason = "retry", "other_person"
+        if status == "quarantined" and _own(event, binding.scope.principal_id):
+            # Its first request can still have arrived after this copy was refused.
+            with scoped_transaction(access.engine, binding.scope) as conn:
+                status, reason = _done(conn, event) or (status, reason)
         results.append(
             EventResult(
                 sequence=event.sequence,

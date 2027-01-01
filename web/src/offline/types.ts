@@ -151,8 +151,8 @@ export type Server = {
     events: DeviceEvent[],
   ) => Promise<{ results: EventResult[] }>;
   own?: (key: string, body: OwnBody) => Promise<unknown>;
-  // For a use or a reading, `sync` says accepted only if the server has this content.
-  // Then a receipt, which only names a key, decides nothing about them.
+  // The server accepts a repeat only if it has this very content under its key. Then a
+  // receipt, which only names a key, decides nothing.
   compares?: true;
   // True if a command with this key was carried out.
   known: (key: string) => Promise<boolean>;
