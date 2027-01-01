@@ -83,6 +83,13 @@ def test_stock_that_nobody_is_sure_of_is_not_called_absent(
     assert (len(found), len(open_ones)) == (listed, unsure)
 
 
+def test_stock_on_hold_is_not_stock_that_can_move() -> None:
+    lot = dict(lot_id="lot", lot_code="L", expiry=day(30), status="held", on_hand="4")
+    item = Row(item_id="i", code="TUBE", base_unit="each", lots=[Row(**lot)])
+    found, open_ones = expiring_soon([item], {}, set(), MONDAY)
+    assert (found, open_ones) == ([], [])
+
+
 def test_essential_is_what_every_kit_contains() -> None:
     def kit(**lines: str) -> Any:
         return Row(

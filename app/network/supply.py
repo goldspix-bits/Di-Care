@@ -260,6 +260,9 @@ def expiring_soon(
                     )
                 )
                 continue
+            # A hold cannot be issued or sent to another centre.
+            if lot.status == "held":
+                continue
             if quantity <= 0:
                 continue
             found.append(
