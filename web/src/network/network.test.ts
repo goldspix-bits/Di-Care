@@ -173,6 +173,18 @@ test("centres stand side by side, and nothing recorded is not zero", async () =>
   assert.doesNotMatch(page.text(), /so far, so far/);
   const unknown = measures(network()).map((one) => one.value(none));
   assert.ok(unknown.every((value) => value === null));
+  const unpriced: Figures = {
+    ...none,
+    centres: 1,
+    booked: 2,
+    delivered: 2,
+    billing_unknown: 2,
+  };
+  const worth = measures(network()).find(
+    (one) => one.code === "expected_minor/INR",
+  )!;
+  assert.equal(worth.value(unpriced), null);
+  assert.equal(worth.value(week(1, 1)), 500000);
 });
 
 test("each centre has a chart on the same scale", async () => {
