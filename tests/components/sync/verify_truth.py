@@ -429,7 +429,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     for guess in ("x", "3" * 31, "3" * 129):
         refused(
             "device_not_proven",
-            lambda guess=guess: read_copy(*by("avery"), ONE, guess),
+            lambda guess=guess: read_copy(*by("avery"), ONE, guess),  # type: ignore[misc]
         )
     read_copy(*by("avery"), ONE, SECRETS[ONE])
     refused("device_not_proven", lambda: read_copy(*by("avery"), ONE, "3" * 64))
