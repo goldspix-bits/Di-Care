@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.network.care import Tally, figures, gather
+from app.network.care import Tally, count_follow_up, figures, gather
 from app.network.causes import cause
 from app.network.contracts import Period
 
@@ -46,6 +46,20 @@ def test_a_person_counts_once_in_a_period_and_once_at_each_centre() -> None:
     (other,) = gather({monday: Tally(booked=1, people={person})}, [week])
     total = figures([one, other, Tally()])
     assert (total.centres, total.booked, total.patients) == (2, 4, 2)
+
+
+def test_a_follow_up_closed_before_the_loss_does_not_settle_it() -> None:
+    early = Tally()
+    count_follow_up(early, "done", False, True)
+    assert (early.followed, early.closed, early.closed_in_time) == (0, 0, 0)
+    settled = Tally()
+    count_follow_up(settled, "done", True, True)
+    assert (settled.followed, settled.closed, settled.closed_in_time) == (1, 1, 1)
+    still_open = Tally()
+    count_follow_up(still_open, "open", False, False)
+    assert (still_open.followed, still_open.closed, still_open.closed_in_time) == (
+        1, 0, 0,
+    )  # fmt: skip
 
 
 def test_sums_keep_hours_and_put_the_most_frequent_cause_first() -> None:

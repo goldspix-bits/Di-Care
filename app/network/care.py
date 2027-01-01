@@ -32,7 +32,8 @@ _LOST = ("missed", "shortened", "cancelled")
 _SESSIONS = text("""
     SELECT s.patient_ref, s.state, coalesce(b.day, r.day) AS day, r.day AS booked_day,
            r.shift, x.reason, extract(epoch FROM x.observed_at - b.observed_at) / 60 AS minutes,
-           f.state AS followed, f.created_at <= f.due_at AS in_time
+           f.state AS followed, f.created_at <= f.due_at AS in_time,
+           f.created_at >= x.created_at AS after_loss
     FROM public.care_session s
     JOIN LATERAL (
         SELECT (i.payload->>'service_date')::date AS day,
@@ -357,6 +358,24 @@ def _days(
     return days
 
 
+def count_follow_up(
+    day: Tally, state: str | None, after_the_loss: bool, in_time: bool
+) -> None:
+    """Whether the latest follow-up of a booking settles this loss.
+
+    One that is still open counts. One that was closed before the loss does not.
+    """
+    if state is None:
+        return
+    if state not in ("open", "proposed") and not after_the_loss:
+        return
+    day.followed += 1
+    day.rebooked += state == "rebooked"
+    if state not in ("open", "proposed"):
+        day.closed += 1
+        day.closed_in_time += in_time
+
+
 def _sessions(
     conn: Connection,
     first: date,
@@ -386,12 +405,7 @@ def _sessions(
         if row.state == "missed":
             day.people_missed.add(person)
         day.lost += 1
-        if row.followed is not None:
-            day.followed += 1
-            day.rebooked += row.followed == "rebooked"
-            if row.followed not in ("open", "proposed"):
-                day.closed += 1
-                day.closed_in_time += row.in_time
+        count_follow_up(day, row.followed, bool(row.after_loss), bool(row.in_time))
     for booked, _ in shifts:
         days[booked].shifts += 1
     for (monday, _), bookings in week.items():
