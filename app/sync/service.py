@@ -687,7 +687,12 @@ def read_copy(
         if device.revoked_at is not None:
             raise Refused(409, "device_revoked")
         # A device from before the rule registers its first proof with this look.
-        if not proof or not conn.scalar(_PROVEN, {"device": device_id, "proof": proof}):
+        # Under 32 characters that secret can be guessed, so it is not sent on.
+        if (
+            not proof
+            or not 32 <= len(proof) <= 128
+            or not conn.scalar(_PROVEN, {"device": device_id, "proof": proof})
+        ):
             raise Refused(403, "device_not_proven")
         # Before the reads, so that the copy is never newer than it says.
         taken_at = conn.scalar(text("SELECT clock_timestamp()"))
