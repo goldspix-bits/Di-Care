@@ -7197,6 +7197,12 @@
         "additionalProperties": false,
         "description": "One item with this lot code at one centre. It counts, and names no patient.",
         "properties": {
+          "amount_unknown": {
+            "default": false,
+            "description": "The last count found another amount than `on_hand`, so some can be left although it says zero. Not there means that nothing says so",
+            "title": "Amount Unknown",
+            "type": "boolean"
+          },
           "base_unit": {
             "title": "Base Unit",
             "type": "string"
@@ -7267,6 +7273,12 @@
               }
             ],
             "title": "On Hand"
+          },
+          "on_hold": {
+            "default": false,
+            "description": "Nobody may use it until somebody lifts the hold. `status` says only `expired` for a lot on hold that expired. Not there means no hold",
+            "title": "On Hold",
+            "type": "boolean"
           },
           "patients": {
             "title": "Patients",
@@ -15560,6 +15572,15 @@
             "title": "Expiring",
             "type": "array"
           },
+          "expiring_unknown": {
+            "default": [],
+            "description": "Lots that can expire within 90 days, or already did, and whose amount or date is not known, for example while a count and the record differ. They are not in `expiring`. Not there means none",
+            "items": {
+              "$ref": "#/components/schemas/UnsureLot"
+            },
+            "title": "Expiring Unknown",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/SupplyItem"
@@ -16115,6 +16136,39 @@
           "currency"
         ],
         "title": "UnitCost",
+        "type": "object"
+      },
+      "UnsureLot": {
+        "additionalProperties": false,
+        "description": "Stock that can expire within 90 days, or already did, if any of it is left.",
+        "properties": {
+          "expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "item_code": {
+            "title": "Item Code",
+            "type": "string"
+          },
+          "lot_code": {
+            "title": "Lot Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_code",
+          "lot_code",
+          "expiry"
+        ],
+        "title": "UnsureLot",
         "type": "object"
       },
       "UsageChoice": {

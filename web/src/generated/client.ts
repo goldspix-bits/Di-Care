@@ -1038,6 +1038,8 @@ export type LotAt = {
   patients: number;
   first_day: string | null;
   last_day: string | null;
+  on_hold?: boolean;
+  amount_unknown?: boolean;
 };
 export type LotHold = {
   hold_id: string;
@@ -2235,6 +2237,7 @@ export type SupplyCentre = {
   items: Array<SupplyItem>;
   expiring: Array<ExpiringLot>;
   machines: Array<Machine>;
+  expiring_unknown?: Array<UnsureLot>;
 };
 export type SupplyFigures = {
   stock_days: number;
@@ -2300,6 +2303,11 @@ export type UndeliveredRequest = {
 };
 export type Unit = { conversion_id: string; name: string; factor: string };
 export type UnitCost = { minor: number; currency: string };
+export type UnsureLot = {
+  item_code: string;
+  lot_code: string;
+  expiry: string | null;
+};
 export type UsageChoice = {
   choice: number;
   reporting: boolean;

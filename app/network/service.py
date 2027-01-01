@@ -1,11 +1,12 @@
 """Read every centre where the caller works for the head office. Nothing here writes."""
 
+import json
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from sqlalchemy import Connection, text
 
@@ -27,14 +28,20 @@ from app.network.contracts import (
     Trend,
 )
 from app.network.rules import ROLES, Tally
+from app.sessions.lifecycle import Refused
 from app.stock.counts.service import cases_at
 
 READ = "network.read"
+T = TypeVar("T")
+# What the clock of this centre says now, or said at another moment.
 NOW = text("""
-    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
-           extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours
-    FROM public.site
-""")
+    SELECT m.now, timezone(s.timezone, m.now)::date AS today,
+           extract(epoch FROM timezone(s.timezone, m.now)::time) / 3600 AS hours,
+           s.timezone AS zone
+    FROM public.site s,
+         (SELECT coalesce(CAST(:at AS timestamptz), clock_timestamp()) AS now
+          OFFSET 0) m
+""").bindparams(at=None)
 # The same day and the same meaning of a scan as in the weekly figures. A session
 # belongs to the day on which care started, or else to the day it was booked for.
 _SESSIONS = text("""
@@ -84,6 +91,24 @@ _USED = text("""
     ) x JOIN public.site w ON (w.operator_id, w.id) = (x.operator_id, x.site_id)
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
+""")
+# One statement, so one moment for the rights and for the days at every centre. CASE
+# sets the scope of a row before its rule is asked. Nothing may follow in the transaction.
+_STILL_TRUE = text("""
+    SELECT w.n,
+           CASE WHEN num_nulls(
+               set_config('care.operator_id', w.scope->>'operator_id', true),
+               set_config('care.principal_id', w.scope->>'principal_id', true),
+               set_config('care.site_id', w.scope->>'site_id', true),
+               set_config('care.entity_id', coalesce(w.scope->>'entity_id', 'site'), true),
+               set_config('care.assignment_id', w.scope->>'assignment_id', true),
+               set_config('care.relation', w.scope->>'relation', true),
+               set_config('care.policy_model', w.scope->>'policy_model', true)
+           ) = 0 THEN public.scope_active() END AS active,
+           ARRAY(SELECT timezone(u.zone, statement_timestamp())::date
+                 FROM unnest(CAST(:zones AS text[])) WITH ORDINALITY u(zone, n)
+                 ORDER BY n) AS days
+    FROM jsonb_array_elements(CAST(:scopes AS jsonb)) WITH ORDINALITY w(scope, n)
 """)
 PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
@@ -152,10 +177,84 @@ def each_centre(
             except PermissionError:
                 continue
             seen.add(place)
-            with scoped_transaction(access.engine, scope) as conn:
+            # Its figures belong together, so all of them are from one moment.
+            with scoped_transaction(access.engine, scope, one_moment=True) as conn:
                 yield conn, other
 
     return clock, walk()
+
+
+def _periods(clock: Any) -> Any:
+    return rules.weeks(clock.today), rules.months(clock.today)
+
+
+def each_part(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    part: Callable[[Connection, Binding, Any], T],
+) -> tuple[Any, list[T], list[Any]]:
+    """The part of each centre by its own clock, as the job makes them.
+
+    All clocks are read at one moment, so equal centres have equal hours.
+
+    Where another week or month has begun already, or not yet, the figures do not fit
+    into the columns of this page. It only counts such a centre, for some hours.
+    The clocks of all centres are for `still_true`.
+    """
+    clock, scopes = each_centre(access, subject, binding)
+    parts, clocks = [], [clock]
+    for conn, other in scopes:
+        own = conn.execute(NOW, {"at": clock.now}).one()
+        clocks.append(own)
+        if _periods(own) == _periods(clock):
+            parts.append(part(conn, other, own))
+    return clock, parts, clocks
+
+
+def still_true(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    places: Iterable[Any],
+    clocks: Iterable[Any],
+) -> None:
+    """Ask once more, when the answer is complete. It names centres read before others.
+
+    The database answers for all of them in one statement: may each still be shown, and
+    is it still the day there for which its figures were made?
+    """
+    clocks = list(clocks)
+    scopes = [
+        one.scope
+        for one in access.allowed(
+            [
+                one
+                for one in access.held(subject)
+                if one.scope.operator_id == binding.scope.operator_id
+            ],
+            READ,
+        )
+    ]
+    asked = [
+        {name: value and str(value) for name, value in one.keys().items()}
+        | {"relation": one.relation or "", "policy_model": one.policy_model or ""}
+        for one in scopes
+    ]
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        rows = conn.execute(
+            _STILL_TRUE,
+            {"scopes": json.dumps(asked), "zones": [one.zone for one in clocks]},
+        ).all()
+    now = {
+        (scopes[row.n - 1].site_id, scopes[row.n - 1].entity_id)
+        for row in rows
+        if row.active
+    }
+    if any((one.site_id, one.entity_id) not in now for one in places) or any(
+        row.days != [one.today for one in clocks] for row in rows
+    ):
+        raise Refused(503, "access_changing", retry="later")
 
 
 def read_network(access: Access, subject: str, binding: Binding) -> Network:
@@ -163,8 +262,12 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
 
     If the access service gives no answer, the whole request fails.
     """
-    clock, scopes = each_centre(access, subject, binding)
-    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
+    return page
 
 
 def combine(found: Iterable[Part], clock: Any) -> Network:

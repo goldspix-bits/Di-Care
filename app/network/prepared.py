@@ -14,6 +14,7 @@ from sqlalchemy import text
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
 from app.network import care, money, parts, rules, service, supply
+from app.sessions.lifecycle import Refused
 
 Page = Literal["network", "care", "money", "supply"]
 PAGES: dict[Page, Any] = {
@@ -23,9 +24,11 @@ PAGES: dict[Page, Any] = {
     "supply": supply,
 }
 # Raise it when a part changes its shape or its meaning.
-FORMAT = 2
+FORMAT = 3
 # Answers for different sets of centres that stay in memory.
 KEPT = 3
+# How often the pages are read again when access changes between them.
+TRIES = 3
 _FIGURES = text(
     "SELECT * FROM public.network_figures(:page, :issuer, :subject, :bodies)"
 )
@@ -48,12 +51,16 @@ def make(access: Access, subject: str, binding: Binding) -> None:
     access.read(subject, binding, service.READ)
     scope = binding.scope
     # All of them from one moment, or two pages could contradict each other.
-    with scoped_transaction(access.engine, scope, one_moment=True) as conn:
-        clock = conn.execute(service.NOW).one()
-        bodies = {
-            page: json.dumps(parts.store(module.part(conn, binding, clock)))
-            for page, module in PAGES.items()
-        }
+    while True:
+        with scoped_transaction(access.engine, scope, one_moment=True) as conn:
+            clock = conn.execute(service.NOW).one()
+            bodies = {
+                page: json.dumps(parts.store(module.part(conn, binding, clock)))
+                for page, module in PAGES.items()
+            }
+            if conn.execute(service.NOW).one().today == clock.today:
+                break
+        # Midnight came between. The new day begins with what is recorded by now.
     with scoped_transaction(access.engine, scope) as conn:
         for page, body in bodies.items():
             conn.execute(
@@ -164,28 +171,29 @@ class Shared:
                 self._lock.release()
                 raise
         try:
-            places = {_place(row) for row in found["network"]}
             kept = self._kept.get(kept_as(clock, found["network"]))
-            if kept is None or kept[0] < monotonic():
+            if kept and kept[0] >= monotonic():
+                return kept[1][page]
+            for _ in range(TRIES):
                 clock, found = _places(access, subject, binding, PAGES, bodies=True)
-                known = {
-                    name: [row for row in rows if _place(row) in places]
-                    for name, rows in found.items()
-                }
+                states = {kept_as(clock, rows) for rows in found.values()}
+                if len(states) > 1:
+                    # A right or a day ended between two of the pages. An earlier one
+                    # can still count a centre that this reader may not see any more.
+                    continue
                 answers: dict[Page, bytes] = {
                     name: _combined(name, clock, rows).model_dump_json().encode()
-                    for name, rows in known.items()
+                    for name, rows in found.items()
                 }
-                states = {kept_as(clock, rows) for rows in known.values()}
-                if len(states) > 1 or len(known[page]) < len(places):
-                    # The right to a centre, or its day, ended just now. Others may
-                    # still have it, and the four pages do not fit together.
-                    return answers[page]
-                kept = monotonic() + self._seconds, answers
-                self._kept[states.pop()] = kept
+                # That can take seconds, and a right can have ended meanwhile.
+                clock, now = look()
+                if states != {kept_as(clock, now["network"])}:
+                    continue
+                self._kept[states.pop()] = monotonic() + self._seconds, answers
                 # A few groups of readers. The oldest answers go first.
                 for old in list(self._kept)[:-KEPT]:
                     del self._kept[old]
-            return kept[1][page]
+                return answers[page]
+            raise Refused(503, "access_changing", retry="later")
         finally:
             self._lock.release()

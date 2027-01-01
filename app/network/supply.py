@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
-from app.network import rules
+from app.network import rules, service
 from app.network.contracts import (
     ExpiringLot,
     LotAt,
@@ -22,8 +22,9 @@ from app.network.contracts import (
     SupplyFigures,
     SupplyItem,
     SupplyTrend,
+    UnsureLot,
 )
-from app.network.service import PLACE, each_centre
+from app.network.service import PLACE, each_centre, each_part, still_true
 from app.stock.availability.service import stock_at
 from app.stock.issue.service import load_kits
 
@@ -70,6 +71,49 @@ _REPAIRS = text("""
       AND timezone(w.timezone, o.occurred_at)::date >= :first
     GROUP BY 1
 """)
+# Nobody can be sure of the balance of these lots since their last count. The view of
+# the stock has the same rule, but shows a lot on hold or an expired one only as that.
+_DISPUTED = text("""
+    SELECT last.lot_id FROM (
+        SELECT DISTINCT ON (c.lot_id) c.*, p.cutoff
+        FROM public.count_line c
+        JOIN public.count_snapshot p ON (p.operator_id, p.site_id, p.entity_key, p.id)
+             = (c.operator_id, c.site_id, c.entity_key, c.snapshot_id)
+        WHERE CAST(:code AS text) IS NULL OR EXISTS (
+            SELECT FROM public.stock_lot l
+            WHERE (l.operator_id, l.site_id, l.entity_key, l.id)
+                  = (c.operator_id, c.site_id, c.entity_key, c.lot_id)
+              AND l.lot_code = :code)
+        ORDER BY c.lot_id, p.cutoff DESC, c.created_at DESC, c.id DESC
+    ) last
+    LEFT JOIN public.variance_case v
+      ON (v.operator_id, v.site_id, v.entity_key, v.line_id)
+         = (last.operator_id, last.site_id, last.entity_key, last.id)
+    CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE m.kind <> 'adjustment') AS moved,
+               coalesce(sum(m.qty_signed) FILTER (WHERE m.kind <> 'adjustment'), 0)
+                   AS qty,
+               coalesce(sum(m.qty_signed) FILTER (WHERE m.kind = 'adjustment'), 0)
+                   AS corrected
+        FROM public.stock_movement m
+        LEFT JOIN public.observation o
+          ON (o.operator_id, o.event_id) = (m.operator_id, m.event_id)
+        WHERE (m.operator_id, m.site_id, m.entity_key, m.lot_id)
+              = (last.operator_id, last.site_id, last.entity_key, last.lot_id)
+          AND (m.kind = 'adjustment'
+               OR least(o.occurred_at, m.created_at) <= last.cutoff)
+          AND NOT EXISTS (
+              SELECT FROM public.snapshot_movement k
+              WHERE (k.operator_id, k.site_id, k.entity_key, k.snapshot_id,
+                     k.movement_id)
+                    = (m.operator_id, m.site_id, m.entity_key, last.snapshot_id, m.id))
+    ) late
+    WHERE v.state = 'open' OR v.id IS NOT NULL AND late.moved > 0
+       -- Too little for a review, but the balance is not what they counted.
+       OR v.id IS NULL AND last.expected + late.qty <> last.observed
+       OR late.corrected <> CASE WHEN v.id IS NULL THEN 0
+                            ELSE last.observed - last.expected END
+""")
 _MACHINES = text("""
     SELECT n.name, count(*) AS faults, count(o.event_id) AS repairs,
            coalesce(sum(extract(epoch FROM o.occurred_at - f.opened_at)) / 3600, 0)
@@ -91,6 +135,12 @@ _MACHINES = text("""
 # A dialyzer leaves the stock only once, so its later uses come from the scans.
 _LOT = text("""
     SELECT i.code AS item_code, i.base_unit, a.expiry, a.status, a.on_hand,
+           EXISTS (
+               SELECT FROM public.stock_hold h
+               WHERE (h.operator_id, h.site_id, h.entity_key, h.lot_id)
+                     = (a.operator_id, a.site_id, a.entity_key, a.lot_id)
+                 AND h.lift_event_id IS NULL) AS on_hold,
+           coalesce(a.on_hand < 0, true) OR a.lot_id = ANY(:disputed) AS amount_unknown,
            u.sessions, u.patients, u.first_day, u.last_day
     FROM public.lot_availability a
     JOIN public.stock_item i ON (i.operator_id, i.site_id, i.entity_key, i.id)
@@ -185,6 +235,48 @@ def short_on(
     return found
 
 
+def expiring_soon(
+    items: Iterable[Any], costs: dict[Any, Any], disputed: set[Any], today: date
+) -> tuple[list[ExpiringLot], list[UnsureLot]]:
+    """What expires soon, and the lots of which nobody can be sure."""
+    found: list[ExpiringLot] = []
+    unsure: list[UnsureLot] = []
+    for item in items:
+        cost = costs.get(item.item_id)
+        for lot in item.lots:
+            if lot.expiry and lot.expiry > today + timedelta(days=SOON_DAYS):
+                continue
+            quantity = Decimal(lot.on_hand or 0)
+            if (
+                lot.status == "unknown"
+                or lot.expiry is None
+                or lot.on_hand is None
+                or quantity < 0
+                or lot.lot_id in disputed
+            ):
+                unsure.append(
+                    UnsureLot(
+                        item_code=item.code, lot_code=lot.lot_code, expiry=lot.expiry
+                    )
+                )
+                continue
+            if quantity <= 0:
+                continue
+            found.append(
+                ExpiringLot(
+                    item_code=item.code,
+                    base_unit=item.base_unit,
+                    lot_code=lot.lot_code,
+                    expiry=lot.expiry,
+                    quantity=quantity,
+                    value_minor=None if cost is None else round(quantity * cost.cost),
+                    currency=None if cost is None else cost.currency,
+                )
+            )
+    found.sort(key=lambda one: (one.expiry, one.item_code, one.lot_code))
+    return found, unsure
+
+
 @dataclass
 class Part:
     """What one centre gives to the page."""
@@ -195,8 +287,12 @@ class Part:
 
 
 def read_supply(access: Access, subject: str, binding: Binding) -> NetworkSupply:
-    clock, scopes = each_centre(access, subject, binding)
-    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
+    return page
 
 
 def combine(found: Iterable[Part], clock: Any) -> NetworkSupply:
@@ -253,8 +349,9 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     by_week, by_month = _gather(days, weeks), _gather(days, months)
 
     costs = {row.item_id: row for row in conn.execute(_COSTS)}
-    items, expiring = [], []
-    for item in stock_at(conn, binding.scope.site_id).items:
+    items = []
+    stock = stock_at(conn, binding.scope.site_id).items
+    for item in stock:
         items.append(
             SupplyItem(
                 code=item.code,
@@ -273,26 +370,9 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
                 ),
             )
         )
-        cost = costs.get(item.item_id)
-        for lot in item.lots:
-            quantity = Decimal(lot.on_hand or 0)
-            if (
-                lot.expiry is None
-                or quantity <= 0
-                or lot.expiry > today + timedelta(days=SOON_DAYS)
-            ):
-                continue
-            expiring.append(
-                ExpiringLot(
-                    item_code=item.code,
-                    base_unit=item.base_unit,
-                    lot_code=lot.lot_code,
-                    expiry=lot.expiry,
-                    quantity=quantity,
-                    value_minor=None if cost is None else round(quantity * cost.cost),
-                    currency=None if cost is None else cost.currency,
-                )
-            )
+    expiring, unsure = expiring_soon(
+        stock, costs, set(conn.execute(_DISPUTED, {"code": None}).scalars()), today
+    )
     place = conn.execute(PLACE).one()
     centre = SupplyCentre(
         site_id=binding.scope.site_id,
@@ -304,9 +384,8 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
             months=tuple(_sum([one]) for one in by_month),
         ),
         items=tuple(items),
-        expiring=tuple(
-            sorted(expiring, key=lambda one: (one.expiry, one.item_code, one.lot_code))
-        ),
+        expiring=tuple(expiring),
+        expiring_unknown=tuple(unsure),
         machines=tuple(
             Machine(
                 name=row.name,
@@ -324,20 +403,28 @@ def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     return Part(centre, by_week, by_month)
 
 
+def _lots(conn: Connection, code: str) -> Sequence[Any]:
+    disputed: list[Any] = list(conn.execute(_DISPUTED, {"code": code}).scalars())
+    return conn.execute(_LOT, {"code": code, "disputed": disputed}).mappings().all()
+
+
 def find_lot(access: Access, subject: str, binding: Binding, code: str) -> LotSearch:
     """Each centre that has the lot, with the number of sessions that used it."""
     clock, scopes = each_centre(access, subject, binding)
     wanted = code.strip()
-    found = [
-        LotAt(
-            site_id=other.scope.site_id,
-            entity_id=other.scope.entity_id,
-            name=conn.execute(PLACE).one().name,
-            **row,
-        )
-        for conn, other in scopes
-        for row in conn.execute(_LOT, {"code": wanted}).mappings().all()
-    ]
+    found, clocks = [], [clock]
+    for conn, other in scopes:
+        clocks.append(conn.execute(service.NOW, {"at": clock.now}).one())
+        found += [
+            LotAt(
+                site_id=other.scope.site_id,
+                entity_id=other.scope.entity_id,
+                name=conn.execute(PLACE).one().name,
+                **row,
+            )
+            for row in _lots(conn, wanted)
+        ]
+    still_true(access, subject, binding, found, clocks)
     return LotSearch(
         as_of=clock.now,
         lot_code=wanted,

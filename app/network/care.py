@@ -22,7 +22,7 @@ from app.network.contracts import (
     NetworkCare,
     Period,
 )
-from app.network.service import PLACE, each_centre
+from app.network.service import PLACE, each_part, still_true
 
 FULL_MINUTES = 240
 # The guideline of the national programme allows five uses.
@@ -239,8 +239,12 @@ class Part:
 
 def read_care(access: Access, subject: str, binding: Binding) -> NetworkCare:
     """The same centres as in the other view, each under its own assignment."""
-    clock, scopes = each_centre(access, subject, binding)
-    return combine([part(conn, other, clock) for conn, other in scopes], clock)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
+    return page
 
 
 def part(conn: Connection, binding: Binding, clock: Any) -> Part:
