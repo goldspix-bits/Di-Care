@@ -208,9 +208,29 @@ test("centres stand side by side, and nothing recorded is not zero", async () =>
   assert.equal(row("expenses_minor/INR").value(mixed), 25000);
   assert.equal(row("expenses_minor/INR").value(zero), priced.expenses_minor);
   assert.equal(worth.value(week(1, 1)), 500000);
+  // No booking and no money is not zero.
   const closed = { ...none, billing_unknown: 1 };
   assert.equal(worth.value(closed), null);
   assert.equal(row("expenses_minor/INR").value(closed), null);
+  assert.equal(row("invoiced_minor/INR").value(closed), null);
+  // An approved expense in a period with no booking is still that expense.
+  const spent: Figures = {
+    ...none,
+    money: [
+      {
+        ...priced,
+        expected_minor: 0,
+        invoiced_minor: 0,
+        late_minor: 0,
+        under_minor: 0,
+        over_minor: 0,
+        expenses_minor: 25000,
+      },
+    ],
+  };
+  assert.equal(row("expenses_minor/INR").value(spent), 25000);
+  assert.equal(row("invoiced_minor/INR").value(spent), 0);
+  assert.equal(worth.value(spent), 0);
 });
 
 test("each centre has a chart on the same scale", async () => {
