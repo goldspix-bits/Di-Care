@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Di-Care: one record of every dialysis session</title>
-<meta name="description" content="Open-source software for dialysis centres. Try the real screens on made-up data.">
+<meta name="description" content="Source-available software for dialysis centres. Try the real screens on made-up data.">
 <style>
 :root{--ink:#143330;--soft:#48635f;--deep:#103d39;--line:#c9dad6;--paper:#f4f8f7;--card:#fff;--link:#0b6257;--mark:#ffd34d}
 @media(prefers-color-scheme:dark){:root{--ink:#e4efec;--soft:#a5bdb8;--deep:#0c2a27;--line:#2b4a46;--paper:#0f1f1d;--card:#162b28;--link:#7fd6c5}}
@@ -47,10 +47,12 @@ footer{border-top:1px solid var(--line);padding:24px 20px 48px;color:var(--soft)
 <form action="app/"><label>Person<select name="as">
 <option value="headoffice">Head office: compares all centres</option><option value="manager">Centre manager: weekly report, follow-ups</option><option value="nurse">Nurse: sessions and scanning</option><option value="technician">Technician: water, readings, faults</option><option value="warehouse">Warehouse: deliveries and labels</option><option value="checker">Stock checker: decides on corrections</option><option value="billing">Billing: invoices, rates, scheme files</option><option value="approver">Approver: bills and rates</option><option value="medical">Doctor: reuse of dialyzers</option><option value="water">Water officer: releases a water loop</option><option value="auditor">Auditor: who did what</option><option value="admin">Administrator: access and places</option>
 </select></label><label>Centre<select name="at"><option>Banyan</option><option>Coral</option><option>Dune</option><option>Ember</option><option>Fern</option></select></label><button>Open</button></form></section>
+<section><h2>Open the running app</h2><p>Contest judges can work in the real app: start a session, scan, count stock. The password is in the evidence pack. The app makes its data new each night from 00:05 India time and is away for up to 40 minutes. It may not stay up for long after 10 January 2027. This page stays.</p>
+<a class="go" href="https://di-care-demo.up.railway.app/guide">Open the running app</a></section>
 <section><h2>Run all of it on your computer</h2><p>The release saves your work and lets you start, scan and end sessions. You need Docker with about 6 GB of memory, and the ports 8080 and 8765 free. Download the <a href="https://github.com/goldspix-bits/Di-Care/releases/latest">latest release</a>, unpack it, and run this in its folder:</p>
 <pre><code>docker compose -f tools/demo/compose.yaml up --build --wait --wait-timeout 1200</code></pre>
 <p>Then open http://127.0.0.1:8765. The logins and a tour are in the <a href="https://github.com/goldspix-bits/Di-Care/blob/main/tools/demo/README.md">demonstration guide</a>.</p></section>
 <section><h2>How it was built</h2><p>Codex did the research, the plan and the first 15 pull requests, and later reviewed the code. Claude wrote most of the rest. Other tools helped with single parts. The product decisions and the interviews are by a person.</p></section>
 </main>
-<footer><div class="in">Apache-2.0. This is a demonstration on made-up data. No clinic uses it, and no clinician has approved it.</div></footer>
+<footer><div class="in">© 2026 Ashish Tiwari. Source-available under the PolyForm Free Trial License 1.0.0. This is a demonstration on made-up data. No clinic uses it, and no clinician has approved it.</div></footer>
 </body></html>
