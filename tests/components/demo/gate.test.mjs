@@ -56,3 +56,30 @@ test("no picture or file passes, whatever it is called", () => {
   const form = { "content-type": "application/x-www-form-urlencoded" };
   assert.ok(!carriesFile("POST", "/api/v1/auth/login", form));
 });
+
+test("the public guide requires an explicit demo password and escapes it", async () => {
+  const { guide } = await import("../../../tools/demo/public/gate.mjs");
+  const saved = process.env.PUBLIC_DEMO_PASSWORD;
+  try {
+    delete process.env.PUBLIC_DEMO_PASSWORD;
+    assert.doesNotMatch(guide("test"), /id="pass"/);
+    process.env.PUBLIC_DEMO_PASSWORD = "<demo>&";
+    const html = guide("test");
+    assert.match(html, /&lt;demo&gt;&amp;/);
+    assert.match(html, /script nonce="test"/);
+    assert.match(html, /not the login password/);
+    assert.equal(html.match(/<tr>/g).length, 12);
+  } finally {
+    if (saved === undefined) delete process.env.PUBLIC_DEMO_PASSWORD;
+    else process.env.PUBLIC_DEMO_PASSWORD = saved;
+  }
+});
+
+test("request limits isolate visitors and reset next minute", async () => {
+  const { limiter } = await import("../../../tools/demo/public/gate.mjs");
+  const allow = limiter();
+  for (let i = 0; i < 600; i++) assert.ok(allow("a", 100));
+  assert.equal(allow("a", 100), false);
+  assert.ok(allow("b", 100));
+  assert.ok(allow("a", 60000));
+});

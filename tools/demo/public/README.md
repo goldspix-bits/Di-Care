@@ -16,7 +16,7 @@ Four services run from this repository. Only `web` has a public address. The oth
 ## What differs from the demonstration on a computer
 
 - One password, `DEMO_PASSWORD`, opens all logins. The two administrators cannot sign in.
-- `/guide` lists the logins and the second-factor codes of this moment. A code is of no use without the password.
+- `/guide` lists the logins and the second-factor codes of this moment. Set PUBLIC_DEMO_PASSWORD on web to a Railway reference to the dedicated signin DEMO_PASSWORD only for a fully public synthetic sandbox. Everyone can then sign in and perform role actions. Leave it unset for invitation-only access. Never reuse a real password.
 - `gate.mjs` decides what the internet reaches. The consoles of the sign-in service are switched off and closed, and it has no administrator. Nobody can change the shared password.
 - Nobody can send photos or files, because visitors see each other's work.
 - Nothing is kept. Each start, and each night at 00:05 India time, the centres are made again for the new day. On a small host this takes up to 40 minutes, and the page says so.
@@ -24,4 +24,4 @@ Four services run from this repository. Only `web` has a public address. The oth
 
 ## What remains
 
-Whoever has the password can change the made-up data until the next night, and can type any text into it. There is no limit on how often a page is asked for, so somebody could make the service slow or use up its allowance. Set a spending limit at the host.
+Whoever has the password can change the made-up data until the next night, and can type any text into it. The web gate allows 600 requests per client address per minute per process. This cannot prevent all abuse or cap costs. Set a spending limit at the host.
