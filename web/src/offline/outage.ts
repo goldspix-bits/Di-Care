@@ -129,7 +129,8 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
         if (
           code === "use_after_end" ||
           code === "store_unread" ||
-          code === "entry_refused"
+          code === "entry_refused" ||
+          code === "settled_meanwhile"
         )
           throw error;
         throw notKept("storage");
