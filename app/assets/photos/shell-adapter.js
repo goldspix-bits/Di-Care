@@ -1,0 +1,50 @@
+import { endPhone, enrolPhone, listPhotos, readBot, readPhoto, readRoster, recordReading, reviewPhoto, sendTestMessage, } from "../generated/client.js";
+import { shrink } from "../expenses/photo.js";
+import { mountPhones } from "./phones.js";
+import { mountPhotos } from "./photos.js";
+import { runningSessions } from "./running.js";
+export function mountPhotosFromShell(root, { csrf, can, me, openScan }) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const unmount = mountPhotos(root, {
+        me,
+        can,
+        read: () => listPhotos({ signal }),
+        running: () => runningSessions((input) => readRoster({ ...input, limit: 100, signal })),
+        propose: async ({ body, ...input }) => readPhoto({ ...input, body: await shrink(body), csrf: csrf(), signal }),
+        review: (input) => reviewPhoto({ ...input, csrf: csrf(), signal }),
+        record: (input) => recordReading({ ...input, csrf: csrf(), signal }),
+        message: async ({ body, ...input }) => sendTestMessage({
+            ...input,
+            body: await shrink(body),
+            csrf: csrf(),
+            signal,
+        }),
+        openScan: (session, serial) => openScan?.({
+            session_id: session.session_id,
+            version: session.version,
+            service_date: session.service_date,
+            ended: session.state !== "started",
+            label: session.patient_ref,
+            serial,
+        }),
+    });
+    return () => {
+        controller.abort();
+        unmount();
+    };
+}
+export function mountPhonesFromShell(root, { csrf, me }) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const unmount = mountPhones(root, {
+        me,
+        read: () => readBot({ signal }),
+        enrol: (input) => enrolPhone({ ...input, csrf: csrf(), signal }),
+        end: (input) => endPhone({ ...input, csrf: csrf(), signal }),
+    });
+    return () => {
+        controller.abort();
+        unmount();
+    };
+}
