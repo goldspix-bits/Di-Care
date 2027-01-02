@@ -5,9 +5,7 @@ import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-const { chromium } = createRequire(
-  resolve("web/package.json"),
-)("playwright");
+const { chromium } = createRequire(resolve("web/package.json"))("playwright");
 const ORIGIN = "http://127.0.0.1:8765";
 const LOGINS = [
   "headoffice",

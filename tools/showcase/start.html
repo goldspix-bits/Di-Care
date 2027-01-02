@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Di-Care: one record of every dialysis session</title>
+<meta name="description" content="Open-source software for dialysis centres. Try the real screens on made-up data.">
+<style>
+:root{--ink:#143330;--soft:#48635f;--deep:#103d39;--line:#c9dad6;--paper:#f4f8f7;--card:#fff;--link:#0b6257;--mark:#ffd34d}
+@media(prefers-color-scheme:dark){:root{--ink:#e4efec;--soft:#a5bdb8;--deep:#0c2a27;--line:#2b4a46;--paper:#0f1f1d;--card:#162b28;--link:#7fd6c5}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.55 system-ui,sans-serif}
+a{color:var(--link)}a:focus-visible{outline:3px solid #dc9c32;outline-offset:3px}
+.mark{background:var(--mark);color:#231a00;font-weight:600;padding:6px 20px;text-align:center;font-size:15px}
+.top{background:var(--deep);color:#fff;padding:clamp(40px,8vw,88px) 20px}.in{max-width:1040px;margin:auto}
+.top b{letter-spacing:.12em;font-size:15px}h1{font-size:clamp(2rem,5.4vw,3.5rem);line-height:1.08;margin:18px 0 16px;max-width:17ch;text-wrap:balance}
+.top p{max-width:58ch;margin:0 0 26px;color:#d5e5e2;font-size:1.1rem}
+.go{display:inline-block;background:var(--mark);color:#231a00;text-decoration:none;font-weight:650;padding:13px 22px;border-radius:8px;margin:0 14px 10px 0}.go.plain{background:none;color:#fff;border:1px solid #6f9690}
+main{padding:48px 20px 64px}h2{font-size:1.6rem;line-height:1.2;margin:0 0 8px}section{margin-bottom:56px}section>p{max-width:64ch;color:var(--soft);margin:0 0 20px}
+.tours{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;padding:0;margin:0;list-style:none}
+.tours a{display:flex;flex-direction:column;height:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;text-decoration:none;color:inherit}.tours a:hover{border-color:var(--link)}
+.tours strong{font-size:1.1rem;line-height:1.3}.tours span{color:var(--soft);margin:8px 0 14px}.tours em{margin-top:auto;font-style:normal;color:var(--link);font-weight:600}
+form{display:flex;flex-wrap:wrap;gap:14px;align-items:end}label{display:grid;gap:4px;font-weight:600;flex:1 1 220px;min-width:0}select,button{font:inherit;min-height:48px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:100%}button{background:#17685e;color:#fff;border-color:#17685e;width:auto;padding:8px 22px;cursor:pointer}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;font-size:15px}
+footer{border-top:1px solid var(--line);padding:24px 20px 48px;color:var(--soft)}
+</style>
+</head>
+<body>
+<div class="mark">SYNTHETIC DATA. Every centre, person, patient and amount here is made up.</div>
+<div class="top"><div class="in">
+<b>DI·CARE</b>
+<h1>One record of every dialysis session</h1>
+<p>A nurse scans what a patient's session uses. The next shift, the stock room, billing and head office all work from that one record, and can see where it does not add up.</p>
+<a class="go" href="app/?as=headoffice&amp;view=CEO%20view">Open the CEO view</a><a class="go plain" href="https://github.com/goldspix-bits/Di-Care">See the code</a>
+</div></div>
+<main class="in">
+<section><h2>Follow a problem through five centres</h2>
+<p>These are the real screens, answered from a recording. You need no login. You can look at everything that was recorded, but nothing you enter is saved.</p>
+<ul class="tours">
+<li><a href="app/?as=headoffice&amp;view=Patients%20and%20journey"><strong>Why does Fern lose sessions?</strong><span>Head office sees the lost sessions of all centres and the reasons behind them, without any patient's name.</span><em>Open as head office</em></a></li>
+<li><a href="app/?as=nurse&amp;at=Ember&amp;view=Centre"><strong>Ember cannot start a session</strong><span>Its water was over the limit. The start stays blocked until a good reading and a second person release it.</span><em>Open as nurse at Ember</em></a></li>
+<li><a href="app/?as=checker&amp;at=Dune&amp;view=Stock"><strong>Tubing is missing at Dune</strong><span>The count and the record disagree each week. Somebody other than the counter has to decide.</span><em>Open as stock checker at Dune</em></a></li>
+<li><a href="app/?as=manager&amp;at=Coral&amp;view=Weekly%20report"><strong>Coral scans less each week</strong><span>The weekly report shows the sessions behind each figure, so a manager can check it.</span><em>Open as manager at Coral</em></a></li>
+<li><a href="app/?as=nurse&amp;at=Banyan&amp;view=Roster"><strong>A working shift at Banyan</strong><span>Two sessions are over, two are running, and one patient did not come.</span><em>Open as nurse at Banyan</em></a></li>
+<li><a href="app/?as=billing&amp;at=Banyan&amp;view=Billing"><strong>Which invoices do not match?</strong><span>Billing sees the sessions whose invoice is late, missing or different from the agreed rate.</span><em>Open as billing at Banyan</em></a></li>
+</ul></section>
+<section><h2>Choose a person and a centre</h2><p>Each role sees only the work it is allowed to see.</p>
+<form action="app/"><label>Person<select name="as">
+<option value="headoffice">Head office: compares all centres</option><option value="manager">Centre manager: weekly report, follow-ups</option><option value="nurse">Nurse: sessions and scanning</option><option value="technician">Technician: water, readings, faults</option><option value="warehouse">Warehouse: deliveries and labels</option><option value="checker">Stock checker: decides on corrections</option><option value="billing">Billing: invoices, rates, scheme files</option><option value="approver">Approver: bills and rates</option><option value="medical">Doctor: reuse of dialyzers</option><option value="water">Water officer: releases a water loop</option><option value="auditor">Auditor: who did what</option><option value="admin">Administrator: access and places</option>
+</select></label><label>Centre<select name="at"><option>Banyan</option><option>Coral</option><option>Dune</option><option>Ember</option><option>Fern</option></select></label><button>Open</button></form></section>
+<section><h2>Run all of it on your computer</h2><p>The release saves your work and lets you start, scan and end sessions. You need Docker with about 6 GB of memory, and the ports 8080 and 8765 free. Download the <a href="https://github.com/goldspix-bits/Di-Care/releases/latest">latest release</a>, unpack it, and run this in its folder:</p>
+<pre><code>docker compose -f tools/demo/compose.yaml up --build --wait --wait-timeout 1200</code></pre>
+<p>Then open http://127.0.0.1:8765. The logins and a tour are in the <a href="https://github.com/goldspix-bits/Di-Care/blob/main/tools/demo/README.md">demonstration guide</a>.</p></section>
+<section><h2>How it was built</h2><p>Codex did the research, the plan and the first 15 pull requests, and later reviewed the code. Claude wrote most of the rest. Other tools helped with single parts. The product decisions and the interviews are by a person.</p></section>
+</main>
+<footer><div class="in">Apache-2.0. This is a demonstration on made-up data. No clinic uses it, and no clinician has approved it.</div></footer>
+</body></html>

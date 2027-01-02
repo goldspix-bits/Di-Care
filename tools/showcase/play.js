@@ -5,7 +5,7 @@
   const login = /^[a-z]+$/.test(asked.get("as") ?? "")
     ? asked.get("as")
     : "manager";
-  const wanted = Number(asked.get("at") ?? 0);
+  const wanted = asked.get("at") ?? "";
   const view = asked.get("view");
   const read = window.fetch.bind(window);
   const load = (file) =>
@@ -56,7 +56,8 @@
     options.signal?.throwIfAborted();
     const path = url.pathname + url.search;
     const method = (options.method ?? "GET").toUpperCase();
-    if (path === "/api/v1/auth/unlock" && method === "GET") return json(200, []);
+    if (path === "/api/v1/auth/unlock" && method === "GET")
+      return json(200, []);
     if (path === "/api/v1/auth/logout") return json(204);
     if (path === "/api/v1/me/context" && method === "POST") {
       const site = JSON.parse(options.body).site_id;
@@ -115,7 +116,9 @@
     ready
       .then(async (found) => {
         await press(() => named("main button", "Sign in"));
-        const place = found.places[wanted] ?? found.places[0];
+        const place =
+          found.places.find((one) => one.name.startsWith(wanted)) ??
+          found.places[0];
         await press(() => named(".choices button", place.name));
         const label = place.labels.includes(view) ? view : place.labels[0];
         await press(() => named('nav[aria-label="Work"] button', label));
