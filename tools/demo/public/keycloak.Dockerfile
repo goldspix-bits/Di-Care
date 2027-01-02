@@ -8,6 +8,7 @@ COPY tools/demo/public/realm.json /opt/keycloak/data/import/di-care-demo-realm.j
 # The web service is the only way in. It sends the public name along.
 ENV KC_HTTP_ENABLED=true \
     KC_PROXY_HEADERS=xforwarded \
-    JAVA_OPTS_KC_HEAP="-Xms64m -Xmx224m" \
-    JAVA_OPTS_APPEND="-XX:-UseG1GC -XX:+UseSerialGC"
+    MALLOC_ARENA_MAX=2 \
+    JAVA_OPTS_KC_HEAP="-Xms64m -Xmx160m" \
+    JAVA_OPTS_APPEND="-XX:-UseG1GC -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:ReservedCodeCacheSize=64m -Xss512k"
 CMD ["start", "--optimized", "--import-realm"]

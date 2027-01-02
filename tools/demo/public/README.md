@@ -19,7 +19,7 @@ Four services run from this repository. Only `web` has a public address. The oth
 - `/guide` lists the logins and the second-factor codes of this moment. A code is of no use without the password.
 - `gate.mjs` decides what the internet reaches. The consoles of the sign-in service are switched off and closed, and it has no administrator. Nobody can change the shared password.
 - Nobody can send photos or files, because visitors see each other's work.
-- Nothing is kept. Each start, and each night at 00:05 India time, the centres are made again for the new day. This takes some minutes, and the page says so.
+- Nothing is kept. Each start, and each night at 00:05 India time, the centres are made again for the new day. On a small host this takes up to 40 minutes, and the page says so.
 - Gemini is never used.
 
 ## What remains
