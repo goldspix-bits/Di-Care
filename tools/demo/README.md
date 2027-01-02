@@ -1,6 +1,6 @@
 # Five made-up centres on your computer
 
-Everything in this demonstration is made up: the centres, the people, the patients, the money and the pictures. Each screen says "SYNTHETIC DATA", and so does each page of a report. Its passwords are public. Never enter anything about a real person, and never put it on a network.
+Everything in this demonstration is made up: the centres, the people, the patients, the money and the pictures. Each screen says "SYNTHETIC DATA", and so does each page of a report. Its passwords are public. Never enter anything about a real person, and never put it on a network. For a public address, use [the version made for it](public/README.md).
 
 ## Start
 

@@ -1,6 +1,7 @@
 """Serve the demonstration, or show the second factor of one of its people.
 
 python -m tools.demo serve
+python -m tools.demo public
 python -m tools.demo code approver
 """
 
@@ -10,13 +11,16 @@ import json
 import os
 import secrets
 import struct
+import sys
+import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 
 from tools.demo.build import (
     BILLS,
@@ -28,7 +32,7 @@ from tools.demo.build import (
     cameras,
     scheme,
 )
-from tools.demo.people import BY_LOGIN, CENTRES, ISSUER, ORIGIN, PEOPLE
+from tools.demo.people import BY_LOGIN, CENTRES, ISSUER, ORIGIN, PEOPLE, PUBLIC
 
 ROLE = "demo_app"
 
@@ -43,6 +47,36 @@ def code(secret: str, at: float) -> str:
 
 def say(line: str) -> None:
     print(line, flush=True)
+
+
+def until_reset(now: datetime) -> float:
+    """Seconds until five past midnight at the centres."""
+    local = now.astimezone(ZoneInfo(ZONE))
+    reset = local.replace(hour=0, minute=5, second=0, microsecond=0)
+    if reset <= local:
+        reset += timedelta(days=1)
+    return (reset - local).total_seconds()
+
+
+def empty() -> None:
+    """Throw away all that visitors did. Only the made-up database has this name."""
+    url = make_url(os.environ["DATABASE_URL"])
+    if url.database != "di_care_demo" or not PUBLIC:
+        raise SystemExit("Only the public demonstration is emptied")
+    server = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    for attempt in range(60):
+        try:
+            with server.connect() as conn:
+                conn.exec_driver_sql(
+                    "DROP DATABASE IF EXISTS di_care_demo WITH (FORCE)"
+                )
+                conn.exec_driver_sql("CREATE DATABASE di_care_demo")
+            break
+        except OperationalError:
+            if attempt == 59:
+                raise
+            time.sleep(2)
+    server.dispose()
 
 
 def serve() -> None:
@@ -83,7 +117,7 @@ def serve() -> None:
         json.dumps(
             dict(
                 origin=ORIGIN, issuer=ISSUER, client_id="di-care-local",
-                local_demo=True, assignments="database", step_up=dict(acr="mfa"),
+                local_demo=not PUBLIC, public_demo=bool(PUBLIC), assignments="database", step_up=dict(acr="mfa"),
                 variance=[
                     dict(POLICY.model_dump(mode="json"), operator_id=str(OPERATOR),
                          site_id=str(centre.id), entity_id=str(centre.entity))
@@ -92,7 +126,8 @@ def serve() -> None:
                 billing=[term.model_dump(mode="json") for term in TERMS],
                 expenses=BILLS.model_dump(mode="json"),
                 scheme=scheme().model_dump(mode="json"), assist="stand_in",
-                free_gemini=dict(key_file="/run/di-care-demo/gemini-key.txt"),
+                free_gemini=None if PUBLIC
+                else dict(key_file="/run/di-care-demo/gemini-key.txt"),
                 cameras=[camera.model_dump(mode="json") for camera in cameras()],
             )
         ),
@@ -101,16 +136,41 @@ def serve() -> None:
     os.environ["DI_CARE_IDENTITY_CONFIG"] = str(settings)
     os.environ["IDENTITY_DATABASE_URL"] = runtime.render_as_string(hide_password=False)
     say(f"Open {ORIGIN}. Logins: {', '.join(person.login for person in PEOPLE)}.")
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8766, access_log=False)
+    if not PUBLIC:
+        uvicorn.run("app.main:app", host="127.0.0.1", port=8766, access_log=False)
+        return
+    server = uvicorn.Server(
+        uvicorn.Config(
+            "app.main:app", host="0.0.0.0", port=8766, access_log=False,
+            timeout_graceful_shutdown=10,
+        )
+    )  # fmt: skip
+    due = threading.Event()
+
+    def reset() -> None:
+        due.set()
+        server.should_exit = True
+
+    timer = threading.Timer(until_reset(datetime.now(UTC)), reset)
+    timer.daemon = True
+    timer.start()
+    server.run()
+    if due.is_set():
+        say("A new day. Making the centres again.")
+        os.execv(sys.executable, [sys.executable, "-m", "tools.demo", "public"])
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m tools.demo")
     steps = parser.add_subparsers(dest="step", required=True)
     steps.add_parser("serve")
+    steps.add_parser("public")
     steps.add_parser("code").add_argument("login", choices=sorted(BY_LOGIN))
     given = parser.parse_args()
     if given.step == "serve":
+        serve()
+    elif given.step == "public":
+        empty()
         serve()
     else:
         now = time.time()

@@ -1,11 +1,14 @@
 """The made-up people, places and passwords of the demonstration."""
 
+import os
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
 NAMES = UUID("5e1f0f6e-3b0c-4a53-9c5e-0d1c4a7b2d11")
-ORIGIN = "http://127.0.0.1:8765"
-ISSUER = "http://127.0.0.1:8080/realms/di-care-demo"
+# Set only for the public demonstration. See public/README.md.
+PUBLIC = os.environ.get("DI_CARE_DEMO_ORIGIN")
+ORIGIN = PUBLIC or "http://127.0.0.1:8765"
+ISSUER = (PUBLIC or "http://127.0.0.1:8080") + "/realms/di-care-demo"
 
 
 def made(name: str) -> UUID:

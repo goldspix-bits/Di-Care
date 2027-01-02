@@ -46,6 +46,8 @@ class Settings(BaseModel):
     assignments: Literal["file", "database"] = "file"
     bindings: tuple[Binding, ...] = ()
     local_demo: bool = False
+    # Made-up centres behind a public address, with the protections of a real one.
+    public_demo: bool = False
     variance: tuple[CentreVariance, ...] = ()
     billing: tuple[BillingTerm, ...] = ()
     expenses: ExpensePolicy | None = None
@@ -68,6 +70,8 @@ class Settings(BaseModel):
         origin, issuer = urlsplit(self.origin), urlsplit(self.issuer)
         if self.free_gemini and not (self.local_demo and self.assist == "stand_in"):
             raise ValueError("The free tier is only for the local demonstration")
+        if self.local_demo and self.public_demo:
+            raise ValueError("A demonstration is either local or public")
         if self.local_demo:
             if self.origin != "http://127.0.0.1:8765" or self.issuer not in (
                 "http://oidc:8080/realms/di-care-demo",
@@ -76,7 +80,7 @@ class Settings(BaseModel):
                 raise ValueError(
                     "Demo configuration is restricted to the local test stack"
                 )
-        elif self.assist == "stand_in":
+        elif self.assist == "stand_in" and not self.public_demo:
             raise ValueError("The stand-in is only for the local test stack")
         elif origin.scheme != "https" or issuer.scheme != "https":
             raise ValueError("HTTPS required")
@@ -101,6 +105,11 @@ class Settings(BaseModel):
         if len(unique) != len(self.bindings):
             raise ValueError("Ambiguous context")
         return self
+
+    @property
+    def made_up(self) -> bool:
+        """Only a demonstration. Nothing in it is about a real person."""
+        return self.local_demo or self.public_demo
 
     @property
     def callback(self) -> str:

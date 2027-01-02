@@ -234,7 +234,7 @@ def create_identity_app(
     patients: PatientKeys | None = None,
     synthetic: bool = False,
 ) -> FastAPI:
-    synthetic = synthetic or settings.local_demo
+    synthetic = synthetic or settings.made_up
     app = FastAPI(
         title="Di-Care identity",
         openapi_url="/api/v1/identity/openapi.json",
@@ -253,9 +253,9 @@ def create_identity_app(
         policy,
         model,
         from_database=settings.assignments == "database",
-        # Only the isolated demonstration may store something without a key.
+        # Only a demonstration may store something without a key.
         patients=(patients or PatientKeys()).model_copy(
-            update={"synthetic": settings.local_demo}
+            update={"synthetic": settings.made_up}
         ),
     )
     provider = Provider(settings)
