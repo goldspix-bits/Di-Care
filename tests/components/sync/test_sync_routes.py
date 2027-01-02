@@ -1,4 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from threading import Event, Lock
+from time import monotonic, sleep
 from typing import Any
 from unittest.mock import patch
 from uuid import UUID
@@ -124,6 +127,48 @@ def test_devices_are_changed_with_a_key(
     with patch(SERVICE + name) as run:
         assert client([]).post(f"{HERE}/{route}", json=body).status_code >= 400
     run.assert_not_called()
+
+
+def test_many_tablets_at_once_leave_room_for_everybody_else() -> None:
+    """After an outage all of them send. The service has 40 threads for everything."""
+    go, lock, running, most = Event(), Lock(), 0, 0
+
+    def work(*_: Any) -> SyncResult:
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+        assert go.wait(20)
+        with lock:
+            running -= 1
+            if running == 0:
+                # One that fails gives its place back too.
+                raise Refused(403, "device_not_proven")
+        return SyncResult(results=())
+
+    kept = Quarantine(events=(), total=0, waiting=0, oldest_received_at=None)
+    with (
+        patch(SERVICE + "sync", side_effect=work),
+        patch(SERVICE + "read_quarantine", return_value=kept),
+        client([]) as http,
+        ThreadPoolExecutor(61) as pool,
+    ):
+        sent = [
+            pool.submit(http.post, HERE + "/sync", json={"events": [SENT]})
+            for _ in range(60)
+        ]
+        try:
+            until = monotonic() + 20
+            while most < 2 and monotonic() < until:
+                sleep(0.01)
+            assert most == 2
+            other = pool.submit(http.get, "/api/v1/sync/quarantine")
+            assert other.result(timeout=5).status_code == 200
+        finally:
+            go.set()
+        answers = {one.result(timeout=20).status_code for one in sent}
+    assert most == 2
+    assert answers <= {200, 403} and 200 in answers
 
 
 def test_the_quarantine_is_read_live() -> None:

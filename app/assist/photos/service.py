@@ -247,6 +247,11 @@ def review_photo(
     )
 
     def write(conn: Connection) -> None:
+        # Two people who decide at once wait for each other.
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 43))"),
+            {"name": str(photo_id)},
+        )
         if conn.scalar(
             text("SELECT true FROM public.extraction_review WHERE extraction_id = :id"),
             {"id": photo_id},

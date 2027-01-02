@@ -49,6 +49,9 @@ const emptySend = () => ({ lot: "", to: "", quantity: "", labels: "" });
 const emptyBlock = () => ({ lot: "", quantity: "", hours: "24", reason: "" });
 const emptyAnswer = () => ({ amount: "", outcome: "", reason: "" });
 
+const placeKey = (place: ShipmentBoard["places"][number]): string =>
+  `${place.site_id}/${place.entity_id ?? "site"}`;
+
 type Counted = { quantity: string | null; serials: string[] };
 const labelsIn = (text: string): string[] =>
   text
@@ -173,7 +176,7 @@ export function mountMoves(
 
   function send(): void {
     const goods = counted(draft.quantity, draft.labels);
-    const to = board?.places[Number(draft.to)];
+    const to = board?.places.find((place) => placeKey(place) === draft.to);
     if (!draft.lot || !draft.to || !to || !goods) {
       work.invalid(
         "send",
@@ -415,6 +418,10 @@ export function mountMoves(
         work.input("Day", "plan-day", day, (value) => (day = value), {
           type: "date",
           changed: () => {
+            // What another day needs is not what this one needs.
+            planned++;
+            plan = planTrouble = null;
+            render();
             if (day) void lookPlan();
           },
         }),
@@ -490,8 +497,8 @@ export function mountMoves(
           draft.to,
           [
             ["", "Choose the place"],
-            ...board.places.map((place, n): [string, string] => [
-              String(n),
+            ...board.places.map((place): [string, string] => [
+              placeKey(place),
               place.name,
             ]),
           ],

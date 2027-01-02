@@ -89,6 +89,7 @@ export function mountOpening(
   }
 
   function save(): void {
+    if (entry.left()) return;
     const lines = entry.lines();
     if (!lines.length) {
       work.invalid("opening", "Add at least one line.");

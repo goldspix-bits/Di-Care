@@ -1,7 +1,8 @@
 """Confirm each role with the relationship service. Fail closed on any doubt."""
 
 import os
-from collections.abc import Set
+from collections.abc import Sequence, Set
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -10,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.identity.access import Binding, FixedRoles, PolicyUnavailable
 from app.identity.trust import trusted
 
+# The service answers at most this many questions at once.
+_MOST = 50
 # One relationship: the person, the role and the scope it covers.
 Tuple = tuple[str, str, str]
 
@@ -52,26 +55,58 @@ class RelationshipPolicy:
     def allows(self, binding: Binding, action: str) -> bool:
         if not self._roles.allows(binding, action):
             return False
+        return self._decision(self._ask("check", tuple_key=self._key(binding)))
+
+    def allows_each(self, bindings: Sequence[Binding], action: str) -> list[bool]:
+        """The same questions as `allows`, many at a time. One gap fails them all."""
+        asked = [n for n, b in enumerate(bindings) if self._roles.allows(b, action)]
+        found = [False] * len(bindings)
+        for start in range(0, len(asked), _MOST):
+            some = asked[start : start + _MOST]
+            answer = self._ask(
+                "batch-check",
+                checks=[
+                    {"tuple_key": self._key(bindings[n]), "correlation_id": str(n)}
+                    for n in some
+                ],
+            ).get("result")
+            if not isinstance(answer, dict):
+                raise PolicyUnavailable
+            for n in some:
+                found[n] = self._decision(answer.get(str(n)))
+        return found
+
+    @staticmethod
+    def _key(binding: Binding) -> dict[str, str]:
         scope = binding.scope
+        return {
+            "user": f"user:{scope.operator_id}/{scope.principal_id}",
+            "relation": binding.role,
+            "object": f"scope:{scope.operator_id}/{scope.site_id}"
+            f"/{scope.entity_id or 'site'}",
+        }
+
+    def _ask(self, question: str, **asked: Any) -> dict[str, Any]:
         try:
             response = self._client.post(
-                f"{self.settings.url}/stores/{self.settings.store}/check",
+                f"{self.settings.url}/stores/{self.settings.store}/{question}",
                 json={
                     "authorization_model_id": self.model,
-                    "tuple_key": {
-                        "user": f"user:{scope.operator_id}/{scope.principal_id}",
-                        "relation": binding.role,
-                        "object": f"scope:{scope.operator_id}/{scope.site_id}"
-                        f"/{scope.entity_id or 'site'}",
-                    },
                     # A removed relationship must not linger in a cache.
                     "consistency": "HIGHER_CONSISTENCY",
+                    **asked,
                 },
             )
             result = response.json() if response.status_code == 200 else None
         except (httpx.HTTPError, ValueError):
             raise PolicyUnavailable from None
-        allowed = result.get("allowed") if isinstance(result, dict) else None
+        if not isinstance(result, dict):
+            raise PolicyUnavailable
+        return result
+
+    @staticmethod
+    def _decision(answer: Any) -> bool:
+        allowed = answer.get("allowed") if isinstance(answer, dict) else None
         if not isinstance(allowed, bool):
             raise PolicyUnavailable
         return allowed

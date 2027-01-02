@@ -25,7 +25,12 @@ import { mountOutage } from "./outage.js";
 import { openShelf } from "./shelf.js";
 import { mountStrip } from "./strip.js";
 import { createTablet, type Tablet } from "./tablet.js";
-import { createUnsaved, mountUnsaved, type UnsavedList } from "./unsaved.js";
+import {
+  createUnsaved,
+  mountUnsaved,
+  type UnsavedList,
+  warnBeforeClosing,
+} from "./unsaved.js";
 
 const EVERY = 5_000;
 
@@ -62,7 +67,16 @@ export function mountTabletFromShell(
   let unsaved: UnsavedList | undefined;
   // One from this tablet goes out through it, so that a stopped tablet proves nothing.
   const throughTablet = async (id: string, request: ReadingRequest) => {
-    if (await tablet?.save(id, { kind: "reading", request })) return;
+    if (
+      await tablet?.save(
+        id,
+        { kind: "reading", request },
+        undefined,
+        undefined,
+        () => unsaved?.renew(request, "auto") ?? true,
+      )
+    )
+      return;
     throw tablet?.view().stopped
       ? { status: 409, detail: { code: "device_revoked" } }
       : new Error("This tablet cannot store it yet");
@@ -88,16 +102,24 @@ export function mountTabletFromShell(
       unsaved: list,
       me,
       canSettle: can("device.enrol"),
-      canSee: can("loop.read"),
+      // Not whoever only releases the water, and records nothing here.
+      canSee: saves && can("loop.read"),
     });
     unsaved = list;
     useUnsaved(list);
+    warnBeforeClosing(window, list, signal);
     const unwatch = watchTablet(() => alarm?.render());
     signal.addEventListener("abort", unwatch);
     const again = (hurry = false): void => {
       if (can("reading.record")) void list.send(hurry);
     };
-    const timer = window.setInterval(() => again(), EVERY);
+    const timer = window.setInterval(() => {
+      again();
+      // One that was under way can have got no answer.
+      alarm?.render();
+      // There can be room for a reading again.
+      outage?.render();
+    }, EVERY);
     signal.addEventListener("abort", () => window.clearInterval(timer));
     window.addEventListener("online", () => again(true), { signal });
     // Another page of this browser put one there or settled it.

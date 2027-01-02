@@ -1,4 +1,5 @@
 import { savedHere } from "../offline/offline.js";
+import { NO_ROOM } from "../offline/unsaved.js";
 import { localDate } from "../roster/roster.js";
 import { elapsed } from "../shell/elapsed.js";
 import { assets, byName } from "../shell/names.js";
@@ -722,9 +723,14 @@ export function mountCentre(
   function drawReading(): void {
     if (!can("reading.record")) return;
     const busy = waiting("reading");
-    part("reading", null, (card) => {
+    const noRoom = !!operations.noRoom?.();
+    part("reading", noRoom, (card) => {
       card.appendChild(el("h2", undefined, "Record a reading"));
       result(card, "reading");
+      if (noRoom) {
+        card.appendChild(el("p", "dc-work-note dc-work-bad", NO_ROOM));
+        return;
+      }
       const keep = (field: keyof typeof reading) => (value: string) => {
         if (field === "value") typed.note(value, chosenMeter());
         reading[field] = value.trim();

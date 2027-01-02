@@ -168,6 +168,8 @@ def verify(admin: Engine, runtime: Engine) -> None:
     assert seen.replacements[0].reason == "clotted"
     assert on_hand() == {item: "18", tubing: "19"}
     refused("use_already_recorded", lambda: use(session, third))
+    # Nor does an earlier one of this session come back.
+    refused("same_dialyzer", lambda: swap(session, first))
     # It was meant for the first one, and another one is on record by now.
     refused("dialyzer_changed", lambda: swap(session, third, replaces=first))
 

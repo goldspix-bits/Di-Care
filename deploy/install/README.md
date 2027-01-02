@@ -14,6 +14,8 @@ This guide takes an administrator from an empty server to a first centre, and th
 | Port | 443, from your own network only. Nothing else is open |
 | Second factor | An authenticator app for each person who approves something |
 
+The disk has to be encrypted. The application encrypts patient references and files of bills itself, but not session outcomes, reasons, booked services, payers and dates, nor which dialyzer belongs to which patient number. Only the encrypted disk, the encrypted backup and the access rules protect those. [Details](../../app/patients/README.md)
+
 The first build downloads its parts from public registries. After that, only the job for usage reports can reach the internet.
 
 ## 1. Make the settings
@@ -107,6 +109,16 @@ PRACTICE-1,SYN-1,2026-12-24,AM,MADE-UP-1,HD,SELF
 4. The nurse picks the session and the station, confirms the patient and starts.
 5. The nurse scans the dialyzer, adds the supplies and saves, then ends the session.
 
+## Many centres
+
+The head office reads every centre each time it opens a page. If that becomes slow, let a job keep the figures ready:
+
+1. Add `"head_office": "prepared"` to `config/care.json`.
+2. Add `COMPOSE_PROFILES=many-centres` to `.env`.
+3. Run `docker compose up -d --wait`, and then `docker compose restart api`.
+
+Each page then says from when its figures are. To go back, run `docker compose rm --stop --force figures`, remove both lines, and run `docker compose restart api`.
+
 ## Back up
 
 The backup is one encrypted file with both databases. Make its key once, and keep it away from the backups:
@@ -118,7 +130,7 @@ openssl rand -hex 32 > backup.key
 Stop everything except the database, back up, and start again:
 
 ```
-docker compose stop api web usage weekly proxy oidc
+docker compose stop $(docker compose ps --services | grep -v postgres)
 uv run --frozen --project ../.. --directory ../.. python -m tools.recovery backup \
     --installation deploy/install --key-file deploy/install/backup.key \
     --file deploy/install/di-care.dcb --config deploy/install/config/care.json
@@ -138,7 +150,7 @@ sh upgrade.sh
 docker compose up -d --build --wait --wait-timeout 600
 ```
 
-The start changes the database first. If that fails, the application does not start, and the database stays as it was before the failed step. Read `docker compose logs prepare`.
+The start first changes the tables, all in one step, and then the rights of the logins, in a second one. If either fails or is cut off, for example by a power cut, that step leaves nothing behind and the application does not start. Read `docker compose logs prepare`, and run the same command again.
 
 To go back, remove the new installation and restore the backup with the old release.
 

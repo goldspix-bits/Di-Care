@@ -19,6 +19,55 @@ const share = (part: number, all: number): number | null =>
   all ? (100 * part) / all : null;
 const percent = (value: number): string => `${tenth(value)}%`;
 
+const many = (n: number): string => (n === 1 ? "1 centre" : `${n} centres`);
+/** A sentence about all centres. It must not speak for those that are not ready. */
+export const partly = (missing: number, text: string): string =>
+  missing
+    ? `Not counting ${many(missing)} whose figures are not ready: ${text}`
+    : text;
+/** The name for a sum over the centres. */
+export const everyone = (missing: number): string =>
+  missing ? "Centres that are ready" : "All centres";
+/** How many centres are not in every answer of a page. */
+export function missingFrom(
+  pages: { waiting?: number; centres?: unknown[] }[],
+  shown?: number,
+): number {
+  const some = Math.max(0, ...pages.map((one) => one.waiting ?? 0));
+  const all = pages.map(
+    (one) => (one.waiting ?? 0) + (one.centres?.length ?? 0),
+  );
+  return some && shown !== undefined
+    ? Math.max(some, ...all.map((n) => n - shown))
+    : some;
+}
+
+/** A job can keep the figures ready. Then the page says from when they are. */
+export function freshness(
+  pages: {
+    oldest_at?: string | null;
+    waiting?: number;
+    centres?: unknown[];
+  }[],
+  // A page shows only the centres that are in every answer.
+  shown?: number,
+): string[] {
+  const made = pages.flatMap((one) => one.oldest_at ?? []).map(Date.parse);
+  const waiting = missingFrom(pages, shown);
+  return [
+    ...(made.length
+      ? [
+          `Figures made ready since ${new Date(Math.min(...made)).toLocaleString()}.`,
+        ]
+      : []),
+    ...(waiting
+      ? [
+          `${many(waiting)} ${waiting === 1 ? "is" : "are"} not on this page yet, because the figures are not ready.`,
+        ]
+      : []),
+  ];
+}
+
 export function money(minor: number, currency: string): string {
   const style = { style: "currency", currency } as const;
   const digits =
@@ -100,9 +149,15 @@ export function measures(network: Network): Measure[] {
         ([code, label]): Measure => ({
           code: `${code}/${currency}`,
           label: currencies.length > 1 ? `${label}, ${currency}` : label,
-          value: (one) =>
-            one.money.find((cash) => cash.currency === currency)?.[code] ??
-            (one.centres ? 0 : null),
+          value: (one) => {
+            const cash = one.money.find((row) => row.currency === currency);
+            // An invoice or an expense can open this currency. Its expected
+            // amount is then only the priced sessions, or zero.
+            if (code === "expected_minor" && one.billing_unknown) return null;
+            if (cash) return cash[code];
+            // No booking and no money is not zero. No expense is a known zero.
+            return one.centres ? 0 : null;
+          },
           show: (value) => money(value, currency),
           chart: code !== "invoiced_minor",
         }),

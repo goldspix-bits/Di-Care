@@ -723,6 +723,7 @@ export type ExpiringLot = {
   quantity: string;
   value_minor: number | null;
   currency: string | null;
+  on_hold?: boolean;
 };
 export type Exposure = { currency: string; minor: string };
 export type Fault = {
@@ -1038,6 +1039,8 @@ export type LotAt = {
   patients: number;
   first_day: string | null;
   last_day: string | null;
+  on_hold?: boolean;
+  amount_unknown?: boolean;
 };
 export type LotHold = {
   hold_id: string;
@@ -1214,6 +1217,8 @@ export type Need = {
   short: string | null;
 };
 export type Network = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   scan_target: number;
   weeks: Array<Period>;
@@ -1223,6 +1228,8 @@ export type Network = {
   actions: Array<Action>;
 };
 export type NetworkCare = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   definitions: "awaiting_approval" | "approved";
   weeks: Array<Period>;
@@ -1231,12 +1238,16 @@ export type NetworkCare = {
   centres: Array<CareCentre>;
 };
 export type NetworkMoney = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   weeks: Array<Period>;
   months: Array<Period>;
   centres: Array<MoneyCentre>;
 };
 export type NetworkSupply = {
+  oldest_at?: string | null;
+  waiting?: number;
   as_of: string;
   weeks: Array<Period>;
   months: Array<Period>;
@@ -2227,6 +2238,7 @@ export type SupplyCentre = {
   items: Array<SupplyItem>;
   expiring: Array<ExpiringLot>;
   machines: Array<Machine>;
+  expiring_unknown?: Array<UnsureLot>;
 };
 export type SupplyFigures = {
   stock_days: number;
@@ -2292,6 +2304,11 @@ export type UndeliveredRequest = {
 };
 export type Unit = { conversion_id: string; name: string; factor: string };
 export type UnitCost = { minor: number; currency: string };
+export type UnsureLot = {
+  item_code: string;
+  lot_code: string;
+  expiry: string | null;
+};
 export type UsageChoice = {
   choice: number;
   reporting: boolean;

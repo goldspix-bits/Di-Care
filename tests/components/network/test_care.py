@@ -2,11 +2,10 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
-from uuid import UUID
 
 import pytest
 
-from app.network.care import Tally, figures, gather
+from app.network.care import Tally, count_follow_up, figures, gather
 from app.network.causes import cause
 from app.network.contracts import Period
 
@@ -35,17 +34,32 @@ def test_a_typed_reason_becomes_one_fixed_cause(
 
 def test_a_person_counts_once_in_a_period_and_once_at_each_centre() -> None:
     monday = date(2026, 12, 14)
-    person, first, second = object(), UUID(int=1), UUID(int=2)
+    person = object()
     days = {
-        monday + timedelta(days=n): Tally(booked=1, missed=1, people={(first, person)})
+        monday + timedelta(days=n): Tally(booked=1, missed=1, people={person})
         for n in (0, 2, 4, 7)
     }
     week = Period(start=monday, end=monday + timedelta(days=6), complete=True)
     (one,) = gather(days, [week])
-    assert (one.booked, one.missed, len(one.people)) == (3, 3, 1)
-    other = Tally(booked=1, people={(second, person)})
+    # The references are gone once the persons of the period are counted.
+    assert (one.booked, one.missed, one.patients, one.people) == (3, 3, 1, set())
+    (other,) = gather({monday: Tally(booked=1, people={person})}, [week])
     total = figures([one, other, Tally()])
     assert (total.centres, total.booked, total.patients) == (2, 4, 2)
+
+
+def test_a_follow_up_closed_before_the_loss_does_not_settle_it() -> None:
+    early = Tally()
+    count_follow_up(early, "done", False, True)
+    assert (early.followed, early.closed, early.closed_in_time) == (0, 0, 0)
+    settled = Tally()
+    count_follow_up(settled, "done", True, True)
+    assert (settled.followed, settled.closed, settled.closed_in_time) == (1, 1, 1)
+    still_open = Tally()
+    count_follow_up(still_open, "open", False, False)
+    assert (still_open.followed, still_open.closed, still_open.closed_in_time) == (
+        1, 0, 0,
+    )  # fmt: skip
 
 
 def test_sums_keep_hours_and_put_the_most_frequent_cause_first() -> None:

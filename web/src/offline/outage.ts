@@ -3,7 +3,7 @@ import { above, createTyped } from "../shell/typed.js";
 import { toCode } from "../shell/words.js";
 import type { Tablet } from "./tablet.ts";
 import type { EntryBody, TabletView } from "./types.ts";
-import { sameReading, type UnsavedList } from "./unsaved.js";
+import { NO_ROOM, sameReading, type UnsavedList } from "./unsaved.js";
 
 export type OutageOptions = {
   tablet: Tablet;
@@ -32,6 +32,12 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
     render,
     look: async () => render(),
     refusals: {
+      no_room:
+        "This browser has no room to keep this reading if it gets lost, so nobody has it. Use another tablet or paper. If the value is above the limit, follow the procedure for unsafe water now.",
+      settled_meanwhile:
+        "Somebody settled this reading in the meantime, so it was not sent again. Read the meter again.",
+      entry_refused:
+        "The server got this reading before, and it did not count. See why above, and read the meter again.",
       not_set_up: "This tablet is not set up for this. Use paper.",
       storage: "This tablet could not save it. Use paper.",
       store_unread:
@@ -49,9 +55,9 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
   if (can("session.start") && can("session.terminate"))
     work.add("outage-paper", "dc-work-card");
   const reading = { meter: "", value: "" };
-  // The last one that could not be saved. The same reading keeps its key, because it is
-  // also sent on its own.
-  let failed: { key: string; body: EntryBody } | null = null;
+  // Those that could not be saved. The same reading keeps its key, because it is also
+  // sent on its own.
+  let failed: { key: string; body: EntryBody }[] = [];
   // Whether or not the last reading could be saved.
   let unsafe = "";
   const typed = createTyped(now, () =>
@@ -81,30 +87,58 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       const reading = given.kind === "reading" ? given.request : null;
       const again =
         reading &&
-        failed?.body.kind === "reading" &&
-        sameReading(failed.body.request, reading);
+        failed.find(
+          (one) =>
+            one.body.kind === "reading" &&
+            sameReading(one.body.request, reading),
+        );
       // Exactly as it was, because the server compares the content under a key.
-      const { key, body } = again ? failed! : { key: fresh, body: given };
+      const { key, body } = again || { key: fresh, body: given };
       const notKept = (code: string) => {
         if (body.kind === "reading") {
-          failed = { key, body };
-          options.unsaved?.put(key, body.request, true);
+          if (!again) failed.push({ key, body });
+          options.unsaved?.failed(body.request, true);
         }
         return { status: 409, detail: { code } };
       };
+      // The store of this tablet can fail, and then this page can be closed.
+      if (body.kind === "reading" && options.unsaved) {
+        const code = await options.unsaved.begin(key, body.request, true);
+        if (code !== "yes") throw { status: 409, detail: { code } };
+      }
       let stored: boolean;
       try {
-        stored = await tablet.save(key, body);
+        stored = await tablet.save(
+          key,
+          body,
+          undefined,
+          undefined,
+          body.kind === "reading" && options.unsaved
+            ? () => options.unsaved!.renew(body.request)
+            : undefined,
+        );
       } catch (error) {
         const { code } =
           (error as { detail?: { code?: string } } | null)?.detail ?? {};
-        if (code === "use_after_end" || code === "store_unread") throw error;
+        if (code === "entry_refused") {
+          failed = failed.filter((one) => one.key !== key);
+          if (body.kind === "reading") options.unsaved?.settled(body.request);
+          // Entered once more, the same reading would only have another number.
+          saved();
+        }
+        if (
+          code === "use_after_end" ||
+          code === "store_unread" ||
+          code === "entry_refused" ||
+          code === "settled_meanwhile"
+        )
+          throw error;
         throw notKept("storage");
       }
       if (!stored) throw notKept("not_set_up");
       if (body.kind === "reading") {
-        failed = null;
-        options.unsaved?.settled(key, body.request);
+        failed = failed.filter((one) => one.key !== key);
+        options.unsaved?.settled(body.request);
       }
       saved();
       return `${text} It was saved on this tablet, and is sent when the server answers.`;
@@ -262,50 +296,59 @@ export function mountOutage(root: HTMLElement, options: OutageOptions) {
       card.appendChild(note);
     });
     // Another refresh must not wipe a form, so each one names what it depends on.
-    part("outage-reading", [shown, shown && view.meters, unsafe], (card) => {
-      if (!shown) return;
-      card.appendChild(el("h3", undefined, "Meter reading"));
-      if (unsafe) {
-        const note = el("p", "dc-work-note dc-work-bad", unsafe);
-        note.setAttribute("role", "alert");
-        mark(note, "unsafe-water");
-        card.appendChild(note);
-      }
-      work.result(card, "outage-reading");
-      card.appendChild(
-        choice(
-          "Meter",
-          "outage-meter",
-          reading.meter,
-          [
-            PICK,
-            ...(view.meters ?? []).map(
-              (one): Choice => [one.meter_id, nameOf(one)],
-            ),
-          ],
-          (value) => {
-            reading.meter = value;
-            if (typed.moved(value)) emptyValue(card);
-          },
-        ),
-      );
-      card.appendChild(
-        input("Value as shown", "outage-value", reading.value, (value) => {
-          typed.note(value, reading.meter);
-          reading.value = value;
-        }),
-      );
-      card.appendChild(
-        button(
-          "Save the reading",
-          "outage-reading",
-          "true",
-          () => saveReading(tablet.view()),
-          work.busy("outage-reading"),
-        ),
-      );
-      lock(card, "outage-reading");
-    });
+    const noRoom = !!options.unsaved?.noRoom();
+    part(
+      "outage-reading",
+      [shown, shown && view.meters, unsafe, noRoom],
+      (card) => {
+        if (!shown) return;
+        card.appendChild(el("h3", undefined, "Meter reading"));
+        if (unsafe) {
+          const note = el("p", "dc-work-note dc-work-bad", unsafe);
+          note.setAttribute("role", "alert");
+          mark(note, "unsafe-water");
+          card.appendChild(note);
+        }
+        work.result(card, "outage-reading");
+        if (noRoom) {
+          card.appendChild(el("p", "dc-work-note dc-work-bad", NO_ROOM));
+          return;
+        }
+        card.appendChild(
+          choice(
+            "Meter",
+            "outage-meter",
+            reading.meter,
+            [
+              PICK,
+              ...(view.meters ?? []).map(
+                (one): Choice => [one.meter_id, nameOf(one)],
+              ),
+            ],
+            (value) => {
+              reading.meter = value;
+              if (typed.moved(value)) emptyValue(card);
+            },
+          ),
+        );
+        card.appendChild(
+          input("Value as shown", "outage-value", reading.value, (value) => {
+            typed.note(value, reading.meter);
+            reading.value = value;
+          }),
+        );
+        card.appendChild(
+          button(
+            "Save the reading",
+            "outage-reading",
+            "true",
+            () => saveReading(tablet.view()),
+            work.busy("outage-reading"),
+          ),
+        );
+        lock(card, "outage-reading");
+      },
+    );
     part("outage-finish", [shown, shown && view.open], (card) => {
       if (!shown) return;
       card.appendChild(el("h3", undefined, "End a running session"));

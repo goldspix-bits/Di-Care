@@ -49,11 +49,17 @@ A measure that is not recorded is named as a gap, and never shown as zero. "Coun
 - Late invoices are sorted by the days since the due day, as of today.
 - A session counts as four hours from 240 minutes between the recorded start and end.
 - Three sessions a week is what was booked, over full weeks only. The product does not know what a doctor prescribed.
+- A person counts once for each centre and billing entity in a period.
+- Two billing entities at one site can share stations. A total counts such a station once, and the site as one centre.
 - A day of care has every water check if each check of each loop in use has a reading on that day.
 - An action names the owner of the task. If nobody owns it, or the owner left, it names those who hold the role that has to act.
 
 ## Routes
 
-`GET /api/v1/network` and the four below it, `/care`, `/money`, `/supply` and `/lots?lot_code=`, need `network.read`. Each reads one centre after the other, each under its own assignment, and stores nothing. Five centres take less than a second. For hundreds of centres, the figures should be prepared in advance.
+`GET /api/v1/network` and the four below it, `/care`, `/money`, `/supply` and `/lots?lot_code=`, need `network.read`. Each reads one centre after the other, each under its own assignment. With a year of records, this takes a fraction of a second for each centre.
+
+For many centres, `app.jobs.network` keeps the figures of each centre ready, and `"head_office": "prepared"` in the settings lets the first four pages read them. The job and the live pages share their code. It makes a centre again after a new record, after midnight, and at least once an hour. A stored figure holds no reference to a patient. Access is still decided for each centre at the moment of reading. The page says from when its oldest figures are, and how many centres are not ready. To go back, set `live`: nothing depends on the stored figures, and they can be deleted at any time.
+
+Readers of exactly the same centres share one answer for a minute, so a page can be up to a minute older than the figures of the job. Who may see which centre is still asked for every reader.
 
 Migration 0047 lets administrators give the role on the screen. No other setup is needed.

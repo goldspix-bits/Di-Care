@@ -230,3 +230,20 @@ test("a refusal says why, and what is over is shown on request", async () => {
   assert.match(page.text(), /older access that is not shown/);
   assert.equal(new Set(ROLES.map(([code]) => code)).size, 13);
 });
+
+test("a renewal fills the form again, and never while another request is open", async () => {
+  let answer: () => void = () => {};
+  const page = await setup({
+    requestAccess: () => new Promise((resolve) => (answer = () => resolve({}))),
+  });
+  await page.click('[data-renew="emil"]');
+  page.fill("name", "Somebody else");
+  await page.click('[data-renew="emil"]');
+  assert.equal(page.at("[data-field-name]")!.value, "Name emil");
+  page.fill("until", "2027-08-31");
+  await page.click("[data-ask]");
+  assert.equal(page.at('[data-renew="emil"]')!.disabled, true);
+  answer();
+  await settle();
+  assert.equal(page.at('[data-renew="emil"]')!.disabled, false);
+});

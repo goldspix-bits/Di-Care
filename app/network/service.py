@@ -1,11 +1,12 @@
 """Read every centre where the caller works for the head office. Nothing here writes."""
 
+import json
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from sqlalchemy import Connection, text
 
@@ -14,25 +15,33 @@ from app.finance.comparison.service import reviews_at
 from app.followup.service import count_unassigned
 from app.identity.access import Access, Binding
 from app.identity.scope import scoped_transaction
-from app.network import rules
+from app.network import capacity, rules
+from app.network.capacity import Capacity
 from app.network.contracts import (
     Action,
     ActionKind,
     Amount,
     Centre,
+    Figures,
     Network,
     Period,
     Trend,
 )
 from app.network.rules import ROLES, Tally
+from app.sessions.lifecycle import Refused
 from app.stock.counts.service import cases_at
 
 READ = "network.read"
-_NOW = text("""
-    SELECT clock_timestamp() AS now, timezone(timezone, clock_timestamp())::date AS today,
-           extract(epoch FROM timezone(timezone, clock_timestamp())::time) / 3600 AS hours
-    FROM public.site
-""")
+T = TypeVar("T")
+# What the clock of this centre says now, or said at another moment.
+NOW = text("""
+    SELECT m.now, timezone(s.timezone, m.now)::date AS today,
+           extract(epoch FROM timezone(s.timezone, m.now)::time) / 3600 AS hours,
+           s.timezone AS zone
+    FROM public.site s,
+         (SELECT coalesce(CAST(:at AS timestamptz), clock_timestamp()) AS now
+          OFFSET 0) m
+""").bindparams(at=None)
 # The same day and the same meaning of a scan as in the weekly figures. A session
 # belongs to the day on which care started, or else to the day it was booked for.
 _SESSIONS = text("""
@@ -83,27 +92,27 @@ _USED = text("""
     WHERE x.gained >= 0 AND timezone(w.timezone, x.captured_at)::date >= :first
     GROUP BY 1, 2, 3
 """)
-FAULTS = text("""
-    SELECT d::date AS day, sum(extract(epoch FROM
-               least(f.until, timezone(f.zone, (d + interval '1 day')::timestamp))
-               - greatest(f.opened_at, timezone(f.zone, d::timestamp))) / 3600) AS hours
-    FROM (
-        SELECT f.opened_at, coalesce(o.occurred_at, clock_timestamp()) AS until,
-               w.timezone AS zone
-        FROM public.asset_fault f
-        JOIN public.site w ON (w.operator_id, w.id) = (f.operator_id, f.site_id)
-        LEFT JOIN public.observation o
-          ON (o.operator_id, o.event_id) = (f.operator_id, f.return_event_id)
-        WHERE f.station_id IS NOT NULL
-    ) f CROSS JOIN LATERAL generate_series(
-        greatest(timezone(f.zone, f.opened_at)::date, CAST(:first AS date))::timestamp,
-        timezone(f.zone, f.until)::date::timestamp, interval '1 day') d
-    WHERE f.until > f.opened_at GROUP BY 1
+# One statement, so one moment for the rights and for the days at every centre. CASE
+# sets the scope of a row before its rule is asked. Nothing may follow in the transaction.
+_STILL_TRUE = text("""
+    SELECT w.n,
+           CASE WHEN num_nulls(
+               set_config('care.operator_id', w.scope->>'operator_id', true),
+               set_config('care.principal_id', w.scope->>'principal_id', true),
+               set_config('care.site_id', w.scope->>'site_id', true),
+               set_config('care.entity_id', coalesce(w.scope->>'entity_id', 'site'), true),
+               set_config('care.assignment_id', w.scope->>'assignment_id', true),
+               set_config('care.relation', w.scope->>'relation', true),
+               set_config('care.policy_model', w.scope->>'policy_model', true)
+           ) = 0 THEN public.scope_active() END AS active,
+           ARRAY(SELECT timezone(u.zone, statement_timestamp())::date
+                 FROM unnest(CAST(:zones AS text[])) WITH ORDINALITY u(zone, n)
+                 ORDER BY n) AS days
+    FROM jsonb_array_elements(CAST(:scopes AS jsonb)) WITH ORDINALITY w(scope, n)
 """)
 PLACE = text("""
     SELECT coalesce((SELECT place_name FROM public.place_setting
                      ORDER BY revision DESC LIMIT 1), s.local_key) AS name,
-           (SELECT count(*) FROM public.centre_station) AS stations,
            (SELECT max(created_at) FROM public.session_event
             WHERE kind <> 'drafted') AS last_recorded_at
     FROM public.site s
@@ -138,11 +147,14 @@ _OPEN_EXPENSES = text("""
 
 
 @dataclass
-class _Found:
+class Part:
+    """What one centre gives to the page."""
+
     centre: Centre
     actions: list[Action]
     weeks: list[Tally]
     months: list[Tally]
+    capacity: Capacity
 
 
 def each_centre(
@@ -151,7 +163,7 @@ def each_centre(
     """The time at the selected centre, and a transaction in each centre in turn."""
     access.read(subject, binding, READ)
     with scoped_transaction(access.engine, binding.scope) as conn:
-        clock = conn.execute(_NOW).one()
+        clock = conn.execute(NOW).one()
 
     def walk() -> Iterator[tuple[Connection, Binding]]:
         seen = set()
@@ -165,10 +177,84 @@ def each_centre(
             except PermissionError:
                 continue
             seen.add(place)
-            with scoped_transaction(access.engine, scope) as conn:
+            # Its figures belong together, so all of them are from one moment.
+            with scoped_transaction(access.engine, scope, one_moment=True) as conn:
                 yield conn, other
 
     return clock, walk()
+
+
+def _periods(clock: Any) -> Any:
+    return rules.weeks(clock.today), rules.months(clock.today)
+
+
+def each_part(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    part: Callable[[Connection, Binding, Any], T],
+) -> tuple[Any, list[T], list[Any]]:
+    """The part of each centre by its own clock, as the job makes them.
+
+    All clocks are read at one moment, so equal centres have equal hours.
+
+    Where another week or month has begun already, or not yet, the figures do not fit
+    into the columns of this page. It only counts such a centre, for some hours.
+    The clocks of all centres are for `still_true`.
+    """
+    clock, scopes = each_centre(access, subject, binding)
+    parts, clocks = [], [clock]
+    for conn, other in scopes:
+        own = conn.execute(NOW, {"at": clock.now}).one()
+        clocks.append(own)
+        if _periods(own) == _periods(clock):
+            parts.append(part(conn, other, own))
+    return clock, parts, clocks
+
+
+def still_true(
+    access: Access,
+    subject: str,
+    binding: Binding,
+    places: Iterable[Any],
+    clocks: Iterable[Any],
+) -> None:
+    """Ask once more, when the answer is complete. It names centres read before others.
+
+    The database answers for all of them in one statement: may each still be shown, and
+    is it still the day there for which its figures were made?
+    """
+    clocks = list(clocks)
+    scopes = [
+        one.scope
+        for one in access.allowed(
+            [
+                one
+                for one in access.held(subject)
+                if one.scope.operator_id == binding.scope.operator_id
+            ],
+            READ,
+        )
+    ]
+    asked = [
+        {name: value and str(value) for name, value in one.keys().items()}
+        | {"relation": one.relation or "", "policy_model": one.policy_model or ""}
+        for one in scopes
+    ]
+    with scoped_transaction(access.engine, binding.scope) as conn:
+        rows = conn.execute(
+            _STILL_TRUE,
+            {"scopes": json.dumps(asked), "zones": [one.zone for one in clocks]},
+        ).all()
+    now = {
+        (scopes[row.n - 1].site_id, scopes[row.n - 1].entity_id)
+        for row in rows
+        if row.active
+    }
+    if any((one.site_id, one.entity_id) not in now for one in places) or any(
+        row.days != [one.today for one in clocks] for row in rows
+    ):
+        raise Refused(503, "access_changing", retry="later")
 
 
 def read_network(access: Access, subject: str, binding: Binding) -> Network:
@@ -176,41 +262,59 @@ def read_network(access: Access, subject: str, binding: Binding) -> Network:
 
     If the access service gives no answer, the whole request fails.
     """
-    clock, scopes = each_centre(access, subject, binding)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
+    return page
+
+
+def combine(found: Iterable[Part], clock: Any) -> Network:
     weeks, months = rules.weeks(clock.today), rules.months(clock.today)
-    found = [_centre(conn, other, clock.now, weeks, months) for conn, other in scopes]
     centres = sorted(found, key=lambda one: one.centre.name.casefold())
+    # A station of two entities at one site is one station of the total.
+    twice = {
+        day: Tally(station_days=-one.station_days, fault_hours=-one.fault_hours)
+        for day, one in capacity.counted_twice(
+            (one.capacity for one in centres)
+        ).items()
+    }
+
+    def total(
+        each: list[list[Tally]], periods: tuple[Period, ...]
+    ) -> Iterator[Figures]:
+        for n, less in enumerate(rules.gather(twice, periods)):
+            tallies = [one[n] for one in each]
+            sites = {
+                one.centre.site_id
+                for one, tally in zip(centres, tallies, strict=True)
+                if tally.booked
+            }
+            yield rules.figures([*tallies, less], len(sites))
+
     return Network(
         as_of=clock.now,
         scan_target=rules.SCAN_TARGET,
         weeks=weeks,
         months=months,
         total=Trend(
-            weeks=tuple(
-                rules.figures(one.weeks[n] for one in centres)
-                for n in range(len(weeks))
-            ),
-            months=tuple(
-                rules.figures(one.months[n] for one in centres)
-                for n in range(len(months))
-            ),
+            weeks=tuple(total([one.weeks for one in centres], weeks)),
+            months=tuple(total([one.months for one in centres], months)),
         ),
         centres=tuple(one.centre for one in centres),
         actions=rules.in_order(a for one in centres for a in one.actions),
     )
 
 
-def _centre(
-    conn: Connection,
-    binding: Binding,
-    now: datetime,
-    weeks: tuple[Period, ...],
-    months: tuple[Period, ...],
-) -> _Found:
+def part(conn: Connection, binding: Binding, clock: Any) -> Part:
+    weeks, months, now = rules.weeks(clock.today), rules.months(clock.today), clock.now
     first, last = min(weeks[0].start, months[0].start), months[-1].end
     place = conn.execute(PLACE).one()
     reviews = reviews_at(conn, now)
-    days = _days(conn, first, last, place.stations, reviews)
+    has = capacity.stations(conn)
+    faults = capacity.faults(conn, first)
+    days = _days(conn, first, last, len(has), faults, reviews)
     by_week, by_month = rules.gather(days, weeks), rules.gather(days, months)
     centre = Centre(
         site_id=binding.scope.site_id,
@@ -223,11 +327,20 @@ def _centre(
         last_recorded_at=place.last_recorded_at,
     )
     actions = _actions(conn, binding, now, reviews, by_week)
-    return _Found(centre, actions, by_week, by_month)
+    care = frozenset(day for day, one in days.items() if one.delivered)
+    shared = Capacity(
+        binding.scope.site_id, has, care, faults, clock.today, Decimal(clock.hours)
+    )
+    return Part(centre, actions, by_week, by_month, shared)
 
 
 def _days(
-    conn: Connection, first: date, last: date, stations: int, reviews: list[Any]
+    conn: Connection,
+    first: date,
+    last: date,
+    stations: int,
+    faults: dict[date, capacity.Spans],
+    reviews: list[Any],
 ) -> dict[date, Tally]:
     days: defaultdict[date, Tally] = defaultdict(Tally)
     for facts in conn.execute(_SESSIONS, {"first": first, "last": last}).mappings():
@@ -243,8 +356,8 @@ def _days(
         days[row.day].money[row.currency, "expenses_minor"] += row.amount
     for row in conn.execute(_USED, {"first": first}):
         days[row.day].used[row.kind, row.unit] += row.amount
-    for row in conn.execute(FAULTS, {"first": first}):
-        days[row.day].fault_hours += row.hours
+    for day, spans in faults.items():
+        days[day].fault_hours = capacity.hours(spans)
     return days
 
 

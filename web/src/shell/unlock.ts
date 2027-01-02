@@ -148,6 +148,8 @@ export function mountCode(
       !CODE.test(entered) ||
       entered !== again
     ) {
+      // The fields are drawn again without them.
+      code = again = "";
       work.invalid(
         "code",
         "Enter a name of up to 40 letters and the same six digits twice.",

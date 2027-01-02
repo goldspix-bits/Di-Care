@@ -107,3 +107,15 @@ test("somebody who is not named is told so", async () => {
   assert.match(page.textContent, /Only the named scheme officer/);
   assert.equal(at("[data-field-scheme]"), null);
 });
+
+test("who is not the scheme officer hears why there is no list", async () => {
+  const page = await setup({
+    read: async () => {
+      throw { status: 403, detail: { code: "not_a_scheme_officer" } };
+    },
+  });
+  assert.match(
+    page.page.textContent,
+    /Only the named scheme officer sees these files/,
+  );
+});

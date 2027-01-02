@@ -54,6 +54,8 @@ class Settings(BaseModel):
     assist: Literal["off", "stand_in"] = "off"
     # Reads made-up pictures in the place of the stand-in, and drafts the weekly text.
     free_gemini: FreeGemini | None = None
+    # With "prepared", the head office reads figures that `app.jobs.network` keeps ready.
+    head_office: Literal["live", "prepared"] = "live"
     cameras: tuple[Camera, ...] = ()
     relationships: Relationships | None = None
     step_up: StepUp | None = None

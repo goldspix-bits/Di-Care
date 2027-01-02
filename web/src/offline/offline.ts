@@ -141,8 +141,17 @@ export async function sendOrSave<T extends object>(
   // The person may change while this waits.
   const store = tablet;
   const list = body.kind === "reading" ? unsaved : undefined;
-  const settled = () =>
-    body.kind === "reading" && list?.settled(key, body.request);
+  const before = list?.waits() && list.list().some((one) => one.id === key);
+  // This page can be closed before the answer comes. So it is written down first.
+  if (body.kind === "reading" && list) {
+    const code = await list.begin(key, body.request);
+    if (code !== "yes")
+      throw Object.assign(new Error("This reading may not go out"), {
+        status: 409,
+        detail: { code },
+      });
+  }
+  const settled = () => body.kind === "reading" && list?.settled(body.request);
   try {
     const answer = await send(
       AbortSignal.any([signal, AbortSignal.timeout(patience)]),
@@ -155,15 +164,35 @@ export async function sendOrSave<T extends object>(
       detail?: { code?: unknown } | null;
     };
     // Another page changed the sign-in, so nobody has judged it, as with an ended one.
-    const nobody = status === 401 || detail?.code === "session_changed";
-    if (typeof status === "number" && status < 500 && !nobody) throw error;
+    const nobody =
+      status === 401 ||
+      detail?.code === "session_changed" ||
+      (body.kind === "reading" &&
+        ([408, 425, 429].includes(status as number) ||
+          // An earlier try can have arrived, before this person lost the right to it.
+          (status === 403 && !!before)));
+    if (typeof status === "number" && status < 500 && !nobody) {
+      // Only this request was judged, and not another one of the same moment.
+      if (body.kind === "reading") list?.forget(key, body.request);
+      throw error;
+    }
+    // Somebody can have settled it while this page was asleep. Then it stays settled.
+    const still =
+      body.kind === "reading" && list
+        ? () => list.renew(body.request)
+        : undefined;
+    if (still && !still())
+      throw new Error("This reading was settled meanwhile");
     let kept = false;
     try {
-      kept = (await store?.save(key, body, seen, until)) ?? false;
+      kept = (await store?.save(key, body, seen, until, still)) ?? false;
     } catch (refused) {
       // Another page of this tablet was faster. The server did not say no: the
       // request may have arrived.
-      if ((refused as { status?: unknown } | null)?.status === 409)
+      if (
+        body.kind !== "reading" &&
+        (refused as { status?: unknown } | null)?.status === 409
+      )
         throw new NotKept();
       // Full or broken storage. The screen must not say that it was saved.
     }
@@ -172,8 +201,10 @@ export async function sendOrSave<T extends object>(
       return { saved_here: true };
     }
     // Also where nobody set the tablet up. Another screen has to know of it.
-    if (body.kind === "reading") list?.put(key, body.request);
-    throw error;
+    if (body.kind !== "reading") throw error;
+    list?.failed(body.request);
+    // Whatever the status was, it is no refusal. So the form keeps this number.
+    throw status === 401 ? error : new Error("Nobody has judged this reading");
   }
 }
 
@@ -229,6 +260,9 @@ async function readStore(overtaken: () => boolean): Promise<void> {
   tabletChanged();
 }
 
+/** True while a reading that is entered here could get lost without a trace. */
+export const noRoom = (): boolean => unsaved?.noRoom() ?? false;
+
 /** True while this tablet may have a reading that the server lacks, whoever took it. */
 export function readingsWait(): boolean {
   if (unread || unsaved?.waits()) return true;
@@ -244,17 +278,28 @@ export function readingsWait(): boolean {
 
 /** A start or a release may depend on a reading that only this tablet knows. */
 export async function sendReadingsFirst(): Promise<void> {
+  let before = unsaved?.moves();
   // Another page of this browser can have saved one since.
   await lookIntoStore();
   await unsaved?.send(true).catch(() => {});
   // What stays unsent is seen below, whatever the reason.
   if (readingsWait() && tablet) {
     await tablet.send(true).catch(() => {});
+    before = unsaved?.moves();
     await lookIntoStore();
   }
-  if (readingsWait())
-    throw Object.assign(new Error("Unsent readings"), {
-      status: 409,
-      detail: { code: "readings_unsent" },
-    });
+  // Another page can just be moving one from the list into the store. Then the look can
+  // have missed it in both. It notes the move first, so the list is read before the note.
+  for (let looks = 0; ; looks++) {
+    const waits = readingsWait();
+    const moves = unsaved?.moves();
+    if (!waits && moves === before) return;
+    if (waits || looks === 5)
+      throw Object.assign(new Error("Unsent readings"), {
+        status: 409,
+        detail: { code: "readings_unsent" },
+      });
+    before = moves;
+    await lookIntoStore();
+  }
 }

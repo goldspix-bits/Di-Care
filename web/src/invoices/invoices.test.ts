@@ -47,6 +47,7 @@ test("one wrong line stops the file and is named", () => {
     [GOOD.replace("2026-12-20", "20/12/2026"), /write the date/],
     [GOOD.replace(",1,", ",0,"), /revision/],
     [GOOD.replace("first", "mine"), /ownership/],
+    [GOOD.replace("3000.50,inr", "3000,jpy"), /amount in JPY/],
     [GOOD.replace("B-1", '"B-1"'), /quotation/],
     [GOOD.replace("B-1", ""), /are needed/],
   ] as const)
@@ -90,4 +91,32 @@ test("one typed line is compared, and the answer is shown", async () => {
   await click();
   assert.equal(sent[0]!.body.lines[0]!.amount_minor, 300000);
   assert.match(page.textContent, /B-1: differs/);
+});
+
+test("a file shows each currency, and a file that cannot be read replaces the last", async () => {
+  const { page, root } = createPage();
+  mountInvoices(root, {
+    me: "me",
+    send: async () => ({}),
+  } as unknown as InvoiceOperations);
+  const choose = async (text: () => Promise<string>) => {
+    const file = page.querySelector(
+      "[data-field-invoices]",
+    ) as unknown as FakeElement & { files: unknown[] };
+    file.files = [{ text }];
+    file.dispatchEvent({ type: "change" });
+    await settle();
+  };
+  const dollars = GOOD.replace("3000.50,inr", "10,usd");
+  const open = GOOD.replace("3000.50,inr", ",");
+  await choose(async () => [COLUMNS, GOOD, dollars, open].join("\n"));
+  assert.match(
+    page.textContent,
+    /3 lines, together ₹3,000\.50 and USD 10\.00\. 1 without an amount\./,
+  );
+  await choose(async () => {
+    throw new Error("moved");
+  });
+  assert.equal(page.querySelector("[data-send-file]"), null);
+  assert.match(page.textContent, /cannot be read/);
 });

@@ -204,6 +204,9 @@ export function createWork(root: HTMLElement, options: WorkOptions) {
     const node = el("select");
     node.disabled = disabled;
     mark(node, `field-${name}`);
+    // What is shown is what will be sent, also if the list has changed meanwhile.
+    if (value && !options.some(([code]) => code === value))
+      options = [[value, "Your choice is no longer offered"], ...options];
     for (const [code, shown] of options) {
       const option = el("option", undefined, shown);
       option.value = code;

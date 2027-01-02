@@ -270,7 +270,11 @@ def read_rates(
     if binding.scope.entity_id is None:
         raise Refused(422, "entity_required")
     with scoped_transaction(access.engine, binding.scope) as conn:
-        today: date = conn.execute(text("SELECT current_date")).scalar_one()
+        # The day of the centre, as for every change of a rate.
+        today: date = conn.execute(
+            text("""SELECT timezone(s.timezone, clock_timestamp())::date
+                FROM public.site s""")
+        ).scalar_one()
         rows = conn.execute(
             text(f"""
                 SELECT r.*, c.source_ref, coalesce(c.inclusions, '{{}}') AS inclusions,
@@ -279,12 +283,13 @@ def read_rates(
                              package_version, amount_minor, currency, effective_from,
                              effective_until
                       FROM public.service_rate
-                      ORDER BY coalesce(effective_until > current_date, true) DESC,
+                      ORDER BY coalesce(effective_until > :today, true) DESC,
                                effective_from DESC, rate_revision LIMIT 500) r
                 LEFT JOIN public.rate_change c
                   ON (c.operator_id, c.id) = (r.operator_id, r.rate_id)
-                ORDER BY coalesce(r.effective_until > current_date, true) DESC,
-                         r.payer, r.service, r.effective_from DESC, r.rate_id""")
+                ORDER BY coalesce(r.effective_until > :today, true) DESC,
+                         r.payer, r.service, r.effective_from DESC, r.rate_id"""),
+            {"today": today},
         ).mappings()
         rates = tuple(
             ServiceRate(**{k: v for k, v in row.items() if k != "operator_id"})

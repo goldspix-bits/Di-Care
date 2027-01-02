@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from app.network.money import figures, late, waited
-from app.network.supply import essential, short_on
+from app.network.supply import essential, expiring_soon, short_on
 
 MONDAY = date(2026, 12, 14)
 
@@ -46,6 +46,71 @@ def test_expired_stock_does_not_count_and_a_day_without_a_booking_says_nothing()
         day(3): False
     }
     assert short_on([], needs, Decimal(1)) == {}
+
+
+@pytest.mark.parametrize(
+    ("change", "listed", "unsure"),
+    [
+        ({}, 1, 0),
+        ({"expiry": day(91)}, 0, 0),
+        ({"on_hand": "0", "status": "usable"}, 0, 0),
+        # A count found some, and the difference is not settled.
+        ({"on_hand": "0", "status": "unknown"}, 0, 1),
+        ({"on_hand": "4", "status": "unknown"}, 0, 1),
+        ({"on_hand": None, "status": "unknown"}, 0, 1),
+        ({"on_hand": "-2", "status": "unknown"}, 0, 1),
+        ({"on_hand": "0", "status": "unknown", "expiry": day(91)}, 0, 0),
+        # Without a date, it can expire at any time.
+        ({"on_hand": "4", "status": "unknown", "expiry": None}, 0, 1),
+        ({"on_hand": "4", "status": "held", "expiry": None}, 0, 1),
+        # A lot that expired or is on hold says so, and no more that it is unknown.
+        ({"on_hand": "-2", "status": "expired", "expiry": day(-1)}, 0, 1),
+        ({"on_hand": "0", "status": "expired", "expiry": day(-1)}, 0, 0),
+        ({"on_hand": "0", "status": "held", "lot_id": "open"}, 0, 1),
+        ({"on_hand": "0", "status": "expired", "lot_id": "open"}, 0, 1),
+        # Its amount on record is no amount to add up.
+        ({"on_hand": "4", "lot_id": "open"}, 0, 1),
+    ],
+)
+def test_stock_that_nobody_is_sure_of_is_not_called_absent(
+    change: dict[str, Any], listed: int, unsure: int
+) -> None:
+    lot = dict(
+        lot_id="lot", lot_code="L", expiry=day(90), status="usable", on_hand="4"
+    )  # fmt: skip
+    item = Row(item_id="i", code="TUBE", base_unit="each", lots=[Row(**lot | change)])
+    found, open_ones = expiring_soon([item], {}, {"open"}, MONDAY)
+    assert (len(found), len(open_ones)) == (listed, unsure)
+
+
+def test_stock_on_hold_is_not_stock_that_can_move() -> None:
+    def item(lot_id: str, code: str, **change: Any) -> Any:
+        lot = dict(
+            lot_id=lot_id, lot_code=code, expiry=day(30), status="held", on_hand="4"
+        )
+        return Row(
+            item_id="i", code="TUBE", base_unit="each", lots=[Row(**(lot | change))]
+        )
+
+    # An expired lot is reported as expired, so the hold has to be named apart.
+    found, open_ones = expiring_soon(
+        [
+            item("lot", "L"),
+            item("gone", "G", expiry=day(-1), status="expired"),
+            item("free", "F", status="usable", expiry=day(10)),
+        ],
+        {"i": Row(cost=100, currency="INR")},
+        set(),
+        MONDAY,
+        {"lot", "gone"},
+    )
+    assert open_ones == []
+    assert [(one.lot_code, one.on_hold, one.value_minor) for one in found] == [
+        ("G", True, 400),
+        ("F", False, 400),
+        ("L", True, 400),
+    ]
+    assert [one for one in found if not one.on_hold] == [found[1]]
 
 
 def test_essential_is_what_every_kit_contains() -> None:

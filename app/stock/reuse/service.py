@@ -222,7 +222,9 @@ def _on_unit(
 ) -> DoneUnit:
     def write(conn: Connection) -> None:
         unit = conn.scalar(
-            text("SELECT s.id FROM public.serial_unit s " + BY_SERIAL),
+            # A unit that was sent to another place is no longer here.
+            text("""SELECT s.id FROM public.serial_unit s
+                WHERE s.normalized_serial = :serial AND s.state <> 'SENT'"""),
             {"serial": serial},
         )
         if unit is None:

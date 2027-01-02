@@ -71,6 +71,7 @@ export function mountReceiving(
   }
 
   function save(): void {
+    if (entry.left()) return;
     const from = source.trim();
     const ref = reference.trim();
     if (!from || !ref || !entry.lines().length) {

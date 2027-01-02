@@ -1,3 +1,4 @@
+import type { PageOperations } from "./page.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
@@ -12,7 +13,7 @@ import type {
 } from "../generated/client.ts";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
-const { combine, figure, latestOfAll, library, shown } = await import(
+const { combine, figure, latest, latestOfAll, library, shown } = await import(
   "./library.ts"
 );
 const { behind } = await import("./page.ts");
@@ -23,12 +24,15 @@ const { REFERENCES } = await import("./references.ts");
 const {
   change,
   missed,
+  unknownReach,
   mountBenchmarks,
   mountExecutive,
   mountGaps,
   mountLibrary,
 } = await import("./strategy.ts");
-const { lasts, mountSupply, worth } = await import("./supply.ts");
+const { lasts, mountSupply, supplyInShort, worth } = await import(
+  "./supply.ts"
+);
 
 const AT = "2026-12-24T08:00:00Z";
 const none: CareFigures = {
@@ -328,23 +332,32 @@ const both = () => {
 };
 const kpi = (code: string) => library("INR").find((one) => one.code === code)!;
 
-async function setup(mount: typeof mountJourney) {
+async function setup(
+  mount: typeof mountJourney,
+  other: Partial<Parameters<typeof mountJourney>[1]> = {},
+  adapt: (all: ReturnType<typeof data>) => void = () => undefined,
+) {
   const dom = createPage();
   const opened: string[] = [];
   const asked: string[] = [];
+  const slow: (() => void)[] = [];
   const all = data();
+  adapt(all);
+  const stock = supplies();
+  const paid = paidFor();
   let fails = false;
   const unmount = mount(dom.root as unknown as HTMLElement, {
     read: async () => {
       if (fails) throw new Error("offline");
-      return all.network;
+      return structuredClone(all.network);
     },
-    care: async () => all.care,
-    supply: async () => supplies(),
-    money: async () => paidFor(),
+    care: async () => structuredClone(all.care),
+    supply: async () => structuredClone(stock),
+    money: async () => structuredClone(paid),
     lot: async (lot_code) => {
       if (fails) throw new Error("offline");
       asked.push(lot_code);
+      if (lot_code === "SLOW") await new Promise<void>((go) => slow.push(go));
       return {
         as_of: AT,
         lot_code,
@@ -370,6 +383,7 @@ async function setup(mount: typeof mountJourney) {
       };
     },
     open: (label) => opened.push(label) > 0,
+    ...other,
   });
   await settle();
   const root = dom.root as unknown as FakeElement;
@@ -379,8 +393,11 @@ async function setup(mount: typeof mountJourney) {
     find,
     opened,
     asked,
+    slow,
     unmount,
     text: () => root.textContent ?? "",
+    change: (act: (stock: NetworkSupply) => void) => act(stock),
+    answers: { ...all, stock, paid },
     fail: () => {
       fails = true;
     },
@@ -582,6 +599,65 @@ test("stock says how long it lasts and what expires, and never guesses", async (
   assert.deepEqual(page.row("stock_short").slice(1), ["8.3%", "0%", "16.7%"]);
 });
 
+test("held stock is shown as expiring and is not stock that can move", async () => {
+  const lot = (
+    lot_code: string,
+    expiry: string,
+    value_minor: number,
+    on_hold = false,
+  ) => ({
+    item_code: "TUBE",
+    base_unit: "each",
+    lot_code,
+    expiry,
+    quantity: "4",
+    value_minor,
+    currency: "INR",
+    on_hold,
+  });
+  const summary = (page: Awaited<ReturnType<typeof setup>>) =>
+    page
+      .find("[data-short]")
+      .map((one) => one.textContent)
+      .join("\n");
+  const held = await setup(mountSupply);
+  held.change((stock) => {
+    for (const one of stock.centres) one.expiring = [];
+    stock.centres[0]!.expiring = [
+      lot("HELD", "2026-12-20", 40000, true),
+      lot("GONE", "2026-12-01", 20000, true),
+    ];
+    stock.as_of = "2026-12-24T12:00:00Z";
+  });
+  held.find("[data-refresh]")[0]!.click();
+  await settle();
+  const only = summary(held);
+  assert.doesNotMatch(only, /Nothing in stock expires/);
+  assert.match(only, /cannot move/);
+  assert.doesNotMatch(only, /₹/);
+  assert.match(held.text(), /HELD/);
+  assert.match(held.text(), /GONE/);
+  assert.match(held.text(), /On hold, so it cannot move/);
+  assert.match(held.row("expired").slice(1).join(" "), /on hold/);
+  assert.doesNotMatch(held.row("expired").join(" "), /₹/);
+  held.unmount();
+
+  const mixed = await setup(mountSupply);
+  mixed.change((stock) => {
+    for (const one of stock.centres) one.expiring = [];
+    stock.centres[0]!.expiring = [lot("HELD", "2026-12-20", 40000, true)];
+    stock.centres[1]!.expiring = [lot("FREE", "2027-01-10", 10000)];
+    stock.as_of = "2026-12-24T12:00:00Z";
+  });
+  mixed.find("[data-refresh]")[0]!.click();
+  await settle();
+  const both = summary(mixed);
+  assert.match(both, /₹100/);
+  assert.match(both, /cannot move/);
+  assert.doesNotMatch(both, /₹500|₹400/);
+  mixed.unmount();
+});
+
 test("a lot is looked up at every centre, and no answer is not a zero", async () => {
   const page = await setup(mountSupply);
   const find = async () => {
@@ -607,6 +683,29 @@ test("a lot is looked up at every centre, and no answer is not a zero", async ()
   assert.match(page.text(), /Nobody knows yet who used this lot/);
 });
 
+test("the answer about a lot is shown, also when somebody types on", async () => {
+  const page = await setup(mountSupply);
+  const find = async () => {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  };
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "SLOW2");
+  page.slow[0]!();
+  await settle();
+  assert.match(page.text(), /Lot SLOW: 7 sessions used it/);
+  assert.doesNotMatch(page.text(), /Looking at every centre/);
+  // A late answer never replaces the one that was asked for after it.
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "NONE");
+  await find();
+  page.slow[1]!();
+  await settle();
+  assert.match(page.text(), /No centre has a lot NONE/);
+});
+
 test("one centre stands beside all centres, and another can be chosen", async () => {
   const page = await setup(mountOneCentre);
   assert.match(page.text(), /What waits: Aspen/);
@@ -619,4 +718,552 @@ test("one centre stands beside all centres, and another can be chosen", async ()
   assert.deepEqual(page.row("TUBE/each").slice(1), ["5 · 2 days"]);
   assert.equal(page.find('[data-chart="Aspen"]').length, 0);
   assert.equal(page.find("[data-chart]").length, 2);
+});
+
+test("the answer about a lot is shown, also when somebody types on", async () => {
+  const page = await setup(mountSupply);
+  const find = async () => {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  };
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "SLOW2");
+  page.slow[0]!();
+  await settle();
+  assert.match(page.text(), /Lot SLOW: 7 sessions used it/);
+  assert.doesNotMatch(page.text(), /Looking at every centre/);
+  // A late answer never replaces the one that was asked for after it.
+  page.type("lot", "SLOW");
+  await find();
+  page.type("lot", "NONE");
+  await find();
+  page.slow[1]!();
+  await settle();
+  assert.match(page.text(), /No centre has a lot NONE/);
+});
+
+test("no page says that every centre is fine while one is unknown", async () => {
+  const nothing = (all: ReturnType<typeof data>) => {
+    for (const one of all.care.centres) {
+      one.trend = { weeks: [none, none, none], months: [none, none, none] };
+      one.typed = [null, null, null];
+    }
+  };
+  const empty = await setup(mountGaps, {}, nothing);
+  assert.doesNotMatch(empty.text(), /Every centre reaches/);
+  const some = await setup(mountGaps, {}, (all) => {
+    for (const one of all.care.centres)
+      for (const form of one.typed) if (form) form.totals.catheter_patients = 0;
+  });
+  assert.doesNotMatch(some.text(), /Every centre reaches/);
+  assert.match(some.text(), /unknown at/);
+
+  const { network, care } = data();
+  const supply = supplies();
+  supply.total.months[1] = stock(0);
+  for (const [n, centre] of supply.centres.entries())
+    centre.trend.months[1] = { ...stock(0), stock_days: n ? 0 : 6 };
+  const line = supplyInShort(combine(network, care, supply))[0]!;
+  assert.doesNotMatch(line, /every centre had/);
+  assert.match(line, /Unknown at Birch/);
+});
+
+test("a day that changes between two answers moves no week", () => {
+  const { network, care } = data();
+  // The second answer came after midnight and starts a week later.
+  care.weeks = care.weeks.slice(1);
+  for (const one of care.centres) one.trend.weeks = one.trend.weeks.slice(1);
+  const place = combine(network, care, supplies()).places[1]!;
+  assert.equal(place.weeks[0], undefined);
+  assert.equal(place.weeks[1]!.care.missed, 5);
+});
+
+test("safety tasks of two entities at one site are two places", async () => {
+  const page = await setup(mountExecutive, {}, ({ network }) => {
+    network.actions = [null, "e"].map((entity_id) => ({
+      ...network.actions[0]!,
+      kind: "loop_held" as const,
+      priority: "safety" as const,
+      entity_id,
+    }));
+  });
+  assert.match(page.text(), /2 safety tasks wait at 2 centres/);
+});
+
+test("a station of two entities counts once in the total of their hours", () => {
+  const { network, care } = data();
+  // Two entities of one site share all four stations, and one was out of use.
+  for (const all of [network.centres, care.centres])
+    all.forEach((one, n) => {
+      one.site_id = "a";
+      one.entity_id = `e${n}`;
+    });
+  const stock = supplies();
+  stock.centres.forEach((one, n) => {
+    one.site_id = "a";
+    one.entity_id = `e${n}`;
+  });
+  const hours = (one: CareFigures, all: string, out: string): CareFigures => ({
+    ...one,
+    station_hours: all,
+    fault_hours: out,
+  });
+  for (const one of care.centres)
+    one.trend.weeks = one.trend.weeks.map((w) => hours(w, "200.0", "100.0"));
+  care.total.weeks = care.total.weeks.map((w) => hours(w, "200.0", "100.0"));
+  care.centres[1]!.trend.weeks = care.centres[1]!.trend.weeks.map((w) =>
+    hours(w, "100.0", "100.0"),
+  );
+  const found = combine(network, care, stock);
+  assert.equal(latestOfAll(found, kpi("availability")), 50);
+  assert.equal(change(found, kpi("availability")), "As in the week before");
+  // With only some of the entities, nobody knows what was counted twice.
+  const third = { ...care.centres[1]!, entity_id: "e2" };
+  const part = combine(
+    network,
+    { ...care, centres: [...care.centres, third] },
+    stock,
+  );
+  assert.equal(latestOfAll(part, kpi("availability")), null);
+  // One entity alone is what it is.
+  assert.equal(figure(kpi("availability"), [found.places[0]!.weeks[1]]), 50);
+});
+
+test("a new answer is drawn, also if only one page has one", async () => {
+  const page = await setup(mountSupply);
+  const { find, text } = page;
+  assert.doesNotMatch(text(), /Newtown/);
+  page.change((all) => {
+    all.as_of = "2026-12-24T09:59:00Z";
+    all.centres[1]!.name = "Newtown";
+    all.centres[1]!.machines[0]!.name = "Newtown bay";
+  });
+  find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(text(), /Newtown bay/);
+});
+
+/** The last centre of each answer is not ready yet. */
+function lose(answers: { centres: unknown[]; waiting?: number }[]): void {
+  for (const one of answers) {
+    one.centres.pop();
+    one.waiting = 1;
+  }
+}
+
+test("stock whose amount nobody knows is never called absent", async () => {
+  const page = await setup(mountSupply);
+  const { stock } = page.answers;
+  for (const one of stock.centres) one.expiring = [];
+  stock.centres[1]!.expiring_unknown = [
+    { item_code: "TUBE", lot_code: "L7", expiry: "2027-01-10" },
+    { item_code: "SALT", lot_code: "L8", expiry: null },
+  ];
+  stock.as_of = "2026-12-24T12:00:00Z";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const place = stock.centres[1]!.name;
+  assert.doesNotMatch(page.text(), /Nothing in stock expires/);
+  for (const said of [
+    page.find("[data-short]").map((one) => one.textContent),
+    page.find("p").map((one) => one.textContent),
+  ])
+    assert.ok(
+      said.some((one) =>
+        one.includes(`2 lots whose amount or date is not known (${place})`),
+      ),
+      said.join("|"),
+    );
+  const [dated, undated] = page
+    .find("[data-unsure]")
+    .map((one) => one.textContent);
+  assert.ok(
+    dated!.startsWith(`TUBE, lot L7${place}: amount not known. Expires on `),
+  );
+  assert.equal(undated, `SALT, lot L8${place}: date not known.`);
+});
+
+test("no cell says zero beside stock whose amount nobody knows", async () => {
+  const page = await setup(mountSupply);
+  const { stock } = page.answers;
+  const lot = { item_code: "TUBE", lot_code: "L7" };
+  stock.centres[0]!.expiring_unknown = [
+    { ...lot, expiry: "2026-12-01" },
+    { ...lot, expiry: null },
+  ];
+  stock.centres[1]!.expiring_unknown = [{ ...lot, expiry: "2026-12-01" }];
+  stock.as_of = "2026-12-24T12:00:00Z";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const table = page
+    .find("table")
+    .find((one) => one.textContent.includes("Already expired"))!;
+  const rows = (table.querySelectorAll("tr") as FakeElement[]).map((row) =>
+    (row.querySelectorAll("td") as FakeElement[]).map((one) => one.textContent),
+  );
+  const [, expired, soon, , undated] = rows;
+  assert.equal(expired![0], "1 lot, amount not known");
+  assert.match(expired![1]!, /1 lot · 1 lot, amount not known$/);
+  assert.equal(soon![0], "0");
+  assert.deepEqual(undated, ["1 lot, amount not known", "0"]);
+});
+
+test("no page says that there is nothing while a centre is not ready", async () => {
+  const page = await setup(mountSupply);
+  const { network, care, stock, paid } = page.answers;
+  for (const one of stock.centres) {
+    one.expiring = [];
+    one.machines = [];
+  }
+  lose([network, care, stock, paid]);
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const said = page.find("[data-short]").map((one) => one.textContent);
+  assert.equal(said.length, 3);
+  for (const line of said)
+    assert.match(line, /^Not counting 1 centre whose figures are not ready: /);
+  for (const table of page.find("table"))
+    assert.doesNotMatch(table.textContent, /All centres/);
+  const lines = page.find("p").map((one) => one.textContent);
+  for (const nothing of ["Nothing in stock expires", "No machine had a fault"])
+    for (const line of lines.filter((one) => one.includes(nothing)))
+      assert.match(line, /^Not counting 1 centre/);
+  // Every card with figures says so as well.
+  assert.ok(
+    lines.filter((one) => one?.startsWith("1 centre is not counted here"))
+      .length > 3,
+  );
+});
+
+test("a page without any figures that are ready says nothing about the centres", async () => {
+  const page = await setup(mountSupply);
+  const { network, care, stock, paid } = page.answers;
+  for (const one of [network, care, stock, paid]) {
+    one.waiting = one.centres.length;
+    one.centres.length = 0;
+  }
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.find("[data-short]").length, 0);
+  assert.doesNotMatch(page.text(), /Nothing in stock|No machine/);
+  assert.match(page.text(), /No figures are ready yet/);
+});
+
+test("answers about different centres are never added up on one page", async () => {
+  const page = await setup(mountFinance);
+  const before = page.text();
+  assert.match(before, /late/);
+  // The stock of one centre is not ready, and its invoices are.
+  lose([page.answers.stock]);
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.find("[data-short]").length, 0);
+  assert.doesNotMatch(page.text(), /No invoice is late/);
+  assert.equal(page.find("table").length, 0);
+  assert.match(page.text(), /being renewed/);
+});
+
+test("ready figures of two moments are never put together on one page", async () => {
+  const page = await setup(mountFinance);
+  const all = Object.values(page.answers) as {
+    as_of: string;
+    oldest_at?: string | null;
+  }[];
+  const refresh = async () => {
+    page.find("[data-refresh]")[0]!.click();
+    await settle();
+  };
+  for (const one of all)
+    Object.assign(one, { oldest_at: AT, as_of: "2026-12-24T10:00:00Z" });
+  await refresh();
+  assert.ok(page.find("table").length > 0);
+  // The overview still has the invoice as late, and the money page does not.
+  page.answers.paid.as_of = "2026-12-24T10:00:30Z";
+  await refresh();
+  assert.equal(page.find("table").length, 0);
+  assert.match(page.text(), /being renewed/);
+});
+
+test("a figure that is unknown never counts as reached", async () => {
+  const page = await setup(mountGaps);
+  const refresh = async () => {
+    page.find("[data-refresh]")[0]!.click();
+    await settle();
+  };
+  // Nobody typed the totals of the month, so the water tests are unknown.
+  for (const one of page.answers.care.centres) one.typed = [null, null, null];
+  page.answers.care.as_of = "2026-12-24T12:00:00Z";
+  await refresh();
+  assert.deepEqual(
+    page.find("[data-missed]").map((one) => one.textContent),
+    [],
+  );
+  assert.doesNotMatch(page.text(), /Every centre reaches/);
+  assert.match(page.text(), /No figure that is known falls short/);
+  const unknown = page.find("[data-unknown]").map((one) => one.textContent);
+  assert.ok(
+    unknown.some((one) => one?.includes("Aspen and Birch")),
+    `${unknown}`,
+  );
+  const table = await setup(mountBenchmarks);
+  const one = table.find('[data-reference="catheters"]')[0]!;
+  assert.match(one.textContent, /Unknown at Birch/);
+});
+
+test("answers from both sides of midnight are never put together", async () => {
+  // A new week began between two answers, so each starts one week later.
+  const { network, care } = data();
+  const next = supplies();
+  assert.equal(combine(network, care, next).uneven, false);
+  for (const which of ["weeks", "months"] as const) {
+    const late = structuredClone(next);
+    late[which] = [...late[which].slice(1), { ...late[which][2]!, start: "z" }];
+    assert.equal(combine(network, care, late).uneven, true);
+  }
+});
+
+test("what one centre or a search says does not depend on another centre", async () => {
+  const lots = await setup(mountSupply);
+  const { network, care, stock, paid } = lots.answers;
+  lose([network, care, stock, paid]);
+  lots.find("[data-refresh]")[0]!.click();
+  await settle();
+  const card = (of: typeof lots, heading: string) =>
+    of
+      .find("h2")
+      .filter((one) => one.textContent.startsWith(heading))
+      .map((one) => one.parentNode!.textContent);
+  const search = () => card(lots, "Which sessions used a lot?");
+  assert.equal(search().length, 1);
+  assert.doesNotMatch(search()[0]!, /not counted here/);
+  // The search asks the centres themselves, also when nothing is ready.
+  for (const one of [network, care, stock, paid]) one.centres.length = 0;
+  network.as_of = "2026-12-24T12:00:00Z";
+  lots.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(search().length, 1);
+
+  const page = await setup(mountOneCentre);
+  page.answers.network.actions = [];
+  lose(Object.values(page.answers));
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  const [waits] = card(page, "What waits");
+  assert.match(waits!, /: AspenNothing waits for anybody\.$/);
+});
+
+type Lots = Awaited<ReturnType<NonNullable<PageOperations["lot"]>>>;
+const lotOf = async (
+  lot_code: string,
+  ...rows: Partial<Lots["found"][number]>[]
+): Promise<Lots> => ({
+  as_of: AT,
+  lot_code,
+  found: rows.map((one) => ({
+    site_id: "b",
+    entity_id: null,
+    name: "Birch",
+    item_code: "TUBE",
+    base_unit: "each",
+    expiry: "2027-01-10",
+    status: "usable",
+    on_hand: "3",
+    sessions: 1,
+    patients: 1,
+    first_day: null,
+    last_day: null,
+    ...one,
+  })),
+});
+
+test("a recalled lot that may be on the shelf is named as not on hold", async () => {
+  // A count found some, although the records say that nothing is left.
+  for (const [status, on_hand, warns] of [
+    ["unknown", "0", true],
+    ["unknown", "-1", true],
+    ["unknown", null, true],
+    ["usable", "0", false],
+    ["expired", "2", true],
+    ["held", "2", false],
+  ] as const) {
+    const page = await setup(mountSupply, {
+      lot: (code) => lotOf(code, { status, on_hand }),
+    });
+    page.type("lot", "L7");
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+    const says = page.find("[data-lot-total]")[0]!.textContent;
+    assert.equal(says.includes("It is not on hold at Birch"), warns, says);
+  }
+});
+
+test("a hold and a count that differs are known whatever the state says", async () => {
+  for (const [change, warns, state] of [
+    [
+      { status: "expired", on_hand: "2", on_hold: true },
+      false,
+      "Expired, on hold",
+    ],
+    [{ status: "held", on_hand: "2", on_hold: true }, false, "On hold"],
+    // The last count found some that are not on record.
+    [
+      { status: "usable", on_hand: "0", amount_unknown: true },
+      true,
+      "Can be used",
+    ],
+    [
+      { status: "expired", on_hand: "0", amount_unknown: true },
+      true,
+      "Expired",
+    ],
+    [{ status: "expired", on_hand: "0" }, false, "Expired"],
+  ] as const) {
+    const page = await setup(mountSupply, {
+      lot: (code) => lotOf(code, change),
+    });
+    page.type("lot", "L7");
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+    const says = page.find("[data-lot-total]")[0]!.textContent;
+    assert.equal(says.includes("It is not on hold at Birch"), warns, says);
+    const cells = page.find("td").map((one) => one.textContent);
+    assert.ok(cells.includes(state), cells.join("|"));
+    const unknown = "amount_unknown" in change;
+    assert.equal(cells.includes("0 each"), !unknown && change.on_hand === "0");
+  }
+});
+
+test("sessions of two items with the same lot number are not added up", async () => {
+  const page = await setup(mountSupply, {
+    lot: (code) => lotOf(code, { sessions: 3 }, { item_code: "SALT" }),
+  });
+  page.type("lot", "L7");
+  page.find("[data-find-lot]")[0]!.click();
+  await settle();
+  const says = page.find("[data-lot-total]").map((one) => one.textContent);
+  assert.match(says[0]!, /TUBE: 3 sessions used it.*SALT: 1 session used it/);
+});
+
+test("a late failure of an older search says nothing about the newer one", async () => {
+  let fail = (_: Error): void => {};
+  const page = await setup(mountSupply, {
+    lot: (code) =>
+      code === "L1"
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : lotOf(code, {}),
+  });
+  for (const code of ["L1", "L2"]) {
+    page.type("lot", code);
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  }
+  fail(new Error("offline"));
+  await settle();
+  assert.equal(page.find("[data-lot-note]").length, 0);
+  assert.match(page.text(), /Lot L2/);
+});
+
+test("no use after the fifth is only known if the uses are recorded", async () => {
+  const name = "Uses of a dialyzer after the fifth";
+  const places = (change: { uses: number; over: number; without: number }) => {
+    const { network, care } = structuredClone(data());
+    for (const one of care.centres)
+      for (const own of [...one.trend.weeks, ...one.trend.months])
+        Object.assign(own, { uses: change.uses, uses_over_five: change.over });
+    for (const one of network.centres)
+      for (const own of [...one.trend.weeks, ...one.trend.months])
+        own.unrecorded = change.without;
+    const all = combine(network, care, supplies());
+    return {
+      unknown: unknownReach(all).some((one) => one.kpi.name === name),
+      missed: missed(all).some((one) => one.kpi.name === name),
+    };
+  };
+  const [unknown, reached, short] = [
+    { unknown: true, missed: false },
+    { unknown: false, missed: false },
+    { unknown: false, missed: true },
+  ];
+  assert.deepEqual(places({ uses: 0, over: 0, without: 0 }), unknown);
+  assert.deepEqual(places({ uses: 9, over: 0, without: 1 }), unknown);
+  assert.deepEqual(places({ uses: 9, over: 0, without: 0 }), reached);
+  assert.deepEqual(places({ uses: 9, over: 1, without: 1 }), short);
+});
+
+test("less than a figure means less, and not the same", () => {
+  const { network, care } = structuredClone(data());
+  for (const one of care.centres)
+    for (const month of one.typed)
+      if (month) month.totals.catheter_patients = 7;
+  const short = missed(combine(network, care, supplies()));
+  assert.ok(short.some((one) => one.reference.code === "catheters"));
+});
+
+test("an item is only in every kit where each centre has it so", async () => {
+  const page = await setup(mountSupply);
+  page.answers.stock.centres[0]!.items[0]!.essential = false;
+  page.answers.stock.as_of = "2026-12-24T12:00:00Z";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(page.text(), /TUBE, each \(in every kit at Birch\)/);
+  assert.match(page.text(), /SALT, each \(in every kit\)/);
+});
+
+test("a missing scan is no zero, wherever the figure stands", () => {
+  const { network, care } = structuredClone(data());
+  const [aspen, birch] = care.centres;
+  const own = kpi("uses_over_five");
+  for (const which of ["weeks", "months"] as const) {
+    for (const one of aspen!.trend[which]) Object.assign(one, { uses: 0 });
+    for (const one of birch!.trend[which]) Object.assign(one, { uses: 9 });
+  }
+  const all = combine(network, care, supplies());
+  assert.deepEqual(latest(all, own), [null, 0]);
+  // Nobody knows the sum either. A use that is recorded always counts.
+  assert.equal(latestOfAll(all, own), null);
+  for (const which of ["weeks", "months"] as const)
+    for (const one of birch!.trend[which]) one.uses_over_five = 1;
+  assert.equal(latestOfAll(combine(network, care, supplies()), own), 1);
+});
+
+test("only the newest search for a lot is shown", async () => {
+  const answers: ((found: Lots) => void)[] = [];
+  const page = await setup(mountSupply, {
+    lot: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  page.type("lot", "L7");
+  for (const _ of "12") {
+    page.find("[data-find-lot]")[0]!.click();
+    await settle();
+  }
+  // The hold was lifted between the two, and the older answer comes last.
+  answers[1]!(await lotOf("L7", { status: "usable" }));
+  await settle();
+  answers[0]!(await lotOf("L7", { status: "held" }));
+  await settle();
+  assert.match(page.text(), /It is not on hold at Birch/);
+});
+
+test("a refresh asks for the lot again", async () => {
+  let status: "held" | "usable" = "held";
+  const page = await setup(mountSupply, {
+    lot: (code) => lotOf(code, { status }),
+  });
+  page.type("lot", "L7");
+  page.find("[data-find-lot]")[0]!.click();
+  await settle();
+  assert.doesNotMatch(page.text(), /It is not on hold/);
+  // The centre lifts the hold.
+  status = "usable";
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(page.text(), /It is not on hold at Birch/);
+  // Something else is typed by now, so the old result goes.
+  page.type("lot", "L8");
+  page.find("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.find("[data-lot-total]").length, 0);
 });

@@ -198,6 +198,9 @@ def main() -> None:
         fact_checks = (ROOT / "tests/components/recovery/verify_facts.py").read_text(
             encoding="utf-8"
         )
+        cut_checks = (
+            ROOT / "tests/components/recovery/verify_interrupted.py"
+        ).read_text(encoding="utf-8")
         recorded = (ROOT / "tools/recovery/compare.py").read_text(encoding="utf-8")
         access_checks = (ROOT / "tests/components/sync/verify_truth.py").read_text(
             encoding="utf-8"
@@ -268,6 +271,12 @@ def main() -> None:
         shipment_checks = (
             ROOT / "tests/components/shipments/verify_postgres.py"
         ).read_text(encoding="utf-8")
+        later_checks = (ROOT / "tests/components/shipments/verify_later.py").read_text(
+            encoding="utf-8"
+        )
+        stricter_checks = (
+            ROOT / "tests/components/reuse/verify_stricter.py"
+        ).read_text(encoding="utf-8")
         planning_checks = (
             ROOT / "tests/components/planning/verify_postgres.py"
         ).read_text(encoding="utf-8")
@@ -295,13 +304,14 @@ def main() -> None:
         scheme_checks = (ROOT / "tests/components/scheme/verify_postgres.py").read_text(
             encoding="utf-8"
         )
-        isolation_checks, page_checks, ledger_checks, outage_checks = (
+        isolation_checks, page_checks, ledger_checks, outage_checks, shared_checks = (
             (ROOT / f"tests/components/{name}.py").read_text(encoding="utf-8")
             for name in (
                 "isolation/verify_postgres",
                 "isolation/verify_pages",
                 "reconcile/verify_ledger",
                 "sync/verify_outage",
+                "network/verify_shared",
             )
         )
         seal_checks = (ROOT / "tests/components/receipts/verify_seals.py").read_text(
@@ -362,7 +372,10 @@ def main() -> None:
         recompute_checks = (
             ROOT / "tests/components/recompute/verify_postgres.py"
         ).read_text(encoding="utf-8")
-        receiver = (ROOT / "tests/doubles/receiver.py").read_text(encoding="utf-8")
+        receiver, erpnext = (
+            (ROOT / f"tests/doubles/{name}.py").read_text(encoding="utf-8")
+            for name in ("receiver", "erpnext")
+        )
         # Run the roster proof against the disposable database seeded above.
         # The API image intentionally excludes the CI helpers and tests.
         roster_runner = f"""
@@ -418,11 +431,16 @@ counts_before = {{"__name__": "count_upgrade"}}
 exec(compile({count_upgrade!r}, "count_upgrade.py", "exec"), counts_before)
 backed_up = {{"__name__": "backup_check"}}
 exec(compile({fact_checks!r}, "backup_postgres.py", "exec"), backed_up)
+cut_off = {{"__name__": "cut_check"}}
+exec(compile({cut_checks!r}, "cut_postgres.py", "exec"), cut_off)
 access_again = {{"__name__": "access_again_check"}}
 exec(compile({access_checks!r}, "access_postgres.py", "exec"), access_again)
 double = types.ModuleType("tests.doubles.receiver")
 sys.modules[double.__name__] = double
 exec(compile({receiver!r}, "receiver.py", "exec"), double.__dict__)
+double = types.ModuleType("tests.doubles.erpnext")
+sys.modules[double.__name__] = double
+exec(compile({erpnext!r}, "erpnext.py", "exec"), double.__dict__)
 finance = {{"__name__": "finance_check"}}
 exec(compile({finance_checks!r}, "finance_postgres.py", "exec"), finance)
 safety = {{"__name__": "safety_check"}}
@@ -437,6 +455,8 @@ isolation, pages = {{"__name__": "isolation_check"}}, {{"__name__": "page_check"
 ledger_check, outage = {{"__name__": "ledger_check"}}, {{"__name__": "outage_check"}}
 exec(compile({ledger_checks!r}, "ledger_postgres.py", "exec"), ledger_check)
 exec(compile({outage_checks!r}, "outage_postgres.py", "exec"), outage)
+shared = {{"__name__": "shared_check"}}
+exec(compile({shared_checks!r}, "shared_postgres.py", "exec"), shared)
 exec(compile({isolation_checks!r}, "isolation_postgres.py", "exec"), isolation)
 exec(compile({page_checks!r}, "isolation_pages.py", "exec"), pages)
 seals = {{"__name__": "seal_check"}}
@@ -451,6 +471,10 @@ warehouse = {{"__name__": "warehouse_check"}}
 exec(compile({warehouse_checks!r}, "warehouse_postgres.py", "exec"), warehouse)
 shipments = {{"__name__": "shipment_check"}}
 exec(compile({shipment_checks!r}, "shipment_postgres.py", "exec"), shipments)
+present_state = {{"__name__": "later_check"}}
+exec(compile({later_checks!r}, "later_postgres.py", "exec"), present_state)
+stricter = {{"__name__": "stricter_check"}}
+exec(compile({stricter_checks!r}, "stricter_postgres.py", "exec"), stricter)
 planning = {{"__name__": "planning_check"}}
 exec(compile({planning_checks!r}, "planning_postgres.py", "exec"), planning)
 walk_ins = {{"__name__": "walk_in_check"}}
@@ -763,6 +787,7 @@ runtime = create_engine(url.set(username="scope_reader", password=password), poo
 # The application asks this since 0052. Before that, no device had a proof.
 with admin.begin() as conn:
     conn.exec_driver_sql("CREATE FUNCTION public.device_proven(uuid, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'")
+    conn.exec_driver_sql("CREATE FUNCTION public.reuse_block(uuid, timestamptz) RETURNS text LANGUAGE sql AS 'SELECT NULL::text'")
 replay["verify"](admin, runtime)
 runtime.dispose()
 try:
@@ -895,6 +920,8 @@ except Exception as error:
     assert "Places were set up here" in str(error), error
 else:
     raise AssertionError("Downgrade erased how places were made")
+with admin.begin() as conn:
+    conn.exec_driver_sql("DROP FUNCTION public.reuse_block(uuid, timestamptz)")
 command.upgrade(cfg, "0030")
 command.downgrade(cfg, "0029")
 command.upgrade(cfg, "0030")
@@ -1112,6 +1139,19 @@ except Exception as error:
     assert "Totals of a month exist" in str(error), error
 else:
     raise AssertionError("Downgrade erased the totals of a month")
+# An installation of this version with everything so far, in a database of its own.
+admin.dispose()
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("CREATE DATABASE scope_cut TEMPLATE scope_roster")
+filled = create_engine(url.set(database="scope_cut"))
+with filled.begin() as conn:
+    conn.exec_driver_sql("DROP VIEW public.lot_stock; DROP FUNCTION public.digest_superseded(date, integer), public.device_proven(uuid, text), public.name_hold_reader(uuid, uuid)")
+os.environ["DATABASE_URL"] = filled.url.render_as_string(hide_password=False)
+cut_off["verify"](filled, lambda: command.upgrade(cfg, "head"))
+filled.dispose()
+os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+with create_engine(source, isolation_level="AUTOCOMMIT").connect() as conn:
+    conn.exec_driver_sql("DROP DATABASE scope_cut")
 moved = ledger()
 with admin.begin() as conn:
     conn.exec_driver_sql("DROP FUNCTION public.name_hold_reader(uuid, uuid)")
@@ -1180,7 +1220,24 @@ assert ledger() == moved
 runtime = create_engine(url.set(username="scope_reader", password=password), pool_size=5, max_overflow=0)
 patients["verify"](admin, runtime)
 seals["verify"](admin, runtime)
+command.upgrade(cfg, "0054")
+command.downgrade(cfg, "0053")
+command.upgrade(cfg, "0055")
+command.downgrade(cfg, "0054")
+command.upgrade(cfg, "0056")
+command.downgrade(cfg, "0055")
+command.upgrade(cfg, "0056")
+present_state["verify"](admin, runtime)
+command.upgrade(cfg, "0057")
+command.downgrade(cfg, "0056")
+command.upgrade(cfg, "0057")
+command.upgrade(cfg, "0058")
+command.downgrade(cfg, "0057")
+command.upgrade(cfg, "0058")
+access_again["guessable_proof"](admin, runtime)
+stricter["verify"](admin, runtime)
 outage["verify"](admin, runtime)
+shared["verify"](admin, runtime)
 ledger_check["verify"](admin, runtime)
 isolation["verify"](admin, runtime)
 pages["verify"](admin, runtime)
@@ -1204,8 +1261,15 @@ print("Verified scoped roster previews, start guard, command receipts, session o
         view_checks = (ROOT / "tests/components/network/verify_postgres.py").read_text(
             encoding="utf-8"
         )
+        prepared_checks = (
+            ROOT / "tests/components/network/verify_prepared.py"
+        ).read_text(encoding="utf-8")
+        burst_checks = (ROOT / "tests/components/sync/verify_burst.py").read_text(
+            encoding="utf-8"
+        )
+        burst_tool = (ROOT / "tools/scale/burst.py").read_text(encoding="utf-8")
         demo_runner = f"""
-import os, secrets, sys
+import os, secrets, sys, types
 sys.path.insert(0, "/srv/di-care")
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
@@ -1227,6 +1291,21 @@ checks["verify"](create_engine(url), runtime, "demo_app")
 view = {{"__name__": "network_check"}}
 exec(compile({view_checks!r}, "network_postgres.py", "exec"), view)
 view["verify"](create_engine(url), runtime)
+for name in ("tools.ci", "tools.ci.services"):
+    sys.modules[name] = types.ModuleType(name)
+helpers = types.ModuleType("tools.ci.services.identity")
+sys.modules[helpers.__name__] = helpers
+exec(compile({identity!r}, "identity.py", "exec"), helpers.__dict__)
+ready = {{"__name__": "prepared_check"}}
+exec(compile({prepared_checks!r}, "prepared_postgres.py", "exec"), ready)
+ready["verify"](create_engine(url), runtime, "demo_app")
+sys.modules["tools.scale"] = types.ModuleType("tools.scale")
+sender = types.ModuleType("tools.scale.burst")
+sys.modules[sender.__name__] = sender
+exec(compile({burst_tool!r}, "burst.py", "exec"), sender.__dict__)
+sent = {{"__name__": "burst_check"}}
+exec(compile({burst_checks!r}, "burst_postgres.py", "exec"), sent)
+sent["verify"](create_engine(url), runtime)
 """
         compose("exec", "-T", "api", "python", "-", input_text=demo_runner)
         # An empty database, set up with the commands of the install guide.

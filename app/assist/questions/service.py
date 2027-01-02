@@ -6,6 +6,7 @@ query and does nothing. Each list checks the rights of whoever asks, at each sit
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -61,7 +62,7 @@ def ask(
     access: Access, subject: str, binding: Binding, reader: Reader, question: Question
 ) -> Answer:
     access.read(subject, binding, "assist.ask")
-    today, now, zone = _today(access, binding)
+    today, now, _ = _today(access, binding)
     this = today - timedelta(days=today.weekday())
     weeks = tuple(this - timedelta(days=7 * n) for n in (1, 2, 3))
     model = reader.model
@@ -94,7 +95,7 @@ def ask(
     try:
         if topic == "stock_difference":
             assert week
-            return _stock(access, subject, binding, model, week, now, zone)
+            return _stock(access, subject, binding, model, week, now)
         if topic == "scan_coverage":
             assert week
             return _coverage(access, subject, binding, model, week, now)
@@ -122,7 +123,6 @@ def _stock(
     model: str,
     week: date,
     now: datetime,
-    zone: str,
 ) -> Answer:
     access.read(subject, binding, "variance.read")
     end = week + timedelta(days=7)
@@ -138,27 +138,45 @@ def _stock(
         except PermissionError:
             continue
         seen.add(place)
-        sums: dict[str, int] = defaultdict(int)
+        # The week begins at midnight of each centre.
+        zone = ZoneInfo(_today(access, other)[2])
+        sums: dict[str, Decimal] = defaultdict(Decimal)
         cases = unknown = 0
         cursor = None
         while True:
             page = read_cases(access, subject, other, cursor, MAX_PAGE)
             for case in page.cases:
-                if not week <= case.counted_at.astimezone(ZoneInfo(zone)).date() < end:
+                if not week <= case.counted_at.astimezone(zone).date() < end:
                     continue
                 cases += 1
                 if case.exposure_minor is None or case.currency is None:
                     unknown += 1
                 else:
-                    sums[case.currency] += abs(int(case.exposure_minor))
+                    sums[case.currency] += abs(Decimal(case.exposure_minor))
             cursor = page.next_cursor
             if cursor is None:
                 break
-        found.append((code, scope.site_id, cases, unknown, dict(sums)))
+        found.append(
+            (
+                code,
+                scope.site_id,
+                cases,
+                unknown,
+                {c: round(v) for c, v in sums.items()},
+            )
+        )
     currencies = {name for *_, sums in found for name in sums}
     # Amounts in two currencies are never compared.
     single = next(iter(currencies)) if len(currencies) == 1 else None
-    order = sorted(found, key=lambda f: (-f[4].get(single or "", 0), f[0]))
+    # A centre whose amounts nobody knows comes last. Its value is not zero.
+    order = sorted(
+        found,
+        key=lambda f: (
+            single is not None and single not in f[4],
+            -f[4].get(single or "", 0),
+            f[0],
+        ),
+    )
     lines = tuple(
         AnswerLine(
             site_id=site,
@@ -178,9 +196,9 @@ def _stock(
             else "No open difference of this week has a known value."
         )
     else:
-        code, *_, sums = order[0]
+        code, *_, worth = order[0]
         head = (
-            f"{code} has the largest open difference: {_money(sums[single], single)}."
+            f"{code} has the largest open difference: {_money(worth[single], single)}."
         )
     return Answer(
         outcome="answered", topic="stock_difference", lines=lines, week_start=week,

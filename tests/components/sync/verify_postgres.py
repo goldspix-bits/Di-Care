@@ -4,6 +4,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from threading import Event
 from time import sleep
 from typing import Any
 from unittest.mock import patch
@@ -414,8 +415,27 @@ def verify(admin: Engine, runtime: Engine) -> None:
             pass
         else:
             raise AssertionError("Expected denial")
+    # Its online request is still being saved when the device is revoked.
+    delayed, saving, go = event(6, reading()), Event(), Event()
+
+    def held_up(_: Connection) -> None:
+        saving.set()
+        assert go.wait(20)
+
+    pool = ThreadPoolExecutor(2)
+    given_late = ReadingRequest(**delayed["body"]["request"])
+    first_try = pool.submit(
+        record_reading, *who, delayed["event_id"], given_late, held_up
+    )
+    assert saving.wait(20)
     revoke_device(*boss, key, LOST, stop)
     revoke_device(*boss, key, LOST, stop)
+    copied = pool.submit(send, LOST, delayed)
+    sleep(0.5)
+    go.set()
+    first_try.result(20)
+    answered([(6, "accepted", None)], copied.result(20))
+    pool.shutdown()
     refused("already_revoked", lambda: revoke_device(*boss, uuid4(), LOST, stop))
     refused("device_revoked", lambda: read_copy(*who, LOST, SECRET))
     listed = {d.device_id: d for d in list_devices(*boss).devices}
@@ -460,7 +480,41 @@ def verify(admin: Engine, runtime: Engine) -> None:
     other_value = {**changed["body"]["request"], "value": "77"}
     changed = {**changed, "body": {"kind": "reading", "request": other_value}}
     answered([(4, "quarantined", "device_revoked")], send(LOST, changed))
-    assert read_serial(*who, "SYNC-2").uses == 0
+    # The online request can even arrive after its copy was refused. Then it counts, and
+    # nobody is asked to look at the copy.
+    behind = event(7, reading())
+    answered([(7, "quarantined", "device_revoked")], send(LOST, behind))
+    before_it = read_quarantine(*boss)
+    assert 7 in {q.sequence for q in before_it.events if q.device_id == LOST}
+    kept_here = {d.device_id: d.quarantined for d in list_devices(*boss).devices}
+    record_reading(
+        *who, behind["event_id"], ReadingRequest(**behind["body"]["request"])
+    )
+    after_it = read_quarantine(*boss)
+    assert 7 not in {q.sequence for q in after_it.events if q.device_id == LOST}
+    # What has another value under its number stays there.
+    assert 4 in {q.sequence for q in after_it.events if q.device_id == LOST}
+    assert after_it.total == before_it.total - 1
+    now_here = {d.device_id: d.quarantined for d in list_devices(*boss).devices}
+    assert now_here[LOST] == kept_here[LOST] - 1
+    answered([(7, "accepted", None)], send(LOST, behind))
+    # The very same reading of somebody else under that number is not this one.
+    theirs = event(8, reading())
+    record_reading(
+        access, blair.subject, blair, theirs["event_id"],
+        ReadingRequest(**theirs["body"]["request"]),
+    )  # fmt: skip
+    for _ in range(2):
+        answered([(8, "quarantined", "device_revoked")], send(LOST, theirs))
+    assert read_quarantine(*boss).total == after_it.total + 1
+    # The same holds for a use.
+    record_use(
+        *who, offline["event_id"], sessions["Y3"], 2,
+        UseRequest(**offline["body"]["request"]),
+    )  # fmt: skip
+    assert read_quarantine(*boss).total == after_it.total
+    answered([(2, "accepted", None)], send(LOST, offline))
+    assert read_serial(*who, "SYNC-2").uses == 1
     refused("unknown_device", lambda: send(uuid4(), event(1, reading())))
 
     # Not even the owner of the tables can rewrite evidence or bring a device back.

@@ -180,7 +180,7 @@ test("the receiver cannot settle, and a reader changes nothing", async () => {
 test("stock is sent, reserved for a time, or held with a reason", async () => {
   const page = await setup([]);
   page.fill("send-lot", "lot");
-  page.fill("send-to", "0");
+  page.fill("send-to", "s1/ward");
   page.fill("send-quantity", "2");
   await page.click("[data-send]");
   page.fill("block-lot", "lot");
@@ -223,4 +223,44 @@ test("stock is sent, reserved for a time, or held with a reason", async () => {
       { lot_id: "lot", key: "key", body: { held_at: AT, reason: "recall" } },
     ],
   ]);
+});
+
+test("the needs of one day are never shown under another day", async () => {
+  let answer: (() => void) | undefined;
+  const page = await setup([], ALL, {
+    readPlan: async ({ day }) => {
+      if (day !== "2026-12-25")
+        await new Promise<void>((resolve) => (answer = resolve));
+      return {
+        day,
+        sessions: day === "2026-12-25" ? 3 : 4,
+        dialyzers_ready: 2,
+        dialyzers_short: 1,
+        kits: [],
+      };
+    },
+  });
+  assert.match(page.text(), /3 sessions/);
+  page.fill("plan-day", "2026-12-26");
+  assert.doesNotMatch(page.text(), /3 sessions/);
+  answer!();
+  await settle();
+  assert.match(page.text(), /4 sessions/);
+  page.fill("plan-day", "");
+  assert.doesNotMatch(page.text(), /4 sessions/);
+});
+
+test("the chosen place stays the same when the list of places changes", async () => {
+  let places = [ward];
+  const page = await setup([], ALL, {
+    readBoard: async () => ({ shipments: [], places }),
+  });
+  page.fill("send-lot", "lot");
+  page.fill("send-to", "s1/ward");
+  page.fill("send-quantity", "2");
+  places = [{ site_id: "s0", entity_id: "a", name: "A new place" }, ward];
+  await page.click("[data-look]");
+  await page.click("[data-send]");
+  const [, sent] = page.sent[0] as [string, { body: { to_site_id: string } }];
+  assert.equal(sent.body.to_site_id, "s1");
 });

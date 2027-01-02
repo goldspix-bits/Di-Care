@@ -60,7 +60,11 @@ function reach(page: { querySelector: (s: string) => unknown }) {
     },
   };
 }
-async function setup(photos: unknown[], route = "stand_in") {
+async function setup(
+  photos: unknown[],
+  route = "stand_in",
+  more: Record<string, unknown> = {},
+) {
   const { page, root } = createPage();
   const sent: [string, unknown][] = [];
   mountPhotos(root, {
@@ -81,6 +85,7 @@ async function setup(photos: unknown[], route = "stand_in") {
       return { outcome: "over_limit", text: "Five photos are the limit." };
     },
     openScan: (...input: unknown[]) => void sent.push(["scan", input]),
+    ...more,
   } as unknown as PhotoOperations);
   await settle();
   return { ...reach(page), sent, text: () => page.textContent ?? "" };
@@ -183,4 +188,19 @@ test("a manager enrols and ends a phone", async () => {
     },
     { key: "key", phone_id: "f-1", body: { ended_at: AT } },
   ]);
+});
+
+test("a confirmed serial opens the scan also after a second try", async () => {
+  let tries = 0;
+  const page = await setup([label], undefined, {
+    review: async () => {
+      if (!tries++) throw new Error("offline");
+    },
+  });
+  page.fill("session", "s-1");
+  page.fill("value-serial", "SYN-B");
+  await page.click("[data-right]");
+  assert.deepEqual(page.sent, []);
+  await page.click("[data-retry]");
+  assert.deepEqual(page.sent, [["scan", [session, "SYN-B"]]]);
 });

@@ -123,3 +123,38 @@ def test_the_service_address_must_be_encrypted_unless_it_is_the_demo() -> None:
             **values,
             relationships=SETTINGS.model_copy(update={"url": "http://fga.example"}),
         )
+
+
+def test_many_questions_go_out_together_and_keep_their_order() -> None:
+    sent: list[int] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/stores/STORE/batch-check"
+        asked = json.loads(request.content)
+        assert asked["consistency"] == "HIGHER_CONSISTENCY"
+        assert asked["authorization_model_id"] == SETTINGS.model
+        sent.append(len(asked["checks"]))
+        return httpx.Response(
+            200,
+            json={
+                "result": {
+                    one["correlation_id"]: {"allowed": one["correlation_id"] != "61"}
+                    for one in reversed(asked["checks"])
+                }
+            },
+        )
+
+    many = [binding("superuser"), *[binding("headoffice")] * 70]
+    found = policy(answer).allows_each(many, "network.read")
+    assert sent == [50, 20]
+    assert [n for n, yes in enumerate(found) if not yes] == [0, 61]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [None, {}, {"0": {"allowed": True}}, {"0": {"allowed": True}, "1": {"error": {}}}],
+)
+def test_one_missing_answer_fails_all_questions(result: Any) -> None:
+    asked = policy(lambda _: httpx.Response(200, json={"result": result}))
+    with pytest.raises(PolicyUnavailable):
+        asked.allows_each([binding("headoffice")] * 2, "network.read")

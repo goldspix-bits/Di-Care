@@ -13,6 +13,7 @@ import { shrink } from "../expenses/photo.js";
 import type { SelectedSession } from "../shell/shell.js";
 import { mountPhones } from "./phones.js";
 import { mountPhotos } from "./photos.js";
+import { runningSessions } from "./running.js";
 
 type Options = {
   csrf: () => string;
@@ -20,12 +21,6 @@ type Options = {
   me: string;
   openScan?: (session: SelectedSession) => void;
 };
-
-function today(): string {
-  const now = new Date();
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
-}
 
 export function mountPhotosFromShell(
   root: HTMLElement,
@@ -37,14 +32,8 @@ export function mountPhotosFromShell(
     me,
     can,
     read: () => listPhotos({ signal }),
-    running: async () => {
-      const page = await readRoster({
-        service_date: today(),
-        limit: 100,
-        signal,
-      });
-      return page.sessions.filter((session) => session.state === "started");
-    },
+    running: () =>
+      runningSessions((input) => readRoster({ ...input, limit: 100, signal })),
     propose: async ({ body, ...input }) =>
       readPhoto({ ...input, body: await shrink(body), csrf: csrf(), signal }),
     review: (input) => reviewPhoto({ ...input, csrf: csrf(), signal }),

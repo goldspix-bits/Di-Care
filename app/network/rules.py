@@ -85,12 +85,13 @@ class Tally:
                 setattr(self, one.name, total)
 
 
-def figures(tallies: Iterable[Tally]) -> Figures:
-    """Each tally is one centre."""
+def figures(tallies: Iterable[Tally], sites: int | None = None) -> Figures:
+    """Each tally is one centre. A total says how many `sites` have a booking."""
     total, centres = Tally(), 0
     for tally in tallies:
         total.add(tally)
         centres += tally.booked > 0
+    centres = centres if sites is None else sites
     plain = {
         one.name: getattr(total, one.name)
         for one in fields(total)

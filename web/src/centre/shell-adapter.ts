@@ -12,6 +12,7 @@ import {
   returnAsset,
 } from "../generated/client.js";
 import {
+  noRoom,
   readingsWait,
   sendOrSave,
   sendReadingsFirst,
@@ -52,6 +53,7 @@ export function mountCentreFromShell(
       return releaseLoop({ ...input, csrf: csrf(), signal });
     },
     confirm: (action, object_ref) => stepUp(csrf(), action, object_ref),
+    noRoom,
     readingsWait,
     watchHere: watchTablet,
     recordShiftCheck: (input) =>

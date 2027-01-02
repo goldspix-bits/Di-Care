@@ -69,13 +69,16 @@ const synced = (entry: Seen): entry is Seen & { body: SyncBody } =>
 
 // Without locks there is one page only, as in a test. A browser without them keeps
 // nothing, see canStore.
-let line: Promise<unknown> = Promise.resolve();
+const lines = new Map<string, Promise<unknown>>();
 /** One after the other, in all pages of this browser. */
-function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
+export function inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
   const locks = globalThis.navigator?.locks;
   if (locks) return locks.request(name, work) as Promise<T>;
-  const turn = line.then(work);
-  line = turn.catch(() => {});
+  const turn = (lines.get(name) ?? Promise.resolve()).then(work);
+  lines.set(
+    name,
+    turn.catch(() => {}),
+  );
   return turn;
 }
 type Change = (from: KeptCopy, turn: number) => KeptCopy | null;
@@ -104,6 +107,13 @@ const dayIn = (timeZone: string, moment: string): string =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date(moment));
+/** The same content, in whatever order its fields come. */
+const plain = (value: unknown): string =>
+  JSON.stringify(value, (_, one: unknown) =>
+    one && typeof one === "object" && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).sort())
+      : one,
+  );
 const refusal = (code: string, field = "serial"): Error =>
   Object.assign(new Error(code), {
     status: 409,
@@ -607,11 +617,13 @@ export function createTablet(options: TabletOptions) {
     body: EntryBody,
     seen?: Looked,
     until?: string | null,
+    // Asked once more right before it is stored, because it can wait long for its turn.
+    still?: () => boolean,
   ): Promise<boolean> {
     if (!device?.enrolled || device.stopped) return false;
     // Another window that asks what waits, before a start or a release, waits for this.
     if (body.kind === "reading")
-      return copyTurn(() => add(event_id, body, true));
+      return copyTurn(() => add(event_id, body, true, still));
     // An end waits too, so that a use never misses one.
     if (body.kind !== "use")
       return copyTurn(async () => {
@@ -655,8 +667,21 @@ export function createTablet(options: TabletOptions) {
     event_id: string,
     body: EntryBody,
     turned = false,
+    still?: () => boolean,
   ): Promise<boolean> {
-    if (entries.some((entry) => entry.event_id === event_id)) return true;
+    // Another window can have saved it, or heard what the server says about it.
+    if ((await shelf.rows()).some((row) => row.event_id === event_id))
+      await load(turned);
+    const there = entries.find((entry) => entry.event_id === event_id);
+    if (there) {
+      if (there.recorded_by === me && plain(there.body) === plain(body)) {
+        if (there.status === null) return true;
+        // It never goes out again.
+        throw refusal("entry_refused", "event_id");
+      }
+      // Nothing else may count as saved because something has its number.
+      throw refusal("command_conflict", "event_id");
+    }
     // Another window can have heard that the tablet was stopped.
     device = await thisDevice();
     if (!device?.enrolled || device.stopped) return false;
@@ -667,6 +692,7 @@ export function createTablet(options: TabletOptions) {
       counted: true,
     };
     const sealed = await seal(event_id, entry);
+    if (still && !still()) throw refusal("settled_meanwhile", "event_id");
     await shelf.add({ event_id, ...sealed });
     reached = false;
     failures = Math.max(failures, 1);
@@ -701,7 +727,7 @@ export function createTablet(options: TabletOptions) {
 
   // Whether a receipt says enough about this entry.
   const byReceipt = (entry: Seen): boolean =>
-    server.compares ? !synced(entry) : entry.body.kind !== "reading";
+    !server.compares && entry.body.kind !== "reading";
   // A first request may have arrived although no answer did.
   async function arrived(entry: Seen): Promise<boolean> {
     return server.known(entry.event_id);
@@ -813,8 +839,7 @@ export function createTablet(options: TabletOptions) {
       const left: Seen[] = [];
       for (const entry of batch) {
         tried.add(entry.event_id);
-        // A receipt says only that something has this number. For these the server
-        // compares the content.
+        // A receipt says only that something has this number. The server compares.
         if (byReceipt(entry) && (await arrived(entry)))
           await settle(entry, "accepted", null);
         else left.push(entry);
@@ -872,6 +897,7 @@ export function createTablet(options: TabletOptions) {
     if (!hurry && now() < copyDue) return Promise.resolve();
     copying = (async () => {
       copyDue = now() + COPY_AGAIN;
+      let useful = true;
       try {
         const { ask, since } = await copyTurn(async () => {
           await loadCopy();
@@ -883,7 +909,12 @@ export function createTablet(options: TabletOptions) {
         await copyTurn(async () => {
           await loadCopy();
           // The server refused another window since. It can have stopped the tablet.
-          if (factsLost || (await copies.asked()) !== ask) return;
+          // Or the old list ended meanwhile, and with it what was learned since.
+          useful =
+            !factsLost &&
+            (await copies.asked()) === ask &&
+            (!!copy || (kept?.kept_at ?? 0) <= since);
+          if (!useful) return;
           // Another window asked at the same time, and got a newer one.
           if (
             copy &&
@@ -935,7 +966,7 @@ export function createTablet(options: TabletOptions) {
           );
         });
         reached = true;
-        copyDue = now() + COPY_EVERY;
+        copyDue = now() + (useful ? COPY_EVERY : COPY_AGAIN);
       } catch (error) {
         const code = status(error);
         reached = code !== 0 && code < 500;

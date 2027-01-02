@@ -2,8 +2,10 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
+
+from pydantic import Field
 
 from app.finance.comparison.rules import Reason
 from app.monthly.contracts import MonthRecord
@@ -120,7 +122,17 @@ class Action(Model):
     owner_by: Literal["task", "role"]
 
 
-class Network(Model):
+class Prepared(Model):
+    """For a job that keeps the figures ready. A live page only sets `waiting`."""
+
+    # The oldest figures of a centre on this page.
+    oldest_at: datetime | None = None
+    # Centres that are not on this page, because their figures are not ready, or because
+    # another week or month has begun there.
+    waiting: int = 0
+
+
+class Network(Prepared):
     as_of: datetime
     # Scans are low at or below this share, in percent.
     scan_target: int
@@ -223,7 +235,7 @@ class CareCentre(Model):
     typed: tuple[MonthRecord | None, ...]
 
 
-class NetworkCare(Model):
+class NetworkCare(Prepared):
     """The same centres and periods as in `Network`. `typed` follows `months`."""
 
     as_of: datetime
@@ -282,7 +294,7 @@ class MoneyCentre(Model):
     late: tuple[LateMoney, ...]
 
 
-class NetworkMoney(Model):
+class NetworkMoney(Prepared):
     """The same centres and periods as in `Network`. Add the centres for a total."""
 
     as_of: datetime
@@ -334,6 +346,24 @@ class ExpiringLot(Model):
     # From the last count that gave a cost. Null means that none did.
     value_minor: int | None
     currency: str | None
+    on_hold: Annotated[
+        bool,
+        Field(
+            exclude_if=lambda v: not v,
+            description="Nobody may issue it or send it to another centre. An expired"
+            " lot on hold has this set, because its status is only expired. Not there"
+            " means no hold",
+        ),
+    ] = False
+
+
+class UnsureLot(Model):
+    """Stock that can expire within 90 days, or already did, if any of it is left."""
+
+    item_code: str
+    lot_code: str
+    # Null if nobody knows it.
+    expiry: date | None
 
 
 class Machine(Model):
@@ -357,9 +387,18 @@ class SupplyCentre(Model):
     items: tuple[SupplyItem, ...]
     expiring: tuple[ExpiringLot, ...]
     machines: tuple[Machine, ...]
+    expiring_unknown: Annotated[
+        tuple[UnsureLot, ...],
+        Field(
+            exclude_if=lambda v: not v,
+            description="Lots that can expire within 90 days, or already did, and whose"
+            " amount or date is not known, for example while a count and the record"
+            " differ. They are not in `expiring`. Not there means none",
+        ),
+    ] = ()
 
 
-class NetworkSupply(Model):
+class NetworkSupply(Prepared):
     """The same centres and periods as in `Network`."""
 
     as_of: datetime
@@ -384,6 +423,22 @@ class LotAt(Model):
     patients: int
     first_day: date | None
     last_day: date | None
+    on_hold: Annotated[
+        bool,
+        Field(
+            exclude_if=lambda v: not v,
+            description="Nobody may use it until somebody lifts the hold. `status` says"
+            " only `expired` for a lot on hold that expired. Not there means no hold",
+        ),
+    ] = False
+    amount_unknown: Annotated[
+        bool,
+        Field(
+            exclude_if=lambda v: not v,
+            description="The last count found another amount than `on_hand`, so some can"
+            " be left although it says zero. Not there means that nothing says so",
+        ),
+    ] = False
 
 
 class LotSearch(Model):

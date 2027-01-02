@@ -1,5 +1,6 @@
 import type { InvoiceLine } from "../generated/client.ts";
 import { minor } from "../rates/money.js";
+import { hasHundredths } from "../shell/amount.js";
 
 export const COLUMNS =
   "source,line_ref,revision,source_booking_id,service_date,code,amount,currency,ownership";
@@ -31,6 +32,9 @@ export function readLines(csv: string): InvoiceLine[] | string {
     const amount_minor = amount ? minor(amount) : null;
     if (amount && amount_minor === null)
       return wrong("write the amount like 3000 or 3000.50.");
+    const currency = cells[7]!.toUpperCase();
+    if (amount && currency && !hasHundredths(currency))
+      return wrong(`an amount in ${currency} cannot be read here.`);
     const ownership = cells[8]!.toUpperCase();
     if (ownership && !["FIRST", "REPEAT", "BYO"].includes(ownership))
       return wrong("the ownership is FIRST, REPEAT, BYO or empty.");
@@ -43,7 +47,7 @@ export function readLines(csv: string): InvoiceLine[] | string {
       code,
       // An empty cell means that the source does not say. It is never zero.
       amount_minor,
-      currency: cells[7]!.toUpperCase() || null,
+      currency: currency || null,
       ownership: (ownership || null) as InvoiceLine["ownership"],
     });
   }

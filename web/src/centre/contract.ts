@@ -35,6 +35,10 @@ export const REFUSALS: Record<string, string> = {
   stale_policy: "The limits have changed. Look at the readings again.",
   readings_unsent:
     "A water reading may wait on this tablet. The person who took it has to sign in here, send it and settle any problem with it before a release.",
+  no_room:
+    "This browser has no room to keep this reading if it gets lost, so nobody has it. Use another tablet or paper. If the value is above the limit, follow the procedure for unsafe water now.",
+  settled_meanwhile:
+    "Somebody settled this reading in the meantime, so it was not sent again. Read the meter again.",
   policy_missing: "This site has not approved a release policy.",
   step_up_required: "The second factor is missing or too old. Decide again.",
   release_unknown: "The device that writes for this loop is out of contact.",

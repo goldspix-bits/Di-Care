@@ -152,28 +152,27 @@ export function mountPhotos(
     const recordKey = (
       operations.createIdempotencyKey ?? (() => crypto.randomUUID())
     )();
-    void work
-      .submit("list", async (key) => {
-        if (!reviewed)
-          await operations.review({ key, photo_id: photo.photo_id, body });
-        reviewed = true;
-        if (!right) return "Kept as wrong. Enter it by hand.";
-        if (photo.kind === "label") return "Confirmed. Now record its use.";
-        await operations.record({
-          key: recordKey,
-          body: {
-            meter_id: pick!.meter,
-            value: given.value!.trim(),
-            unit: given.unit!.trim(),
-            captured_at,
-          },
-        });
-        return "The reading is saved.";
-      })
-      .then(() => {
-        if (right && reviewed && session && !work.closed())
+    void work.submit("list", async (key) => {
+      if (!reviewed)
+        await operations.review({ key, photo_id: photo.photo_id, body });
+      reviewed = true;
+      if (!right) return "Kept as wrong. Enter it by hand.";
+      if (photo.kind === "label") {
+        if (session && !work.closed())
           operations.openScan(session, given.serial!.trim());
+        return "Confirmed. Now record its use.";
+      }
+      await operations.record({
+        key: recordKey,
+        body: {
+          meter_id: pick!.meter,
+          value: given.value!.trim(),
+          unit: given.unit!.trim(),
+          captured_at,
+        },
       });
+      return "The reading is saved.";
+    });
   }
 
   function render(): void {

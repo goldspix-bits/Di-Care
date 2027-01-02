@@ -4,7 +4,7 @@ import type { Figures, Network } from "../generated/client.ts";
 import { createPage, settle, type FakeElement } from "../testing/page.ts";
 
 const { mountNetwork } = await import("./network.ts");
-const { inShort, measures, toDo } = await import("./figures.ts");
+const { freshness, inShort, measures, toDo } = await import("./figures.ts");
 const none: Figures = {
   centres: 0,
   booked: 0,
@@ -133,6 +133,22 @@ test("the last full week is told in sentences from its figures", () => {
   assert.match(inShort(empty)[0]!, /No centre has a booking/);
 });
 
+test("figures that were made earlier say so, and name what is missing", async () => {
+  const ready = { ...network(), oldest_at: "2026-12-24T07:40:00Z", waiting: 2 };
+  const page = await setup(async () => ready);
+  assert.match(page.text(), /Figures made ready since .*24/);
+  assert.match(page.text(), /2 centres are not on this page yet/);
+  page.unmount();
+  const live = await setup(async () => network());
+  assert.doesNotMatch(live.text(), /made ready|not on this page/);
+  live.unmount();
+  const [line] = freshness([
+    { oldest_at: "2026-12-24T07:40:00Z", waiting: 0 },
+    { oldest_at: "2026-12-23T07:40:00Z", waiting: 0 },
+  ]);
+  assert.match(line!, /23/);
+});
+
 test("actions keep their order, name who acts and can be cut to one centre", async () => {
   const page = await setup(async () => network());
   const tasks = () => page.all("[data-action]").map((one) => one.textContent);
@@ -157,6 +173,64 @@ test("centres stand side by side, and nothing recorded is not zero", async () =>
   assert.doesNotMatch(page.text(), /so far, so far/);
   const unknown = measures(network()).map((one) => one.value(none));
   assert.ok(unknown.every((value) => value === null));
+  const unpriced: Figures = {
+    ...none,
+    centres: 1,
+    booked: 2,
+    delivered: 2,
+    billing_unknown: 2,
+  };
+  const row = (code: string) =>
+    measures(network()).find((one) => one.code === code)!;
+  const worth = row("expected_minor/INR");
+  assert.equal(worth.value(unpriced), null);
+  // No invoice and no expense is a known zero. The agreed rate is not.
+  assert.equal(row("expenses_minor/INR").value(unpriced), 0);
+  assert.equal(row("invoiced_minor/INR").value(unpriced), 0);
+  const priced = week(1, 1).money[0]!;
+  // An invoice or an expense gives the currency a row. Its expected amount is
+  // only the sessions that have a price, or zero, and that is not the whole.
+  const mixed: Figures = {
+    ...unpriced,
+    money: [{ ...priced, expected_minor: 500000, expenses_minor: 25000 }],
+  };
+  const zero: Figures = {
+    ...unpriced,
+    money: [{ ...priced, expected_minor: 0, invoiced_minor: 120000 }],
+  };
+  assert.equal(worth.value(mixed), null);
+  assert.equal(worth.value(zero), null);
+  assert.equal(row("invoiced_minor/INR").value(mixed), priced.invoiced_minor);
+  assert.equal(row("invoiced_minor/INR").value(zero), 120000);
+  assert.equal(row("late_minor/INR").value(mixed), priced.late_minor);
+  assert.equal(row("under_minor/INR").value(mixed), priced.under_minor);
+  assert.equal(row("over_minor/INR").value(mixed), priced.over_minor);
+  assert.equal(row("expenses_minor/INR").value(mixed), 25000);
+  assert.equal(row("expenses_minor/INR").value(zero), priced.expenses_minor);
+  assert.equal(worth.value(week(1, 1)), 500000);
+  // No booking and no money is not zero.
+  const closed = { ...none, billing_unknown: 1 };
+  assert.equal(worth.value(closed), null);
+  assert.equal(row("expenses_minor/INR").value(closed), null);
+  assert.equal(row("invoiced_minor/INR").value(closed), null);
+  // An approved expense in a period with no booking is still that expense.
+  const spent: Figures = {
+    ...none,
+    money: [
+      {
+        ...priced,
+        expected_minor: 0,
+        invoiced_minor: 0,
+        late_minor: 0,
+        under_minor: 0,
+        over_minor: 0,
+        expenses_minor: 25000,
+      },
+    ],
+  };
+  assert.equal(row("expenses_minor/INR").value(spent), 25000);
+  assert.equal(row("invoiced_minor/INR").value(spent), 0);
+  assert.equal(worth.value(spent), 0);
 });
 
 test("each centre has a chart on the same scale", async () => {
@@ -215,4 +289,49 @@ test("a failed refresh keeps the figures and says so", async () => {
   assert.equal(page.all("[data-action]").length, 2);
   page.unmount();
   assert.equal(page.text(), "");
+});
+
+test("the warning counts each centre that is missing in any of the answers", () => {
+  const pages = [
+    { waiting: 1, centres: [{}, {}] },
+    { waiting: 1, centres: [{}, {}] },
+  ];
+  // Each answer lacks another one of three, so only one is shown.
+  assert.match(freshness(pages, 1)[0]!, /^2 centres are not on this page/);
+  assert.deepEqual(freshness([{ waiting: 0, centres: [{}] }], 1), []);
+});
+
+test("a centre that stops being ready is never spoken for", async () => {
+  const now = network();
+  now.actions = [];
+  const page = await setup(async () => structuredClone(now));
+  assert.match(page.text(), /Nothing waits for anybody/);
+  assert.match(page.all("table")[0]!.textContent, /All centres/);
+  // Only the number that waits is another one. There are no actions, as before.
+  now.waiting = 1;
+  now.centres.pop();
+  page.all("[data-refresh]")[0]!.click();
+  await settle();
+  assert.match(
+    page.text(),
+    /Not counting 1 centre whose figures are not ready: Nothing waits/,
+  );
+  const table = page.all("table")[0]!.textContent;
+  assert.match(table, /Centres that are ready/);
+  assert.doesNotMatch(table, /All centres/);
+  page.unmount();
+});
+
+test("the choice of a centre ends when it is not on the page any more", async () => {
+  const now = network();
+  now.actions = now.actions.filter((one) => one.site_id === "b");
+  const page = await setup(async () => structuredClone(now));
+  await page.choose("centre", "a/");
+  assert.equal(page.all("[data-action]").length, 0);
+  now.waiting = 1;
+  now.centres.shift();
+  page.all("[data-refresh]")[0]!.click();
+  await settle();
+  assert.equal(page.all("[data-action]").length, 1);
+  page.unmount();
 });

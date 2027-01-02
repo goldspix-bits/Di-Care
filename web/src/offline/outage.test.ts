@@ -692,11 +692,23 @@ test("a reading that could not be stored keeps its key, and stops starts", async
     throw { status: 503 };
   });
   await tablet.save("0", reading);
+  const kept = new Map<string, string>();
+  const place = {
+    get length() {
+      return kept.size;
+    },
+    key: (n: number) => [...kept.keys()][n] ?? null,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  };
+  let blind = false;
   const list = createUnsaved({
     name: "one",
     me: "avery",
     storage: () => {
-      throw new Error("SecurityError");
+      if (blind) throw new Error("SecurityError");
+      return place;
     },
     send: async () => ({}),
     changed: () => undefined,
@@ -713,6 +725,14 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   const page = screen(tablet, ALL, undefined, list);
   page.fill("outage-meter", "meter-1");
   page.fill("outage-value", "80");
+  blind = true;
+  // Without room for it, nothing takes the reading, and it says so.
+  await page.click("[data-outage-reading]");
+  assert.equal(keys.length, 0);
+  assert.equal(list.list()[0]?.refused, "no_room");
+  assert.match(page.text(), /no room to keep this reading/);
+  blind = false;
+  page.view.render();
   await page.click("[data-outage-reading]");
   assert.equal(list.list().length, 1);
   // Another spelling is still the same measurement. A manager stopped the tablet.
@@ -726,8 +746,105 @@ test("a reading that could not be stored keeps its key, and stops starts", async
   assert.equal(keys.length, 3);
   assert.equal(new Set(keys).size, 1);
   assert.deepEqual(values, ["80", "80", "80"]);
+  // Two that could not be saved, and then the first one again.
+  how = "no";
+  for (const value of ["70", "71", "70"]) {
+    page.fill("outage-value", value);
+    await page.click("[data-outage-reading]");
+  }
+  const [first, second, again] = keys.slice(3);
+  assert.notEqual(first, second);
+  assert.equal(again, first);
+  how = "yes";
+  await page.click("[data-outage-reading]");
+  const before = new Set(keys).size;
   // The next one is another reading.
   page.fill("outage-value", "80");
   await page.click("[data-outage-reading]");
-  assert.equal(new Set(keys).size, 2);
+  assert.equal(new Set(keys).size, before + 1);
+});
+
+test("a reading that the server did not count is not said to be saved again", async () => {
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const page = screen(tablet, ALL);
+  let asked = 0;
+  tablet.save = async () => {
+    asked++;
+    throw { status: 409, detail: { code: "entry_refused" } };
+  };
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.match(page.text(), /did not count/);
+  // Only a new value of the meter goes out.
+  await page.click("[data-outage-reading]");
+  assert.equal(asked, 1);
+  assert.doesNotMatch(page.text(), /was saved on this tablet/);
+});
+
+test("without room for a reading, none can be entered", async () => {
+  const { createUnsaved } = await import("./unsaved.ts");
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const list = createUnsaved({
+    name: "one",
+    me: "avery",
+    storage: () => {
+      throw new Error("SecurityError");
+    },
+    send: async () => ({}),
+    changed: () => undefined,
+  });
+  const page = screen(tablet, ALL, undefined, list);
+  assert.match(page.text(), /no water reading can be entered here/);
+  assert.throws(() => page.fill("outage-value", "80"));
+});
+
+test("a reading settled in the meantime is not shown as a storage failure", async () => {
+  const { createUnsaved } = await import("./unsaved.ts");
+  const { tablet } = await open(async () => {
+    throw { status: 503 };
+  });
+  await tablet.save("0", reading);
+  const kept = new Map<string, string>();
+  const place = {
+    get length() {
+      return kept.size;
+    },
+    key: (n: number) => [...kept.keys()][n] ?? null,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  };
+  const list = createUnsaved({
+    name: "one",
+    me: "avery",
+    storage: () => place,
+    send: async () => ({}),
+    changed: () => undefined,
+  });
+  const keys: string[] = [];
+  let mode: "settled" | "save" = "settled";
+  tablet.save = async (key) => {
+    keys.push(key);
+    if (mode === "settled")
+      throw { status: 409, detail: { code: "settled_meanwhile" } };
+    return true;
+  };
+  const page = screen(tablet, ALL, undefined, list);
+  page.fill("outage-meter", "meter-1");
+  page.fill("outage-value", "80");
+  await page.click("[data-outage-reading]");
+  assert.match(page.text(), /settled this reading in the meantime/);
+  assert.doesNotMatch(page.text(), /could not save it/);
+  // Because it was not kept in `failed`, saving the same reading again gets a new key.
+  mode = "save";
+  await page.click("[data-outage-reading]");
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
 });

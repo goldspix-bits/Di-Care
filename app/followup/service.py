@@ -54,15 +54,24 @@ _LAST = """
 """
 _OPEN = f"""
     SELECT f.*, b.incident_id, b.booking_id FROM ({_LAST}) f
-    JOIN public.incident_booking b ON b.id = f.link_id
+    JOIN public.incident_booking b ON (b.operator_id, b.site_id, b.entity_key, b.id)
+         = (f.operator_id, f.site_id, f.entity_key, f.link_id)
 """
-# Lost sessions, unless somebody follows them or settled them after the loss.
-_UNASSIGNED = f""" WHERE s.state IN ('missed', 'shortened', 'cancelled') AND NOT EXISTS (
-                    SELECT FROM ({_OPEN}) f
-                    WHERE f.booking_id = s.booking_id AND (
-                        f.state IN ('open', 'proposed') OR f.created_at >= (
+# Lost sessions, unless somebody follows them or settled them after the loss. Each one
+# looks up its own steps, so the time does not grow with everything ever followed.
+_UNASSIGNED = """ WHERE s.state IN ('missed', 'shortened', 'cancelled') AND NOT EXISTS (
+                    SELECT FROM public.incident_booking b
+                    CROSS JOIN LATERAL (
+                        SELECT f.state, f.created_at FROM public.follow_up f
+                        WHERE (f.operator_id, f.site_id, f.entity_key, f.link_id)
+                              = (b.operator_id, b.site_id, b.entity_key, b.id)
+                        ORDER BY f.revision DESC LIMIT 1) f
+                    WHERE (b.operator_id, b.site_id, b.entity_key, b.booking_id)
+                          = (s.operator_id, s.site_id, s.entity_key, s.booking_id)
+                      AND (f.state IN ('open', 'proposed') OR f.created_at >= (
                             SELECT max(e.created_at) FROM public.session_event e
-                            WHERE e.session_id = s.id)))
+                            WHERE (e.operator_id, e.site_id, e.entity_key, e.session_id)
+                                  = (s.operator_id, s.site_id, s.entity_key, s.id))))
 """
 _ADD_INCIDENT = text("""
     INSERT INTO public.incident

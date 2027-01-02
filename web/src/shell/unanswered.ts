@@ -33,6 +33,7 @@ const HERE = new Set<unknown>([
   "readings_unsent",
   "use_after_end",
   "store_unread",
+  "no_room",
 ]);
 /**
  * Whether a repeated command was judged. The server lets a repeat wait for the first

@@ -26,25 +26,28 @@ def make_due(access: Access) -> tuple[int, int]:
             text("SELECT * FROM public.weekly_managers(:issuer)"),
             {"issuer": access.issuer},
         ).all()
-    made = waiting = 0
+    made = 0
+    stuck, settled = set(), set()
+    # Every manager of a place, one after the other, until one of them can do it.
     for place in places:
         where = (place.operator_id, place.site_id, place.entity_id)
+        if where in settled:
+            continue
         try:
             for binding in access.held(place.account):
                 scope = binding.scope
                 if (scope.operator_id, scope.site_id, scope.entity_id) == where:
                     if run_monday(access, place.account, binding):
                         made += 1
+                    settled.add(where)
         # One place must not stop the others. The next round tries again.
         except (PermissionError, PolicyUnavailable, SQLAlchemyError):
-            waiting += 1
-    return made, waiting
+            stuck.add(where)
+    return made, len(stuck - settled)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="app.jobs.weekly", description=__doc__)
-    parser.add_argument("--every", type=int, help="Seconds between two rounds")
-    every = parser.parse_args().every
+def connect() -> Access:
+    """The database and the access rules of this job, from its environment."""
     settings = Settings.model_validate_json(
         Path(os.environ["DI_CARE_IDENTITY_CONFIG"]).read_bytes()
     )
@@ -55,12 +58,19 @@ def main() -> None:
         if settings.relationships
         else FixedRoles()
     )
-    access = Access(
+    return Access(
         create_engine(os.environ["JOBS_DATABASE_URL"], pool_pre_ping=True),
         settings.issuer, (), policy,
         policy.model if isinstance(policy, RelationshipPolicy) else None,
         from_database=True,
     )  # fmt: skip
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="app.jobs.weekly", description=__doc__)
+    parser.add_argument("--every", type=int, help="Seconds between two rounds")
+    every = parser.parse_args().every
+    access = connect()
     while True:
         try:
             made, waiting = make_due(access)

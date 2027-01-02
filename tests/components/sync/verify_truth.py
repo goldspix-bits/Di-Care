@@ -249,6 +249,34 @@ def publishing_rules(admin: Engine) -> None:
     assert kept
 
 
+def guessable_proof(admin: Engine, runtime: Engine) -> None:
+    """The database keeps no secret that can be guessed, even on the first look."""
+    person, role, grant = GRANTS["avery"]
+    binding = Binding(subject=str(person), role=role, scope=scope(person, grant))
+    with admin.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        conn.exec_driver_sql(
+            "UPDATE sync_device SET proof_hash = NULL WHERE device_id = %s", (ONE,)
+        )
+    with scoped_transaction(runtime, binding.scope) as conn:
+        kept = conn.scalar(
+            text("SELECT public.device_proven(:device, :proof)"),
+            {"device": ONE, "proof": "short"},
+        )
+    assert kept is False
+    with admin.connect() as conn:
+        stored = conn.exec_driver_sql(
+            "SELECT proof_hash FROM sync_device WHERE device_id = %s", (ONE,)
+        ).scalar()
+    assert stored is None
+    with scoped_transaction(runtime, binding.scope) as conn:
+        kept = conn.scalar(
+            text("SELECT public.device_proven(:device, :proof)"),
+            {"device": ONE, "proof": SECRETS[ONE]},
+        )
+    assert kept is True
+
+
 def verify(admin: Engine, runtime: Engine) -> None:
     seed(admin, runtime)
     role_rules(admin, runtime)
@@ -396,6 +424,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
             "UPDATE sync_device SET revoked_at=NULL, revoked_event_id=NULL,"
             " proof_hash=NULL WHERE device_id=%s",
             (ONE,),
+        )
+    # A secret that can be guessed is not kept, so the real one can still be first.
+    for guess in ("x", "3" * 31, "3" * 129):
+        refused(
+            "device_not_proven",
+            lambda guess=guess: read_copy(*by("avery"), ONE, guess),  # type: ignore[misc]
         )
     read_copy(*by("avery"), ONE, SECRETS[ONE])
     refused("device_not_proven", lambda: read_copy(*by("avery"), ONE, "3" * 64))

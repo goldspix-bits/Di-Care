@@ -1,18 +1,18 @@
 """Read care, people and safety at every centre. It counts, and names nobody."""
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, cast
-from uuid import UUID
 
 from sqlalchemy import Connection, text
 
 from app.identity.access import Access, Binding
 from app.monthly.service import DEFINITIONS, records_at
-from app.network import rules
+from app.network import capacity, rules
+from app.network.capacity import Capacity
 from app.network.causes import cause
 from app.network.contracts import (
     CareCentre,
@@ -22,7 +22,7 @@ from app.network.contracts import (
     NetworkCare,
     Period,
 )
-from app.network.service import FAULTS, PLACE, each_centre
+from app.network.service import PLACE, each_part, still_true
 
 FULL_MINUTES = 240
 # The guideline of the national programme allows five uses.
@@ -32,7 +32,8 @@ _LOST = ("missed", "shortened", "cancelled")
 _SESSIONS = text("""
     SELECT s.patient_ref, s.state, coalesce(b.day, r.day) AS day, r.day AS booked_day,
            r.shift, x.reason, extract(epoch FROM x.observed_at - b.observed_at) / 60 AS minutes,
-           f.state AS followed, f.created_at <= f.due_at AS in_time
+           f.state AS followed, f.created_at <= f.due_at AS in_time,
+           f.created_at >= x.created_at AS after_loss
     FROM public.care_session s
     JOIN LATERAL (
         SELECT (i.payload->>'service_date')::date AS day,
@@ -130,7 +131,7 @@ _TESTS = text("""
 
 @dataclass
 class Tally:
-    """One day, one period or many centres. The references stay in this process."""
+    """One day, one period or many centres."""
 
     booked: int = 0
     delivered: int = 0
@@ -169,9 +170,12 @@ class Tally:
     reuse_tests: int = 0
     reuse_tests_failed: int = 0
     causes: Counter[tuple[str, str]] = field(default_factory=Counter)
-    # Each one with its centre. A visitor at two centres counts at both.
-    people: set[tuple[UUID, Any]] = field(default_factory=set)
-    people_missed: set[tuple[UUID, Any]] = field(default_factory=set)
+    # The persons of one centre, only until `gather` has counted them. A visitor at
+    # two centres counts at both, and so does a patient of two entities at one site.
+    patients: int = 0
+    patients_missed: int = 0
+    people: set[Any] = field(default_factory=set)
+    people_missed: set[Any] = field(default_factory=set)
 
     def add(self, other: "Tally") -> None:
         for one in fields(self):
@@ -182,12 +186,13 @@ class Tally:
                 setattr(self, one.name, mine + more)
 
 
-def figures(tallies: Iterable[Tally]) -> CareFigures:
-    """Each tally is one centre."""
+def figures(tallies: Iterable[Tally], sites: int | None = None) -> CareFigures:
+    """Each tally is one centre. A total says how many `sites` have a booking."""
     total, centres = Tally(), 0
     for tally in tallies:
         total.add(tally)
         centres += tally.booked > 0
+    centres = centres if sites is None else sites
     plain: dict[str, Any] = {}
     for one in fields(total):
         value = getattr(total, one.name)
@@ -200,8 +205,6 @@ def figures(tallies: Iterable[Tally]) -> CareFigures:
     return CareFigures(
         **plain,
         centres=centres,
-        patients=len(total.people),
-        patients_missed=len(total.people_missed),
         causes=tuple(
             CauseCount(state=cast(Any, state), cause=cast(Any, why), count=count)
             for (state, why), count in sorted(
@@ -218,59 +221,104 @@ def gather(days: dict[date, Tally], periods: Sequence[Period]) -> list[Tally]:
         for day, tally in days.items():
             if period.start <= day <= period.end:
                 total.add(tally)
+        total.patients = len(total.people)
+        total.patients_missed = len(total.people_missed)
+        total.people, total.people_missed = set(), set()
         found.append(total)
     return found
 
 
+@dataclass
+class Part:
+    """What one centre gives to the page."""
+
+    centre: CareCentre
+    weeks: list[Tally]
+    months: list[Tally]
+    capacity: Capacity
+
+
 def read_care(access: Access, subject: str, binding: Binding) -> NetworkCare:
     """The same centres as in the other view, each under its own assignment."""
-    found: list[tuple[CareCentre, list[Tally], list[Tally]]] = []
-    clock, scopes = each_centre(access, subject, binding)
+    clock, parts, clocks = each_part(access, subject, binding, part)
+    page = combine(parts, clock).model_copy(
+        update={"waiting": len(clocks) - 1 - len(parts)}
+    )
+    still_true(access, subject, binding, page.centres, clocks)
+    return page
+
+
+def part(conn: Connection, binding: Binding, clock: Any) -> Part:
     weeks, months = rules.weeks(clock.today), rules.months(clock.today)
-    for conn, other in scopes:
-        place = conn.execute(PLACE).one()
-        days = _days(conn, other.scope.site_id, weeks, months, clock, place.stations)
-        typed = records_at(conn, [one.start for one in months])
-        by_week, by_month = gather(days, weeks), gather(days, months)
-        centre = CareCentre(
-            site_id=other.scope.site_id,
-            entity_id=other.scope.entity_id,
-            name=place.name,
-            stations=place.stations,
-            trend=CareTrend(
-                weeks=tuple(figures([one]) for one in by_week),
-                months=tuple(figures([one]) for one in by_month),
-            ),
-            typed=tuple(typed.get(one.start) for one in months),
-        )
-        found.append((centre, by_week, by_month))
-    found.sort(key=lambda one: one[0].name.casefold())
+    place = conn.execute(PLACE).one()
+    has = capacity.stations(conn)
+    faults = capacity.faults(conn, min(weeks[0].start, months[0].start))
+    days = _days(conn, weeks, months, clock, len(has), faults)
+    care = frozenset(day for day, one in days.items() if one.delivered)
+    typed = records_at(conn, [one.start for one in months])
+    by_week, by_month = gather(days, weeks), gather(days, months)
+    centre = CareCentre(
+        site_id=binding.scope.site_id,
+        entity_id=binding.scope.entity_id,
+        name=place.name,
+        stations=len(has),
+        trend=CareTrend(
+            weeks=tuple(figures([one]) for one in by_week),
+            months=tuple(figures([one]) for one in by_month),
+        ),
+        typed=tuple(typed.get(one.start) for one in months),
+    )
+    shared = Capacity(
+        binding.scope.site_id, has, care, faults, clock.today, Decimal(clock.hours)
+    )
+    return Part(centre, by_week, by_month, shared)
+
+
+def combine(found: Iterable[Part], clock: Any) -> NetworkCare:
+    weeks, months = rules.weeks(clock.today), rules.months(clock.today)
+    parts = sorted(found, key=lambda one: one.centre.name.casefold())
+    # A station of two entities at one site is one station of the total.
+    twice = {
+        day: Tally(station_hours=-one.station_hours, fault_hours=-one.fault_hours)
+        for day, one in capacity.counted_twice((one.capacity for one in parts)).items()
+    }
+
+    def total(
+        each: list[list[Tally]], periods: tuple[Period, ...]
+    ) -> Iterator[CareFigures]:
+        for n, less in enumerate(gather(twice, periods)):
+            tallies = [one[n] for one in each]
+            sites = {
+                one.centre.site_id
+                for one, tally in zip(parts, tallies, strict=True)
+                if tally.booked
+            }
+            yield figures([*tallies, less], len(sites))
+
     return NetworkCare(
         as_of=clock.now,
         definitions=DEFINITIONS,
         weeks=weeks,
         months=months,
         total=CareTrend(
-            weeks=tuple(figures(one[1][n] for one in found) for n in range(len(weeks))),
-            months=tuple(
-                figures(one[2][n] for one in found) for n in range(len(months))
-            ),
+            weeks=tuple(total([one.weeks for one in parts], weeks)),
+            months=tuple(total([one.months for one in parts], months)),
         ),
-        centres=tuple(one[0] for one in found),
+        centres=tuple(one.centre for one in parts),
     )
 
 
 def _days(
     conn: Connection,
-    site: UUID,
     weeks: tuple[Period, ...],
     months: tuple[Period, ...],
     clock: Any,
     stations: int,
+    faults: dict[date, capacity.Spans],
 ) -> dict[date, Tally]:
     first, last = min(weeks[0].start, months[0].start), months[-1].end
     days: defaultdict[date, Tally] = defaultdict(Tally)
-    _sessions(conn, site, first, last, clock.today, days)
+    _sessions(conn, first, last, clock.today, days)
     for row in conn.execute(_SHIFTS, {"first": first, "last": last}):
         if row.present is not None and row.needed is not None:
             day = days[row.day]
@@ -290,8 +338,8 @@ def _days(
         if row.hours is not None:
             day.holds_released += 1
             day.hold_hours += max(row.hours, Decimal(0))
-    for row in conn.execute(FAULTS, since):
-        days[row.day].fault_hours += row.hours
+    for one, spans in faults.items():
+        days[one].fault_hours = capacity.hours(spans)
     for row in conn.execute(_REPAIRS, since):
         days[row.day].repairs, days[row.day].repair_hours = row.n, row.hours
     for row in conn.execute(_USES, {**since, "most": MOST_USES}):
@@ -310,9 +358,26 @@ def _days(
     return days
 
 
+def count_follow_up(
+    day: Tally, state: str | None, after_the_loss: bool, in_time: bool
+) -> None:
+    """Whether the latest follow-up of a booking settles this loss.
+
+    One that is still open counts. One that was closed before the loss does not.
+    """
+    if state is None:
+        return
+    if state not in ("open", "proposed") and not after_the_loss:
+        return
+    day.followed += 1
+    day.rebooked += state == "rebooked"
+    if state not in ("open", "proposed"):
+        day.closed += 1
+        day.closed_in_time += in_time
+
+
 def _sessions(
     conn: Connection,
-    site: UUID,
     first: date,
     last: date,
     today: date,
@@ -321,7 +386,7 @@ def _sessions(
     shifts: set[tuple[date, str]] = set()
     week: Counter[tuple[date, Any]] = Counter()
     for row in conn.execute(_SESSIONS, {"first": first, "last": last}):
-        day, person = days[row.day], (site, row.patient_ref)
+        day, person = days[row.day], row.patient_ref
         day.booked += 1
         day.people.add(person)
         shifts.add((row.booked_day, row.shift))
@@ -340,12 +405,7 @@ def _sessions(
         if row.state == "missed":
             day.people_missed.add(person)
         day.lost += 1
-        if row.followed is not None:
-            day.followed += 1
-            day.rebooked += row.followed == "rebooked"
-            if row.followed not in ("open", "proposed"):
-                day.closed += 1
-                day.closed_in_time += row.in_time
+        count_follow_up(day, row.followed, bool(row.after_loss), bool(row.in_time))
     for booked, _ in shifts:
         days[booked].shifts += 1
     for (monday, _), bookings in week.items():

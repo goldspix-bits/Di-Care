@@ -187,3 +187,31 @@ test("half a date or time is never sent as none", async () => {
   await work.submit("card", run);
   assert.equal(sent, 1);
 });
+
+test("a choice that is no longer offered is not shown as empty", () => {
+  const { root, page } = createPage();
+  const work = createWork(root, {
+    render: () => {},
+    look: async () => {},
+    refusals: {},
+    me: "me",
+  });
+  work.add("card");
+  const draw = (options: [string, string][]) =>
+    work.part("card", options, (card) => {
+      card.appendChild(work.choice("Lot", "lot", "L1", options, () => {}));
+    });
+  const shown = () =>
+    page
+      .querySelector("[data-field-lot]")!
+      .querySelectorAll("option")
+      .find((option) => (option as unknown as HTMLOptionElement).selected)!
+      .textContent;
+  draw([
+    ["", "Choose"],
+    ["L1", "Lot 1"],
+  ]);
+  assert.equal(shown(), "Lot 1");
+  draw([["", "Choose"]]);
+  assert.match(shown(), /no longer offered/);
+});

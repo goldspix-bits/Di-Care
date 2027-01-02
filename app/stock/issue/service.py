@@ -85,6 +85,10 @@ _ADD_REPLACEMENT = text("""
             :capture, :verification, :actor, :event, :actor, :replaces, :reason)
     RETURNING id
 """)
+_USED_HERE = text("""
+    SELECT EXISTS (SELECT FROM public.serial_use
+                   WHERE session_id = :session AND serial_id = :serial)
+""")
 _LAST_USE = text("""
     SELECT u.id, u.serial_id, s.serial, o.occurred_at FROM public.serial_use u
     JOIN public.serial_unit s ON (s.operator_id, s.site_id, s.entity_key, s.id)
@@ -179,7 +183,9 @@ def apply_use(
     if found is None:
         raise Refused(422, "unknown_serial", ("serial",))
     row, history = found
-    if last is not None and row.id == last.serial_id:
+    if last is not None and conn.scalar(
+        _USED_HERE, {"session": session_id, "serial": row.id}
+    ):
         raise Refused(409, "same_dialyzer", ("serial",))
     lots = read_lots(
         conn,

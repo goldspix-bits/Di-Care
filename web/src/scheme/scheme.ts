@@ -73,8 +73,12 @@ export function mountScheme(
       trouble = null;
     } catch (error) {
       if (work.closed() || mine !== latest) return;
+      const { code, detail } = error as {
+        code?: string;
+        detail?: { code?: string } | null;
+      };
       trouble =
-        (error as { code?: string }).code === "not_a_scheme_officer"
+        (detail?.code ?? code) === "not_a_scheme_officer"
           ? "Only the named scheme officer sees these files."
           : (refusal(error) ?? "No answer. This list may be out of date.");
     }

@@ -52,6 +52,10 @@ It also lists the stations, the meters with the limits of the current policy, an
 
 Each event is saved first, then carried out under its `event_id`, and then its outcome is noted. If the server stops in between, the next identical request continues from there. If the effect was already saved, that is the outcome, whoever sends it again. Two tries at the same time cannot give an effect and a refusal.
 
+## After an outage
+
+The tablets of many centres then send at the same moment. The service lets two of them in at a time, and the others wait. On one laptop with 50 centres, two at a time emptied the queue soonest, and a reading entered at the ward took 22 instead of 14 milliseconds. With 40 at a time it took 600. A tablet can wait for minutes, and keeps everything until it has its answer.
+
 ## Quarantine
 
 `total` counts the events in quarantine, and `waiting` those that were saved but not finished. `oldest_received_at` is the age of the oldest of both, for monitoring. The list has the oldest 200. There is no command yet that decides on a quarantined event.

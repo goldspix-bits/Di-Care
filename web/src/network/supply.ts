@@ -5,7 +5,7 @@ import type {
   SupplyItem,
 } from "../generated/client.ts";
 import { refusal } from "../shell/words.js";
-import { money } from "./figures.js";
+import { everyone, money, partly } from "./figures.js";
 import {
   figure,
   lastFull,
@@ -16,7 +16,6 @@ import {
   type Place,
 } from "./library.js";
 import {
-  ALL,
   countedCard,
   listed,
   missingCard,
@@ -62,7 +61,9 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
     ),
   );
   if (!items.size) {
-    card.appendChild(el("p", undefined, "No item is recorded."));
+    card.appendChild(
+      el("p", undefined, partly(page.missing, "No item is recorded.")),
+    );
     return;
   }
   drawTable(
@@ -76,10 +77,15 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
       );
       const days = each.map((one) => (one ? lasts(one) : null));
       const known = days.filter((one): one is number => one !== null);
+      const kits = places.filter((_, n) => each[n]?.essential);
+      const where =
+        kits.length === each.filter(Boolean).length
+          ? ""
+          : ` at ${listed(kits.map((one) => one.name))}`;
       const least = Math.min(...known);
       return {
         code,
-        label: `${first.code}, ${first.base_unit}${first.essential ? " (in every kit)" : ""}`,
+        label: `${first.code}, ${first.base_unit}${kits.length ? ` (in every kit${where})` : ""}`,
         cells: each.map((one, n) => ({
           text: one ? stockText(one) : "Not kept",
           low:
@@ -98,7 +104,7 @@ export function drawStock(page: Page, card: HTMLElement, places: Place[]) {
 }
 
 const DAY = 86_400_000;
-const left = (lot: ExpiringLot, today: string): number =>
+const left = (lot: { expiry: string }, today: string): number =>
   Math.round((Date.parse(lot.expiry) - Date.parse(today)) / DAY);
 const SPANS: [string, string, (days: number) => boolean][] = [
   ["expired", "Already expired", (days) => days < 0],
@@ -120,6 +126,36 @@ export function worth(lots: ExpiringLot[]): string {
   ].join(" · ");
 }
 
+/** A hold is still stock that expires. It is not stock that can move. */
+function heldLine(lots: ExpiringLot[]): string {
+  const held = lots.filter((lot) => lot.on_hold).length;
+  if (!held) return "";
+  return held === 1
+    ? "1 lot is on hold and cannot move, and it expires within 90 days or already did."
+    : `${number(held)} lots are on hold and cannot move, and they expire within 90 days or already did.`;
+}
+
+/** Nobody may read "nothing expires" while a lot is on hold or its amount is not known. */
+function expiresSoon(places: Place[]): string {
+  const lots = places.flatMap((one) => one.supply.expiring);
+  const free = lots.filter((lot) => !lot.on_hold);
+  const unsure = places.filter((one) => one.supply.expiring_unknown?.length);
+  const count = unsure.reduce(
+    (sum, one) => sum + (one.supply.expiring_unknown?.length ?? 0),
+    0,
+  );
+  const hold = heldLine(lots);
+  const known = free.length
+    ? `Stock that expires within 90 days, or already did: ${worth(free)}.`
+    : count && !hold
+      ? "No lot with a known amount and date expires within 90 days."
+      : hold || "Nothing in stock expires within 90 days.";
+  const more = count
+    ? ` There ${count === 1 ? "is 1 lot" : `are ${number(count)} lots`} whose amount or date is not known (${listed(unsure.map((one) => one.name))}), so more can expire.`
+    : "";
+  return `${known}${free.length && hold ? ` ${hold}` : ""}${more}`;
+}
+
 const FIRST = 8;
 export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
   const { el, mark, button } = page.work;
@@ -132,27 +168,65 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
       })),
     )
     .sort((a, b) => a.days - b.days);
-  if (!lots.length) {
+  const unsure = places.flatMap((place) =>
+    (place.supply.expiring_unknown ?? []).map((lot) => ({ place, lot })),
+  );
+  if (!lots.length || unsure.length)
     card.appendChild(
-      el("p", undefined, "Nothing in stock expires within 90 days."),
+      el("p", undefined, partly(page.missing, expiresSoon(places))),
     );
-    return;
+  if (unsure.length) {
+    const list = el("ul", "dc-work-list");
+    for (const { place, lot } of unsure) {
+      const item = el("li", "dc-work-item");
+      mark(item, "unsure", lot.lot_code);
+      const name = `${lot.item_code}, lot ${lot.lot_code}`;
+      item.appendChild(el("strong", undefined, name));
+      const when = !lot.expiry
+        ? "date not known."
+        : `amount not known. ${left({ expiry: lot.expiry }, place.supply.today) < 0 ? "Expired on" : "Expires on"} ${date(lot.expiry)}.`;
+      item.appendChild(el("p", undefined, `${place.name}: ${when}`));
+      list.appendChild(item);
+    }
+    card.appendChild(list);
   }
+  if (!lots.length) return;
   drawTable(
     page.work,
     card,
     "Stock that expires soon",
     ["Expires", ...places.map((one) => one.name)],
-    SPANS.map(([code, label, test]) => ({
+    [
+      ...SPANS,
+      ...(unsure.some(({ lot }) => !lot.expiry)
+        ? [["undated", "Date not known", () => false] as (typeof SPANS)[number]]
+        : []),
+    ].map(([code, label, test]) => ({
       code,
       label,
-      cells: places.map((place) => ({
-        text: worth(
-          lots
-            .filter((one) => one.place === place && test(one.days))
-            .map((one) => one.lot),
-        ),
-      })),
+      cells: places.map((place) => {
+        const known = lots
+          .filter((one) => one.place === place && test(one.days))
+          .map((one) => one.lot);
+        const free = known.filter((lot) => !lot.on_hold);
+        const held = known.length - free.length;
+        const open = unsure.filter(
+          (one) =>
+            one.place === place &&
+            (one.lot.expiry
+              ? test(left({ expiry: one.lot.expiry }, place.supply.today))
+              : code === "undated"),
+        ).length;
+        const doubt = `${number(open)} ${open === 1 ? "lot" : "lots"}, amount not known`;
+        const aside = held
+          ? `${number(held)} ${held === 1 ? "lot" : "lots"} on hold`
+          : "";
+        // A hold cannot move, and an unknown amount is not zero.
+        const text = [free.length ? worth(free) : "", aside, open ? doubt : ""]
+          .filter(Boolean)
+          .join(" · ");
+        return { text: text || "0" };
+      }),
     })),
   );
   const all = page.picked.get("expiring") === "all";
@@ -167,7 +241,7 @@ export function drawExpiring(page: Page, card: HTMLElement, places: Place[]) {
       el(
         "p",
         undefined,
-        `${place.name}: ${number(Number(lot.quantity), 1)} ${lot.base_unit}${lot.value_minor != null && lot.currency ? `, ${money(lot.value_minor, lot.currency)}` : ""}. ${days < 0 ? "Expired on" : "Expires on"} ${date(lot.expiry)}.`,
+        `${place.name}: ${number(Number(lot.quantity), 1)} ${lot.base_unit}${lot.value_minor != null && lot.currency ? `, ${money(lot.value_minor, lot.currency)}` : ""}. ${days < 0 ? "Expired on" : "Expires on"} ${date(lot.expiry)}.${lot.on_hold ? " On hold, so it cannot move." : ""}`,
       ),
     );
     list.appendChild(item);
@@ -195,7 +269,11 @@ export function drawMachines(page: Page, card: HTMLElement, places: Place[]) {
   );
   if (!rows.length) {
     card.appendChild(
-      el("p", undefined, "No machine had a fault in the last 90 days."),
+      el(
+        "p",
+        undefined,
+        partly(page.missing, "No machine had a fault in the last 90 days."),
+      ),
     );
     return;
   }
@@ -248,11 +326,51 @@ const STATUS = {
   expired: "Expired",
   unknown: "Amount not known",
 } as const;
+async function findLot(page: Page): Promise<void> {
+  const { picked, render } = page;
+  const code = (picked.get("lot") ?? "").trim();
+  const mine = `${Number(picked.get("lot_asked") ?? 0) + 1}`;
+  picked.set("lot_asked", mine);
+  // Somebody asked again, or for another lot, in the meantime.
+  const old = () => picked.get("lot_asked") !== mine;
+  picked.delete("lot_found");
+  if (!code || !page.lot) {
+    picked.set("lot_note", "Type a lot number first.");
+    render();
+    return;
+  }
+  picked.set("lot_note", "Looking at every centre.");
+  render();
+  try {
+    const found = await page.lot(code);
+    if (old()) return;
+    picked.set("lot_found", JSON.stringify(found));
+    picked.delete("lot_note");
+  } catch (error) {
+    if (old()) return;
+    picked.set(
+      "lot_note",
+      refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
+    );
+  }
+  if (!page.work.closed()) render();
+}
+
 const lotCard: Card = {
   name: "lot",
+  live: true,
+  refresh: (page) => {
+    const { picked } = page;
+    const kept = picked.get("lot_found");
+    const code = kept && (JSON.parse(kept) as LotSearch).lot_code;
+    // A hold can be lifted since the search. Also one that still runs is too old.
+    if (kept ? code === picked.get("lot")?.trim() : picked.has("lot_note"))
+      void findLot(page);
+    else picked.delete("lot_found");
+  },
   draw: (card, _, page) => {
     const { el, mark, input, button } = page.work;
-    const { picked, render } = page;
+    const { picked } = page;
     card.appendChild(el("h2", undefined, "Which sessions used a lot?"));
     card.appendChild(
       el(
@@ -261,37 +379,15 @@ const lotCard: Card = {
         "For a recall. Type the lot number as it is printed on the box. You see how many sessions used it at each centre. The centre can look up the patients.",
       ),
     );
-    const find = async (): Promise<void> => {
-      const code = (picked.get("lot") ?? "").trim();
-      picked.delete("lot_found");
-      if (!code || !page.lot) {
-        picked.set("lot_note", "Type a lot number first.");
-        render();
-        return;
-      }
-      picked.set("lot_note", "Looking at every centre.");
-      render();
-      try {
-        const found = await page.lot(code);
-        // Somebody asked for another lot in the meantime.
-        if ((picked.get("lot") ?? "").trim() !== code) return;
-        picked.set("lot_found", JSON.stringify(found));
-        picked.delete("lot_note");
-      } catch (error) {
-        picked.set(
-          "lot_note",
-          refusal(error) ?? "No answer. Nobody knows yet who used this lot.",
-        );
-      }
-      if (!page.work.closed()) render();
-    };
     const row = el("div", "dc-work-row");
     row.appendChild(
       input("Lot number", "lot", picked.get("lot") ?? "", (value) =>
         picked.set("lot", value),
       ),
     );
-    row.appendChild(button("Find", "find-lot", "true", () => void find()));
+    row.appendChild(
+      button("Find", "find-lot", "true", () => void findLot(page)),
+    );
     card.appendChild(row);
     const note = picked.get("lot_note");
     if (note) {
@@ -313,16 +409,32 @@ const lotCard: Card = {
       card.appendChild(node);
       return;
     }
-    const total = found.reduce((sum, one) => sum + one.sessions, 0);
+    // One session can use two items with the same number, so each item has its own sum.
+    const totals = new Map<string, number>();
+    for (const one of found)
+      totals.set(
+        one.item_code,
+        (totals.get(one.item_code) ?? 0) + one.sessions,
+      );
+    const used = [...totals].map(
+      ([item, total]) =>
+        `${totals.size > 1 ? `${item}: ` : ""}${number(total)} ${total === 1 ? "session" : "sessions"} used it.`,
+    );
     const open = found.filter(
-      (one) => one.status !== "held" && Number(one.on_hand ?? 1) > 0,
+      (one) =>
+        one.status !== "held" &&
+        !one.on_hold &&
+        // The records can say that nothing is left, although a count found some.
+        (one.status === "unknown" ||
+          one.amount_unknown ||
+          Number(one.on_hand ?? 1) > 0),
     );
     const says = el(
       "p",
       undefined,
-      `Lot ${lot_code}: ${number(total)} ${total === 1 ? "session" : "sessions"} used it.${open.length ? ` It is not on hold at ${listed([...new Set(open.map((one) => one.name))])}. A nurse or manager there can hold it on Stock moves.` : ""}`,
+      `Lot ${lot_code}${totals.size > 1 ? ". " : ": "}${used.join(" ")}${open.length ? ` It is not on hold at ${listed([...new Set(open.map((one) => one.name))])}. A nurse or manager there can hold it on Stock moves.` : ""}`,
     );
-    mark(says, "lot-total", `${total}`);
+    mark(says, "lot-total", [...totals.values()].join(" "));
     card.appendChild(says);
     drawTable(
       page.work,
@@ -339,10 +451,12 @@ const lotCard: Card = {
           one.first_day && one.last_day
             ? `${date(one.first_day)} to ${date(one.last_day)}`
             : "Never",
-          one.on_hand == null
+          one.on_hand == null || one.amount_unknown
             ? null
             : `${number(Number(one.on_hand), 1)} ${one.base_unit}`,
-          STATUS[one.status],
+          one.on_hold && one.status !== "held"
+            ? `${STATUS[one.status]}, on hold`
+            : STATUS[one.status],
         ].map((text) => ({ text })),
       })),
     );
@@ -359,7 +473,7 @@ const section = (
     const { el } = page.work;
     card.appendChild(el("h2", undefined, heading));
     const [field, place] = pickOne(page, "Centre", `${name}_at`, [
-      ["", ALL],
+      ["", everyone(page.missing)],
       ...both.places.map((one): [string, string] => [one.id, one.name]),
     ]);
     card.appendChild(field);
@@ -388,7 +502,10 @@ export function supplyInShort(both: Both): string[] {
   const [short, , , repair] = kpis();
   const total = both.supply.total.months[n];
   const at = both.places.filter((one) => one.months[n]?.supply.short_days);
-  const lots = both.places.flatMap((one) => one.supply.expiring);
+  const unknown = both.places
+    .filter((one) => !one.months[n]?.supply.stock_days)
+    .map((one) => one.name);
+  const rest = unknown.length ? ` Unknown at ${listed(unknown)}.` : "";
   const out = both.places.flatMap((one) =>
     one.supply.machines.filter((machine) => machine.open_since),
   );
@@ -399,12 +516,10 @@ export function supplyInShort(both: Both): string[] {
   return [
     total?.stock_days
       ? total.short_days
-        ? `In the last full month, ${listed(at.map((one) => `${one.name} (${shown(short!, figure(short!, [one.months[n]]))})`))} did not have an essential item for every booking on some mornings.`
-        : "In the last full month, every centre had the essential items for its bookings on each morning."
+        ? `In the last full month, ${listed(at.map((one) => `${one.name} (${shown(short!, figure(short!, [one.months[n]]))})`))} did not have an essential item for every booking on some mornings.${rest}`
+        : `In the last full month, ${unknown.length ? "each centre with a known stock" : "every centre"} had the essential items for its bookings on each morning.${rest}`
       : "No centre has kits, bookings and deliveries for a full month yet.",
-    lots.length
-      ? `Stock that expires within 90 days, or already did: ${worth(lots)}.`
-      : "Nothing in stock expires within 90 days.",
+    expiresSoon(both.places),
     `${out.length ? `${number(out.length)} ${out.length === 1 ? "machine is" : "machines are"} out of use now.` : "No machine is out of use now."}${hours === null ? "" : ` A repair took ${shown(repair!, hours)} on average in the last full month.`}`,
   ];
 }

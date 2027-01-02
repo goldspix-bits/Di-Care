@@ -54,6 +54,8 @@ await run(async () => {
   assert.deepEqual(outcomes, [...Array(5).fill("admitted"), "over_limit"]);
 
   // The proposal is hard to read, so the nurse corrects it and picks the session.
+  // The list is read again after each answer, so the last one can take a moment.
+  await nurse.at("proposal", "label/bot").nth(4).waitFor();
   assert.equal(await nurse.at("proposal", "label/bot").count(), 5);
   const first = nurse.at("proposal", "label/bot").first();
   await first.getByText("hard to read, look closely").waitFor();

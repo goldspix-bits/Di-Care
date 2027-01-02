@@ -23,11 +23,14 @@ from app.finance.comparison.service import (
     import_invoices,
     read_review,
     read_reviews,
+    reviews_at,
 )
 from app.finance.comparison.terms import BillingTerm
 from app.finance.contracts.fixture import import_fixture_rates
 from app.identity.access import Access, Binding, FixedRoles
 from app.identity.scope import scoped_transaction
+from app.network.rules import Tally
+from app.network.service import bill
 from app.patients.keys import PatientKeys
 from app.sessions.contracts import (
     FinishRequest,
@@ -207,6 +210,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
     names = (
         "MATCH", "LATER", "OVERDUE", "DUETODAY", "AMOUNT", "REASONS", "NOSCAN", "CANCEL",
         "ABSENT", "DRAFT", "NOAMOUNT", "TWICE", "NOTERMS", "NORATE", "WRONGMAP", "RACE",
+        "SHORT", "FOREIGN",
     )  # fmt: skip
     booked = {name: today for name in names} | {"LATER": today + timedelta(days=1)}
     content = (
@@ -254,7 +258,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
             scan(started, during)
         finish_session(
             *nurse, key(), started.session_id, 2,
-            FinishRequest(occurred_at=now(), outcome="completed"), LedgerStock(),
+            FinishRequest(
+                occurred_at=now(), outcome="shortened", reason="patient_request"
+            ) if name == "SHORT" else FinishRequest(
+                occurred_at=now(), outcome="completed"
+            ),
+            LedgerStock(),
         )  # fmt: skip
         return during
 
@@ -326,9 +335,9 @@ def verify(admin: Engine, runtime: Engine) -> None:
     before = counts()
     first, moment = key(), now()
     done = day(command=first, at=moment)
-    assert done.created and done.result.sessions == 12
-    # Eight deliveries have both a scan and an exact rate.
-    grew(before, comparison_case=12, service_disposition=8, **accepted)
+    assert done.created and done.result.sessions == 14
+    # Ten deliveries have both a scan and an exact rate.
+    grew(before, comparison_case=14, service_disposition=10, **accepted)
     before = counts()
     assert not day(command=first, at=moment).created
     grew(before)
@@ -373,9 +382,11 @@ def verify(admin: Engine, runtime: Engine) -> None:
         line("TWICE", "INV-A"),
         line("TWICE", "INV-B"),
         line("NORATE"),
+        line("SHORT"),
+        line("FOREIGN", currency="USD"),
     )
     sent = send(*lines, command=batch, at=at)
-    assert sent.created and (sent.result.added, sent.result.unchanged) == (11, 0)
+    assert sent.created and (sent.result.added, sent.result.unchanged) == (13, 0)
     found = {
         r.source_booking_id.removeprefix("F-"): (r.state, r.reasons)
         for r in sent.result.reviews
@@ -394,10 +405,13 @@ def verify(admin: Engine, runtime: Engine) -> None:
         "NOAMOUNT": ("unavailable", ("missing_amount",)),
         "TWICE": ("unavailable", ("multiple_invoices",)),
         "NORATE": ("unavailable", ("missing_rate",)),
+        # Care that ended early was still delivered.
+        "SHORT": ("matched", ()),
+        "FOREIGN": ("mismatch", ("invoice_currency",)),
     }
     assert review("LATER").notes == ("booking_date",)
     grew(
-        before, invoice_fact=11, comparison_case=10, service_disposition=1, **accepted
+        before, invoice_fact=13, comparison_case=12, service_disposition=1, **accepted
     )  # fmt: skip
     before = counts()
     replay = send(*lines, command=batch, at=at)
@@ -488,10 +502,12 @@ def verify(admin: Engine, runtime: Engine) -> None:
         results = list(pool.map(attempt, (250_000, 1), timeout=20))
     assert [r for r in results if isinstance(r, str)] == ["revision_conflict"]
 
-    # MATCH, LATER, AMOUNT and NOSCAN match. RACE does if its true amount won.
+    same_totals(admin, runtime, today)
+
+    # MATCH, LATER, AMOUNT, NOSCAN and SHORT match. RACE does if its true amount won.
     page = read_reviews(*billing)
-    assert page.counts["overdue"] == 1 and page.counts["matched"] in (4, 5)
-    assert sum(page.counts.values()) == 15
+    assert page.counts["overdue"] == 1 and page.counts["matched"] in (5, 6)
+    assert sum(page.counts.values()) == 17
     walked: list[UUID] = []
     cursor = None
     while True:
@@ -501,7 +517,7 @@ def verify(admin: Engine, runtime: Engine) -> None:
         if cursor is None:
             break
     assert walked == [r.session_id for r in page.reviews]
-    assert len(set(walked)) == 15 - page.counts["matched"]
+    assert len(set(walked)) == 17 - page.counts["matched"]
     assert [r.source_booking_id for r in read_reviews(*billing, "overdue").reviews] == [
         "F-OVERDUE"
     ]
@@ -553,6 +569,59 @@ def verify(admin: Engine, runtime: Engine) -> None:
     print(
         "Verified invoice observations, comparisons, corrections, roles and isolation."
     )
+
+
+def same_totals(admin: Engine, runtime: Engine, today: date) -> None:
+    """Count the money again from the raw rows, without any rule of the service."""
+    with scoped_transaction(runtime, COVER) as conn:
+        tally = Tally()
+        for one in reviews_at(conn, datetime.now(UTC)):
+            if one.source_booking_id.startswith("F-"):
+                bill(tally, one)
+    with admin.connect() as conn:
+        rows = conn.exec_driver_sql(
+            """SELECT s.state IN ('completed', 'shortened') AS delivered,
+                   r.payload->>'payer_code' AS payer,
+                   timezone(w.timezone, e.observed_at)::date AS day,
+                   EXISTS (SELECT FROM serial_use u WHERE u.session_id = s.id) AS scanned,
+                   (SELECT jsonb_agg(jsonb_build_array(i.amount_minor, i.currency))
+                    FROM invoice_fact i WHERE i.session_id = s.id AND NOT EXISTS (
+                        SELECT FROM invoice_fact n
+                        WHERE (n.operator_id, n.site_id, n.entity_id, n.source, n.line_ref)
+                              = (i.operator_id, i.site_id, i.entity_id, i.source, i.line_ref)
+                          AND n.revision > i.revision)) AS invoices
+               FROM care_session s
+               JOIN site w ON (w.operator_id, w.id) = (s.operator_id, s.site_id)
+               JOIN import_row r ON (r.operator_id, r.batch_id, r.line)
+                    = (s.operator_id, s.batch_id, s.line)
+               LEFT JOIN session_event e ON e.session_id = s.id AND e.kind = 'started'
+               WHERE r.payload->>'source_booking_id' LIKE 'F-%%' AND s.entity_id = %s""",
+            (X,),
+        ).all()
+    sums: dict[tuple[str, str], int] = {}
+
+    def add(currency: str, column: str, amount: int) -> None:
+        if amount:
+            key = (currency, column)
+            sums[key] = sums.get(key, 0) + amount
+
+    for row in rows:
+        invoices = row.invoices or []
+        price = 250_000 if row.delivered and row.scanned and row.payer == "PAYER" else 0
+        add("INR", "expected_minor", price)
+        if not invoices and row.delivered and row.day + timedelta(days=7) < today:
+            add("INR", "late_minor", price)
+        if len(invoices) == 1 and invoices[0][0] is not None:
+            ((amount, currency),) = invoices
+            add(currency, "invoiced_minor", amount)
+            if price and currency == "INR":
+                add("INR", "under_minor", max(price - amount, 0))
+                add("INR", "over_minor", max(amount - price, 0))
+    assert sums["USD", "invoiced_minor"] == 250_000
+    assert ("USD", "expected_minor") not in sums and sums[
+        "INR", "late_minor"
+    ] == 250_000
+    assert {k: v for k, v in tally.money.items() if v} == sums
 
 
 def database_rules(
