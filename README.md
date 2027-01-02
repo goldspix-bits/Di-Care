@@ -6,7 +6,7 @@ Open-source software for running dialysis centres: the roster and the shift, wat
 
 ## Try it
 
-- Look at the screens now, without a login: <https://goldspix-bits.github.io/Di-Care/>. It plays a recording of made-up data and saves nothing.
+- Look at the screens now, without a login: <https://goldspix-bits.github.io/Di-Care/>. It plays a recording of made-up data and saves nothing. Its source is on the branch `gh-pages`.
 - Start five made-up centres on your own computer with one command, and work with them. [Demonstration](tools/demo/README.md)
 
 ## Install it
