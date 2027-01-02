@@ -33,7 +33,7 @@
 | typing-inspection | 0.4.5 | MIT |
 | uvicorn | 0.34.3 | BSD-3-Clause |
 
-psycopg is under the LGPL. The application uses it unchanged, and you can replace it in the container with another version. certifi is under the MPL, also unchanged.
+psycopg is under the LGPL. The application uses it unchanged, and you can replace it in the container with another version. certifi is under the MPL, also unchanged. The licence of Di-Care does not limit any right that the licences in this list give you in these parts.
 
 ## Containers
 

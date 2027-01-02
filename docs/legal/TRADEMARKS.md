@@ -1,11 +1,11 @@
 # Name and logo
 
-The Apache License covers the code. It gives no right to the name Di-Care or to its logo.
+The licence covers the code. It gives no right to the name Di-Care or to its logo.
 
 You may, without asking:
 
 - say truthfully that your service runs Di-Care, is based on it or works with it
-- keep the name in the code, the documents and the copies that you pass on
+- keep the name in the code, the documents and any copies that an agreement lets you pass on
 
 Please do not:
 
@@ -14,4 +14,4 @@ Please do not:
 
 An operator can give each place its own name, colour and logo on the Setup screen. Do that, and people see your name and not this one.
 
-If you publish a changed version, give it another name.
+If an agreement lets you publish a changed version, give it another name.
